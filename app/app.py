@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.73"
+APP_VERSION = "1.2.74"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12544,6 +12544,15 @@ class MainWindow(QMainWindow):
                 'kinds': dict(kinds), 'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(80)], 'scanning': bool(S['busy']), 't': S['t'], 'secs': S['secs'],
                 'defs': [list(x) for x in self.FXH_KINDS], 'now': now}
 
+    def _fxh_new(self, since):
+        """GET fxh/new（只讀）：since 之後多了幾支（上面「🎬 精彩」分頁的小數字）。since<=0＝最近 24 小時。清單最多 5 分鐘重新列一次（背景）."""
+        S = self._fxh_S(); now = time.time()
+        if now - float(S['t'] or 0) > 300: self._fxh_kick(wait=0.0 if S['t'] else 4.0)          # 開程式後第一次：等它列好（最多 4 秒）
+        try: since = float(since or 0)
+        except Exception: since = 0.0
+        if since <= 0: since = now - 86400
+        return {'ok': True, 'n': sum(1 for x in S['items'] if x['t'] > since), 'now': now, 'scanning': bool(S['busy'])}
+
     def _fxh_path(self, id_):
         x = (self._fxh_S().get('by') or {}).get(str(id_ or ''))
         if not x: return None, None
@@ -12923,6 +12932,102 @@ class MainWindow(QMainWindow):
                 try: self.__dict__.get('_clip_sc', {}).update(t=0); self.__dict__.get('_fxh', {}).update(t=0)
                 except Exception: pass
         return made
+
+    # ================= V1.2.74 🔥 熱門時刻：不看畫面，只看留言／字幕，找出「留言突然很熱烈、大家在笑、唱歌、生日…」的時刻（還沒剪的），一鍵 📌 剪下來 =================
+    #   算法就是 ✨ 精選原本的文字那一半（_hl_analyze 不給畫面資料）：每 30 秒一格、跟這一場平常比、PK 的時段不算；62,000 則留言的 4 小時場次算 0.7 秒。
+    #   ✨ 精選整個暫停時這裡照樣能用：只有你打開這頁按了才算（不是自動背景工作），不開影片、不用顯示卡，一次一場、電腦忙就停；結果記在 _DB_SSD\fxh_hot.json，下播的場次算一次就好。
+    def _hot_S(self):
+        S = self.__dict__.get('_fxhot')
+        if S is None: S = self.__dict__['_fxhot'] = {'C': None, 'busy': False, 'done': 0, 'total': 0, 'msg': '', 'lk': threading.Lock(), 'sv': 0.0}
+        return S
+
+    def _hot_cache(self):
+        S = self._hot_S()
+        if S['C'] is None:
+            try: S['C'] = {str(k): v for k, v in dict(json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_hot.json').read_text(encoding='utf-8'))).items() if isinstance(v, dict)}
+            except Exception: S['C'] = {}
+        return S['C']
+
+    def _hot_save(self):
+        C = self._hot_cache()
+        try:
+            if len(C) > 2500:
+                for k in sorted(C, key=lambda k: float(C[k].get('t') or 0))[:len(C) - 2000]: C.pop(k, None)
+            fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_hot.json'; fp.parent.mkdir(parents=True, exist_ok=True); tp = fp.with_suffix('.tmp')
+            tp.write_text(json.dumps(C, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(fp)); self._hot_S()['sv'] = time.time()
+        except Exception: pass
+
+    def _hot_sessions(self, days):
+        """最近 days 天下播、檔案總管還有 MP4 的場次 → [(sid, 帳號, 開播時間, 下播時間)]，新的在前（最多 400 場）。只問一次資料庫＋現成的影片索引."""
+        now = time.time(); out = []
+        rows = self._web_db("SELECT id, username, live_start_epoch, started_at, ended_at FROM sessions WHERE started_at >= ? AND status IN ('ENDED','DISCONNECTED') AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 3000",
+                            (time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(now - (days + 1.5) * 86400)),))
+        try: ix = self._vb_index() or {}
+        except Exception: ix = {}
+        for sid, u, ep, sa, en in rows:
+            try:
+                te = datetime.fromisoformat(str(en)).timestamp()
+                if now - te > days * 86400 or not ix.get(int(sid)): continue
+                e0 = float(ep or 0) or datetime.fromisoformat(str(sa)).timestamp()
+            except Exception: continue
+            out.append((int(sid), str(u or ''), e0, te))
+            if len(out) >= 400: break
+        return out
+
+    def _hot_work(self, todo):
+        """背景執行緒：一場一場算（只讀資料庫），電腦忙就停."""
+        S = self._hot_S(); C = self._hot_cache(); n = 0
+        try:
+            for sid, te in todo:
+                if _app_closing(): break
+                try:
+                    bz, why = self._busy_guard(ignore_c=True)[:2]
+                    if bz: S['msg'] = f'電腦忙（{why}），先找到這裡，等一下再按一次'; break
+                except Exception: pass
+                try:
+                    d = self._hl_analyze(int(sid))
+                    C[str(sid)] = {'t': round(time.time()), 'te': round(te), 'dur': d.get('dur') or 0, 'nc': d.get('nc') or 0, 'segs': [[int(a), int(b), float(sc), [str(x) for x in tg]] for a, b, sc, tg in (d.get('segs') or [])][:15]}
+                except Exception as ex:
+                    C[str(sid)] = {'t': round(time.time()), 'te': round(te), 'dur': 0, 'nc': 0, 'segs': [], 'err': f'{type(ex).__name__}: {ex}'[:120]}
+                n += 1; S['done'] = n
+                if n % 20 == 0: self._hot_save()
+                time.sleep(0.25)                                                # 兩場中間讓一下
+        finally:
+            if n: self._hot_save()
+            S['busy'] = False
+        return n
+
+    def _hot_feed(self, q):
+        """GET fxh/hot（只讀）：days＝最近幾天下播的（1／2／3／7）、u＝主播、go=1＝還沒算過的場次現在去算（背景，最多 80 場一批）. 回目前有的結果＋進度."""
+        S = self._hot_S(); C = self._hot_cache()
+        try: days = max(0.5, min(7.0, float(q.get('days') or 1)))
+        except Exception: days = 1.0
+        u_ = str(q.get('u') or ''); go = str(q.get('go') or '') in ('1', 'true')
+        SS = self._hot_sessions(days); nm = getattr(self, 'streamer_names', {}) or {}
+        miss = [(sid, te) for sid, u, e0, te in SS if not (C.get(str(sid)) and float(C[str(sid)].get('te') or 0) >= te - 1)]
+        if go and miss:
+            with S['lk']:
+                if not S['busy']:
+                    S.update(busy=True, done=0, total=min(80, len(miss)), msg='')
+                    threading.Thread(target=self._hot_work, args=(miss[:80],), name='TikLiveHot', daemon=True).start()
+        try: ML = list(self._mark_list())
+        except Exception: ML = []
+        mk = {}
+        for m in ML:
+            if m.get('st') in ('wait', 'done'): mk.setdefault(int(m.get('sid') or 0), []).append((float(m.get('t') or 0), str(m.get('st'))))
+        items = []; users = Counter()
+        for sid, u, e0, te in SS:
+            c = C.get(str(sid))
+            if not c: continue
+            for a, b, sc, tg in c.get('segs') or []:
+                users[u] += 1
+                if u_ and u != u_: continue
+                st_ = next((st for t, st in mk.get(sid, []) if abs(t - min(b, a + 170)) < 3), '')   # 網頁按「📌 剪下來」送的就是這個時間點（太長的只剪前 170 秒）
+                items.append({'sid': sid, 'u': u, 'nm': str(nm.get(u) or u), 'a': a, 'b': b, 'sc': round(sc, 1), 'tg': tg, 'lt': round(e0 + a), 'mk': st_})
+        items.sort(key=lambda x: -x['sc'])
+        lab = {k: [v[0], v[1]] for k, v in self._hl_kw().items()}; lab.update({k: list(v) for k, v in self._hl_meta().items()})
+        return {'ok': True, 'items': items[:200], 'total': len(items), 'sess': len(SS), 'have': len(SS) - len(miss), 'miss': len(miss), 'busy': bool(S['busy']), 'done': S['done'], 'batch': S['total'], 'msg': S.get('msg') or '',
+                'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(60)], 'lab': lab, 'days': days, 'now': time.time()}
 
     def _shr_dir(self):
         return self._edit_roots()[0] / '_share'
