@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.64"
+APP_VERSION = "1.2.65"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13614,10 +13614,19 @@ class MainWindow(QMainWindow):
         it.pop('chk_bad', None)
         try: x = (json.loads(b.decode('utf-8')).get('items') or [None])[0]
         except Exception: x = None
-        if not x:
+        if not x:                                                               # V1.2.65 LOG 11/28：同一個檔 1 小時內「找不到 → 從頭傳」4 次（一次 1～2 GB）
+            now_ = time.time(); nf_ = float(it.get('nf_t') or 0)
+            if not nf_: it['nf_t'] = now_; return                                # 剛傳完 YouTube 有時候一下子還查不到：先等，30 分鐘內一直找不到才算
+            if now_ - nf_ < 1800: return
+            it.pop('nf_t', None); it['nf_n'] = int(it.get('nf_n') or 0) + 1
+            if it['nf_n'] >= 3:                                                 # 重傳 2 次還是傳完就不見：多半是被 YouTube 刪掉，不要一直重傳（帳號會被盯上）
+                it['state'] = 'fail'; it['err'] = f'YouTube 上傳完 30 分鐘還是找不到，已經重傳 {it["nf_n"] - 1} 次（可能被 YouTube 刪掉），先不再傳'
+                self._yt_note(f"✖ #{int(it['sid']):05d} {it['name']}：傳完 30 分鐘 YouTube 上還是找不到，已經重傳 {it['nf_n'] - 1} 次，先不再傳（可能被 YouTube 刪掉；要再傳到 YouTube 頁按重試）")
+                return
             self._yt_fresh(it, 'YouTube 上找不到這部（可能被刪了）')
-            self._yt_note(f"#{int(it['sid']):05d} {it['name']}：YouTube 上找不到（被刪了？），自動重新排隊從頭傳")
+            self._yt_note(f"#{int(it['sid']):05d} {it['name']}：傳完 30 分鐘 YouTube 上還是找不到（被刪了？），重新排隊從頭傳（第 {it['nf_n']} 次）")
             return
+        it.pop('nf_t', None)
         stt = x.get('status') or {}; us = stt.get('uploadStatus', ''); ps = (x.get('processingDetails') or {}).get('processingStatus', '')
         rr = stt.get('rejectionReason') or stt.get('failureReason') or ''
         it['yt_status'] = us
@@ -15266,7 +15275,7 @@ try { NLConnect | Out-Null; Unset
             for x in q['items']:
                 if x.get('state') == 'fail' and Path(x.get('path', '')).exists():
                     x['state'] = 'wait'; x['retry_t'] = 0; n += 1
-                    for k in ('err', 'up', 'vid', 'url', 'tries', 'rtries', 'retry_in', 'long', 'yt_status'): x.pop(k, None)
+                    for k in ('err', 'up', 'vid', 'url', 'tries', 'rtries', 'retry_in', 'long', 'yt_status', 'nf_n', 'nf_t'): x.pop(k, None)   # V1.2.65 你按重試：「傳完找不到」重新算
                     x['sent'] = 0                                               # V0.8.21 重試＝從頭傳
             self._yt_save('yt_queue.json', q)
         st['long_t'] = 0                                                        # 順便重新問一次帳號能不能傳長影片
@@ -38126,7 +38135,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 self._pfx_log('防誤觸相關設定：' + (' / '.join(x.strip() for x in o2.splitlines() if '=' in x)[:300] or '（沒找到）'))
                 for ln in o2.splitlines():
                     k_, _, v_ = ln.strip().partition('=')
-                    if k_ in ('enable_screen_on_proximity_sensor', 'pocket_mode', 'pocket_mode_enabled', 'pocket_mode_enable', 'is_pocket_mode_enabled') and v_.strip() == '1':
+                    if k_ in ('enable_screen_on_proximity_sensor', 'pocket_mode', 'pocket_mode_enabled', 'pocket_mode_enable', 'is_pocket_mode_enabled', 'button_enable_proximity') and v_.strip() == '1':   # V1.2.65 使用者的小米只有 button_enable_proximity（LOG 11/28）
                         for ns_ in ('system', 'secure'):
                             rc3, o3 = self._pfx_sh(adb, ser, f'settings get {ns_} {k_}', 8)
                             if o3.strip() == '1':
