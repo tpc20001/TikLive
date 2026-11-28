@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.67"
+APP_VERSION = "1.2.68"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14660,9 +14660,10 @@ try { NLConnect | Out-Null; Unset
         try: self._fw_adopt()
         except Exception: pass
         if not S.get('frozen'):
-            big = [e for e in list(S['ev']) if e[2] == 2 and now - e[0] <= 3600 and e[1] >= 1.5]
+            c0_ = max(now - 3600, float(S.get('cnt_from') or 0))                  # V1.2.68 拿出冷凍區之後重新算（不然上一輪的慢整理還在 1 小時內，馬上又冷凍，舊視窗收不掉）
+            big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > c0_ and e[1] >= 1.5]
             if len(big) >= 3 or sum(1 for e in big if e[1] >= 3) >= 2:
-                _gc.freeze(); S['frozen'] = now; S['fz_n'] = int(S.get('fz_n') or 0) + 1
+                _gc.freeze(); S['frozen'] = now; S['fz_n'] = int(S.get('fz_n') or 0) + 1; S['cnt_from'] = now
                 self._wd_log(f'🧊 Python 整理記憶體一次卡 {max(e[1] for e in big):.1f} 秒（1 小時 {len(big)} 次）→ 現在的 {_gc.get_freeze_count():,} 個物件先冷凍，之後只整理新的；每天 4:30 再全部整理一次')
         elif now - float(S['frozen']) >= 18 * 3600 and datetime.now().hour == 4 and datetime.now().minute >= 30:
             t0 = time.perf_counter(); fz = _gc.get_freeze_count(); _gc.unfreeze(); n_ = _gc.collect(2); d = time.perf_counter() - t0; _gc.freeze(); S['frozen'] = time.time()
@@ -14684,7 +14685,7 @@ try { NLConnect | Out-Null; Unset
         import gc as _gc
         S = _gcmon()
         if S.get('frozen'):
-            fz = _gc.get_freeze_count(); _gc.unfreeze(); S['frozen'] = 0.0
+            fz = _gc.get_freeze_count(); _gc.unfreeze(); S['frozen'] = 0.0; S['cnt_from'] = time.time()
             self._wd_log(f'🧊 {why}：冷凍的 {fz:,} 個物件先拿出來（等下全部整理一次）')
 
     def _bg_takeover_tick(self):
