@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.72"
+APP_VERSION = "1.2.73"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12371,7 +12371,7 @@ class MainWindow(QMainWindow):
     # ================= V1.2.71 🎬 精彩畫面：所有剪好的片段一頁看（跨場次、最新的在前） =================
     #   只讀資料夾名稱、檔案大小／時間和各資料夾裡的小 JSON，不開影片；資料夾沒變就用上次記的（_DB_SSD\fxh_dirs.json），硬碟只在有新東西時才讀。
     #   來源：🎁 禮物片段（_CLIP_SSD、ALL_CLIP）、✂ 剪輯成品（_EDIT_SSD、ALL_EDIT）、✂ 批量剪輯（SPLITTER）、📲 手機特效禮物剪輯、🎛 禮物陣列（MP4／GIF）、🖼 GIF、🎬 精選影片、📤 分享片段。
-    FXH_KINDS = (('clip', '🎁', '禮物片段'), ('edit', '✂', '剪輯成品'), ('split', '✂', '批量剪輯'), ('pfxg', '📲', '手機特效剪輯'), ('gav', '🎛', '禮物陣列'), ('gif', '🖼', 'GIF'), ('reel', '🎬', '精選影片'), ('shr', '📤', '分享片段'))
+    FXH_KINDS = (('mark', '📌', '標記片段'), ('clip', '🎁', '禮物片段'), ('edit', '✂', '剪輯成品'), ('split', '✂', '批量剪輯'), ('pfxg', '📲', '手機特效剪輯'), ('gav', '🎛', '禮物陣列'), ('gif', '🖼', 'GIF'), ('reel', '🎬', '精選影片'), ('shr', '📤', '分享片段'))
 
     def _fxh_S(self):
         S = self.__dict__.get('_fxh')
@@ -12402,7 +12402,7 @@ class MainWindow(QMainWindow):
                 try: gp = round(float(gs[0][6]) - float(it.get('a') or 0), 1) if gs else None
                 except Exception: gp = None
                 rows.append({'f': n, 'sz': st.st_size, 'mt': round(st.st_mtime), 'made': int(it.get('made') or 0), 't0': it.get('t0'), 'd': round(float(it.get('b') or 0) - float(it.get('a') or 0), 1) if it.get('b') else None,
-                             'top': [str(top[0]), str(top[1]), int(top[2] or 1), int(top[3] or 0)] if len(top) >= 4 else None, 'n': len(gs), 'star': bool(it.get('star')), 'gp': gp, 'u': str(m.get('u') or '')})
+                             'top': [str(top[0]), str(top[1]), int(top[2] or 1), int(top[3] or 0)] if len(top) >= 4 else None, 'n': len(gs), 'star': bool(it.get('star')), 'gp': gp, 'u': str(m.get('u') or ''), 'mk': bool(it.get('mark'))})
         except Exception: pass
         return rows
 
@@ -12446,8 +12446,8 @@ class MainWindow(QMainWindow):
                     try: ls = time.mktime(time.strptime(lm.group(1) + lm.group(2), '%Y%m%d%H%M%S')) if lm else 0
                     except Exception: ls = 0
                     for r in c[1]:
-                        add('clip', Path(e.path) / r['f'], r['sz'], r.get('made') or r.get('mt'), sid=sid, u=r.get('u') or '', g=r.get('top'), n=r.get('n') or 0, d=r.get('d'), star=bool(r.get('star')),
-                            gp=r.get('gp'), t0=r.get('t0'), ls=ls)
+                        add('mark' if r.get('mk') else 'clip', Path(e.path) / r['f'], r['sz'], r.get('made') or r.get('mt'), sid=sid, u=r.get('u') or '', g=r.get('top'), n=r.get('n') or 0, d=r.get('d'), star=bool(r.get('star')),
+                            gp=r.get('gp'), t0=r.get('t0'), ls=ls, **({'ti': '標記的這一刻'} if r.get('mk') else {}))
                 except Exception: continue
         for k in [k for k in DC if k not in live]: DC.pop(k, None); dirty = True
         if dirty:
@@ -12597,7 +12597,7 @@ class MainWindow(QMainWindow):
             fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_fav.json'; fp.parent.mkdir(parents=True, exist_ok=True); tp = fp.with_suffix('.tmp')
             tp.write_text(json.dumps({'ids': sorted(fav)}), encoding='utf-8'); os.replace(str(tp), str(fp))
         except Exception as ex: return {'ok': False, 'message': f'存不進去：{ex}'}
-        if x['k'] == 'clip' and x.get('sid'):
+        if x['k'] in ('clip', 'mark') and x.get('sid'):
             try: self._clip_star(int(x['sid']), x['f'], bool(on))
             except Exception: pass
         return {'ok': True, 'star': bool(on), 'message': '已收藏 ★' if on else '取消收藏'}
@@ -12713,15 +12713,31 @@ class MainWindow(QMainWindow):
             try: self.__dict__.get('_fxh', {}).update(t=0)                          # 精彩畫面清單下次打開重新列
             except Exception: pass
 
-    def _clipaf_start(self, cfg, once=False):
+    def _clipaf_start(self, cfg, once=False, marks_only=False):
+        """開一條背景執行緒做一輪（一次只有一條）。正在做 → 記下來，這一輪做完接著做：標記再看一次；「現在剪」按的那一次排在後面."""
         S = self._clipaf_S()
         with S['lk']:
-            if S['busy']: return False
-            S['busy'] = True; S['once'] = bool(once)
+            if S['busy']:
+                S['again'] = True
+                if once and not marks_only and cfg is not None: S['next'] = cfg
+                return False
+            S['busy'] = True; S['once'] = bool(once); S['again'] = False
         def run_():
-            try: self._clipaf_work(cfg, once)
-            except Exception as ex: S['msg'] = f'出錯：{type(ex).__name__}: {ex}'
-            finally: S['busy'] = False; S['once'] = False; S['t'] = time.time()
+            c_, o_, mo_ = cfg, once, marks_only; ok_ = False
+            try:
+                while True:
+                    try: self._mark_work()                                      # V1.2.73 📌 標記的先剪（你親手標的）
+                    except Exception as ex: self._mark_S()['msg'] = f'出錯：{type(ex).__name__}: {ex}'
+                    if not mo_ and c_ is not None:
+                        try: self._clipaf_work(c_, o_)
+                        except Exception as ex: S['msg'] = f'出錯：{type(ex).__name__}: {ex}'
+                    with S['lk']:                                               # 同一把鎖裡決定要不要收工 → 剛排進來的不會漏掉
+                        nx = S.pop('next', None); ag = bool(S.get('again')); S['again'] = False
+                        if nx is None and not ag: S['busy'] = False; S['once'] = False; S['t'] = time.time(); ok_ = True; return
+                    c_, o_, mo_ = (nx, True, False) if nx is not None else (None, False, True)
+                    S['once'] = bool(o_)
+            finally:
+                if not ok_: S['busy'] = False; S['once'] = False; S['t'] = time.time()
         threading.Thread(target=run_, name='TikLiveClipAfter', daemon=True).start(); return True
 
     def _clipaf_tick(self):
@@ -12729,9 +12745,10 @@ class MainWindow(QMainWindow):
         S = self._clipaf_S(); now = time.time()
         if S['busy'] or now - float(S['t'] or 0) < 300: return
         S['t'] = now
-        cfg = self._clip_cfg()
-        if not cfg.get('after') or not (cfg['names'] or cfg['min'] > 0): return
-        self._clipaf_start(cfg)
+        cfg = self._clip_cfg(); auto = bool(cfg.get('after') and (cfg['names'] or cfg['min'] > 0))
+        ML = self._mark_S()['L']; marks = ML is None or any(m.get('st') == 'wait' for m in ML)    # V1.2.73 有 📌 標記在等影片（還沒讀過檔也去看一次）
+        if not auto and not marks: return
+        self._clipaf_start(cfg if auto else None, marks_only=not auto)
 
     def _clipaf_info(self, count=True, cfg=None):
         """GET fxh/auto（只讀）：開關、條件、還有幾場沒剪、最近剪了什麼."""
@@ -12742,7 +12759,8 @@ class MainWindow(QMainWindow):
                 pend = sum(1 for c in C if c[3] and not c[4] and time.time() - c[2] < 12 * 3600)      # 下播 12 小時內、還沒有 MP4：多半還在轉
             except Exception: pass
         return {'ok': True, 'after': bool(cfg.get('after')), 'min': int(cfg['min']), 'names': len(cfg['names']), 'pre': cfg['pre'], 'post': cfg['post'], 'can': can, 'busy': bool(S['busy']), 'once': bool(S.get('once')),
-                'cur': S.get('cur') or '', 'msg': S.get('msg') or '', 'wait': wait, 'gifts': gifts, 'pend': pend, 'last': list(reversed(S.get('last') or []))[:8], 'now': time.time()}
+                'cur': S.get('cur') or '', 'msg': S.get('msg') or '', 'wait': wait, 'gifts': gifts, 'pend': pend, 'last': list(reversed(S.get('last') or []))[:8], 'now': time.time(),
+                'marks': sum(1 for m in (self._mark_S()['L'] or []) if m.get('st') == 'wait')}
 
     def _clipaf_set(self, d):
         """POST fxh/auto（要密碼，主執行緒）：after＝開關、min＝鑽石門檻、now＝現在剪一次."""
@@ -12757,9 +12775,154 @@ class MainWindow(QMainWindow):
             if not (cfg['names'] or cfg['min'] > 0): return {'ok': False, 'message': '還沒設定要剪哪些禮物（先填鑽石數，或到檔案總管的「禮物片段」選禮物）'}
             why = self._clipaf_why_not()
             if why: return {'ok': False, 'message': f'現在先不剪：{why}'}
-            msg = '開始剪了（一場一場來，電腦忙會自己停）' if self._clipaf_start(cfg, once=True) else '已經在剪了'
+            msg = '開始剪了（一場一場來，電腦忙會自己停）' if self._clipaf_start(cfg, once=True) else '正在剪別的，這一輪做完接著剪'
         elif 'after' in x: msg = '下播後自動剪：' + ('開（影片轉好之後自己剪，電腦忙會等）' if x['after'] else '關')
         return dict(self._clipaf_info(count=False), message=msg)
+
+    # ================= V1.2.73 📌 標記精彩：看回放／看直播時按一下 → 這一刻往前 N 秒～往後 5 秒無損剪成一支，在「🎬 精彩」=================
+    #   影片（MP4）在就馬上剪；還在直播、還在轉檔 → 記在 _DB_SSD\fxh_marks.json，每 5 分鐘那一輪看到影片好了就剪（7 天都沒有影片才放棄）。
+    #   剪法跟禮物片段同一套（_clip_cut：從關鍵畫面開始 -c copy，不行才只重壓畫面），放在同一場的禮物片段資料夾（先 C 槽、再慢慢搬到影片庫），所以檔案總管的「禮物片段」也看得到。
+    def _mark_S(self):
+        S = self.__dict__.get('_fxmk')
+        if S is None: S = self.__dict__['_fxmk'] = {'L': None, 'lk': threading.RLock(), 'msg': ''}
+        return S
+
+    def _mark_list(self):
+        S = self._mark_S()
+        with S['lk']:
+            if S['L'] is None:
+                try: S['L'] = [x for x in (json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_marks.json').read_text(encoding='utf-8')).get('marks') or []) if isinstance(x, dict) and x.get('id')]
+                except Exception: S['L'] = []
+            return S['L']
+
+    def _mark_save(self):
+        S = self._mark_S()
+        with S['lk']:
+            L = self._mark_list()
+            try:
+                if len(L) > 600: del L[:len(L) - 500]
+                fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_marks.json'; fp.parent.mkdir(parents=True, exist_ok=True); tp = fp.with_suffix('.tmp')
+                tp.write_text(json.dumps({'marks': L}, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(fp))
+            except Exception: pass
+
+    def _mark_add(self, sid, t, pre=30, post=5):
+        """POST fxh/mark（要密碼；背景執行緒）：sid＝場次、t＝開播後第幾秒（現在播到哪）、pre／post＝往前／往後幾秒."""
+        try: sid = int(sid); t = float(t); pre = max(3.0, min(170.0, float(pre))); post = max(2.0, min(60.0, float(post)))
+        except Exception: return {'ok': False, 'message': '參數不對'}
+        if sid <= 0 or t < 0: return {'ok': False, 'message': '參數不對'}
+        r = self._web_db('SELECT username FROM sessions WHERE id=?', (sid,))
+        if not r: return {'ok': False, 'message': '找不到這一場'}
+        S = self._mark_S()
+        with S['lk']:
+            L = self._mark_list()
+            if any(int(x.get('sid') or 0) == sid and abs(float(x.get('t') or 0) - t) < 3 and (x.get('st') == 'wait' or (x.get('st') == 'done' and time.time() - float(x.get('at') or 0) < 600)) for x in L):
+                return {'ok': True, 'dup': True, 'message': '📌 這一刻剛剛已經標過了'}                 # 同一刻連按：不重複剪（10 分鐘後、或之前那支沒剪成，可以再標）
+            if sum(1 for x in L if x.get('st') == 'wait') >= 200: return {'ok': False, 'message': '等著剪的標記已經有 200 個，等它們剪完再標'}
+            m = {'id': f'{sid}_{int(t)}_{int(time.time()) % 100000}', 'sid': sid, 'u': str(r[0][0] or ''), 't': round(t, 1), 'pre': pre, 'post': post, 'at': round(time.time()), 'st': 'wait'}
+            L.append(m); self._mark_save()
+        self._clipaf_start(None, marks_only=True)
+        return {'ok': True, 'id': m['id'], 'message': f'📌 標好了（前 {int(pre)} 秒～後 {int(post)} 秒）。影片在就馬上剪；還在直播或轉檔，轉好會自己剪。剪好在「🎬 精彩」'}
+
+    def _mark_info(self, id_=''):
+        """GET fxh/marks（只讀）：某一個標記現在怎樣、還有幾個在等."""
+        L = self._mark_list(); m = next((x for x in L if x.get('id') == str(id_)), None) if id_ else None
+        return {'ok': True, 'mark': dict(m) if m else None, 'wait': sum(1 for x in L if x.get('st') == 'wait'), 'msg': self._mark_S().get('msg') or '',
+                'recent': [dict(x) for x in L[-12:]][::-1]}
+
+    def _mark_src(self, sid, t, rawf):
+        """開播後第 t 秒 → (哪個 MP4, 檔案裡第幾秒)；找不到回 None。先用回放的對照表（_hist_ranges），沒有就跟禮物片段同一套（video_parts_for；都沒有就當第一個檔從開播算起）."""
+        files = {p.name: p for p in rawf}
+        try:
+            for ra, rb, nm, off in self._hist_ranges(sid):
+                if nm in files and ra - 1 <= t <= rb + 5: return files[nm], float(off) + max(0.0, t - ra)
+        except Exception: pass
+        norm = lambda p: os.path.normcase(os.path.abspath(str(p))); nf = [norm(p) for p in rawf]
+        r = self._web_db('SELECT live_start_epoch, started_at FROM sessions WHERE id=?', (int(sid),)); live = 0.0
+        if r:
+            try: live = float(r[0][0]) if r[0][0] else datetime.fromisoformat(str(r[0][1])).timestamp()
+            except Exception: live = 0.0
+        if not live: return None
+        try: parts = [x for x in self.video_parts_for(sid) if norm(x['path']) in nf]
+        except Exception: parts = []
+        te = live + t; hit = None
+        for x in parts:
+            try:
+                se = float(x['start_epoch']); ee = float(x.get('end_epoch') or 0)
+                if se <= te + 1 and (not ee or te <= ee + 5): hit = (rawf[nf.index(norm(x['path']))], float(x.get('offset') or 0) + max(0.0, te - se))
+            except Exception: continue
+        if hit: return hit
+        return (rawf[0], max(0.0, t)) if not parts else None
+
+    def _mark_work(self):
+        """背景執行緒（跟下播後自動剪同一條、一次一個）：把等著的標記剪出來."""
+        S = self._mark_S(); L = self._mark_list(); now = time.time(); dirty = False
+        todo = [m for m in L if m.get('st') == 'wait' and now >= float(m.get('retry') or 0)]
+        if not todo: return 0
+        made = 0; S['msg'] = ''
+        try:
+            ff = self._experiment_ffmpeg()
+            if not ff: S['msg'] = '找不到 ffmpeg'; return 0
+            kw = self._experiment_no_window_kwargs()
+            if os.name == 'nt': kw['creationflags'] = kw.get('creationflags', 0) | 0x00004000
+            ix = self._vb_index() or {}
+            for m in todo:
+                why = self._clipaf_why_not()
+                if why: S['msg'] = f'{why}，等下一輪'; break
+                sid = int(m['sid']); t = float(m['t']); a = max(0.0, t - float(m.get('pre') or 30)); b = t + float(m.get('post') or 5)
+                r = self._web_db('SELECT username, status FROM sessions WHERE id=?', (sid,))
+                if not r: m.update(st='fail', msg='這一場的紀錄不見了'); dirty = True; continue
+                u = str(r[0][0] or ''); ended = str(r[0][1] or '') in ('ENDED', 'DISCONNECTED')
+                rawf = list(ix.get(sid) or []); src = None
+                if rawf and ended:                                                 # 還在直播的等下播（不然只剪得到一半）
+                    hit = self._mark_src(sid, t, rawf)
+                    if hit:
+                        pth_, pos = hit; ft_ = max(0.0, pos - (t - a)); src = (pth_, ft_, (pos + (b - t)) - ft_, t - (pos - ft_))
+                if not src or src[2] < 2:
+                    if now - float(m.get('at') or 0) > 7 * 86400: m.update(st='fail', msg='等了 7 天還是沒有這段的影片（只錄聲音、或已經刪了）'); dirty = True
+                    continue
+                pth, ft, dur, s0 = src; root = self._clip_ssd_root(); root.mkdir(parents=True, exist_ok=True)
+                try:
+                    if shutil.disk_usage(str(root)).free < 3 * 1024 ** 3: S['msg'] = 'C 槽剩不到 3 GB，先不剪'; break
+                except Exception: pass
+                lk = self._clip_lock()
+                if not lk.acquire(timeout=10): S['msg'] = '有別的禮物片段正在剪，等下一輪'; break
+                try:
+                    d = root / f'session_{sid}_{self._lib_safe(u)}'; d.mkdir(exist_ok=True); mp = d / 'clips.json'
+                    try: meta = json.loads(mp.read_text(encoding='utf-8'))
+                    except Exception: meta = {'sid': sid, 'u': u, 'items': []}
+                    taken = set()
+                    for dd in self._clip_dirs(sid):
+                        try: taken |= {f.name for f in dd.iterdir()}
+                        except Exception: pass
+                    k = rawf.index(pth) if pth in rawf else 0; h_ = int(max(0, s0))
+                    base = f'{h_ // 3600:02d}{h_ % 3600 // 60:02d}{h_ % 60:02d}_標記_k{k}'; name = base + '.mp4'; nn = 2
+                    while name in taken: name = f'{base}_{nn}.mp4'; nn += 1
+                    out = d / name; tmp = d / (name[:-4] + '.part.mp4')
+                    ok, how, a2 = self._clip_cut(ff, str(pth), ft, ft + dur, tmp, kw)
+                    if ok:
+                        try: os.replace(str(tmp), str(out))
+                        except Exception: ok = False
+                    if not ok:
+                        try: tmp.unlink()
+                        except Exception: pass
+                        tries = int(m.get('tries') or 0) + 1
+                        if tries >= 3: m.update(st='fail', msg='剪了 3 次都沒成功', tries=tries)
+                        else: m.update(tries=tries, retry=round(time.time() + 600), msg='沒剪成，10 分鐘後再試')
+                        dirty = True; continue
+                    lead = max(0.0, ft - a2)                                        # 從關鍵畫面開始：實際比要的早一點
+                    meta['items'] = [x for x in meta.get('items') or [] if x.get('f') != name] + [{'f': name, 'k': k, 'a': round(a2, 2), 'b': round(ft + dur, 2), 't0': round(s0 - lead, 1), 't1': round(s0 + dur, 1),
+                                                                                                   'gifts': [], 'made': round(time.time()), 'why': '📌 標記', 'mark': True}]
+                    try: t2 = mp.with_suffix('.tmp'); t2.write_text(json.dumps(meta, ensure_ascii=False), encoding='utf-8'); os.replace(t2, mp)
+                    except Exception: pass
+                    m.update(st='done', f=name, dur=round(dur + lead, 1), done=round(time.time()), msg=''); dirty = True; made += 1
+                    self._wd_log(f'📌 標記片段：#{sid:05d} {name}（{dur + lead:.0f} 秒' + ('，重新壓縮畫面' if how != 'copy' else '') + '）')
+                finally: lk.release()
+        finally:
+            if dirty: self._mark_save()
+            if made:
+                try: self.__dict__.get('_clip_sc', {}).update(t=0); self.__dict__.get('_fxh', {}).update(t=0)
+                except Exception: pass
+        return made
 
     def _shr_dir(self):
         return self._edit_roots()[0] / '_share'
