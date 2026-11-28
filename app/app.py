@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.68"
+APP_VERSION = "1.2.69"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14757,8 +14757,8 @@ try { NLConnect | Out-Null; Unset
             st = getattr(app_, a, None) if app_ is not None else None
             if not was and isinstance(st, dict) and st.get(k): started.append(n)
         R = {'t': time.time(), 'old': seen, 'ended': [f'{n}（V{v}）' for n, v in gone], 'stuck': [f'{t.name}（V{v}）' for t, v in ended if t.is_alive()], 'started': started}
-        S = self.__dict__.get('_bgto') or {}; say = '；'.join(seen); sk_ = '；'.join(sorted(skey))
-        if gone or started or R['stuck'] or (sk_ and sk_ != S.get('said')):
+        S = self.__dict__.get('_bgto') or {}; say = '；'.join(seen); sk_ = '；'.join(sorted(skey)); first_ = not S.get('ran'); S['ran'] = True
+        if first_ or gone or started or R['stuck'] or (sk_ and sk_ != S.get('said')):   # V1.2.69 第一次一定記一行（沒有也寫「沒有」，LOG 才分得出是沒檢查還是沒有）
             S['said'] = sk_
             try: self._wd_log('🔁 熱更新留下的舊版背景工作：' + (say or '沒有') + (f"；交給新版：{'、'.join(R['ended'])}" if gone else '') + (f"；新版開始：{'、'.join(started)}" if started else '') + (f"；還沒停：{'、'.join(R['stuck'])}（下次再試）" if R['stuck'] else ''))
             except Exception: pass
@@ -26028,9 +26028,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
             o.append(f'🖥 現在：主程式記憶體 {rss / 1e9:.1f} GB、執行緒 {threading.active_count()} 個（最多：' + '、'.join(f'{k}×{v}' for k, v in top_) + '）')
             try: hn_ = int(getattr(QApplication.instance(), '_tlm_hot_n', 0) or 0)
             except Exception: hn_ = 0
-            bt_ = (self.__dict__.get('_bgto') or {}).get('last') or {}
+            bt0_ = (self.__dict__.get('_bgto') or {}).get('last'); bt_ = bt0_ or {}
             if hn_ or bt_.get('old'):                                           # V1.2.58 熱更新留下的舊版還在跑什麼（1.2.55 起交給新版）
-                o.append(f'    這次開程式後熱更新 {hn_} 次' + (f"；舊版還在跑的背景工作：{'；'.join(bt_['old'])[:300]}" if bt_.get('old') else '；舊版的背景工作都結束了') +
+                o.append(f'    這次開程式後熱更新 {hn_} 次' + ('；舊版背景工作：還沒檢查（更新後 1～2 分鐘才會看）' if bt0_ is None else   # V1.2.69 還沒看過不要說「都結束了」
+                         f"；舊版還在跑的背景工作：{'；'.join(bt_['old'])[:300]}" if bt_.get('old') else '；舊版的背景工作都結束了') +
                          (f"；交給新版 {'、'.join(bt_['ended'])}" if bt_.get('ended') else ''))
         except Exception: pass
         try:                                                                    # V1.2.20 SSD 上轉好、還沒搬到硬碟的
