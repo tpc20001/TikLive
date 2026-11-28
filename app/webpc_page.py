@@ -456,7 +456,7 @@ function drawTabs(){const box=$("#tabs");const live=liveRooms(),cur=tabTarget(),
   const k=cur?(cur.k+":"+(cur.u||cur.sid)):"";if(k!==S.lastTabKey){S.lastTabKey=k;onTab();}}
 function onTab(){const p=PAGES[S.page];if(p&&p.tab)p.tab();miniSync();}
 function tabMenu(u,e){const r=(S.st.rooms||[]).find(x=>x.u===u)||{u,name:u};const pin=S.pins.includes(u);
-  menu([{html:"▶&nbsp; 觀看直播",cls:"big",act:()=>{go(15,u);}},{label:pin?"📌 取消置頂":"📌 置頂（移到最左邊並固定展開）",act:()=>{S.pins=pin?S.pins.filter(x=>x!==u):[u].concat(S.pins);LS.set("pins",S.pins);drawTabs();}},{sep:1},
+  menu([{html:"▶&nbsp; 觀看直播",cls:"big",act:()=>{go(15,u);}},{label:pin?"📌 取消置頂":"📌 置頂（移到最左邊並固定展開）",act:()=>{S.pins=pin?S.pins.filter(x=>x!==u):[u].concat(S.pins);LS.set("pins",S.pins);drawTabs();}},r.sid?{label:"🎬 標記現在這一刻（下播後剪成精彩片段）",act:()=>fxhMark(r.sid,-1)}:null,{sep:1},
     {label:"編輯主播資訊",act:()=>editStreamer(u)},{label:"前往主播清單",act:()=>go(10)},{label:"切換至此直播",act:()=>{S.tab={k:"live",u};go(0);}},catSub(u)],e.clientX,e.clientY);}
 function openHist(sid,name,dur,at,how){sid=+sid;S.histAt=at?{sid,at:+at,how:how||""}:null;/* V0.6.15 at = epoch of a gift: play from there +3 s */if(!S.hist.some(h=>h.sid===sid)){S.hist.push({sid,name:name||("場次 "+String(sid).padStart(5,"0")),dur:dur||""});LS.set("hist",S.hist);}S.tab={k:"hist",sid};if(![0,1,2,4,5,6].includes(S.page))go(0);else{drawTabs();onTab();}}
 function closeHist(sid){S.hist=S.hist.filter(h=>h.sid!==sid);LS.set("hist",S.hist);if(S.tab&&S.tab.k==="hist"&&S.tab.sid===sid)S.tab=null;drawTabs();onTab();}

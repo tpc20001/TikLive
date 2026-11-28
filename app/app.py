@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.74"
+APP_VERSION = "1.2.75"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12509,6 +12509,10 @@ class MainWindow(QMainWindow):
             if x['id'] in fav: x['star'] = True
             dn = self._fxh_dlname(x)
             if dn != x['f']: x['dn'] = dn
+            g_ = x.get('g') or []
+            try: gz_ = _gift_zh(g_[1]) if len(g_) > 1 else ''
+            except Exception: gz_ = ''
+            x['h'] = ' '.join(str(v) for v in (x['nm'], x['u'], x['f'], x.get('ti') or '', g_[0] if g_ else '', g_[1] if len(g_) > 1 else '', gz_) if v).lower()   # V1.2.75 搜尋用
             out.append(x)
         out.sort(key=lambda x: -x['t']); del out[30000:]                         # 最多列最新的 3 萬支（不讓記憶體一直長）
         S['items'] = out; S['by'] = {x['id']: x for x in out}; S['t'] = time.time(); S['secs'] = round(time.time() - t0, 2); S['n_read'] = n_read
@@ -12533,14 +12537,16 @@ class MainWindow(QMainWindow):
         k = str(q.get('k') or 'all'); u = str(q.get('u') or ''); star = str(q.get('star') or '') in ('1', 'true')
         try: days = max(0.0, float(q.get('days') or 0)); off = max(0, int(q.get('off') or 0)); n = max(1, min(300, int(q.get('n') or 120)))
         except Exception: days, off, n = 0.0, 0, 120
-        srt = 'live' if str(q.get('sort') or '') == 'live' else 'made'; now = time.time()
+        srt = str(q.get('sort') or ''); srt = srt if srt in ('live', 'dia') else 'made'; now = time.time()
         key = (lambda x: x.get('lt') or x['t']) if srt == 'live' else (lambda x: x['t'])
-        base = [x for x in S['items'] if (not days or now - key(x) <= days * 86400) and (not star or x.get('star'))]
+        qq = [w for w in str(q.get('q') or '').lower().split() if w][:5]                        # V1.2.75 搜尋：空白隔開的每個字都要有（主播、禮物中英文、送禮的人、檔名）
+        base = [x for x in S['items'] if (not days or now - key(x) <= days * 86400) and (not star or x.get('star')) and (not qq or all(w in (x.get('h') or '') for w in qq))]
         kinds = Counter(x['k'] for x in base if not u or x['u'] == u); users = Counter(x['u'] for x in base if x['u'] and (k == 'all' or x['k'] == k))
         L = [x for x in base if (k == 'all' or x['k'] == k) and (not u or x['u'] == u)]
         if srt == 'live': L = sorted(L, key=lambda x: -(x.get('lt') or x['t']))
+        elif srt == 'dia': L = sorted(L, key=lambda x: (-(int((x.get('g') or [0, 0, 0, 0])[3] or 0)), -x['t']))   # 💎 最多的在前（沒有禮物的排後面、照時間）
         nm = getattr(self, 'streamer_names', {}) or {}
-        return {'ok': True, 'items': [{a: b for a, b in x.items() if a != 'p' and b not in (None, '', 0, False)} for x in L[off:off + n]], 'total': len(L), 'off': off, 'all': len(S['items']),
+        return {'ok': True, 'items': [{a: b for a, b in x.items() if a not in ('p', 'h') and b not in (None, '', 0, False)} for x in L[off:off + n]], 'total': len(L), 'off': off, 'all': len(S['items']),
                 'kinds': dict(kinds), 'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(80)], 'scanning': bool(S['busy']), 't': S['t'], 'secs': S['secs'],
                 'defs': [list(x) for x in self.FXH_KINDS], 'now': now}
 
@@ -12814,13 +12820,19 @@ class MainWindow(QMainWindow):
                 tp.write_text(json.dumps({'marks': L}, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(fp))
             except Exception: pass
 
-    def _mark_add(self, sid, t, pre=30, post=5):
-        """POST fxh/mark（要密碼；背景執行緒）：sid＝場次、t＝開播後第幾秒（現在播到哪）、pre／post＝往前／往後幾秒."""
-        try: sid = int(sid); t = float(t); pre = max(3.0, min(170.0, float(pre))); post = max(2.0, min(60.0, float(post)))
+    def _mark_add(self, sid, t, pre=30, post=5, now=False):
+        """POST fxh/mark（要密碼；背景執行緒）：sid＝場次、t＝開播後第幾秒（現在播到哪）、pre／post＝往前／往後幾秒；now＝不給 t，用「現在」（正在直播、你在別的地方看的時候）."""
+        try: sid = int(sid); t = -1.0 if now else float(t); pre = max(3.0, min(170.0, float(pre))); post = max(2.0, min(60.0, float(post)))
         except Exception: return {'ok': False, 'message': '參數不對'}
-        if sid <= 0 or t < 0: return {'ok': False, 'message': '參數不對'}
-        r = self._web_db('SELECT username FROM sessions WHERE id=?', (sid,))
+        if sid <= 0 or (t < 0 and not now): return {'ok': False, 'message': '參數不對'}
+        r = self._web_db('SELECT username, live_start_epoch, started_at, status FROM sessions WHERE id=?', (sid,))
         if not r: return {'ok': False, 'message': '找不到這一場'}
+        if now:                                                                 # V1.2.75 「現在」＝現在的時間 − 開播時間（只給還在直播的場次用）
+            if str(r[0][3] or '') in ('ENDED', 'DISCONNECTED'): return {'ok': False, 'message': '這一場已經下播了：到回放裡播到那一刻再按 📌'}
+            try: e0 = float(r[0][1] or 0) or datetime.fromisoformat(str(r[0][2])).timestamp()
+            except Exception: e0 = 0.0
+            t = time.time() - e0
+            if not e0 or t < 0 or t > 3 * 86400: return {'ok': False, 'message': '不知道這一場的開播時間，沒辦法標「現在」'}
         S = self._mark_S()
         with S['lk']:
             L = self._mark_list()
