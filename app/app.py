@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.70"
+APP_VERSION = "1.2.71"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12368,6 +12368,240 @@ class MainWindow(QMainWindow):
 
     # ================= V0.7.42.032 ⭐ 我的最愛：收藏精彩片段（hl_pref.json 的 fav {"場次:原本開頭秒": 收藏時間}，最多 2000、不過期） =================
     # ================= V0.7.42.038 📤 分享這段：有 YouTube 就給網址（從那一秒開始）；沒有就剪成小 MP4（720p、最多 3 分鐘，CPU 閒置優先權，不碰顯示卡）放 _share，7 天後自動清 =================
+    # ================= V1.2.71 🎬 精彩畫面：所有剪好的片段一頁看（跨場次、最新的在前） =================
+    #   只讀資料夾名稱、檔案大小／時間和各資料夾裡的小 JSON，不開影片；資料夾沒變就用上次記的（_DB_SSD\fxh_dirs.json），硬碟只在有新東西時才讀。
+    #   來源：🎁 禮物片段（_CLIP_SSD、ALL_CLIP）、✂ 剪輯成品（_EDIT_SSD、ALL_EDIT）、✂ 批量剪輯（SPLITTER）、📲 手機特效禮物剪輯、🎛 禮物陣列（MP4／GIF）、🖼 GIF、🎬 精選影片、📤 分享片段。
+    FXH_KINDS = (('clip', '🎁', '禮物片段'), ('edit', '✂', '剪輯成品'), ('split', '✂', '批量剪輯'), ('pfxg', '📲', '手機特效剪輯'), ('gav', '🎛', '禮物陣列'), ('gif', '🖼', 'GIF'), ('reel', '🎬', '精選影片'), ('shr', '📤', '分享片段'))
+
+    def _fxh_S(self):
+        S = self.__dict__.get('_fxh')
+        if S is None:
+            S = self.__dict__['_fxh'] = {'t': 0.0, 'items': [], 'by': {}, 'busy': False, 'ev': threading.Event(), 'dc': None, 'secs': 0.0, 'n_read': 0, 'fav': None, 'lk': threading.Lock()}
+        return S
+
+    def _fxh_fav(self):
+        S = self._fxh_S()
+        if S['fav'] is None:
+            try: S['fav'] = set(json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_fav.json').read_text(encoding='utf-8')).get('ids') or [])
+            except Exception: S['fav'] = set()
+        return S['fav']
+
+    @staticmethod
+    def _fxh_clipdir(d):
+        """一個禮物片段資料夾 → [每支片段]（clips.json＋檔案大小／時間）."""
+        try: m = json.loads((d / 'clips.json').read_text(encoding='utf-8'))
+        except Exception: m = {}
+        meta = {str(it.get('f')): it for it in (m.get('items') or []) if isinstance(it, dict)}; rows = []
+        try:
+            for e in os.scandir(str(d)):
+                n = e.name
+                if not n.lower().endswith('.mp4') or n.endswith('.part.mp4'): continue
+                try: st = e.stat()
+                except Exception: continue
+                it = meta.get(n) or {}; gs = it.get('gifts') or []; top = it.get('top') or []
+                try: gp = round(float(gs[0][6]) - float(it.get('a') or 0), 1) if gs else None
+                except Exception: gp = None
+                rows.append({'f': n, 'sz': st.st_size, 'mt': round(st.st_mtime), 'made': int(it.get('made') or 0), 't0': it.get('t0'), 'd': round(float(it.get('b') or 0) - float(it.get('a') or 0), 1) if it.get('b') else None,
+                             'top': [str(top[0]), str(top[1]), int(top[2] or 1), int(top[3] or 0)] if len(top) >= 4 else None, 'n': len(gs), 'star': bool(it.get('star')), 'gp': gp, 'u': str(m.get('u') or '')})
+        except Exception: pass
+        return rows
+
+    @staticmethod
+    def _fxh_dlname(x):
+        """存到手機／電腦時的檔名：主播名字_直播時間_原檔名（原檔名已經是這位主播開頭就不加）."""
+        f = str(x.get('f') or 'clip.mp4'); nm = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', '', str(x.get('nm') or x.get('u') or '')).strip(' .')[:40]
+        if not nm or f.startswith(nm): return f
+        pre = [nm]
+        try:
+            if float(x.get('lt') or 0) > 0: pre.append(time.strftime('%Y%m%d-%H%M', time.localtime(float(x['lt']))))
+        except Exception: pass
+        stem, ext = os.path.splitext(f)
+        return '_'.join(pre + [stem])[:140] + ext
+
+    def _fxh_scan(self):
+        """背景執行緒：重新列一次（一次只跑一個）. 回傳筆數."""
+        import hashlib
+        S = self._fxh_S(); t0 = time.time(); items = []; n_read = 0
+        hid = lambda k, p: k[0] + hashlib.md5(f'{k}|{p}'.encode('utf-8', 'replace')).hexdigest()[:14]
+        def add(k, p, sz, t, **kw): items.append(dict(kw, k=k, id=hid(k, p), p=str(p), f=Path(p).name, sz=int(sz or 0), t=float(t or 0)))
+        dcp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_dirs.json'
+        if S['dc'] is None:
+            try: S['dc'] = dict(json.loads(dcp.read_text(encoding='utf-8')))
+            except Exception: S['dc'] = {}
+        DC = S['dc']; live = set(); dirty = False
+        # 🎁 禮物片段：一場一個資料夾
+        ssd = self._clip_ssd_root()
+        for root, rx, gi in ((ssd, r'^session_(\d+)_', 1), (self._clip_lib_root(), r'_#(\d+)$', 1)):
+            try: ents = list(os.scandir(str(root)))
+            except Exception: continue
+            for e in ents:
+                try:
+                    m = re.search(rx, e.name)
+                    if not m or not e.is_dir() or self._badp_is(Path(e.path)): continue
+                    sid = int(m.group(gi)); mt = e.stat().st_mtime_ns; live.add(e.path); c = DC.get(e.path)
+                    if not c or c[0] != mt or (t0 - mt / 1e9 < 14 * 86400 and t0 - (c[2] if len(c) > 2 else 0) > 86400):   # 資料夾有變才重讀；最近 14 天動過的每天再確認一次（保險）
+                        c = DC[e.path] = [mt, self._fxh_clipdir(Path(e.path)), round(t0)]; dirty = True; n_read += 1
+                        if n_read % 25 == 0: time.sleep(0.05)                       # 第一次要讀很多資料夾：慢慢讀，不讓硬碟一路忙
+                    lm = re.search(r'_(\d{8})_(\d{6})_#\d+$', e.name)               # 影片庫的資料夾名字有開播時間
+                    try: ls = time.mktime(time.strptime(lm.group(1) + lm.group(2), '%Y%m%d%H%M%S')) if lm else 0
+                    except Exception: ls = 0
+                    for r in c[1]:
+                        add('clip', Path(e.path) / r['f'], r['sz'], r.get('made') or r.get('mt'), sid=sid, u=r.get('u') or '', g=r.get('top'), n=r.get('n') or 0, d=r.get('d'), star=bool(r.get('star')),
+                            gp=r.get('gp'), t0=r.get('t0'), ls=ls)
+                except Exception: continue
+        for k in [k for k in DC if k not in live]: DC.pop(k, None); dirty = True
+        if dirty:
+            try: dcp.parent.mkdir(parents=True, exist_ok=True); tp = dcp.with_suffix('.tmp'); tp.write_text(json.dumps(DC, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(dcp))
+            except Exception: pass
+        # ✂ 剪輯成品
+        try:
+            for sid, L in (self._edit_scan() or {}).items():
+                for pr in L:
+                    for x in pr.get('files') or []:
+                        fn = str(x.get('f') or ''); p = next((Path(d) / fn for d in pr.get('dirs') or [] if (Path(d) / fn).is_file()), None)
+                        if p is None: continue
+                        lab = '合併成一部' if x.get('kind') == 'all' else (f"第 {int(x.get('i') or 0)} 節" if x.get('i') else '')
+                        try: d_ = float(x['dur']) if x.get('dur') else (round(float(x['b']) - float(x['a']), 1) if x.get('b') is not None and x.get('a') is not None else None)
+                        except Exception: d_ = None
+                        add('edit', p, x.get('sz'), pr.get('t') or 0, sid=int(sid), ti=' · '.join(y for y in (str(pr.get('name') or ''), lab) if y), d=d_)
+        except Exception: pass
+        # ✂ 批量剪輯
+        try:
+            for pr in self._split_projects():
+                for x in pr.get('items') or []:
+                    p = Path(str(x.get('dir') or '')) / str(x.get('f') or '')
+                    top = x.get('top') or []
+                    add('split', p, x.get('sz'), pr.get('t') or 0, sid=int(x.get('sid') or 0), u=str(x.get('u') or ''), ti=str(pr.get('name') or ''), d=x.get('dur'), n=int(x.get('n') or 0), t0=x.get('t0'),
+                        g=[str(top[0]), str(top[1]), int(top[2] or 1), int(top[3] or 0)] if len(top) >= 4 else None)
+        except Exception: pass
+        # 📲 手機特效禮物剪輯、🎛 禮物陣列（MP4／GIF）、🖼 GIF、🎬 精選影片、📤 分享片段：各一個資料夾，直接列
+        def flat(k, d, exts, lim=400):
+            try: L = [e for e in os.scandir(str(d)) if e.name.lower().endswith(exts) and '.part.' not in e.name]
+            except Exception: return
+            L.sort(key=lambda e: -e.stat().st_mtime)
+            for e in L[:lim]:
+                st = e.stat(); m = re.search(r'_#(\d+)_', e.name) or re.match(r'share_(\d+)_', e.name)
+                add('gif' if e.name.lower().endswith('.gif') else k, e.path, st.st_size, st.st_mtime, sid=int(m.group(1)) if m else 0)
+        try: flat('pfxg', Path(self.video_root()) / 'TikLive_手機特效' / '_禮物剪輯', ('.mp4',))
+        except Exception: pass
+        try: flat('gav', Path(self.video_root()) / 'TikLive_手機特效' / '_禮物陣列', ('.mp4', '.gif'))
+        except Exception: pass
+        for r_ in self._edit_roots():
+            try: flat('gif', Path(r_) / 'GIF', ('.gif',))
+            except Exception: pass
+        try: flat('reel', self._reel_dir(), ('.mp4',), 60)
+        except Exception: pass
+        try: flat('shr', self._shr_dir(), ('.mp4',), 200)
+        except Exception: pass
+        # 場次 → 主播、開播時間（一次問資料庫，900 個一批）
+        sids = sorted({int(x.get('sid') or 0) for x in items if x.get('sid')}); info = {}
+        for i in range(0, len(sids), 900):
+            for sid, u, ep, sa in self._web_db(f'SELECT id,username,live_start_epoch,started_at FROM sessions WHERE id IN ({",".join(str(s) for s in sids[i:i + 900])})'):
+                try: e0 = float(ep or 0) or time.mktime(time.strptime(str(sa)[:19].replace('T', ' '), '%Y-%m-%d %H:%M:%S'))
+                except Exception: e0 = 0
+                info[int(sid)] = (str(u or ''), e0)
+        nm = getattr(self, 'streamer_names', {}) or {}; fav = self._fxh_fav(); seen = set(); out = []
+        for x in items:
+            if x['id'] in seen: continue
+            seen.add(x['id']); u, e0 = info.get(int(x.get('sid') or 0), ('', 0)); x['u'] = x.get('u') or u; e0 = e0 or float(x.pop('ls', 0) or 0)
+            x['nm'] = str(nm.get(x['u']) or x['u'] or ''); t0_ = x.pop('t0', None)
+            x['lt'] = round(e0 + float(t0_ or 0)) if e0 else 0
+            if x['id'] in fav: x['star'] = True
+            dn = self._fxh_dlname(x)
+            if dn != x['f']: x['dn'] = dn
+            out.append(x)
+        out.sort(key=lambda x: -x['t']); del out[30000:]                         # 最多列最新的 3 萬支（不讓記憶體一直長）
+        S['items'] = out; S['by'] = {x['id']: x for x in out}; S['t'] = time.time(); S['secs'] = round(time.time() - t0, 2); S['n_read'] = n_read
+        return len(out)
+
+    def _fxh_kick(self, wait=0.0):
+        """沒有清單或超過 60 秒 → 背景重新列一次；wait＝最多等幾秒."""
+        S = self._fxh_S()
+        with S['lk']:
+            if not S['busy'] and time.time() - S['t'] > 60:
+                S['busy'] = True; S['ev'].clear()
+                def run_():
+                    try: self._fxh_scan()
+                    except Exception as ex: S['err'] = str(ex)[:200]
+                    finally: S['busy'] = False; S['ev'].set()
+                threading.Thread(target=run_, name='TikLiveFxhScan', daemon=True).start()
+        if wait and S['busy']: S['ev'].wait(wait)
+
+    def _fxh_feed(self, q):
+        """GET fxh/feed（只讀）：k＝種類（all／clip／…）、u＝主播、days＝幾天內（0＝全部）、star＝只看收藏、sort＝made（最新剪好的）／live（最新開播的）、off、n."""
+        S = self._fxh_S(); self._fxh_kick(wait=0.0 if S['t'] else 6.0)
+        k = str(q.get('k') or 'all'); u = str(q.get('u') or ''); star = str(q.get('star') or '') in ('1', 'true')
+        try: days = max(0.0, float(q.get('days') or 0)); off = max(0, int(q.get('off') or 0)); n = max(1, min(300, int(q.get('n') or 120)))
+        except Exception: days, off, n = 0.0, 0, 120
+        srt = 'live' if str(q.get('sort') or '') == 'live' else 'made'; now = time.time()
+        key = (lambda x: x.get('lt') or x['t']) if srt == 'live' else (lambda x: x['t'])
+        base = [x for x in S['items'] if (not days or now - key(x) <= days * 86400) and (not star or x.get('star'))]
+        kinds = Counter(x['k'] for x in base if not u or x['u'] == u); users = Counter(x['u'] for x in base if x['u'] and (k == 'all' or x['k'] == k))
+        L = [x for x in base if (k == 'all' or x['k'] == k) and (not u or x['u'] == u)]
+        if srt == 'live': L = sorted(L, key=lambda x: -(x.get('lt') or x['t']))
+        nm = getattr(self, 'streamer_names', {}) or {}
+        return {'ok': True, 'items': [{a: b for a, b in x.items() if a != 'p' and b not in (None, '', 0, False)} for x in L[off:off + n]], 'total': len(L), 'off': off, 'all': len(S['items']),
+                'kinds': dict(kinds), 'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(80)], 'scanning': bool(S['busy']), 't': S['t'], 'secs': S['secs'],
+                'defs': [list(x) for x in self.FXH_KINDS], 'now': now}
+
+    def _fxh_path(self, id_):
+        x = (self._fxh_S().get('by') or {}).get(str(id_ or ''))
+        if not x: return None, None
+        p = Path(x['p']); return (p if p.is_file() else None), x
+
+    def _fxh_thumb(self, id_):
+        """一支片段的封面圖（360 寬 JPG，存 SSD _DB_SSD\\fxh_th；同時最多 2 張、電腦忙先等一下）。禮物片段取禮物出現後 2.5 秒那一格."""
+        p, x = self._fxh_path(id_)
+        if p is None: return None
+        d = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_th'; out = d / f"{x['id']}_{int(x.get('sz') or 0) % 1000000}.jpg"
+        if out.is_file(): return out
+        lks = self.__dict__.setdefault('_fxh_thlk', {}); lk = lks.setdefault(out.name, threading.Lock())
+        with lk, self.__dict__.setdefault('_fxh_thsem', threading.BoundedSemaphore(2)):
+            if out.is_file(): return out
+            try: bz = self._busy_guard()[0]
+            except Exception: bz = False
+            if bz: time.sleep(1.5)
+            ff = self._experiment_ffmpeg()
+            if not ff: return None
+            d.mkdir(parents=True, exist_ok=True)
+            try:
+                if shutil.disk_usage(str(d)).free < 3 * 1024 ** 3: return None      # C 槽剩不到 3 GB：不做新的封面圖（頁面照用，只是沒有圖）
+            except Exception: pass
+            dur = float(x.get('d') or 0); t = 1.0
+            if x.get('gp') is not None: t = max(0.3, float(x['gp']) + 2.5)
+            if dur and t > dur - 0.3: t = max(0.0, dur * 0.5)
+            tmp = out.with_name(f'{out.stem}.{threading.get_ident()}.part.jpg')
+            for ss in ([f'{t:.2f}'] if t > 0 else []) + ['0']:                    # 那一格截不到（片段比想的短）就截第一格
+                try:
+                    subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', ss, '-i', str(p), '-an', '-sn', '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '5', str(tmp)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40, **_no_window_kwargs(idle=True))
+                except Exception: pass
+                if tmp.is_file() and tmp.stat().st_size > 500:
+                    os.replace(str(tmp), str(out)); n_ = self.__dict__['_fxh_thn'] = int(self.__dict__.get('_fxh_thn') or 0) + 1
+                    if n_ == 1 or n_ % 300 == 0:                                     # 封面圖最多留 8000 張（舊的先刪）；開程式後做第一張時也整理一次
+                        try:
+                            L = sorted(d.glob('*.jpg'), key=lambda q: q.stat().st_mtime)
+                            for q in L[:max(0, len(L) - 8000)]: q.unlink()
+                        except Exception: pass
+                    return out
+            try: tmp.unlink()
+            except Exception: pass
+        return None
+
+    def _fxh_star(self, id_, on):
+        """POST fxh/star（要密碼）：收藏／取消。禮物片段同時標 ⭐（重剪、整理時不會被換掉，跟檔案總管裡的 ⭐ 同一個）."""
+        p, x = self._fxh_path(id_)
+        if x is None: return {'ok': False, 'message': '找不到這支（清單可能更新了，重新整理一下）'}
+        fav = self._fxh_fav(); (fav.add(x['id']) if on else fav.discard(x['id'])); x['star'] = bool(on)
+        try:
+            fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_fav.json'; fp.parent.mkdir(parents=True, exist_ok=True); tp = fp.with_suffix('.tmp')
+            tp.write_text(json.dumps({'ids': sorted(fav)}), encoding='utf-8'); os.replace(str(tp), str(fp))
+        except Exception as ex: return {'ok': False, 'message': f'存不進去：{ex}'}
+        if x['k'] == 'clip' and x.get('sid'):
+            try: self._clip_star(int(x['sid']), x['f'], bool(on))
+            except Exception: pass
+        return {'ok': True, 'star': bool(on), 'message': '已收藏 ★' if on else '取消收藏'}
+
     def _shr_dir(self):
         return self._edit_roots()[0] / '_share'
 
@@ -23181,7 +23415,11 @@ try { NLConnect | Out-Null; Unset
 
     def _smart_tick(self):
         """每分鐘（_cg_tick 裡）：算出現在誰在熱區、誰在冷門時段. 熱區加快的人數有上限（不會超過每分鐘檢查上限，不會讓 TikTok 限流）."""
-        G = _cg(); now = time.time(); on = bool(self.cfg('conn.smart')) and bool(self.cfg('x742.auto'))   # V0.7.42.049 跟著「今天新增功能的自動背景工作」一起關
+        G = _cg(); now = time.time(); on = bool(self.cfg('conn.smart'))          # V1.2.71 使用者 11/29：智慧排程自己看「連線管控 → 智慧排程」，不再跟「⏸ 今天新增功能的自動背景工作」綁在一起（V0.7.42.049 綁的）
+        try:                                                                    # 設定頁那個開關的說明也改掉（說明是開程式時就定好的文字，這裡補改一次）
+            h_ = SETTINGS_BY_KEY['x742.auto']
+            if '智慧排程（加快／放慢檢查）、' in h_.get('help', ''): h_['help'] = h_['help'].replace('智慧排程（加快／放慢檢查）、', '') + '（V1.2.71 起智慧排程不歸這個開關管，看「連線管控 → 智慧排程」。）'
+        except Exception: pass
         c_pt = self.cfg('conn.smart_punct') is not False                         # V0.7.42.043 準點加快（預設開）
         G['smart_cfg'] = {'on': on, 'hot': float(self.cfg('conn.smart_hot') or 0.5), 'cold': float(self.cfg('conn.smart_cold') or 2)}
         if not on: G['smart'] = {}; return
@@ -23210,7 +23448,9 @@ try { NLConnect | Out-Null; Unset
         rate_now = float(c.get('rate', 80)) * _CG_LEVEL_RATE[min(2, int(G['level']))] * (float(G.get('ramp') or 1.0) if int(G['level']) < 2 else 1.0)
         att1 = sum(1 for t in list(G['att'])[-600:] if now - t <= 60)
         room = max(0.0, rate_now * 0.8 - att1)                                  # 上限還沒用到的空間（只用一半，留 2 成給續寫／重點）
-        k = 0 if int(G['level']) else int(len(cold) * 0.5 + room * 0.5)          # 加快的名額＝冷門省下來的＋空著的一半；被限制時完全不加快，不多發請求
+        k = 0 if int(G['level']) >= 2 else int(len(cold) * 0.5 + room * 0.5)     # 加快的名額＝冷門省下來的＋空著的一半；大幅放慢時完全不加快
+        # V1.2.71 「放慢」那級也照名額加快：1.2.57 起這級長期停在 TikTok 的上限附近（每分鐘約 27 次、被拒 7%），總次數由排隊的水桶管住，
+        # 加快只是把同樣的次數先給快開播的人（名額＝冷門省下來的一半），不會多發請求
         M = {u: 'cold' for u in cold}
         for sc, u in hot[:k]: M[u] = 'hot'
         G['smart'] = M; G['smart_hot_all'] = len(hot); G['smart_sc'] = {u: round(sc, 2) for sc, u in hot[:40]}
@@ -23910,10 +24150,9 @@ try { NLConnect | Out-Null; Unset
     def _smart_info(self):
         G = _cg(); M = G.get('smart') or {}; c = G.get('smart_cfg') or {}; nm = getattr(self, 'streamer_names', {}) or {}; sc = G.get('smart_sc') or {}
         hot = sorted([u for u, m in M.items() if m == 'hot'], key=lambda u: -sc.get(u, 0))
-        try: blk = bool(self.cfg('conn.smart')) and not bool(self.cfg('x742.auto'))   # V1.2.59 設定開著、但被「⏸ 今天新增功能的自動背景工作」一起關掉
-        except Exception: blk = False
+        blk = False                                                              # V1.2.71 不再被「⏸ 今天新增功能的自動背景工作」關掉
         return {'on': bool(c.get('on')), 'blocked': blk, 'hot': len(hot), 'hot_all': int(G.get('smart_hot_all') or 0), 'cold': sum(1 for m in M.values() if m == 'cold'),
-                'hot_mult': c.get('hot', 0.5), 'cold_mult': c.get('cold', 2), 'built': float(G.get('smart_t') or 0), 'n': len(G.get('smart_p') or {}), 'nocold': len(G.get('rv_nocold') or ()),
+                'hot_mult': c.get('hot', 0.5), 'cold_mult': c.get('cold', 2), 'built': float(G.get('smart_t') or 0), 'n': len(G.get('smart_p') or {}), 'nocold': len(G.get('rv_nocold') or ()), 'lv': int(G.get('level') or 0),
                 'hot_list': [{'u': u, 'name': nm.get(u, u), 'p': round(min(1.0, sc.get(u, 0)) * 100), 'pt': (G.get('smart_pt') or {}).get(u)} for u in hot[:12]],
                 'pt_now': len(G.get('smart_pt') or {}), 'pt_all': int(G.get('smart_pt_all') or 0),
                 'pt_n': sum(1 for v in (G.get('smart_p') or {}).values() if (v.get('pt') or {}).get('lv') == 'sharp')}
@@ -24241,13 +24480,19 @@ try { NLConnect | Out-Null; Unset
                                     ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t), ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
                                     ('QuotaNonPagedPoolUsage', ctypes.c_size_t), ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t)]
                     m = PMC(); m.cb = ctypes.sizeof(PMC)
-                    ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(m), m.cb); rss = m.WorkingSetSize
+                    # V1.2.71 原本沒指定參數型別：64 位元下「這個程式」的代號（-1）被當成 32 位元傳進去 → 永遠量到 0（LOG 診斷一直寫 0.0 GB、這兩個異常從來沒跳過）
+                    k32_ = ctypes.WinDLL('kernel32'); k32_.GetCurrentProcess.restype = ctypes.c_void_p
+                    k32_.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]; k32_.K32GetProcessMemoryInfo.restype = ctypes.c_int
+                    k32_.K32GetProcessMemoryInfo(k32_.GetCurrentProcess(), ctypes.byref(m), m.cb); rss = int(m.WorkingSetSize)
                 else:
                     import resource; rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
-                st['rss'] = [x for x in st['rss'] + [(now, rss)] if now - x[0] <= 3 * 3600]
+                if rss <= 0: raise ValueError('rss')
+                st['rss'] = [x for x in st['rss'] + [(now, rss)] if now - x[0] <= 3 * 3600 and x[1] > 0]
                 first = st['rss'][0]
-                if rss > 4e9: self._anom('rss', 'bad', '主程式佔用記憶體過多', f'TikLive Monitor 用了 {rss / 1e9:.1f} GB', '請重開程式，並把 LOG 給 Claude 找出原因。')
-                elif now - first[0] >= 2 * 3600 and rss - first[1] > 1.5e9: self._anom('rss_grow', 'warn', '主程式記憶體一直增加', f'{(now - first[0]) / 3600:.1f} 小時內從 {first[1] / 1e9:.1f} GB 漲到 {rss / 1e9:.1f} GB', '可能有東西沒有釋放；請把 LOG 給 Claude。')
+                lim_ = (float(self.cfg('ui.mem_restart_gb') or 0) or 12.0) * 1073741824   # V1.2.71 門檻跟著「記憶體超過幾 GB 睡覺時段自動重開」（原本寫死 4 GB，現在量得到了會一直跳）
+                if rss > lim_ + 2 * 1073741824: self._anom('rss', 'bad', '主程式佔用記憶體過多', f'TikLive Monitor 用了 {rss / 1073741824:.1f} GB（自動重開的門檻 {lim_ / 1073741824:g} GB）', '睡覺時段會自動重開一次；一直這麼高請把 LOG 給 Claude 找出原因。')
+                elif rss > lim_: self._anom('rss', 'warn', '主程式記憶體超過自動重開的門檻', f'TikLive Monitor 用了 {rss / 1073741824:.1f} GB（門檻 {lim_ / 1073741824:g} GB）', '到睡覺時段、沒人在看影片時會自動重開一次（一天最多一次）。')
+                elif now - first[0] >= 2 * 3600 and rss - first[1] > 2.5e9: self._anom('rss_grow', 'warn', '主程式記憶體一直增加', f'{(now - first[0]) / 3600:.1f} 小時內從 {first[1] / 1e9:.1f} GB 漲到 {rss / 1e9:.1f} GB', '可能有東西沒有釋放；請把 LOG 給 Claude。')
             except Exception: pass
             nt = threading.active_count()
             try: lim_ = 160 + len(self.engines) + 4 * (len(self.video_recorders) + len(self.experiment_recorders))   # V1.2.27 每位監控的主播本來就有 1 條（TikLiveEngine）、每個錄影幾條 → 照數量算，不再固定 300（11/27：114 位監控＋25 位直播 → 306 條是正常的）
@@ -31087,6 +31332,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                            # TK_V0.8.80 TikTok「分享」選單裡出現 TikLive（送過來的連結直接新增主播／下載影片）＋長按圖示的快捷選單
                            'share_target':{'action':base+'/','method':'GET','params':{'title':'st','text':'sx','url':'su'}},
                            'shortcuts':[{'name':'貼上並新增','short_name':'貼上新增','url':base+'/#paste','icons':[{'src':'/icon-192.png','sizes':'192x192'}]},
+                                        {'name':'精彩畫面','short_name':'精彩畫面','url':base+'/#fxh','icons':[{'src':'/icon-192.png','sizes':'192x192'}]},   # V1.2.71 長按圖示直接進
                                         {'name':'TKDownloader','short_name':'TKDownloader','url':base+'/#tool/tkd','icons':[{'src':'/icon-192.png','sizes':'192x192'}]},
                                         {'name':'直播中','short_name':'直播中','url':base+'/#live','icons':[{'src':'/icon-192.png','sizes':'192x192'}]},
                                         {'name':'新增主播','short_name':'新增主播','url':base+'/#add','icons':[{'src':'/icon-192.png','sizes':'192x192'}]}]},ensure_ascii=False)
@@ -47182,9 +47428,17 @@ def _pylight_plan(old_src, new_src):
     FD = (ast.FunctionDef, ast.AsyncFunctionDef)
     NOREL = ('__init__', 'build_ui', 'apply_theme_stylesheet')
     def ui_only(name): return name in NOREL or name.startswith(('page_', 'build_', '_build', 'make_'))
-    try: O = ast.parse(old_src); N = ast.parse(new_src)
+    try:
+        O = ast.parse(old_src); time.sleep(0.02)                                # V1.2.71 每一大步中間讓一下（解析一份 3 MB 的程式是一口氣做完的，畫面執行緒要等）
+        N = ast.parse(new_src); time.sleep(0.02)
     except SyntaxError as ex: return None, f'語法：{ex}'
     swap, add, ex, tw, defs = [], [], [], set(), {}
+    OL = old_src.split('\n'); NL = new_src.split('\n')
+    def seg(L, x):                                                          # V1.2.71 這一段的原始文字（含裝飾那幾行）。文字一模一樣＝一定沒改 → 不用再把整棵語法樹印出來比
+        try: return L[min([x.lineno] + [d.lineno for d in getattr(x, 'decorator_list', None) or []]) - 1:x.end_lineno]
+        except Exception: return None                                        # （LOG 11/29：輕量更新算 12 秒、畫面卡 12 秒，其中 7 秒在印 5 千多個沒改的函式）
+    def same(o, n):
+        a = seg(OL, o); return a is not None and a == seg(NL, n)
     def compat(o, n):
         rd = lambda f: ast.dump(f.returns) if f.returns is not None else ''
         if [ast.dump(d) for d in o.decorator_list] != [ast.dump(d) for d in n.decorator_list] or rd(o) != rd(n): return '的裝飾改了'
@@ -47219,6 +47473,7 @@ def _pylight_plan(old_src, new_src):
         while i < len(ob) or j < len(nb):
             o = ob[i] if i < len(ob) else None; n = nb[j] if j < len(nb) else None
             if o is not None and n is not None and isinstance(o, FD) and isinstance(n, FD) and o.name == n.name:
+                if type(o) is type(n) and same(o, n): i += 1; j += 1; continue    # V1.2.71 文字沒變
                 if type(o) is not type(n): return f'{pre}{o.name} 的參數／裝飾改了'
                 if sig(o) != sig(n):                                               # V1.2.26 只是在後面加了有預設值的參數（舊的呼叫方式照樣能用）→ 可以
                     why_ = compat(o, n)
@@ -47232,6 +47487,7 @@ def _pylight_plan(old_src, new_src):
                     swap.append(pre + n.name)
                 i += 1; j += 1; continue
             if o is not None and n is not None and isinstance(o, ast.ClassDef) and isinstance(n, ast.ClassDef) and o.name == n.name:
+                if same(o, n): i += 1; j += 1; continue                           # V1.2.71 整個類別的文字沒變
                 if [ast.dump(x) for x in o.bases + o.keywords + o.decorator_list] != [ast.dump(x) for x in n.bases + n.keywords + n.decorator_list]: return f'{o.name} 類別定義改了'
                 r = walk(o.body, n.body, pre + o.name + '.')
                 if r: return r
@@ -47243,7 +47499,7 @@ def _pylight_plan(old_src, new_src):
                 if ui_only(n.name): return f'{pre}{n.name} 只在開程式／建畫面時跑'
                 add.append((pre + n.name, dec[0] if dec else '', [ast.unparse(d) for d in n.args.defaults],
                             {a.arg: ast.unparse(d) for a, d in zip(n.args.kwonlyargs, n.args.kw_defaults) if d is not None})); j += 1; continue
-            if o is not None and n is not None and ast.dump(o) == ast.dump(n): i += 1; j += 1; continue
+            if o is not None and n is not None and type(o) is type(n) and (same(o, n) or ast.dump(o) == ast.dump(n)): i += 1; j += 1; continue
             if n is not None and isinstance(n, (ast.Assign, ast.AnnAssign, ast.Import, ast.ImportFrom, ast.ClassDef)) and (not pre or not isinstance(n, ast.ClassDef)):   # V1.2.26 新增的常數／import／類別
                 nm = tnames(n)
                 if nm and not (nm & oall):
@@ -47272,8 +47528,11 @@ def _pylight_plan(old_src, new_src):
         bad = sorted(k for k in tw if k in used)
         if bad: return None, f'{bad} 開程式時就被拿去算別的'
     if not swap and not add and not ex: return {'swap': [], 'add': [], 'exec': []}, '沒有 Python 改動'
-    try: code = compile(new_src, 'app.py', 'exec')
-    except Exception as ex: return None, f'編譯：{ex}'
+    time.sleep(0.02)
+    try: code = compile(N, 'app.py', 'exec')                                 # V1.2.71 直接用上面解析好的（不用再解析一次）
+    except Exception:
+        try: code = compile(new_src, 'app.py', 'exec')
+        except Exception as ex: return None, f'編譯：{ex}'
     Q = {}
     def coll(c, depth):
         for k in c.co_consts:
