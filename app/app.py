@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.65"
+APP_VERSION = "1.2.66"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14541,7 +14541,14 @@ try { NLConnect | Out-Null; Unset
             if g_ > time.time(): ent['grace'] = round(g_)                       # V1.2.55 補做的那一大批：時間到之前不自動刪
         except Exception: pass
         with _YTH_LOCK:
-            L = self._yt_hold_load(); L['items'].append(ent); self._yt_save('yt_hold.json', L)
+            L = self._yt_hold_load()
+            if not L.get('g12'):                                                # V1.2.66 第一次用修好的搬法（1.2.55）：之後 12 小時內搬進來的都先留 12 小時
+                try:                                                            # （更新時正在跑的那一批是舊程式開的，不會設 hold_grace；用這個補上）
+                    L['g12'] = time.time(); ys_ = self._yt_state(); ys_['hold_grace'] = max(float(ys_.get('hold_grace') or 0), time.time() + 12 * 3600)
+                    ent['grace'] = round(ys_['hold_grace'])
+                    self._wd_log('YouTube：修好之後第一次移到隔離區 → 接下來 12 小時移進去的都先留 12 小時，才照「隔離區自動刪原檔」的設定刪')
+                except Exception: pass
+            L['items'].append(ent); self._yt_save('yt_hold.json', L)
             try: os.replace(str(f), str(dst))
             except Exception:
                 L = self._yt_hold_load(); L['items'] = [x for x in L['items'] if x.get('dst') != str(dst)]; self._yt_save('yt_hold.json', L); raise
@@ -14709,10 +14716,12 @@ try { NLConnect | Out-Null; Unset
                 g = getattr(fn_, '__globals__', None)
                 if isinstance(g, dict) and g is not me and 'MainWindow' in g and 'APP_VERSION' in g: old.setdefault(id(g), (g, []))
         except Exception: pass
-        names = {n: (a, k, m) for n, a, k, m in self.BG_TAKEOVER}; ended = []; seen = []
+        names = {n: (a, k, m) for n, a, k, m in self.BG_TAKEOVER}; ended = []; seen = []; skey = []
         for g, ts in old.values():
             ver = str(g.get('APP_VERSION') or '?')
-            if ts: seen.append(f"V{ver}：" + '、'.join(f'{n}×{c}' if c > 1 else n for n, c in Counter(t.name for t in ts).most_common(12)))
+            if ts:
+                seen.append(f"V{ver}：" + '、'.join(f'{n}×{c}' if c > 1 else n for n, c in Counter(t.name for t in ts).most_common(12)))
+                skey.append(f"{ver}:" + ','.join(sorted({_thr_kind(t.name) for t in ts})))   # V1.2.66 只有「有哪些」變了才記 LOG（數量會一直跳）
             ca = g.get('_app_closing')
             while callable(ca) and getattr(ca, '_tlm_end', None) is not None and int(getattr(ca, '_tlm_v', 1)) < 2:   # V1.2.57 1.2.55／56 裝的是比執行緒編號（結束後編號會重用）→ 拿掉換回原本的
                 try: ca = ca.__defaults__[0]; g['_app_closing'] = ca
@@ -14747,9 +14756,9 @@ try { NLConnect | Out-Null; Unset
             st = getattr(app_, a, None) if app_ is not None else None
             if not was and isinstance(st, dict) and st.get(k): started.append(n)
         R = {'t': time.time(), 'old': seen, 'ended': [f'{n}（V{v}）' for n, v in gone], 'stuck': [f'{t.name}（V{v}）' for t, v in ended if t.is_alive()], 'started': started}
-        S = self.__dict__.get('_bgto') or {}; say = '；'.join(seen)
-        if gone or started or R['stuck'] or (say and say != S.get('said')):
-            S['said'] = say
+        S = self.__dict__.get('_bgto') or {}; say = '；'.join(seen); sk_ = '；'.join(sorted(skey))
+        if gone or started or R['stuck'] or (sk_ and sk_ != S.get('said')):
+            S['said'] = sk_
             try: self._wd_log('🔁 熱更新留下的舊版背景工作：' + (say or '沒有') + (f"；交給新版：{'、'.join(R['ended'])}" if gone else '') + (f"；新版開始：{'、'.join(started)}" if started else '') + (f"；還沒停：{'、'.join(R['stuck'])}（下次再試）" if R['stuck'] else ''))
             except Exception: pass
         return R
