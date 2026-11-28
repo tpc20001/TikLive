@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.75"
+APP_VERSION = "1.2.76"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12667,15 +12667,19 @@ class MainWindow(QMainWindow):
         except Exception: ix = {}
         return [(sid, u, te, n, bool(n and ix.get(sid))) for sid, u, te, n in out]
 
-    def _clipaf_why_not(self):
-        """現在不適合剪 → 原因（空字串＝可以）."""
+    def _clipaf_why_not(self, user=False):
+        """現在不適合剪 → 原因（空字串＝可以）. user＝你親手按的（📌 標記、✂ 現在剪）：C 槽守門員 1 級不擋（LOG 11/29：C 還有 140 GB，照速度預測就亮 1 級，晚上一半時間都是 1 級），2 級以上才擋."""
         if _app_closing(): return '程式正在關'
         if self._clip_state().get('running'): return '有別的禮物片段正在剪'
         try:
             if self._purge_state().get('running'): return '正在刪 MP4'
         except Exception: pass
         try:
-            bz, why = self._busy_guard()[:2]
+            lv_ = int(self._cg2_level() or 0)
+            if lv_ >= (2 if user else 1): return f'C 槽空間吃緊（守門員第 {lv_} 級）'
+        except Exception: pass
+        try:
+            bz, why = self._busy_guard(ignore_c=True)[:2]
             if bz: return f'電腦忙（{why}）'
         except Exception: pass
         lane = getattr(QApplication.instance(), '_tlm_hdd_lane', None)
@@ -12706,7 +12710,7 @@ class MainWindow(QMainWindow):
         try:
             for sid, u, te, n, has in todo:
                 if time.time() > t_end: break
-                why = self._clipaf_why_not()
+                why = self._clipaf_why_not(user=bool(once))
                 if why: S['msg'] = f'{why}，等下一輪'; break
                 gb = self._clipaf_ssd_gb()
                 if gb > 6: S['msg'] = f'剪好的片段還有 {gb:.1f} GB 在 C 槽、還沒搬到影片庫，等搬走再剪'; break     # C 槽不准滿：這個功能最多佔 6 GB
@@ -12788,7 +12792,7 @@ class MainWindow(QMainWindow):
         msg = '已儲存'
         if d.get('now'):
             if not (cfg['names'] or cfg['min'] > 0): return {'ok': False, 'message': '還沒設定要剪哪些禮物（先填鑽石數，或到檔案總管的「禮物片段」選禮物）'}
-            why = self._clipaf_why_not()
+            why = self._clipaf_why_not(user=True)
             if why: return {'ok': False, 'message': f'現在先不剪：{why}'}
             msg = '開始剪了（一場一場來，電腦忙會自己停）' if self._clipaf_start(cfg, once=True) else '正在剪別的，這一輪做完接著剪'
         elif 'after' in x: msg = '下播後自動剪：' + ('開（影片轉好之後自己剪，電腦忙會等）' if x['after'] else '關')
@@ -12887,7 +12891,7 @@ class MainWindow(QMainWindow):
             if os.name == 'nt': kw['creationflags'] = kw.get('creationflags', 0) | 0x00004000
             ix = self._vb_index() or {}
             for m in todo:
-                why = self._clipaf_why_not()
+                why = self._clipaf_why_not(user=True)
                 if why: S['msg'] = f'{why}，等下一輪'; break
                 sid = int(m['sid']); t = float(m['t']); a = max(0.0, t - float(m.get('pre') or 30)); b = t + float(m.get('post') or 5)
                 r = self._web_db('SELECT username, status FROM sessions WHERE id=?', (sid,))
@@ -23718,13 +23722,18 @@ try { NLConnect | Out-Null; Unset
             elif (n1 >= 6 and r1 >= 0.25) or (n5 >= 20 and r5 > 0.3):           # V1.2.57 看最近 1 分鐘就退（5 分鐘的比例太慢，退的時候已經被擋好幾分鐘）
                 if now - float(G.get('dec_t') or 0) >= 115:                       # 退一次之後等 2 分鐘看效果（還在被擋的那幾分鐘不重複退、不把上限越記越低）
                     now_r = base_ * rp_
-                    if G.get('ramp_up'): G['ceil'] = round(now_r if not ceil_ else 0.6 * ceil_ + 0.4 * now_r, 1)   # 加速之後才被擋：記住「這個速度開始被擋」
-                    G['ramp_up'] = False; G['dec_t'] = now; rp_ = max(0.45, rp_ * 0.85)
+                    if G.get('ramp_up'):                                          # 加速之後才被擋：記住「這個速度開始被擋」
+                        w_ = 0.2 if (ceil_ and now_r <= ceil_) else 0.4            # V1.2.76 已經停在上限以下還被擋：上限只往下修一點（不然越記越低）
+                        G['ceil'] = round(now_r if not ceil_ else (1 - w_) * ceil_ + w_ * now_r, 1)
+                    G['ramp_up'] = False; G['dec_t'] = now; rp_ = max(0.45, rp_ * 0.85); G['probe_t'] = now
             elif r5 < 0.15 and (n1 < 6 or r1 < 0.1):
                 st_ = 0.1 if L_ == 0 else 0.05
                 if ceil_ and base_ * rp_ >= 0.85 * ceil_: st_ = 0.02              # 快到學到的上限：慢慢試
-                if rp_ < 1.0: G['ramp_up'] = True
-                rp_ = min(1.0, rp_ + st_)
+                if ceil_ and now - float(G.get('probe_t') or 0) < 900:             # V1.2.76 LOG 11/29 凌晨（全速）：加到每分鐘 46～48 次就被擋一分鐘、退、再加，每 5～6 分鐘衝過頭一次 → 被拒 13%。
+                    st_ = max(0.0, min(st_, 0.92 * ceil_ / base_ - rp_))            #   改：被擋之後 15 分鐘內停在學到上限的 92%，15 分鐘後才再往上試。模擬：全速被拒 15.7%→5.8%、成功的次數 +4.6%；放慢 10.5%→5.4%、−2%
+                if st_ > 0:
+                    if rp_ < 1.0: G['ramp_up'] = True
+                    rp_ = min(1.0, rp_ + st_)
             G['ramp'] = round(rp_, 3)
         else: G['ramp'] = 1.0
         try:
