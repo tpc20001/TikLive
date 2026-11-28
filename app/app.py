@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.63"
+APP_VERSION = "1.2.64"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14581,6 +14581,32 @@ try { NLConnect | Out-Null; Unset
     #   不動：還在 YouTube 排隊／上傳中／處理中的（不受時間限制）、直播／錄影中、⭐ 收藏、標 +1 待剪輯／+2 保存 的場次
     BG_TAKEOVER = (('TikLiveRetention', '_tlm_ret', 'on', '_ret_loop'), ('TikLiveCloudUpd', '_tlm_cloud', 'loop', '_cu_loop'))
 
+    def _repeat_tick(self):
+        """V1.2.64 開程式 1 小時後、之後每小時（背景）：update_log 最近 1 小時，同一種失敗訊息（數字換成 N）重複 ≥150 次 →
+        資源異常「同一個失敗一直重複」（手機／電腦的異常提醒看得到）。11/27～28 的「✖ 1 個 MP4 還在 C 槽」一天 9,873 次、連好幾天，
+        LOG 診斷的「常常重複的失敗訊息」有列，但畫面上沒有任何提醒，要等有人看 LOG 才發現."""
+        S = self.__dict__.setdefault('_rpt', {'t': time.time(), 'run': False})
+        if S['run'] or time.time() - S['t'] < 3600 or getattr(self, '_handoff', False): return
+        S['t'] = time.time(); S['run'] = True
+        def run_():
+            try:
+                p = Path(LOG_DIR) / 'update_log.txt'; sz = p.stat().st_size
+                with open(p, 'rb') as f:
+                    f.seek(max(0, sz - 6 * 1024 * 1024)); raw = f.read().decode('utf-8', 'replace')
+                cut = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(time.time() - 3600)); C = Counter(); ok_ = False
+                for ln in raw.splitlines():
+                    if ln.startswith('[2'): ok_ = ln[1:20] >= cut; body = ln[22:]
+                    elif ln.startswith('    ✖ '): body = ln.strip()
+                    else: continue
+                    if not ok_ or not re.search(r'✖|失敗|錯誤|出錯|Error|沒有成功', body) or body.startswith('⚠ 資源異常'): continue
+                    C[re.sub(r'\d+', 'N', body)[:90]] += 1
+                top = [(k, v) for k, v in C.most_common(3) if v >= 150]
+                S['last'] = {'t': time.time(), 'top': C.most_common(3)}
+                if top: self._anom('repeat', 'warn', '同一個失敗一直重複', f'最近 1 小時：{top[0][0]}（{top[0][1]} 次）', '程式可能在白做工（一直試、一直失敗）；請把 LOG 給 Claude 看。')
+            except Exception: pass
+            finally: S['run'] = False
+        threading.Thread(target=run_, name='TikLiveRepeat', daemon=True).start()
+
     def _upd_stale_tick(self):
         """V1.2.57 開程式 5 分鐘後、之後每 6 小時（背景）：UPDATE\\*.zip 裡版本 ≤ 現在的 → 移到 UPDATE\\stale（不刪）。
         啟動器重開時會把 UPDATE 裡的包照版本順序全部套用、不看是不是比現在舊；熱更新失敗那條路會把包放進 UPDATE，
@@ -22992,7 +23018,7 @@ try { NLConnect | Out-Null; Unset
             except Exception: pass
         if int(G['level']) < 2 and c.get('on', True):                           # V1.2.33 回全速不一口氣：從 50% 開始，每分鐘拒絕 <15% 就 +10%，>30% 就 ×0.8（像網路塞車控制）
             rp_ = float(G.get('ramp') or 1.0); L_ = int(G['level'])              # V1.2.56 「大幅放慢 → 放慢」也一樣慢慢加（放慢這級每分鐘 +5%）
-            base_ = float(c.get('rate', 80)) * _CG_LEVEL_RATE[L_]; ceil_ = float(G.get('ceil') or 0)
+            base_ = max(1.0, float(c.get('rate', 80) or 80) * _CG_LEVEL_RATE[L_]); ceil_ = float(G.get('ceil') or 0)
             n1, r1 = _cg_ratio(G, 60)                                            # V1.2.57 LOG 11/28 20～22 點：每分鐘 17～18 次＝0 個 403；36 次＝每分鐘 17～36 個 403
             if lv != L_: G['ramp_up'] = False                                    # 換級：上一級的「加速過」不算
             if lv > L_: rp_ = min(0.5, max(0.45, 0.9 * ceil_ / base_)) if ceil_ else 0.5   # 剛往快的那級換
@@ -24116,6 +24142,8 @@ try { NLConnect | Out-Null; Unset
         try: self._gc_guard()                                                   # V1.2.56 Python 整理記憶體一次卡太久 → 冷凍舊物件
         except Exception: pass
         try: self._upd_stale_tick()                                             # V1.2.57 UPDATE 資料夾裡比現在舊的更新包移走（重開才不會退回舊版）
+        except Exception: pass
+        try: self._repeat_tick()                                                # V1.2.64 同一個失敗一小時重複幾百次 → 畫面上的資源異常提醒
         except Exception: pass
         try: self._ssd_heal_tick()                                              # V1.2.20 SSD 轉好沒排隊的放回排隊
         except Exception: pass
