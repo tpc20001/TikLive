@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.66"
+APP_VERSION = "1.2.67"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -48847,11 +48847,12 @@ def _cg_outcome(u, kind, data):
         else: res = 'other'
     else: return
     now = time.time(); G['out'].append((now, res)); G['last'][u] = et if kind == 'retry' else 'connected'
+    sure_ = res == 'ok'                                                           # V1.2.67 被 TikTok 擋（403）、逾時這種「沒問到」的不算數，不打斷連續次數
     if et == 'UserNotFoundError': G['dead'][u] = G['dead'].get(u, 0) + 1          # page parsed fine: account does not exist / cannot go live
-    else: G['dead'].pop(u, None)                                                  # only consecutive ones count
+    elif sure_: G['dead'].pop(u, None)                                            # only consecutive ones count（LOG 11/28：拒絕三成，30 次連續幾乎湊不到 → 一直停在 ×10）
     A_ = G.setdefault('age18', {})                                                # V1.2.42 18+ 年齡限制（沒有登入錄不到）：連續幾次
     if et == 'AgeRestrictedError': A_[u] = A_.get(u, 0) + 1
-    else: A_.pop(u, None)
+    elif sure_: A_.pop(u, None)
     if res == 'sign':
         G['sign_err'][u] = now
         if 'account_day' in msg or 'rate_limit_account_day' in msg:
