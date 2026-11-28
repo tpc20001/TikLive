@@ -953,6 +953,7 @@ def route(win, sock, method, rest, q, body):
         f_, t_, d_ = q.get('f', '-1'), q.get('t', '0'), q.get('d', '8')
         win._img_bg_send(sock, lambda: win._gav_sheet(f_, t_, d_), lane='_gavth_lane'); return True
     if name == 'fxh/feed' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._fxh_feed(q_)); return True      # V1.2.71 🎬 精彩畫面：所有剪好的片段（只讀）
+    if name == 'fxh/auto' and method == 'GET': c_ = win._clip_cfg(); _bg(win, sock, lambda: win._clipaf_info(cfg=c_)); return True                  # V1.2.72 下播後自動剪禮物片段：狀態（只讀）
     if name == 'fxh/th' and method == 'GET':
         i_ = str(q.get('id', '')); win._img_bg_send(sock, lambda: win._fxh_thumb(i_), lane='_fxhth_lane'); return True
     if name == 'fxh/file' and method == 'GET':
@@ -1164,6 +1165,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'vb/clip/cfg': J(dict(win._clip_set_cfg(d.get('cfg') or {}), ok=True)); return True
     if name == 'vb/clip/star': J(win._clip_star(int(d.get('sid') or 0), str(d.get('f') or ''), bool(d.get('on')))); return True
     if name == 'fxh/star': i_, on_ = str(d.get('id') or ''), bool(d.get('on')); _bg(win, sock, lambda: win._fxh_star(i_, on_)); return True   # V1.2.71 精彩畫面收藏（要密碼）
+    if name == 'fxh/auto': J(win._clipaf_set(d)); return True                                                              # V1.2.72 開關／鑽石門檻／現在剪一次（要密碼）
     if name == 'vb/clip/del':
         sid = int(d.get('sid') or 0); fs = [str(x) for x in (d.get('files') or [])][:5000]; _bg(win, sock, lambda: win._clip_delete(sid, fs)); return True
     if name == 'vb/note':
