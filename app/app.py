@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.69"
+APP_VERSION = "1.2.70"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -23060,7 +23060,7 @@ try { NLConnect | Out-Null; Unset
             if RH is None: RH = G['rh'] = deque(maxlen=1500)                    # 最近 25 小時，一分鐘一筆
             RH.append((int(now), int(G['level']), float(G.get('ramp') or 1.0), float(G.get('ceil') or 0), n1_, round(r1_, 2)))
         except Exception: pass
-        if int(G['level']) == 2 and since >= 1800 and r5 >= 0.6:
+        if int(G['level']) == 2 and new == lv and since >= 1800 and r5 >= 0.6:   # V1.2.70 剛從放慢換到大幅放慢那一分鐘，since 還是「放慢待了多久」（LOG 23:52：剛換就說「已經大幅放慢 41 分鐘」）
             self._anom('cg_block', 'warn', 'TikTok 持續限制這台電腦', f'已經大幅放慢 {since / 60:.0f} 分鐘，拒絕比例還是 {r5 * 100:.0f}%',
                        '先不要重新啟動（不會換網址，還會斷掉直播中的場次）；可以考慮縮編主播清單（主播清單 →「🚦 連線管控／縮編」）。')
         dis = [k for t, k in list(G['dis']) if now - t <= 600 and k in ('no', 'err')]
