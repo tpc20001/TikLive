@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.76"
+APP_VERSION = "1.2.77"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -12570,6 +12570,8 @@ class MainWindow(QMainWindow):
         if p is None: return None
         d = Path(PACKAGE_ROOT) / '_DB_SSD' / 'fxh_th'; out = d / f"{x['id']}_{int(x.get('sz') or 0) % 1000000}.jpg"
         if out.is_file(): return out
+        BAD = self.__dict__.setdefault('_fxh_thbad', {})                           # V1.2.77 做不出來的：10 分鐘內不重做
+        if time.time() - float(BAD.get(out.name) or 0) < 600: return None
         lks = self.__dict__.setdefault('_fxh_thlk', {}); lk = lks.setdefault(out.name, threading.Lock())
         with lk, self.__dict__.setdefault('_fxh_thsem', threading.BoundedSemaphore(2)):
             if out.is_file(): return out
@@ -12601,6 +12603,8 @@ class MainWindow(QMainWindow):
                     return out
             try: tmp.unlink()
             except Exception: pass
+            BAD[out.name] = time.time()
+            if len(BAD) > 3000: BAD.clear()
         return None
 
     def _fxh_star(self, id_, on):

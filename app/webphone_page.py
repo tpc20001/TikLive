@@ -7565,7 +7565,9 @@ function fxhCss(){if(document.getElementById("fxhCss"))return;const s=document.c
 .fxW .fxSeg button.on{background:#2e7df6;color:#fff;font-weight:700;opacity:1}
 .fxW .fxClipsW,.fxW .fxHotW{display:flex;flex-direction:column;gap:10px}.fxW.hot .fxClipsW{display:none}.fxW:not(.hot) .fxHotW{display:none}
 .fxW .fxHL{display:flex;flex-direction:column;gap:7px}.fxW .fxHr{display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:12px;background:rgba(120,140,170,.1);border:1px solid rgba(140,150,165,.22)}
-.fxW .fxHr .tg{flex:none;min-width:44px;text-align:center;font-size:20px;line-height:1.1;letter-spacing:-2px}.fxW .fxHr .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.fxW .fxHr .hp{flex:none;position:relative;width:54px;height:76px;border-radius:8px;overflow:hidden;background:#0b0e13;display:flex;align-items:center;justify-content:center;font-size:20px;letter-spacing:-2px}
+.fxW .fxHr .hp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}.fxW .fxHr .hp img.ok{opacity:1}
+.fxW .fxHr .hp em{display:none;position:absolute;left:2px;bottom:1px;font-style:normal;font-size:14px;letter-spacing:-2px;text-shadow:0 0 3px #000,0 0 3px #000}.fxW .fxHr .hp img.ok+em{display:block}.fxW .fxHr .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .fxW .fxHr .tx b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fxW .fxHr .tx span{font-size:12.5px;opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fxW .fxHr .tx i{font-style:normal;color:#f5a524;opacity:1}.fxW .fxHr .fxC{padding:8px 10px;font-size:13px}.fxW .fxHp{height:6px;border-radius:3px;background:rgba(120,140,170,.2);overflow:hidden}.fxW .fxHp i{display:block;height:100%;background:#2e7df6;transition:width .4s}
 @media(max-width:520px){.fxW .fxHr{gap:7px;padding:8px}.fxW .fxHr .tg{min-width:34px;font-size:17px}.fxW .fxHr .fxC{padding:8px 8px}}
@@ -7629,10 +7631,20 @@ function fxhDraw(){const R=FXH.root;if(!R||!R.querySelector(".fxW"))return;const
   if(!FXH.L.length){fxhSelBar();G.innerHTML="";R.querySelector(".fxFt").innerHTML=FXH.busy?"":`<div class="fxE">${FXH.scanning?"第一次要把資料夾看過一遍，請等幾秒…":FXH.all?(FXH.q?"找不到「"+fxhE(FXH.q)+"」。<br>換個字、或把天數改成「全部」看看。":"這個條件下沒有片段。<br>把上面的天數改成「30 天」或「全部」、主播改成「全部主播」看看。"):"還沒有任何剪好的片段。<br>🎁 禮物片段：檔案總管打開一場 →「禮物片段」；✂ 剪輯：檔案總管選格子初剪、或剪輯器；📲 手機特效：禮物剪輯／禮物陣列。"}</div>`;return;}
   R.querySelector(".fxW").classList.toggle("selOn",!!FXH.selOn);fxhSelBar();
   G.innerHTML=FXH.L.map((x,i)=>{const kd=fxhKd(x.k),nw=FXH.seen0&&x.t>FXH.seen0;
-    return `<button class="fxI${FXH.selOn&&FXH.sel.has(x.id)?" sel":""}" data-fi="${i}"><div class="fxTh">${FXH.selOn?`<span class="ck">${FXH.sel.has(x.id)?"✓":""}</span>`:""}<div class="ic">${kd[1]}</div><img loading="lazy" decoding="async" alt="" src="${rvB()}/api/pc/fxh/th?id=${x.id}" onerror="this.remove()"><span class="kd">${kd[1]} ${fxhE(kd[2])}</span>${nw?'<span class="nw">🆕</span>':""}${x.star?'<span class="sr">★</span>':""}${x.d?`<span class="du">${fxhDur(x.d)}</span>`:""}</div>
+    return `<button class="fxI${FXH.selOn&&FXH.sel.has(x.id)?" sel":""}" data-fi="${i}"><div class="fxTh">${FXH.selOn?`<span class="ck">${FXH.sel.has(x.id)?"✓":""}</span>`:""}<div class="ic">${kd[1]}</div>${FXT.bad.has(x.id)?"":`<img decoding="async" alt="" data-id="${x.id}" data-src="${rvB()}/api/pc/fxh/th?id=${x.id}">`}<span class="kd">${kd[1]} ${fxhE(kd[2])}</span>${nw?'<span class="nw">🆕</span>':""}${x.star?'<span class="sr">★</span>':""}${x.d?`<span class="du">${fxhDur(x.d)}</span>`:""}</div>
 <div class="fxTx"><b>${fxhE(x.nm||x.u||kd[2])}</b><span class="${x.g?"gf":""}">${x.g?fxhE(fxhGN(x.g[1]))+(x.g[2]>1?" ×"+x.g[2]:"")+" · 💎 "+(+x.g[3]||0).toLocaleString()+(x.n>1?"（共 "+x.n+" 個）":""):fxhE(fxhTitle(x))}</span><small>${x.g&&x.g[0]?fxhE(x.g[0])+" · ":""}${fxhT(FXH.sort==="live"&&x.lt?x.lt:x.t)}${x.g&&x.g[0]?"":" · "+fxhSz(x.sz)}</small></div></button>`;}).join("");
+  fxhThumbs(G);
   R.querySelector(".fxFt").innerHTML=FXH.L.length<FXH.total?`<div style="display:flex;justify-content:center;padding:6px"><button class="fxC fxMoreB" data-fa="more">${FXH.busy?"讀取中…":"再載入 "+Math.min(120,FXH.total-FXH.L.length)+" 支"}</button></div>`:"";}
-function fxhClick(e){const fv=e.target.closest("[data-fv]");if(fv){FXH.view=fv.dataset.fv==="hot"?"hot":"clips";fxhSegDraw();if(FXH.view==="hot")fxhHotShow();return;}
+/* V1.2.77 封面圖排隊載：一次最多 3 張、畫面上看得到的先載、正在看片時先不載 → 不把瀏覽器的連線佔滿，點了片段馬上能播；做不出來的這次不再要 */
+const FXT={q:[],n:0,io:null,max:3,bad:new Set()};
+function fxhThumbs(G){const L=G.querySelectorAll("img[data-src]");if(FXT.io){try{FXT.io.disconnect();}catch(e){}}FXT.q=[];
+  if(!("IntersectionObserver" in window)){FXT.q=[...L];fxhThumbPump();return;}
+  FXT.io=new IntersectionObserver(es=>{for(const e of es){if(e.isIntersecting){FXT.io.unobserve(e.target);FXT.q.push(e.target);}}fxhThumbPump();},{rootMargin:"400px 0px"});
+  L.forEach(i=>FXT.io.observe(i));}
+function fxhThumbPump(){while(FXT.n<FXT.max&&FXT.q.length&&!document.getElementById("fxhV")){const i=FXT.q.shift();if(!i.isConnected||!i.dataset.src)continue;FXT.n++;
+    const done=()=>{FXT.n=Math.max(0,FXT.n-1);i.onload=i.onerror=null;fxhThumbPump();};
+    i.onload=()=>{i.classList.add("ok");done();};i.onerror=()=>{FXT.bad.add(i.dataset.id);i.remove();done();};i.src=i.dataset.src;i.removeAttribute("data-src");}}
+function fxhClick(e){const fv=e.target.closest("[data-fv]");if(fv){FXH.view=fv.dataset.fv==="hot"?"hot":"clips";fxhSegDraw();if(FXH.view==="hot")fxhHotShow();const c_=FXH.root.querySelector(FXH.view==="hot"?".fxHL":".fxG");if(c_)fxhThumbs(c_);return;}
   const ha=e.target.closest("[data-ha]");if(ha){fxhHotAct(ha.dataset.ha,ha.dataset.i,ha.dataset.v);return;}
   const c=e.target.closest("[data-fk]");if(c){FXH.k=c.dataset.fk;fxhSave();fxhLoad(true);return;}
   const d=e.target.closest("[data-fd]");if(d){FXH.days=+d.dataset.fd;fxhSave();fxhLoad(true);return;}
@@ -7695,7 +7707,7 @@ function fxhOpen(i){const x=FXH.L[i];if(!x)return;FXH.vi=i;let v=document.getEle
 async function fxhStep(dv,auto){let i=FXH.vi+dv;if(i<0){if(!auto&&typeof rvToast==="function")rvToast("已經是第一支");return;}
   if(i>=FXH.L.length){if(FXH.L.length<FXH.total){await fxhLoad(false);}if(i>=FXH.L.length){if(!auto&&typeof rvToast==="function")rvToast("已經是最後一支");return;}}
   if(document.getElementById("fxhV"))fxhOpen(i);}
-function fxhClose(pop){const v=document.getElementById("fxhV");if(!v)return;const vd=v.querySelector("video");if(vd){try{vd.pause();vd.removeAttribute("src");vd.load();}catch(e){}}v.remove();document.body.classList.remove("fxvOn");document.removeEventListener("keydown",fxhKey,true);window.removeEventListener("popstate",fxhPop);
+function fxhClose(pop){const v=document.getElementById("fxhV");if(!v)return;const vd=v.querySelector("video");if(vd){try{vd.pause();vd.removeAttribute("src");vd.load();}catch(e){}}v.remove();document.body.classList.remove("fxvOn");setTimeout(fxhThumbPump,50);document.removeEventListener("keydown",fxhKey,true);window.removeEventListener("popstate",fxhPop);
   if(!pop){try{if(history.state&&history.state.fxv)history.back();}catch(e){}}
   const c=FXH.root&&FXH.root.querySelector('[data-fi="'+FXH.vi+'"]');if(c&&c.scrollIntoView){try{c.scrollIntoView({block:"nearest"});}catch(e){}}}
 function fxhPop(){fxhClose(true);}
@@ -7750,16 +7762,20 @@ async function fxhHotLoad(go){const H=FXH.H;if(!H)return;const q=H.seq=(H.seq||0
   else H.err="讀不到（電腦程式可能正在忙），等一下再按「↻」";
   fxhHotDraw();}
 function fxhHotDraw(){const R=FXH.root,W=R&&R.querySelector(".fxHotW"),H=FXH.H;if(!W||!H)return;const lab=H.lab||{};
+  if(!W.querySelector(".fxHL"))W.innerHTML='<div class="fxHotTop"></div><div class="fxHL"></div><div class="fxHotE"></div>';
   const days=[[1,"1 天內下播"],[2,"2 天"],[3,"3 天"],[7,"7 天"]].map(d=>`<button class="fxC${+H.days===d[0]?" on":""}" data-ha="days" data-v="${d[0]}">${d[1]}</button>`).join("");
   const us=`<select class="fxC" id="fxhHU"><option value="">全部主播</option>${(H.users||[]).map(u=>`<option value="${fxhE(u[0])}"${H.u===u[0]?" selected":""}>${fxhE(u[1])}（${u[2]}）</option>`).join("")}</select>`;
   const prog=H.busy?`<div class="fxHp"><i style="width:${H.batch?Math.round(100*H.done/H.batch):0}%"></i></div>`:"";
   const st=H.err?`<span style="color:#ff8a8a">${fxhE(H.err)}</span>`:H.busy?`<span class="nw">正在找：這一批 ${H.done}／${H.batch} 場（還有 ${H.miss} 場沒看）…</span>`:H.msg?`<span style="color:#f5a524">⏳ ${fxhE(H.msg)}</span>`:H.loading&&!H.at?"<span>讀取中…</span>":`<span>看過 ${H.have||0}／${H.sess||0} 場，找到 ${H.total||0} 個時刻${H.total>(H.L||[]).length?"（顯示最熱的 "+H.L.length+" 個）":""}</span>`;
   const tm=s=>{s=Math.max(0,Math.round(s));return s>=60?Math.floor(s/60)+" 分"+(s%60?" "+(s%60)+" 秒":""):s+" 秒";};
-  const rows=(H.L||[]).map((x,i)=>{const T=(x.tg||[]).map(k=>lab[k]||["✨",k]);
-    return `<div class="fxHr"><div class="tg">${T.slice(0,2).map(t=>t[0]).join("")}</div><div class="tx"><b>${fxhE(x.nm||x.u)} · ${fxhT(x.lt)}</b><span><i>${fxhE(T.map(t=>t[1]).join("、"))}</i> · ${tm(x.b-x.a)}</span></div><button class="fxC" data-ha="play" data-i="${i}">▶ 看</button>${x.mk==="done"?'<button class="fxC" disabled>✔ 已剪</button>':x.mk==="wait"?'<button class="fxC" disabled>⏳ 等影片</button>':`<button class="fxC go" data-ha="cut" data-i="${i}">📌 剪下來</button>`}</div>`;}).join("");
-  W.innerHTML=`<div class="fxHd"><small>不看畫面、不用顯示卡：只看留言和字幕，找出留言突然很熱烈、大家在笑、唱歌、生日…的時刻（PK 的時段不算）。只找還有影片的場次；「📌 剪下來」會無損剪成一支，放進「🎞 剪好的片段」。</small></div>
-<div class="fxRow">${days}<i class="fxSep"></i>${us}<i class="fxSep"></i><button class="fxC" data-ha="re" title="重新整理">↻</button></div>${prog}<div class="fxInfo">${st}</div>
-<div class="fxHL">${rows}</div>${(H.L||[]).length||H.busy||H.loading?"":`<div class="fxE">${H.sess?"這幾場沒有特別熱的時刻（或留言太少）。把上面改成「3 天」「7 天」看看。":"這段時間沒有下播而且還有影片的場次。"}</div>`}`;}
+  const rows=(H.L||[]).map((x,i)=>{const T=(x.tg||[]).map(k=>lab[k]||["✨",k]),ic=T.slice(0,2).map(t=>t[0]).join(""),tk="h"+x.sid+"_"+x.a;
+    return `<div class="fxHr"><div class="hp"><span>${ic}</span>${FXT.bad.has(tk)?"":`<img decoding="async" alt="" data-id="${tk}" data-src="${rvB()}/api/pc/hist/thumb?sid=${x.sid}&t=${Math.round(x.a+Math.min(20,(x.b-x.a)/2))}"><em>${ic}</em>`}</div><div class="tx"><b>${fxhE(x.nm||x.u)} · ${fxhT(x.lt)}</b><span><i>${fxhE(T.map(t=>t[1]).join("、"))}</i> · ${tm(x.b-x.a)}</span></div><button class="fxC" data-ha="play" data-i="${i}">▶ 看</button>${x.mk==="done"?'<button class="fxC" disabled>✔ 已剪</button>':x.mk==="wait"?'<button class="fxC" disabled>⏳ 等影片</button>':`<button class="fxC go" data-ha="cut" data-i="${i}">📌 剪下來</button>`}</div>`;}).join("");
+  const top=`<div class="fxHd"><small>不看畫面、不用顯示卡：只看留言和字幕，找出留言突然很熱烈、大家在笑、唱歌、生日…的時刻（PK 的時段不算）。只找還有影片的場次；「📌 剪下來」會無損剪成一支，放進「🎞 剪好的片段」。</small></div>
+<div class="fxRow">${days}<i class="fxSep"></i>${us}<i class="fxSep"></i><button class="fxC" data-ha="re" title="重新整理">↻</button></div>${prog}<div class="fxInfo">${st}</div>`;
+  const T_=W.querySelector(".fxHotTop"),L_=W.querySelector(".fxHL"),E_=W.querySelector(".fxHotE");
+  if(T_._h!==top){const ae=document.activeElement&&document.activeElement.id==="fxhHU";if(!ae){T_._h=top;T_.innerHTML=top;}}   /* 主播選單正開著：先不重畫上面那一塊 */
+  if(L_._h!==rows){L_._h=rows;L_.innerHTML=rows;fxhThumbs(L_);}                                                                /* 清單沒變就不重畫（小圖不會一直重來） */
+  E_.innerHTML=(H.L||[]).length||H.busy||H.loading?"":`<div class="fxE">${H.sess?"這幾場沒有特別熱的時刻（或留言太少）。把上面改成「3 天」「7 天」看看。":"這段時間沒有下播而且還有影片的場次。"}</div>`;}
 async function fxhHotAct(k,i,v){const H=FXH.H;if(!H)return;const T=m=>{if(typeof rvToast==="function")rvToast(m);};
   if(k==="days"){H.days=+v||1;H.L=[];H.at=0;fxhHotLoad(1);return;}
   if(k==="re"){fxhHotLoad(1);return;}
