@@ -26709,7 +26709,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if GS_.get('n_all'):
                 by_ = sorted((GS_.get('by') or {}).items(), key=lambda kv: -kv[1][1])[:6]
                 o.append(f"🎁 禮物送給誰（{datetime.fromtimestamp(GS_['since']).strftime('%m/%d %H:%M')} 起）：看了 {GS_['n_all']:,} 筆，送給台上其他人（不算進主播）{int(GS_.get('n') or 0):,} 筆、💎 {int(GS_.get('d') or 0):,}"
-                         + (f"（判斷方式 {'、'.join(f'{k or '-'}×{v}' for k, v in sorted((GS_.get('why') or {}).items(), key=lambda kv: -kv[1]))}）" if GS_.get('why') else '')
+                         + (f"（判斷方式 {'、'.join('%s×%s' % (k or '-', v) for k, v in sorted((GS_.get('why') or {}).items(), key=lambda kv: -kv[1]))}）" if GS_.get('why') else '')
                          + ('；⚠ 緊急開關開著（_DB_SSD\\gift_to_off）：照舊全部算主播的' if GS_.get('off') else ''))
                 o += [f"    @{u}：{v[0]:,} 筆、💎 {v[1]:,}（給 " + '、'.join(f'{k} {d:,}' for k, d in sorted(v[2].items(), key=lambda kv: -kv[1])[:4]) + '）' for u, v in by_]
         except Exception: pass
