@@ -670,6 +670,8 @@ def route(win, sock, method, rest, q, body):
                 except Exception: win._phone_send(sock, '404 Not Found', 'not found')
             win._ui_call.emit(send)
         threading.Thread(target=work, daemon=True).start(); return True
+    if name == 'sign/hist' and method == 'GET':                          # V1.2.79 簽章用量：每天開了幾個直播間、預測（只讀）
+        _bg(win, sock, lambda: win._sq_hist(fresh=str(q.get('fresh', '')) == '1')); return True
     if name == 'diskhist' and method == 'GET':                          # V0.7.27 各槽容量變化曲線
         dy = float(q.get('days', '30') or 30); dv = str(q.get('d', '') or ''); _bg(win, sock, lambda: win._disk_hist(dy, dv)); return True
     if name == 'edit/badge' and method == 'GET': _bg(win, sock, win._edit_badge); return True      # V0.7.36 轉檔按鈕的小數字

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.78"
+APP_VERSION = "1.2.79"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -23672,13 +23672,15 @@ try { NLConnect | Out-Null; Unset
         self._cg_cfg_push(); G = _cg(); c = G['cfg']; now = time.time()
         try:                                                                    # V1.2.30 重點（S／A／A-Dance／A-Sing＋紅色重點）：簽章額度快用完時留給他們
             RG = self._rv_grades() or {}
-            G['vip'] = {str(u).lower() for u, x in RG.items() if isinstance(x, dict) and x.get('g') in ('S', 'A', 'AD', 'AS')} | {str(u).lower() for u in self.priority_streamers}
+            G['vip'] = {str(u).lower() for u, x in RG.items() if isinstance(x, dict) and x.get('g') in ('S', 'A')}   # V1.2.79 你 12/01：用到 90 個之後，最後 10 個只留給 S、A（AD／AS、紅色重點不留）
         except Exception: pass
         if G.get('patch_code') is not _cg_patch.__code__:                        # V1.2.25 輕量更新換了 _cg_patch 的內容 → 重新裝一次（可以重複裝），新的連線規則馬上生效
             G['patch_code'] = _cg_patch.__code__
             try: _cg_patch()
             except Exception: pass
         try: self._smart_tick()                                                 # V0.7.42.001 智慧排程
+        except Exception: pass
+        try: self._sq_tick()                                                    # V1.2.79 簽章用量提醒
         except Exception: pass
         try: self._uptime_mark()                                                # V0.7.42.012 記程式在跑的時間（錄製檢討用）
         except Exception: pass
@@ -24635,6 +24637,105 @@ try { NLConnect | Out-Null; Unset
                 'pt_now': len(G.get('smart_pt') or {}), 'pt_all': int(G.get('smart_pt_all') or 0),
                 'pt_n': sum(1 for v in (G.get('smart_p') or {}).values() if (v.get('pt') or {}).get('lv') == 'sharp')}
 
+    # ================= V1.2.79 🔑 簽章用量（Euler 免費版一天 100 個直播間）：每天曲線、預測、80／90 提醒 =================
+    #   你 12/01：「我會新增主播，不小心超出去，需要你提醒我」。一天＝UTC 換日（台灣早上 8 點）；每天開了幾個不同的直播間＝資料庫 sessions 的 room_id
+    #   （只錄影片的也算：那是「需要」的量）。80＝提醒、90＝嚴重；用到 90 個以後最後 10 個只留給 S、A。
+    SQ_WARN = 80
+    SQ_BAD = 90
+
+    def _sq_hist(self, fresh=False):
+        """{'days': [[day, rooms, users], ...], 'today': {...}, 'top': [...]}（背景執行緒；10 分鐘快取）."""
+        c = self.__dict__.get('_sq_c'); now = time.time()
+        if c and not fresh and now - c[0] < 600: return c[1]
+        since = DH_SINCE.get('R:', 0) or (now - 30 * 86400); d0 = int(since // 86400) + (1 if since % 86400 > 3600 else 0)
+        rows = self._web_db('SELECT username, room_id, started_at FROM sessions WHERE started_at >= ? ORDER BY id', (datetime.fromtimestamp(d0 * 86400 - 86400).strftime('%Y-%m-%d'),))
+        R = {}; U = {}; first = {}; per_u = Counter(); dnow = int(now // 86400); sod = now - dnow * 86400; early = Counter()
+        for u, rid, sa in rows:
+            rid = str(rid or '').strip()
+            if not rid: continue
+            try: t = datetime.fromisoformat(str(sa)).timestamp()
+            except Exception: continue
+            d = int(t // 86400)
+            if d < d0: continue
+            k = (d, rid)
+            if k in first: continue
+            first[k] = t; R.setdefault(d, set()).add(rid); U.setdefault(d, set()).add(str(u))
+            if t - d * 86400 <= sod: early[d] += 1                               # 這一天在「現在這個鐘點」之前開了幾個（推算今天整天）
+            if d >= dnow - 7: per_u[str(u)] += 1
+        days = [[d, len(R.get(d, ())), len(U.get(d, ()))] for d in range(d0, dnow)]
+        tn = len(R.get(dnow, ())); full = [x for x in days[-7:] if x[1]]
+        rest = [x[1] - early.get(x[0], 0) for x in full]
+        pred = tn + (sum(rest) / len(rest) if rest else 0)
+        try: roster = len(self.engines) or len(self._roster_ids())
+        except Exception: roster = 0
+        try: RG = self._rv_grades() or {}
+        except Exception: RG = {}
+        G = _cg(); D = G.get('sroom') or {}
+        used = len(D.get('s') or ()) if D.get('d') == dnow else 0
+        nm_ = getattr(self, 'streamer_names', {}) or {}
+        top = [{'u': u, 'n': n, 'nm': str(nm_.get(u) or ''), 'g': str((RG.get(u) or {}).get('g') or '') if isinstance(RG.get(u), dict) else ''} for u, n in per_u.most_common(15)]
+        out = {'ok': True, 'days': days, 'today': {'day': dnow, 'rooms': tn, 'users': len(U.get(dnow, ())), 'pred': round(pred, 1), 'used': used, 'nows': len(G.get('nows') or {})},
+               'roster': roster, 'top': top, 'warn': self.SQ_WARN, 'bad': self.SQ_BAD, 'cap': 100, 'since': d0 * 86400, 't': round(now)}
+        out.update(self._sq_fit(days, roster))
+        try:                                                                    # 每天記一次主播數（加／刪主播的速度 → 預測）
+            fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'sign_daily.json'
+            try: RD = json.loads(fp.read_text(encoding='utf-8'))
+            except Exception: RD = {}
+            if roster and RD.get(str(dnow)) != roster:
+                RD[str(dnow)] = roster; RD = {k: v for k, v in RD.items() if int(k) >= dnow - 120}
+                tp = fp.with_suffix('.tmp'); tp.write_text(json.dumps(RD), encoding='utf-8'); os.replace(str(tp), str(fp))
+            old = [(int(k), int(v)) for k, v in RD.items() if int(k) <= dnow - 3]
+            if old:
+                k0, v0 = min(old, key=lambda kv: abs(kv[0] - (dnow - 7)))
+                out['roster_then'] = [k0 * 86400, v0]; out['roster_rate'] = round((roster - v0) / max(1, dnow - k0) * 7, 1)   # 每週幾位
+                out['roster_eff'] = round(out['roster_rate'] * float(out.get('per') or 0), 1)                                   # 每週讓「每天」多幾個
+        except Exception: pass
+        self.__dict__['_sq_c'] = (now, out)
+        return out
+
+    @staticmethod
+    def _sq_fit(days, roster):
+        """平均、趨勢、幾天後到 80／90、每位主播一天幾個、要降到 90 大約要少幾位."""
+        V = [x[1] for x in days if x[1]]
+        if not V: return {'avg7': 0, 'slope': 0, 'eta': {}, 'per': 0, 'cut': 0}
+        L7 = V[-7:]; avg7 = sum(L7) / len(L7); Y = V[-14:]; n = len(Y); slope = 0.0
+        if n >= 4:
+            mx = (n - 1) / 2; my = sum(Y) / n; den = sum((i - mx) ** 2 for i in range(n))
+            slope = sum((i - mx) * (y - my) for i, y in enumerate(Y)) / den if den else 0.0
+        eta = {}
+        for lim in (80, 90, 100):
+            if avg7 >= lim: eta[str(lim)] = 0
+            elif slope > 0.05: eta[str(lim)] = round((lim - avg7) / slope, 1)
+        per = avg7 / roster if roster else 0
+        cut = max(0, int(-(-(avg7 - 90) // per))) if per > 0 and avg7 > 90 else 0
+        return {'avg7': round(avg7, 1), 'slope': round(slope, 2), 'eta': eta, 'per': round(per, 2), 'cut': cut}
+
+    def _sq_tick(self):
+        """_cg_tick 每分鐘呼叫（只看時間）：一小時一次在背景算 → 提醒；今天實際用到 80／90 個也各提醒一次."""
+        S = self.__dict__.setdefault('_sq_s', {'t': 0, 'busy': False, 'said': {}}); now = time.time()
+        G = _cg(); D = G.get('sroom') or {}; dnow = int(now // 86400)
+        used = len(D.get('s') or ()) if D.get('d') == dnow else 0
+        for lim in (self.SQ_BAD, self.SQ_WARN):
+            if used >= lim and S['said'].get(lim) != dnow:
+                S['said'][lim] = dnow
+                m_ = (f'🔑 簽章今天已經用了 {used}/100 個直播間' + ('：之後開播的只留給 S、A，其他人先只錄影片（早上 8 點重算）' if lim >= self.SQ_BAD else '：快到 90 了（90 以後只留給 S、A）'))
+                self._wd_log(m_)
+                try: self._nf_act(m_, auto=True)
+                except Exception: pass
+                break
+        if S['busy'] or now - S['t'] < 3600: return
+        S['t'] = now; S['busy'] = True
+        def run_():
+            try:
+                I = self._sq_hist(fresh=True); a = I.get('avg7') or 0; p = (I.get('today') or {}).get('pred') or 0; v = max(a, p)
+                if v >= self.SQ_WARN:
+                    det = f"最近 7 天平均每天 {a:.0f} 個直播間、今天預計 {p:.0f} 個（免費一天 100 個；{self.SQ_WARN} 提醒、{self.SQ_BAD} 嚴重）"
+                    tip = (f"平均每位主播一天 {I.get('per')} 個；要降到 {self.SQ_BAD} 以下大約要少 {I.get('cut')} 位。" if I.get('cut') else '') + '到「設定 → 容量變化」下面看每天的曲線（長按＝預測），再決定刪掉或封存哪些主播。'
+                    self._anom('sign_quota', 'bad' if v >= self.SQ_BAD else 'warn', '簽章額度快不夠了' if v < 100 else '簽章額度不夠（晚開播的只能錄影片）', det, tip)
+            except Exception: pass
+            finally: S['busy'] = False
+        threading.Thread(target=run_, name='TikLiveSignQuota', daemon=True).start()
+
     def _cg_info(self):
         G = _cg(); c = G['cfg']; now = time.time(); lv = int(G['level'])
         n5, r5 = _cg_ratio(G, 300)
@@ -24652,7 +24753,7 @@ try { NLConnect | Out-Null; Unset
         return {'on': bool(c.get('on', True)), 'level': lv, 'level_name': _CG_LEVEL_NAME[lv], 'level_min': round((now - float(G['level_t'] or now)) / 60),
                 'rate': int(c.get('rate', 80)), 'rate_now': int(c.get('rate', 80) * _CG_LEVEL_RATE[lv] * (float(G.get('ramp') or 1.0) if lv < 2 else 1.0)), 'ramp': float(G.get('ramp') or 1.0) if lv < 2 else 1.0, 'l1_fail': int(G.get('l1_fail') or 0), 'ceil': float(G.get('ceil') or 0), 'att_min': att1, 'http_min': http_n,
                 'block_pct': round(r5 * 100), 'n5': n5, 'res10': dict(res), 'q': [len(x) for x in G['q']], 'wait_avg': round(sum(waits) / len(waits)) if waits else 0,
-                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted((G.get('nows') or {}).keys()), 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 15)), 'l0_fail': int(G.get('l0_fail') or 0), 'floor_dn': int(G.get('floor_dn') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
+                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted((G.get('nows') or {}).keys()), 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 10)), 'l0_fail': int(G.get('l0_fail') or 0), 'floor_dn': int(G.get('floor_dn') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
                 'api_first': bool(c.get('api_first', True)), 'route': {'api': rt('api'), 'html': rt('html')},
                 'sign': {'day': S.get('day'), 'n': int(S.get('n') or 0), 'ok': int(S.get('ok') or 0), 'lim': int(S.get('lim') or 0),
                          'limited': bool(S.get('lim_t') and now - float(S['lim_t']) < 900), 'waiting': sum(1 for t in list(G['sign_err'].values()) if now - t < 3600)},
@@ -26703,6 +26804,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 o.append(f"📌 標記：這段時間標了 {len(mw_)} 個（剪好 {sum(1 for m in mw_ if m.get('st') == 'done')}、沒剪成 {sum(1 for m in mw_ if m.get('st') == 'fail')}），現在還在等影片 {sum(1 for m in ML_ if m.get('st') == 'wait')} 個"
                          + (f"；{(self.__dict__.get('_fxmk') or {}).get('msg')}" if (self.__dict__.get('_fxmk') or {}).get('msg') else '')
                          + (f"　🔥 熱門時刻：這段時間算了 {sum(1 for v in HC_.values() if t0 <= float(v.get('t') or 0) <= t1)} 場（共記 {len(HC_)} 場）" if HC_ else ''))
+        except Exception: pass
+        try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
+            SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
+            if SQ_:
+                T_ = SQ_.get('today') or {}
+                o.append(f"🔑 簽章用量：最近 7 天平均每天 {SQ_.get('avg7')} 個直播間（趨勢每天 {SQ_.get('slope')}）、今天已開 {T_.get('rooms')} 個／預計 {T_.get('pred')} 個、實際用掉 {T_.get('used')}/100；"
+                         + f"監控 {SQ_.get('roster')} 位、每位一天 {SQ_.get('per')} 個" + (f"；要降到 90 以下約少 {SQ_.get('cut')} 位" if SQ_.get('cut') else '')
+                         + ('；最近幾天：' + '、'.join(f"{datetime.fromtimestamp(d * 86400 + 8 * 3600).strftime('%m/%d')} {n}" for d, n, _u in (SQ_.get('days') or [])[-7:])))
         except Exception: pass
         try:                                                                    # V1.2.78 禮物送給誰（多人連線送給台上來賓的不算進主播）
             GS_ = getattr(sys, '_tlm_gto', None) or {}
@@ -44001,7 +44110,7 @@ exit /b 1
             if d.get('nows') and not d.get('resumed'):                            # V1.2.29 簽章額度用完：只錄影片
                 try:
                     w_=str(d.get('nows_why') or '')
-                    why_=('簽章額度快用完，留給 S／A 和重點主播' if 'reserve' in w_ else '簽章伺服器今天的額度用完（Euler 免費版一天 100 個直播間），早上 8 點額度重算後自動接回聊天室' if ('day' in w_.lower() or 'rooms' in w_) else '簽章伺服器連不上／回錯誤，15 分鐘後再試聊天室')
+                    why_=('簽章額度快用完，最後 10 個留給 S／A' if 'reserve' in w_ else '簽章伺服器今天的額度用完（Euler 免費版一天 100 個直播間），早上 8 點額度重算後自動接回聊天室' if ('day' in w_.lower() or 'rooms' in w_) else '簽章伺服器連不上／回錯誤，15 分鐘後再試聊天室')
                     m_=f"📼 {self.streamer_names.get(u,u)}（@{u}）開播了，但{why_} → 先只錄影片（沒有留言／禮物）"
                     self._wd_log(m_); self.statusBar().showMessage(m_, 15000)
                 except Exception: pass
@@ -50041,13 +50150,13 @@ def _cg_patch():
                         j_ = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'cg_sign_cap.json').read_text(encoding='utf-8'))
                         G['sign_cap'] = int(j_.get('cap') or 0) or -1; G['sign_hit'] = float(j_.get('hit') or 0)
                     except Exception: G['sign_cap'] = -1
-                cap_ = int(G.get('sign_cap') or 0); rsv_ = int(G['cfg'].get('sign_reserve', 15))
+                cap_ = int(G.get('sign_cap') or 0); rsv_ = int(G['cfg'].get('sign_reserve', 10))   # V1.2.79 15 → 10（90 個以後只給 S、A）
                 if cap_ <= 0 and G.get('sign_hit'): cap_ = 100                    # V1.2.61 還沒學到一天幾個、但以前撞過額度 → 先當免費版的 100 個（不然要等一整天從早上 8 點算起才學得到，這段時間重點主播沒有保留）
                 box_ = getattr(LiveEngine, '_tlm_cv').get(); u_ = str(getattr((box_ or {}).get('eng'), 'username', '') or '').lower()
                 if cap_ > 20 and rsv_ > 0 and rid_ and rid_ not in D['s'] and len(D['s']) >= cap_ - rsv_ and u_ and u_ not in (G.get('vip') or set()):
                     G.setdefault('sign_saved', set()).add(u_)
                     box_['sign'] = True; box_['client'] = getattr(box_.get('eng'), 'client', None); box_['msg'] = 'reserve day'
-                    raise RuntimeError(f'[RATE_LIMIT] 簽章額度快用完（今天 {len(D["s"])}/{cap_} 個直播間），留給重點主播：這位先只錄影片 (reserve day)')
+                    raise RuntimeError(f'[RATE_LIMIT] 簽章額度快用完（今天 {len(D["s"])}/{cap_} 個直播間），最後 {rsv_} 個留給 S／A：這位先只錄影片 (reserve day)')
             except RuntimeError: raise
             except Exception: pass
             S['n'] = int(S.get('n') or 0) + 1                                   # V1.2.50 留給重點主播而沒送出的不算
