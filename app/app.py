@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.77"
+APP_VERSION = "1.2.78"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -483,6 +483,8 @@ class StreamerGrid(QWidget):
         if live:
             fs = QFont(fu); fs.setBold(True); p.setFont(fs); fms = QFontMetrics(fs)
             dia = '💎 ' + _kfmt(c.get('diamonds', 0)); heart = '♥ ' + _kfmt(c.get('likes', 0))
+            if c.get('nows'): dia = '📼 只錄影片'; heart = ''                                  # V1.2.78 簽章額度用完：沒有留言／禮物（不是 0）
+            elif c.get('gto'): dia += f" （來賓 {_kfmt(c.get('gto'))}）"                      # V1.2.78 多人連線送給來賓的（不算進主播）
             wh = fms.horizontalAdvance(heart); wd = fms.horizontalAdvance(dia); gap2 = 8 * z
             p.setPen(QColor('#ff5c8a')); p.drawText(QRectF(line.right() - wh, line.top(), wh, line.height()), Qt.AlignRight | Qt.AlignVCenter, heart)
             p.setPen(QColor('#4dc9ff')); p.drawText(QRectF(line.right() - wh - gap2 - wd, line.top(), wd, line.height()), Qt.AlignRight | Qt.AlignVCenter, dia)
@@ -2350,6 +2352,7 @@ def _paint_live_tab_impl(bar, p, rect, d, active):
             p.setPen(QColor('#ffffff' if THEME_MODE['mode'] == 'dark' else '#1d2430')); p.drawText(rc, Qt.AlignCenter, (name.strip() or '?')[:1].upper())
         p.setBrush(Qt.NoBrush); p.setPen(QPen(ring, 2.0)); p.drawEllipse(rc.adjusted(0.6, 0.6, -0.6, -0.6))
     fm = QFontMetrics(small); dt = _kfmt(d.get('diamonds', 0)); ht = _kfmt(d.get('likes', 0))
+    if d.get('nows'): dt = ' 📼'; ht = ''                                         # V1.2.78 只錄影片（簽章額度用完）：不是 0 鑽石
     if bar.collapsed:
         d0 = round(bar.photo * z); av = QRectF(rect.center().x() - d0 / 2, rect.top() + 6, d0, d0)
         avatar(av)
@@ -2362,7 +2365,7 @@ def _paint_live_tab_impl(bar, p, rect, d, active):
         p.setPen(GREEN if live else TC('tab_sub')); p.drawText(QRectF(rect.left(), y, rect.width(), fm.height()), Qt.AlignCenter, elapsed if live else '離線')
         y += fm.height()
         if live:
-            a = '💎' + dt; b = '♥' + ht; wa = fm.horizontalAdvance(a); wb = fm.horizontalAdvance(b); gap = 3
+            a = '💎' + dt if dt != ' 📼' else '📼'; b = '♥' + ht if ht else ''; wa = fm.horizontalAdvance(a); wb = fm.horizontalAdvance(b); gap = 3
             x0 = rect.center().x() - (wa + gap + wb) / 2
             p.setPen(QColor('#4dc9ff')); p.drawText(QRectF(x0, y, wa + 2, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, a)
             p.setPen(QColor('#ff5c8a')); p.drawText(QRectF(x0 + wa + gap, y, wb + 2, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, b)
@@ -2376,7 +2379,7 @@ def _paint_live_tab_impl(bar, p, rect, d, active):
     p.restore()
     y = top + fb.height(); p.setFont(small)
     if live:
-        a = '💎 ' + dt; b = '♥ ' + ht; wa = fm.horizontalAdvance(a)
+        a = '💎 ' + dt if dt != ' 📼' else '📼 只錄影片'; b = '♥ ' + ht if ht else ''; wa = fm.horizontalAdvance(a)
         p.setPen(QColor('#4dc9ff')); p.drawText(QRectF(tx, y, wa + 2, lh), Qt.AlignLeft | Qt.AlignVCenter, a)
         p.setPen(QColor('#ff5c8a')); p.drawText(QRectF(tx + wa + fm.horizontalAdvance('  '), y, tw, lh), Qt.AlignLeft | Qt.AlignVCenter, b)
         y += lh
@@ -3704,7 +3707,8 @@ class MainWindow(QMainWindow):
             name=self.streamer_names.get(u,u or '主播')
             if isinstance(bar,CompactTabBar):
                 extra={'uid':u,'priority':u in self.priority_streamers,'diamonds':self._engine_stat(u,'gift_diamonds'),
-                       'likes':self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes'),'number':roster_no.get(u,0)}
+                       'likes':self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes'),'number':roster_no.get(u,0),
+                       'nows':bool(live and getattr(self.engines.get(u),'_tlm_nows',False))}                # V1.2.78 只錄影片：分頁上顯示 📼（不是 💎0 ♥0）
                 extra.update(self._avatar_info(u))
                 bar.set_tab_info(i,name,live,viewers,elapsed,alert=(u in self.tab_gift_alert),**extra)
             else:
@@ -3786,7 +3790,8 @@ class MainWindow(QMainWindow):
             cards.append({'uid':u,'name':self.streamer_names.get(u,u),'number':idx,'section':section,'tier':tier,'priority':u in self.priority_streamers,
                           'viewers':int(self.stream_viewers.get(u,0) or 0),'elapsed':fmt_elapsed(now-start) if (live and start) else '',
                           'last_text':text,'pending':self.streamer_names.get(u,u)==u and u in self._nick_pending,
-                          'diamonds':self._engine_stat(u,'gift_diamonds'),'likes':self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes')})
+                          'diamonds':self._engine_stat(u,'gift_diamonds'),'likes':self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes'),
+                          'gto':self._engine_stat(u,'gift_other_diamonds') if live else 0,'nows':bool(live and getattr(self.engines.get(u),'_tlm_nows',False))})   # V1.2.78
             cards[-1].update(self._avatar_info(u)); cards[-1]['sessions']=getattr(self,'_session_counts',{}).get(u,0)
             if live: cards[-1]['hint']=(self._hlh_of(u) or {}).get('ic','')                    # V0.7.42.029
             if g is not None: cards[-1]['grace']=max(0,int(g['until']-now)); cards[-1]['grace_lost']=max(0,int(now-g['since']))
@@ -12428,7 +12433,8 @@ class MainWindow(QMainWindow):
         if S['dc'] is None:
             try: S['dc'] = dict(json.loads(dcp.read_text(encoding='utf-8')))
             except Exception: S['dc'] = {}
-        DC = S['dc']; live = set(); dirty = False
+        DC = S['dc']; live = set(); dirty = False; TP = {}; tp0 = time.time()
+        rck = 0                                                                 # V1.2.78 保險重讀：一次最多 20 個（LOG 12/01：一天一次 305 個一起重讀，花 15 秒）
         # 🎁 禮物片段：一場一個資料夾
         ssd = self._clip_ssd_root()
         for root, rx, gi in ((ssd, r'^session_(\d+)_', 1), (self._clip_lib_root(), r'_#(\d+)$', 1)):
@@ -12439,7 +12445,9 @@ class MainWindow(QMainWindow):
                     m = re.search(rx, e.name)
                     if not m or not e.is_dir() or self._badp_is(Path(e.path)): continue
                     sid = int(m.group(gi)); mt = e.stat().st_mtime_ns; live.add(e.path); c = DC.get(e.path)
-                    if not c or c[0] != mt or (t0 - mt / 1e9 < 14 * 86400 and t0 - (c[2] if len(c) > 2 else 0) > 86400):   # 資料夾有變才重讀；最近 14 天動過的每天再確認一次（保險）
+                    stale_ = bool(c) and c[0] == mt and t0 - mt / 1e9 < 14 * 86400 and t0 - (c[2] if len(c) > 2 else 0) > 86400 and rck < 20
+                    if not c or c[0] != mt or stale_:                                # 資料夾有變才重讀；最近 14 天動過的每天再確認一次（保險，一次最多 20 個）
+                        rck += 1 if (c and c[0] == mt) else 0
                         c = DC[e.path] = [mt, self._fxh_clipdir(Path(e.path)), round(t0)]; dirty = True; n_read += 1
                         if n_read % 25 == 0: time.sleep(0.05)                       # 第一次要讀很多資料夾：慢慢讀，不讓硬碟一路忙
                     lm = re.search(r'_(\d{8})_(\d{6})_#\d+$', e.name)               # 影片庫的資料夾名字有開播時間
@@ -12453,6 +12461,7 @@ class MainWindow(QMainWindow):
         if dirty:
             try: dcp.parent.mkdir(parents=True, exist_ok=True); tp = dcp.with_suffix('.tmp'); tp.write_text(json.dumps(DC, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(dcp))
             except Exception: pass
+        TP['禮物片段'] = time.time() - tp0; tp0 = time.time()                    # V1.2.78 每一段花多久（LOG 診斷看哪裡慢）
         # ✂ 剪輯成品
         try:
             for sid, L in (self._edit_scan() or {}).items():
@@ -12465,6 +12474,7 @@ class MainWindow(QMainWindow):
                         except Exception: d_ = None
                         add('edit', p, x.get('sz'), pr.get('t') or 0, sid=int(sid), ti=' · '.join(y for y in (str(pr.get('name') or ''), lab) if y), d=d_)
         except Exception: pass
+        TP['剪輯成品'] = time.time() - tp0; tp0 = time.time()
         # ✂ 批量剪輯
         try:
             for pr in self._split_projects():
@@ -12474,6 +12484,7 @@ class MainWindow(QMainWindow):
                     add('split', p, x.get('sz'), pr.get('t') or 0, sid=int(x.get('sid') or 0), u=str(x.get('u') or ''), ti=str(pr.get('name') or ''), d=x.get('dur'), n=int(x.get('n') or 0), t0=x.get('t0'),
                         g=[str(top[0]), str(top[1]), int(top[2] or 1), int(top[3] or 0)] if len(top) >= 4 else None)
         except Exception: pass
+        TP['批量剪輯'] = time.time() - tp0; tp0 = time.time()
         # 📲 手機特效禮物剪輯、🎛 禮物陣列（MP4／GIF）、🖼 GIF、🎬 精選影片、📤 分享片段：各一個資料夾，直接列
         def flat(k, d, exts, lim=400):
             try: L = [e for e in os.scandir(str(d)) if e.name.lower().endswith(exts) and '.part.' not in e.name]
@@ -12493,6 +12504,7 @@ class MainWindow(QMainWindow):
         except Exception: pass
         try: flat('shr', self._shr_dir(), ('.mp4',), 200)
         except Exception: pass
+        TP['其他資料夾'] = time.time() - tp0; tp0 = time.time()
         # 場次 → 主播、開播時間（一次問資料庫，900 個一批）
         sids = sorted({int(x.get('sid') or 0) for x in items if x.get('sid')}); info = {}
         for i in range(0, len(sids), 900):
@@ -12515,7 +12527,9 @@ class MainWindow(QMainWindow):
             x['h'] = ' '.join(str(v) for v in (x['nm'], x['u'], x['f'], x.get('ti') or '', g_[0] if g_ else '', g_[1] if len(g_) > 1 else '', gz_) if v).lower()   # V1.2.75 搜尋用
             out.append(x)
         out.sort(key=lambda x: -x['t']); del out[30000:]                         # 最多列最新的 3 萬支（不讓記憶體一直長）
+        TP['資料庫＋整理'] = time.time() - tp0
         S['items'] = out; S['by'] = {x['id']: x for x in out}; S['t'] = time.time(); S['secs'] = round(time.time() - t0, 2); S['n_read'] = n_read
+        S['parts'] = {k: round(v, 2) for k, v in TP.items()}
         return len(out)
 
     def _fxh_kick(self, wait=0.0):
@@ -12547,6 +12561,7 @@ class MainWindow(QMainWindow):
         elif srt == 'dia': L = sorted(L, key=lambda x: (-(int((x.get('g') or [0, 0, 0, 0])[3] or 0)), -x['t']))   # 💎 最多的在前（沒有禮物的排後面、照時間）
         nm = getattr(self, 'streamer_names', {}) or {}
         return {'ok': True, 'items': [{a: b for a, b in x.items() if a not in ('p', 'h') and b not in (None, '', 0, False)} for x in L[off:off + n]], 'total': len(L), 'off': off, 'all': len(S['items']),
+                'bytes': sum(int(x.get('sz') or 0) for x in L),
                 'kinds': dict(kinds), 'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(80)], 'scanning': bool(S['busy']), 't': S['t'], 'secs': S['secs'],
                 'defs': [list(x) for x in self.FXH_KINDS], 'now': now}
 
@@ -15333,22 +15348,28 @@ try { NLConnect | Out-Null; Unset
         threading.Thread(target=run_, name='TikLiveUpdStale', daemon=True).start()
 
     def _gc_guard(self):
-        """V1.2.56 每 60 秒（視窗執行緒，只看數字）：Python 整理記憶體（第 2 代＝全部物件掃一遍）1 小時內有 3 次超過 1.5 秒
-        （或 2 次超過 3 秒）→ gc.freeze()：現在的物件放進「冷凍區」，之後的整理只掃新的（冷凍本身一瞬間）。
-        冷凍區裡互相指來指去、沒人用的不會被收 → 每天 4:30 拿出來全部整理一次再冷凍；熱更新放掉舊視窗前也先拿出來."""
+        """V1.2.56 每 60 秒（視窗執行緒，只看數字）：Python 整理記憶體（第 2 代＝全部物件掃一遍）太慢 → gc.freeze()：現在的物件放進「冷凍區」，
+        之後的整理只掃新的（冷凍本身一瞬間）。
+        V1.2.78 LOG 11/30～12/01：冷凍之後新的物件又慢慢變多，一天後全部掃一遍又要 1～3.5 秒（11/30 00:50～04:30 畫面卡 3～4 秒 24 次）；
+        每天 4:30「拿出來全部整理一次」自己卡了 10.5 秒、只收掉 1 萬個（1500 萬個裡面）。改：
+          ① 冷凍之後，全部掃一遍又有 2 次超過 0.8 秒（距離上次冷凍至少 30 分鐘）→ 先整理一次「沒冷凍的」（≈ 一次平常的整理）再冷凍 → 又變快；
+          ② 不再每天全部拿出來整理（收不到什麼，還卡 10 秒）。熱更新放掉舊視窗前照舊先拿出來（_mem_reclaim）；記憶體真的太大有「睡覺時段自動重開」。"""
         import gc as _gc
         S = _gcmon(); now = time.time()
         try: self._fw_adopt()
         except Exception: pass
         if not S.get('frozen'):
             c0_ = max(now - 3600, float(S.get('cnt_from') or 0))                  # V1.2.68 拿出冷凍區之後重新算（不然上一輪的慢整理還在 1 小時內，馬上又冷凍，舊視窗收不掉）
-            big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > c0_ and e[1] >= 1.5]
-            if len(big) >= 3 or sum(1 for e in big if e[1] >= 3) >= 2:
+            big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > c0_ and e[1] >= 1.0]
+            if len(big) >= 3 or sum(1 for e in big if e[1] >= 2) >= 2:
                 _gc.freeze(); S['frozen'] = now; S['fz_n'] = int(S.get('fz_n') or 0) + 1; S['cnt_from'] = now
-                self._wd_log(f'🧊 Python 整理記憶體一次卡 {max(e[1] for e in big):.1f} 秒（1 小時 {len(big)} 次）→ 現在的 {_gc.get_freeze_count():,} 個物件先冷凍，之後只整理新的；每天 4:30 再全部整理一次')
-        elif now - float(S['frozen']) >= 18 * 3600 and datetime.now().hour == 4 and datetime.now().minute >= 30:
-            t0 = time.perf_counter(); fz = _gc.get_freeze_count(); _gc.unfreeze(); n_ = _gc.collect(2); d = time.perf_counter() - t0; _gc.freeze(); S['frozen'] = time.time()
-            self._wd_log(f'🧊 每天一次：冷凍的 {fz:,} 個物件全部整理一次（收掉 {n_:,} 個，花 {d:.1f} 秒），再冷凍')
+                self._wd_log(f'🧊 Python 整理記憶體一次卡 {max(e[1] for e in big):.1f} 秒（1 小時 {len(big)} 次）→ 現在的 {_gc.get_freeze_count():,} 個物件先冷凍，之後只整理新的')
+        else:
+            big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > float(S['frozen']) and e[1] >= 0.8]
+            if len(big) >= 2 and now - float(S['frozen']) >= 1800:
+                t0 = time.perf_counter(); n_ = _gc.collect(2); d = time.perf_counter() - t0; fz0 = _gc.get_freeze_count(); _gc.freeze()
+                S['frozen'] = time.time(); S['rf_n'] = int(S.get('rf_n') or 0) + 1; S['rf_last'] = (round(S['frozen']), round(d, 2), int(n_), _gc.get_freeze_count() - fz0)
+                self._wd_log(f'🧊 冷凍後新的物件又變多（全部掃一遍 {max(e[1] for e in big):.1f} 秒）→ 先整理沒冷凍的（{d:.1f} 秒，收掉 {n_:,} 個）再冷凍 {_gc.get_freeze_count() - fz0:,} 個（第 {S["rf_n"]} 次）')
 
     def _fw_adopt(self):
         """V1.2.60 卡頓紀錄器（_FreezeWatch）一個程式只有一個，VER 一樣就一直沿用開程式時最早那個模組建的那個 →
@@ -23691,9 +23712,13 @@ try { NLConnect | Out-Null; Unset
                 G['level'] = max(1, b_lv); G['level_t'] = now
                 self._wd_log(f'連線管控：剛啟動，先用「{_CG_LEVEL_NAME[G["level"]]}」，不要一口氣全速檢查（重開前是 {_CG_LEVEL_NAME[b_lv]}）')
         n5, r5 = _cg_ratio(G, 300); n10, r10 = _cg_ratio(G, 600); lv = int(G['level']); since = now - float(G['level_t'] or 0)
+        n15, r15 = _cg_ratio(G, 900)
         new = lv
         if c.get('on', True):
             if n5 >= 30 and r5 >= 0.6 and lv < 2 and since >= 300: new = lv + 1
+            elif lv == 0 and since >= 900 and n15 >= 150 and r15 >= 0.25 and float(G.get('ramp') or 1.0) <= 0.47:   # V1.2.78 LOG 11/30 18:00～20:20：正常這級已經退到最慢（每分鐘 36 次）還是被拒 20%→50%，要等 5 分鐘 60% 才換級 → 慢了 2 小時
+                new = 1; G['floor_dn'] = int(G.get('floor_dn') or 0) + 1                    #   改：已經最慢、15 分鐘還被拒 25% 以上 → 直接換「放慢」
+                G['ceil'] = round(min(float(G.get('ceil') or 9999), 0.9 * float(c.get('rate', 80) or 80) * 0.45), 1)   # 每分鐘 36 次就被擋＝上限比這個低（放慢那級從每分鐘 ~29 次開始，不是 35 次）
             elif lv == 2 and n10 >= 15 and r10 <= 0.25 and since >= 600 * 2 ** min(3, int(G.get('l1_fail') or 0)): new = 1   # V1.2.56 回「放慢」沒多久又被擋 → 下次在「大幅放慢」多等（10→20→40→80 分）
             elif lv == 1 and n10 >= 15 and r10 <= 0.10 and since >= 1800 * 2 ** min(3, int(G.get('l0_fail') or 0)) and float(G.get('ramp') or 1.0) >= 0.95: new = 0   # V1.2.57 放慢那級要能全速跑（不被擋）才試全速    # TK_V1.0.98 回全速要更保守；V1.2.25 回全速沒多久又被擋，下次就等更久（30→60→120→240 分）
             if lv == 0 and since >= 7200: G['l0_fail'] = 0                          # V1.2.25 全速撐過 2 小時 → 重新算
@@ -23712,6 +23737,7 @@ try { NLConnect | Out-Null; Unset
             try: self.ui_settings.setValue('cg_level_saved', json.dumps({'lv': new, 't': now}))
             except Exception: pass
             msg = (f'連線管控：TikTok 拒絕比例 {r5 * 100:.0f}%（5 分鐘 {n5} 次）→ {_CG_LEVEL_NAME[new]}，每分鐘最多 {int(c.get("rate", 80) * _CG_LEVEL_RATE[new])} 次檢查'
+                   + (f'（正常這級已經最慢，15 分鐘還被拒 {r15 * 100:.0f}%）' if (lv == 0 and new == 1 and r5 < 0.6) else '')
                    if new > lv else f'連線管控：拒絕比例降到 {r10 * 100:.0f}%（10 分鐘 {n10} 次）→ {_CG_LEVEL_NAME[new]}')
             self._wd_log(msg)
             try: self._nf_act(msg, auto=True)
@@ -24626,7 +24652,7 @@ try { NLConnect | Out-Null; Unset
         return {'on': bool(c.get('on', True)), 'level': lv, 'level_name': _CG_LEVEL_NAME[lv], 'level_min': round((now - float(G['level_t'] or now)) / 60),
                 'rate': int(c.get('rate', 80)), 'rate_now': int(c.get('rate', 80) * _CG_LEVEL_RATE[lv] * (float(G.get('ramp') or 1.0) if lv < 2 else 1.0)), 'ramp': float(G.get('ramp') or 1.0) if lv < 2 else 1.0, 'l1_fail': int(G.get('l1_fail') or 0), 'ceil': float(G.get('ceil') or 0), 'att_min': att1, 'http_min': http_n,
                 'block_pct': round(r5 * 100), 'n5': n5, 'res10': dict(res), 'q': [len(x) for x in G['q']], 'wait_avg': round(sum(waits) / len(waits)) if waits else 0,
-                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted((G.get('nows') or {}).keys()), 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 15)), 'l0_fail': int(G.get('l0_fail') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
+                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted((G.get('nows') or {}).keys()), 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 15)), 'l0_fail': int(G.get('l0_fail') or 0), 'floor_dn': int(G.get('floor_dn') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
                 'api_first': bool(c.get('api_first', True)), 'route': {'api': rt('api'), 'html': rt('html')},
                 'sign': {'day': S.get('day'), 'n': int(S.get('n') or 0), 'ok': int(S.get('ok') or 0), 'lim': int(S.get('lim') or 0),
                          'limited': bool(S.get('lim_t') and now - float(S['lim_t']) < 900), 'waiting': sum(1 for t in list(G['sign_err'].values()) if now - t < 3600)},
@@ -24948,21 +24974,22 @@ try { NLConnect | Out-Null; Unset
                 elif rss > lim_: self._anom('rss', 'warn', '主程式記憶體超過自動重開的門檻', f'TikLive Monitor 用了 {rss / 1073741824:.1f} GB（門檻 {lim_ / 1073741824:g} GB）', '到睡覺時段、沒人在看影片時會自動重開一次（一天最多一次）。')
                 elif now - first[0] >= 2 * 3600 and rss - first[1] > 2.5e9: self._anom('rss_grow', 'warn', '主程式記憶體一直增加', f'{(now - first[0]) / 3600:.1f} 小時內從 {first[1] / 1e9:.1f} GB 漲到 {rss / 1e9:.1f} GB', '可能有東西沒有釋放；請把 LOG 給 Claude。')
             except Exception: pass
-            nt = threading.active_count()
-            try: lim_ = 160 + len(self.engines) + 4 * (len(self.video_recorders) + len(self.experiment_recorders))   # V1.2.27 每位監控的主播本來就有 1 條（TikLiveEngine）、每個錄影幾條 → 照數量算，不再固定 300（11/27：114 位監控＋25 位直播 → 306 條是正常的）
+            import collections as _co
+            TK_ = _co.Counter(_thr_kind(t.name) for t in threading.enumerate()); nt = sum(TK_.values()) or threading.active_count()
+            mon_ = int(TK_.get('TikLiveEngine', 0)) + int(TK_.get('asyncio', 0))   # V1.2.78 每位監控的主播本來就有 2 條（TikLiveEngine＋它的 asyncio）：直接數，不用猜
+            try: lim_ = 160 + mon_ + 4 * (len(self.video_recorders) + len(self.experiment_recorders))   # V1.2.27 照數量算，不再固定 300
             except Exception: lim_ = 300
             if nt > max(300, lim_):                                             # V1.2.16 順便記「哪一種執行緒最多」（之前 LOG 只看得到 307 個，不知道是誰）
-                import collections as _co
-                top_ = _co.Counter(_thr_kind(t.name) for t in threading.enumerate()).most_common(6)
+                top_ = TK_.most_common(6)
                 self._anom('threads', 'warn', '執行緒數量異常', f'目前 {nt} 個執行緒：' + '、'.join(f'{k}×{v}' for k, v in top_), '可能有工作卡住沒有結束；請把 LOG 給 Claude。')
-            try:                                                                # V1.2.27 扣掉監控／錄影本來就要的，其他的 2 小時內一直變多 → 有東西沒結束
-                oth_ = nt - (lim_ - 160)
+            try:                                                                # V1.2.27 扣掉監控本來就要的，其他的 2 小時內一直變多 → 有東西沒結束
+                oth_ = nt - mon_                                                # V1.2.78 LOG 12/01：原本用「錄影數 × 4」去扣，錄影數一變就跳（出現「從 -219 條變 -116 條」的誤報 3 次）；改成數實際的執行緒
+                if st.get('thr_v') != 2: st['thr_v'] = 2; st['thr'] = []         # 舊算法的紀錄不能跟新的比
                 th_ = st.setdefault('thr', []); th_.append((now, oth_)); st['thr'] = th_ = [x for x in th_ if now - x[0] <= 3 * 3600]
                 lo_ = min(v for t_, v in th_ if now - t_ <= 2 * 3600)
                 if now - th_[0][0] >= 2 * 3600 and oth_ - lo_ > 100:
-                    import collections as _co
-                    top_ = _co.Counter(_thr_kind(t.name) for t in threading.enumerate()).most_common(6)
-                    self._anom('thr_grow', 'warn', '執行緒一直增加', f'扣掉監控、錄影本來就要的，2 小時內從 {lo_} 條變 {oth_} 條：' + '、'.join(f'{k}×{v}' for k, v in top_), '可能有工作卡住沒有結束；請把 LOG 給 Claude。')
+                    top_ = [(k, v) for k, v in TK_.most_common(8) if k not in ('TikLiveEngine', 'asyncio')][:6]
+                    self._anom('thr_grow', 'warn', '執行緒一直增加', f'扣掉監控本來就要的（每位主播 2 條），2 小時內從 {lo_} 條變 {oth_} 條：' + '、'.join(f'{k}×{v}' for k, v in top_), '可能有工作卡住沒有結束；請把 LOG 給 Claude。')
             except Exception: pass
             fz = getattr(self, '_freeze', None)
             if fz is not None:
@@ -26391,6 +26418,17 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: pass
             ev += self._logx_jsonl(f, t0, t1)
         files['events.jsonl'] = '\n'.join(ev); n += len(ev)
+        try:                                                                    # V1.2.78 禮物送給誰的紀錄（送給別人的全部＋一些樣本）
+            gt_ = []
+            for f in sorted((Path(PACKAGE_ROOT) / '_DB_SSD' / 'gift_to').glob('*.jsonl')):
+                try:
+                    day = datetime.strptime(f.stem, '%Y%m%d').timestamp()
+                    if day > t1 or day + 86400 < t0: continue
+                except Exception: continue
+                gt_ += self._logx_jsonl(f, t0, t1, 20000 - len(gt_))
+                if len(gt_) >= 20000: break
+            if gt_: files['gift_to.jsonl'] = '\n'.join(gt_); n += len(gt_)
+        except Exception: pass
         for name in _LOGX_TEXT:
             L = self._logx_text_lines(Path(LOG_DIR) / name, t0, t1)
             if L: files[name] = '\n'.join(L); n += len(L)
@@ -26647,7 +26685,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if E_ or G_.get('frozen'):
                 o.append(f"🧹 Python 整理記憶體：全部掃一遍 {len(E2)} 次" + (f"（平均 {sum(e[1] for e in E2) / len(E2):.1f} 秒、最久 {max(e[1] for e in E2):.1f} 秒）" if E2 else '') +
                          f"；超過 1 秒 {len(Es)} 次" + (f"（{Counter(e[4] for e in Es).most_common(1)[0][0]} 最多）" if Es else '') +
-                         (f"；冷凍中 {_gc.get_freeze_count():,} 個（{datetime.fromtimestamp(G_['frozen']).strftime('%m/%d %H:%M')} 起）" if G_.get('frozen') else '') + f"；從 {datetime.fromtimestamp(G_['since']).strftime('%m/%d %H:%M')} 開始量")
+                         (f"；冷凍中 {_gc.get_freeze_count():,} 個（{datetime.fromtimestamp(G_['frozen']).strftime('%m/%d %H:%M')} 起）" if G_.get('frozen') else '')
+                         + (f"；冷凍後又變慢、整理再冷凍 {G_['rf_n']} 次（上次 {datetime.fromtimestamp(G_['rf_last'][0]).strftime('%m/%d %H:%M')}、整理花 {G_['rf_last'][1]} 秒）" if G_.get('rf_n') and G_.get('rf_last') else '')   # V1.2.78
+                         + f"；從 {datetime.fromtimestamp(G_['since']).strftime('%m/%d %H:%M')} 開始量")
         except Exception: pass
         try:                                                                    # V1.2.72 🎁 下播後自動剪禮物片段、🎬 精彩畫面
             ca_ = self._clip_cfg(); CS_ = self.__dict__.get('_clipaf') or {}; FS_ = self.__dict__.get('_fxh') or {}
@@ -26655,7 +26695,23 @@ $r | ConvertTo-Json -Depth 4 -Compress
             o.append(f"🎁 禮物片段下播後自動剪：{'開' if ca_.get('after') else '關'}（鑽石 ≥ {ca_.get('min')}、指定 {len(ca_.get('names') or [])} 種禮物）"
                      + (f"；這段時間 {len(dn_)} 場、剪了 {sum(int(v.get('made') or 0) for v in dn_)} 段" + (f"、{sum(1 for v in dn_ if v.get('tries'))} 場沒成功" if any(v.get('tries') for v in dn_) else '') if dn_ else '')
                      + (f"；{CS_.get('msg')}" if CS_.get('msg') else ''))
-            if FS_.get('t'): o.append(f"🎬 精彩畫面：{len(FS_.get('items') or [])} 支；上次列清單花 {FS_.get('secs')} 秒（重讀 {FS_.get('n_read')} 個資料夾）")
+            if FS_.get('t'): o.append(f"🎬 精彩畫面：{len(FS_.get('items') or [])} 支；上次列清單花 {FS_.get('secs')} 秒（重讀 {FS_.get('n_read')} 個資料夾）"
+                                      + (('：' + '、'.join(f'{k} {v} 秒' for k, v in (FS_.get('parts') or {}).items())) if FS_.get('parts') else ''))   # V1.2.78 每一段花多久
+            ML_ = [m for m in ((self.__dict__.get('_fxmk') or {}).get('L') or []) if isinstance(m, dict)]; HC_ = (self.__dict__.get('_fxhot') or {}).get('C') or {}   # V1.2.78
+            if ML_ or HC_:
+                mw_ = [m for m in ML_ if t0 <= float(m.get('at') or 0) <= t1]
+                o.append(f"📌 標記：這段時間標了 {len(mw_)} 個（剪好 {sum(1 for m in mw_ if m.get('st') == 'done')}、沒剪成 {sum(1 for m in mw_ if m.get('st') == 'fail')}），現在還在等影片 {sum(1 for m in ML_ if m.get('st') == 'wait')} 個"
+                         + (f"；{(self.__dict__.get('_fxmk') or {}).get('msg')}" if (self.__dict__.get('_fxmk') or {}).get('msg') else '')
+                         + (f"　🔥 熱門時刻：這段時間算了 {sum(1 for v in HC_.values() if t0 <= float(v.get('t') or 0) <= t1)} 場（共記 {len(HC_)} 場）" if HC_ else ''))
+        except Exception: pass
+        try:                                                                    # V1.2.78 禮物送給誰（多人連線送給台上來賓的不算進主播）
+            GS_ = getattr(sys, '_tlm_gto', None) or {}
+            if GS_.get('n_all'):
+                by_ = sorted((GS_.get('by') or {}).items(), key=lambda kv: -kv[1][1])[:6]
+                o.append(f"🎁 禮物送給誰（{datetime.fromtimestamp(GS_['since']).strftime('%m/%d %H:%M')} 起）：看了 {GS_['n_all']:,} 筆，送給台上其他人（不算進主播）{int(GS_.get('n') or 0):,} 筆、💎 {int(GS_.get('d') or 0):,}"
+                         + (f"（判斷方式 {'、'.join(f'{k or '-'}×{v}' for k, v in sorted((GS_.get('why') or {}).items(), key=lambda kv: -kv[1]))}）" if GS_.get('why') else '')
+                         + ('；⚠ 緊急開關開著（_DB_SSD\\gift_to_off）：照舊全部算主播的' if GS_.get('off') else ''))
+                o += [f"    @{u}：{v[0]:,} 筆、💎 {v[1]:,}（給 " + '、'.join(f'{k} {d:,}' for k, d in sorted(v[2].items(), key=lambda kv: -kv[1])[:4]) + '）' for u, v in by_]
         except Exception: pass
         for fn, lab in (('ui_error_log.txt', '🐞 程式錯誤'), ('web_error_log.txt', '🌐 網頁錯誤')):
             try:
@@ -30528,6 +30584,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             out.append({'u':u,'n':i+1,'name':self.streamer_names.get(u,u),'live':live,'section':section,'tier':tier,'text':text,
                         'viewers':int(self.stream_viewers.get(u,0) or 0) if live else 0,
                         'elapsed':fmt_elapsed(now-st) if (live and st) else '','diamonds':self._engine_stat(u,'gift_diamonds') if live else 0,
+                        'gto':self._engine_stat(u,'gift_other_diamonds') if live else 0,   # V1.2.78 多人連線：送給台上其他人的（不算進這位主播）
                         'likes':(self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes')) if live else 0,
                         'priority':u in self.priority_streamers,'avatar':bool(ai.get('avatar')),'av':int(ai.get('avatar_mt') or 0)%1000000007,
                         'rec':u in getattr(self,'video_recorders',{}),'sessions':getattr(self,'_session_counts',{}).get(u,0),'sid':int(sid or 0),
@@ -49004,6 +49061,164 @@ def _patch_gift_icons():
 _patch_gift_icons()
 
 
+def _gto_state():
+    """V1.2.78 禮物送給誰：統計＋紀錄檔狀態（放在 sys 上，熱更新／輕量更新共用一份）."""
+    S = getattr(sys, '_tlm_gto', None)
+    if not isinstance(S, dict) or S.get('ver', 0) < 1:
+        S = {'ver': 1, 'lk': threading.Lock(), 'since': time.time(), 'day': '', 'lines': 0, 'n_all': 0, 'n': 0, 'd': 0, 'by': {}, 'why': {}, 'off_t': 0.0, 'off': False, 'clean': ''}
+        sys._tlm_gto = S
+    return S
+
+
+def _gto_who(event):
+    """禮物事件裡「送給誰」的欄位：(to_member 代號, to_member 暱稱, to_user 代號, to_user 帳號, to_user 暱稱)."""
+    tid = ''
+    for a in ('to_member_id_int', 'to_member_id'):
+        v = getattr(event, a, None)
+        if v not in (None, '', 0, '0'): tid = str(v); break
+    tn = str(getattr(event, 'to_member_nickname', '') or '')
+    tu = getattr(event, 'to_user', None); uid = did = un = ''
+    if tu is not None:
+        v = getattr(tu, 'id', None)
+        if v not in (None, '', 0, '0'): uid = str(v)
+        did = str(getattr(tu, 'display_id', '') or '').strip(); un = str(getattr(tu, 'nickname', '') or '')
+    return tid, tn, uid, did, un
+
+
+def _gto_host(eng):
+    """這個引擎連到的直播間：主播（owner）的代號／帳號／暱稱；own＝是不是他自己的直播間."""
+    cl = getattr(eng, 'client', None); rid = str(getattr(cl, 'room_id', '') or '')
+    c = eng.__dict__.get('_tlm_gto_host')
+    if c and c[0] == rid and c[1]['ids']: return c[1]
+    info = getattr(cl, 'room_info', None) or {}; ids = set(); did = nick = ''
+    for d in (info, info.get('room_info') if isinstance(info, dict) else None, info.get('data') if isinstance(info, dict) else None):
+        if not isinstance(d, dict): continue
+        ow = d.get('owner') if isinstance(d.get('owner'), dict) else {}
+        for v in (d.get('owner_user_id'), ow.get('id'), ow.get('id_str')):
+            if v not in (None, '', 0, '0'): ids.add(str(v))
+        did = did or str(ow.get('display_id') or '').strip().lower(); nick = nick or str(ow.get('nickname') or '')
+    me = str(getattr(eng, 'username', '') or '').lower(); own = (not did) or did == me
+    H = {'ids': ids if own else set(), 'me': me, 'did': did, 'nick': nick if own else '', 'nick2': str(getattr(eng, 'display_name', '') or '') if own else '', 'own': own}   # nick＝TikTok 直播間資訊給的（可以拿來說「不是他」）；nick2＝程式記的（只拿來說「是他」）
+    eng.__dict__['_tlm_gto_host'] = (rid, H)
+    return H
+
+
+def _gto_mine(H, who):
+    """(是不是送給這位主播, 怎麼判斷的). 只有「看得出來是送給別人」才算別人的；看不出來的照舊算主播的."""
+    tid, tn, uid, did, un = who
+    if tid:                                                                     # 多人連線：to_member＝這個禮物送給台上哪一位
+        if tn and tn in (H['nick'], H.get('nick2')): return True, 'member_nick'
+        if H['ids']: return tid in H['ids'], 'member'
+        if tn and H['nick']: return False, 'member_nick'
+        return True, 'member?'
+    if uid and H['ids']: return uid in H['ids'], 'id'
+    if did: return (did.lower() == H['me'] or (H['own'] and bool(H['did']) and did.lower() == H['did'])), 'uid'
+    return True, ('id?' if uid else '')
+
+
+def _gto_write(rec):
+    """一筆寫進 _DB_SSD\\gift_to\\日期.jsonl（一天最多 3 萬筆；留 14 天）."""
+    S = _gto_state(); day = time.strftime('%Y%m%d')
+    with S['lk']:
+        if S['day'] != day: S['day'] = day; S['lines'] = 0
+        if S['lines'] >= 30000: return
+        S['lines'] += 1
+        d = Path(PACKAGE_ROOT) / '_DB_SSD' / 'gift_to'
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / f'{day}.jsonl', 'a', encoding='utf-8') as fh: fh.write(json.dumps(rec, ensure_ascii=False) + '\n')
+        except Exception: return
+        if S.get('clean') != day:
+            S['clean'] = day
+            try:
+                for f in d.glob('*.jsonl'):
+                    if f.stem < time.strftime('%Y%m%d', time.localtime(time.time() - 14 * 86400)): f.unlink()
+            except Exception: pass
+
+
+def _gto_note(eng, event):
+    """on_gift 呼叫 _real_ts 的時候（還沒寫進資料庫）：判斷送給誰；送給別人的先記在引擎上，等一下 _dedup 回 True 讓 on_gift 直接結束."""
+    eng.__dict__['_tlm_gto'] = None
+    S = _gto_state(); now = time.time()
+    if now - float(S.get('off_t') or 0) > 60:                                   # 緊急開關：_DB_SSD\gift_to_off 存在＝照舊全部算主播的
+        S['off_t'] = now
+        try: S['off'] = (Path(PACKAGE_ROOT) / '_DB_SSD' / 'gift_to_off').exists()
+        except Exception: S['off'] = False
+    gift = event.gift; core_ = sys.modules.get(LiveEngine.__module__) or sys.modules.get('core')
+    try: eid = core_.event_id(event)
+    except Exception: eid = ''
+    who = _gto_who(event); H = _gto_host(eng); u_ = getattr(event, 'user', None)
+    fi_ = str(getattr(u_, 'id', '') or ''); fd_ = str(getattr(u_, 'display_id', '') or getattr(u_, 'unique_id', '') or '').lower()
+    if fi_ in ('0',): fi_ = ''
+    if (who[0] and who[0] == fi_) or (who[2] and who[2] == fi_) or (who[3] and fd_ and who[3].lower() == fd_):   # 「送給誰」跟送禮的人一樣＝欄位不可信（不會送給自己）→ 當作看不出來
+        who = ('' if who[0] == fi_ else who[0], who[1], '' if who[2] == fi_ else who[2], '' if (who[3] and who[3].lower() == fd_) else who[3], who[4])
+    mine, why = _gto_mine(H, who)
+    if S['off']: mine = True
+    S['n_all'] = int(S.get('n_all') or 0) + 1
+    try: cnt = int(getattr(event, 'repeat_count', 1) or 1); each = int(getattr(gift, 'diamond_count', 0) or 0); ty = int(getattr(gift, 'type', 0) or 0)
+    except Exception: cnt, each, ty = 1, 0, 0
+    sid = getattr(eng, 'session_id', None)
+    ss = eng.__dict__.get('_tlm_gto_ss')
+    if not ss or ss.get('sid') != sid: ss = eng.__dict__['_tlm_gto_ss'] = {'sid': sid, 'n': 0, 'smp': 0, 'cmb': 0}
+    ss['n'] += 1
+    sample = (not mine) or ss['n'] <= 3 or (any(who) and ss['smp'] < 40) or (ty != 1 and cnt > 1 and ss['cmb'] < 20)
+    if sample:
+        if mine and any(who): ss['smp'] += 1
+        if ty != 1 and cnt > 1: ss['cmb'] += 1
+        rec = {'t': round(now, 1), 'u': str(getattr(eng, 'username', '') or ''), 'sid': sid, 'eid': eid, 'g': str(getattr(gift, 'name', '') or ''), 'gid': str(getattr(gift, 'id', '') or ''),
+               'ty': ty, 'c': cnt, 'e': each, 'd': cnt * each, 're': int(getattr(event, 'repeat_end', 0) or 0), 'cc': int(getattr(event, 'combo_count', 0) or 0), 'gc': int(getattr(event, 'group_count', 0) or 0),
+               'fr': str(getattr(u_, 'display_id', '') or getattr(u_, 'unique_id', '') or ''), 'fi': fi_, 'tm': who[0], 'tn': who[1], 'tu': who[2], 'td': who[3], 'tun': who[4],
+               'hid': sorted(H['ids'])[:3], 'hd': H['did'], 'own': H['own'], 'mine': bool(mine), 'why': why}
+        try: _gto_write(rec)
+        except Exception: pass
+    if not mine:
+        W = S['why']; W[why] = int(W.get(why) or 0) + 1
+        eng.__dict__['_tlm_gto'] = (eid, cnt * each, who[1] or who[4] or who[3] or who[0] or who[2])
+
+
+def _gto_skip(eng, x):
+    """送給別人的禮物：不算進這位主播（不寫 gifts、不加 💎），只記數字."""
+    eid, dia, to = x; S = _gto_state()
+    S['n'] = int(S.get('n') or 0) + 1; S['d'] = int(S.get('d') or 0) + int(dia or 0)
+    u = str(getattr(eng, 'username', '') or ''); b = S['by'].setdefault(u, [0, 0, {}]); b[0] += 1; b[1] += int(dia or 0)
+    if to: b[2][to] = int(b[2].get(to) or 0) + int(dia or 0)
+    if len(b[2]) > 30: b[2] = dict(sorted(b[2].items(), key=lambda kv: -kv[1])[:20])
+    st = getattr(eng, 'stats', None)
+    if isinstance(st, dict): st['gift_other_n'] = int(st.get('gift_other_n') or 0) + 1; st['gift_other_diamonds'] = int(st.get('gift_other_diamonds') or 0) + int(dia or 0)
+
+
+def _patch_gift_to():
+    """V1.2.78 LOG／你 12/01：「部分主播的鑽石怎麼會那麼多」→ 禮物加總沒看「送給誰」：多人連線時，觀眾送給台上來賓的禮物也從主播的直播間傳過來
+    （GiftEvent 的 to_member_id／to_member_nickname），以前全部算成主播的。改：送給別人的不算進這位主播（不寫 gifts、不加 💎），另外記在 stats 的
+    gift_other_*、_DB_SSD\\gift_to\\日期.jsonl（也記一些樣本給 Claude 看判斷對不對）。看不出送給誰的照舊算主播的。
+    掛法：on_gift 先呼叫 self._real_ts(event)（拿得到 event）→ 判斷；送給別人的接著 self._dedup('gift', eid) 回 True → on_gift 直接結束（core.py 不用改、正在連著的也馬上生效）."""
+    try:
+        L = LiveEngine
+        if getattr(L, '_tlm_gto_code', None) is _patch_gift_to.__code__: return
+        cur = L.__dict__.get('_real_ts'); o_rt = cur._tlm_gto_inner if getattr(cur, '_tlm_gto_inner', None) is not None else cur
+        cur2 = L.__dict__.get('_dedup'); o_dd = cur2._tlm_gto_inner if getattr(cur2, '_tlm_gto_inner', None) is not None else cur2
+        if o_rt is None or o_dd is None: return
+        def _real_ts(self, event):
+            try:
+                if getattr(event, 'gift', None) is not None and hasattr(event, 'repeat_count') and not bool(getattr(event, 'streaking', False)): _gto_note(self, event)
+            except Exception: pass
+            return o_rt(self, event)
+        def _dedup(self, bucket, key, window=None):
+            if bucket == 'gift':
+                x = self.__dict__.get('_tlm_gto')
+                if x is not None:
+                    self.__dict__['_tlm_gto'] = None
+                    if x[0] == key:
+                        if not o_dd(self, bucket, key, window):
+                            try: _gto_skip(self, x)
+                            except Exception: pass
+                        return True
+            return o_dd(self, bucket, key, window)
+        _real_ts._tlm_gto_inner = o_rt; _dedup._tlm_gto_inner = o_dd
+        L._real_ts = _real_ts; L._dedup = _dedup; L._tlm_gto_code = _patch_gift_to.__code__
+    except Exception: pass
+
+
 def _song_from_comment(text):
     """V0.6.51 點歌: # at the start (whole rest, as before) or # in the middle (「可以點歌嗎 #淚橋 謝謝」→ 淚橋: up to the next space / punctuation)."""
     raw = str(text or '').strip()
@@ -49865,6 +50080,8 @@ def _cg_patch():
             if rid_: D['s'].add(rid_)
             return r
         F._tlm_orig_call = of; F.__call__ = sign_call
+    except Exception: pass
+    try: _patch_gift_to()                                             # V1.2.78 禮物只算送給主播本人的（_cg_tick 發現 _cg_patch 換了會再跑一次 → 輕量更新也裝得上）
     except Exception: pass
 
 
