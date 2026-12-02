@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.96"
+APP_VERSION = "1.2.97"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13117,9 +13117,12 @@ class MainWindow(QMainWindow):
         return {str(x.get('key')) for x in self._jh_load('items', {}).values() if int(x.get('sid') or 0) == int(sid) and x.get('key') and x.get('hid') not in (2, 3)}   # 👎 藏起來的也算剪過（不要又剪回來）
 
     def _jh_free_gb(self):
-        """V1.2.91 精華那顆（影片庫）還剩幾 GB；讀不到 -1."""
-        try: return round(shutil.disk_usage(str(Path(self.video_root()))).free / 1e9, 1)
-        except Exception: return -1.0
+        """V1.2.91 精華那顆（影片庫）還剩幾 GB；讀不到 -1. V1.2.97 記 30 秒（首頁一直被問）."""
+        c = self.__dict__.get('_jh_free_c')
+        if c and time.time() - c[0] < 30: return c[1]
+        try: v = round(shutil.disk_usage(str(Path(self.video_root()))).free / 1e9, 1)
+        except Exception: v = -1.0
+        self.__dict__['_jh_free_c'] = (time.time(), v); return v
 
     def _jh_space_ok(self, need_s=0.0):
         """V1.2.91 影片庫那顆夠不夠放：至少留 jh.min_free_gb（預設 50 GB）＋這段大概的大小（每秒 1 MB 估）."""

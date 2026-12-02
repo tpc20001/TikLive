@@ -32,6 +32,7 @@ input[type=checkbox],input[type=range]{padding:0}
 #nav{flex:1;min-height:0;overflow-y:auto;background:var(--nav);border-radius:9px;padding:4px 0;margin-top:4px}
 .nh{display:flex;align-items:flex-end;gap:6px;padding:9px 10px 3px;font-size:10.5px;font-weight:800;letter-spacing:.08em;cursor:pointer;user-select:none}.nh em{font-style:normal;font-size:10px;opacity:.75;letter-spacing:0;margin-left:auto}.nh.shut{opacity:.8}.nh:hover{filter:brightness(1.2)}.nh i{flex:1;height:1px;opacity:.28;background:currentColor;margin-bottom:5px}
 .ni{position:relative;display:flex;align-items:center;margin:1px 4px;padding:6px 6px 6px 0;border-radius:7px;cursor:pointer;color:var(--nav_text)}
+.ni .nbj{margin-left:auto;background:#ff3b5c;color:#fff;border-radius:9px;font-size:11px;line-height:17px;padding:0 6px;font-weight:700}
 .ni b{width:28px;text-align:center;font-weight:400;color:var(--muted);flex:none}.ni:hover{background:var(--hover);color:var(--text)}
 .ni.on{color:var(--text_strong);font-weight:800}.ni.on:before{content:'';position:absolute;left:1px;top:5px;bottom:5px;width:3.5px;border-radius:2px;background:var(--gc)}
 .ni.on{background:color-mix(in srgb,var(--gc) 15%,transparent)}.ni.on b{color:var(--gc)}
@@ -418,9 +419,13 @@ function applyTheme(mode){S.mode=mode;const t=THEMES[mode]||THEMES.dark,r=docume
 function drawNav(){const op=[...LS.get("navOpen",NAV_OPEN0),"緊急事件"];   /* V0.8.13 緊急事件預設不顯示（設定 →「🚨 顯示緊急處理工具」打開才出現） */
   const FO=window.FEAT_OFF||{};   /* TK_V0.8.93 暫停的精選／審核不顯示 */
   $("#nav").innerHTML=NAV.map(([g,c,items])=>[g,c,items.filter(x=>!((x[0]===33&&FO.hl)||(x[0]===38&&FO.rv))||x[0]===S.page)]).filter(([g,,items])=>items.length&&(g!=="緊急事件"||window.EMG_SHOW||items.some(x=>x[0]===S.page))).map(([g,c,items])=>{const has=items.some(x=>x[0]===S.page),open=has||op.includes(g);
-    return `<div class="nh${open?" open":" shut"}" style="color:${c}" data-g="${esc(g)}">${esc(g)}<i></i><em>${open?"▾":"▸ "+items.length}</em></div>`+(open?items.map(([id,t,ic])=>`<div class="ni${S.page===id?" on":""}" data-p="${id}" style="--gc:${c}"><b>${ic}</b>${esc(t)}</div>`).join(""):"");}).join("");
+    return `<div class="nh${open?" open":" shut"}" style="color:${c}" data-g="${esc(g)}">${esc(g)}<i></i><em>${open?"▾":"▸ "+items.length}</em></div>`+(open?items.map(([id,t,ic])=>`<div class="ni${S.page===id?" on":""}" data-p="${id}" style="--gc:${c}"><b>${ic}</b>${esc(t)}${id===62&&pcJhNew()?`<span class="nbj" title="精華還沒看過的支數">${pcJhNew()>99?"99+":pcJhNew()}</span>`:""}</div>`).join(""):"");}).join("");
   $$("#nav .ni").forEach(d=>d.onclick=()=>go(+d.dataset.p));
   $$("#nav .nh").forEach(d=>d.onclick=()=>{const g=d.dataset.g,o=LS.get("navOpen",NAV_OPEN0).slice(),i=o.indexOf(g);if(NAV.find(x=>x[0]===g)[2].some(x=>x[0]===S.page))return;if(i>=0)o.splice(i,1);else o.push(g);LS.set("navOpen",o);drawNav();});}
+/* V1.2.97 左邊「🎬 精彩畫面」旁邊的紅色數字＝精華還沒看過的支數（開頁面、每 5 分鐘問一次，只讀） */
+function pcJhNew(){try{return (typeof JH!=="undefined"&&JH.d&&+JH.d.new)||0;}catch(e){return 0;}}
+async function pcJhBadge(){if(document.hidden)return;try{const d=await jhGet("/api/pc/jh/home");if(d&&d.ok&&typeof JH!=="undefined"){const o=pcJhNew();JH.d=d;if(pcJhNew()!==o)drawNav();}}catch(e){}}
+setTimeout(pcJhBadge,5000);setInterval(pcJhBadge,5*60*1000);
 function go(p,arg){S.page=p;LS.set("page",p);drawNav();renderPage(arg);miniSync();}
 function sysHtml(rows){if(!rows||!rows.length)return `<div class="sub" style="text-align:center">電腦狀態讀取中…</div>`;   // V0.6.03 和電腦版同樣的列：名稱、彩色進度條、數值、溫度
   const tc=t=>t>=85?"#ff5c5c":t>=70?"#f0ad4e":"#45d483";
