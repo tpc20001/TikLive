@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.98"
+APP_VERSION = "1.2.99"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13476,7 +13476,7 @@ class MainWindow(QMainWindow):
 
     def _jh_do_dance(self, sid, u, t0, te):
         cfg = self._jh_cfg(); nl = len([1 for x in self.video_recorders]) if hasattr(self, 'video_recorders') else 0
-        F = self._jh_feat(sid, u, rate=(20 if nl >= 15 else 60))
+        F = self._jh_feat(sid, u, rate=(20 if nl >= 15 else 60 if nl > 3 else 120))   # V1.2.99 幾乎沒人在播（白天）就看快一點；硬碟忙照樣會停
         if F == 'wait': return ('wait', 0) if time.time() - te < 3 * 86400 else ('none', 0)
         if F == 'none' or not isinstance(F, dict): return ('none', 0)
         try: sp = (json.loads(_stt_sub_path(sid).read_text(encoding='utf-8')).get('segs') or [])

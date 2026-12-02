@@ -969,6 +969,10 @@ def route(win, sock, method, rest, q, body):
         i_ = str(q.get('id', '')); dl_ = q.get('dl') == '1'
         def work():
             p_ = win._jh_path(i_)
+            if p_ is not None:                                                  # V1.2.99 先在背景把硬碟叫醒（讀 1 byte），送檔時視窗執行緒的 open 就不會等硬碟轉起來
+                try:
+                    with open(p_, 'rb') as f_: f_.read(1)
+                except Exception: pass
             def send(p_=p_):
                 if p_ is None: win._phone_send(sock, '404 Not Found', 'not found'); return
                 win._web_send_file(sock, p_, 'video/mp4', dlname=p_.name if dl_ else '')
