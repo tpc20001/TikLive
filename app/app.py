@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.89"
+APP_VERSION = "1.2.90"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13469,6 +13469,8 @@ class MainWindow(QMainWindow):
                     continue
                 with S['lk']: done[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': g, 'v': self.JH_ALG, 'u': u}
                 self._jh_save('done')
+                cq_ = S.get('cq') or {}
+                if cq_.get(u): cq_[u] = max(0, int(cq_[u]) - 1); S['qn'] = max(0, int(S.get('qn') or 0) - 1)   # V1.2.90 做完一場，「還有幾場在排」馬上扣
                 if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物' if g == 'S' else '💃 跳舞'} {n} 段")
             S['msg'] = '這一輪做完了'
         finally:
@@ -13530,7 +13532,7 @@ class MainWindow(QMainWindow):
                         if int(it.get('sid') or 0) == int(sid) and it.get('k') == 'dance' and not it.get('fb'): it['hid'] = 2
                 self._jh_save('items')
                 st, n = self._jh_do_dance(int(sid), str(u), t0, te)
-                with S['lk']: self._jh_load('done', {})[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': self._jh_grades().get(u, ''), 'v': self.JH_ALG, 'redo': 1}
+                with S['lk']: self._jh_load('done', {})[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': self._jh_grades().get(u, ''), 'v': self.JH_ALG, 'redo': 1, 'u': str(u)}
                 self._jh_save('done'); self._jh_log(f'@{u} #{sid} 重找：{n} 段')
             except Exception as ex: self._jh_log(f'#{sid} 重找失敗：{ex}')
             finally: S['busy'] = False; S['cur'] = ''
@@ -13599,7 +13601,12 @@ class MainWindow(QMainWindow):
                     except Exception: pass
             out.append({'sid': sid, 't0': info.get(sid, 0), 'items': its})
         out.sort(key=lambda s: -(s['t0'] or 0))
-        D = self._jh_load('done', {}); st_ = Counter(v.get('st') for v in D.values() if v.get('u') == u)   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
+        D = self._jh_load('done', {}); mine = {str(x) for x in sids}
+        nu = [int(k) for k, v in D.items() if not v.get('u') and str(k).isdigit() and k not in mine][:900]   # V1.2.90 舊版（1.2.87 以前）記的沒有帳號 → 查資料庫是不是這位的
+        if nu:
+            try: mine |= {str(r_[0]) for r_ in (self._web_db(f"SELECT id FROM sessions WHERE username=? COLLATE NOCASE AND id IN ({','.join('?' * len(nu))})", (u, *nu)) or [])}
+            except Exception: pass
+        st_ = Counter(v.get('st') for k, v in D.items() if v.get('u') == u or (not v.get('u') and k in mine))   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
         return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0),
                 'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0)}
 
