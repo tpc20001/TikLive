@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.80"
+APP_VERSION = "1.2.81"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13323,7 +13323,7 @@ class MainWindow(QMainWindow):
             for ft, *bb in R:
                 if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
                     T.append(round(ra + ft - float(off), 2)); B.append(list(bb)); src.append(len(T))
-        F = {'v': 2, 'sid': int(sid), 't': T, 'b': B, 'rng': rng}
+        F = {'v': 2, 'sid': int(sid), 'u': str(u), 't': T, 'b': B, 'rng': rng}
         try: fp.parent.mkdir(parents=True, exist_ok=True); fp.write_text(json.dumps(F), encoding='utf-8')
         except Exception: pass
         return F
@@ -13384,11 +13384,107 @@ class MainWindow(QMainWindow):
         finally:
             S['busy'] = False; S['cur'] = ''
 
+    # ---------- V1.2.81 回饋、看動作曲線、用新靈敏度重找、合集 ----------
+    def _jh_fb(self, id_, v):
+        """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消."""
+        S = self._jh_S(); id_ = str(id_ or '')
+        with S['lk']:
+            I = self._jh_load('items', {}); it = I.get(id_)
+            if not it: return {'ok': False, 'message': '找不到這一段'}
+            old = int(it.get('fb') or 0); v = 1 if v and int(v) > 0 else (-1 if v and int(v) < 0 else 0); it['fb'] = v
+            if v < 0: it['hid'] = 1
+            elif 'hid' in it and it.get('hid') == 1 and old < 0: it.pop('hid', None)
+        self._jh_save('items'); msg = '已記下'
+        if it.get('k') == 'dance' and v != old:
+            c = self._jh_cfg(); u = str(it.get('u') or ''); s0 = float((c.get('sens') or {}).get(u) or 1.0)
+            s1 = s0 * (0.92 if v < 0 else 1.0) if v else s0 / 0.92 if old < 0 else s0
+            s1 = round(max(0.3, min(3.0, s1)), 2)
+            if s1 != s0:
+                with S['lk']: c.setdefault('sens', {})[u] = s1
+                self._jh_save('cfg'); msg += f'；這位的靈敏度 {s0:.2f} → {s1:.2f}（下一場開始用，或按「用現在的靈敏度重找」）'
+        return {'ok': True, 'message': msg, 'fb': v}
+
+    def _jh_featv(self, sid, u=''):
+        """GET jh/feat：這場的動作曲線（10 秒一點：下半部動作量、有幾條在動）＋用現在靈敏度會抓到的段落（只讀；沒掃過回 none）."""
+        try: F = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
+        except Exception: return {'ok': True, 'none': True}
+        T = F.get('t') or []; B = F.get('b') or []
+        if not T: return {'ok': True, 'none': True}
+        K = len(B[0]); h = K // 2; out = []; i = 0; step = 10.0
+        while i < len(T):
+            j = i; lo = ex = 0.0; n = 0
+            while j < len(T) and T[j] < T[i] + step:
+                b = B[j]; lo += sum(b[h:]) / (K - h); ex += sum(1 for x in b if x >= 2.0); n += 1; j += 1
+            out.append([round(T[i], 1), round(lo / n, 2), round(ex / n, 2)]); i = j
+        c = self._jh_cfg(); u = u or str(F.get('u') or '')
+        try: sp = (json.loads(_stt_sub_path(sid).read_text(encoding='utf-8')).get('segs') or [])
+        except Exception: sp = None
+        segs = self._jh_dance_find(T, B, float((c.get('sens') or {}).get(u) or 1.0), float(c.get('min_len') or 40), sp, cap=(7.0 if self._jh_grades().get(u) == 'AD' else 0.0))
+        return {'ok': True, 'sid': int(sid), 'pts': out, 'segs': segs, 'k': K, 'sp': bool(sp)}
+
+    def _jh_redo(self, sid):
+        """POST jh/redo：用現在的靈敏度重找這場（用存著的動作數字，不用重掃）；舊的跳舞段落藏起來（檔案留著）."""
+        S = self._jh_S()
+        if S['busy']: return {'ok': False, 'message': '背景正在做別的，等一下再按'}
+        r = self._web_db('SELECT username, live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (int(sid),))
+        if not r: return {'ok': False, 'message': '找不到這場'}
+        u, ls, sa, ea = r[0]
+        try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp() if ea else time.time()
+        except Exception: return {'ok': False, 'message': '這場的時間讀不到'}
+        S['busy'] = True
+        def run_():
+            try:
+                with S['lk']:
+                    I = self._jh_load('items', {})
+                    for it in I.values():
+                        if int(it.get('sid') or 0) == int(sid) and it.get('k') == 'dance' and not it.get('fb'): it['hid'] = 2
+                self._jh_save('items')
+                st, n = self._jh_do_dance(int(sid), str(u), t0, te)
+                with S['lk']: self._jh_load('done', {})[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': self._jh_grades().get(u, ''), 'v': self.JH_ALG, 'redo': 1}
+                self._jh_save('done'); self._jh_log(f'@{u} #{sid} 重找：{n} 段')
+            except Exception as ex: self._jh_log(f'#{sid} 重找失敗：{ex}')
+            finally: S['busy'] = False; S['cur'] = ''
+        threading.Thread(target=run_, name='TikLiveJHRedo', daemon=True).start()
+        return {'ok': True, 'message': '開始重找（背景），等一下重新整理'}
+
+    def _jh_combo(self, sid):
+        """POST jh/combo：把這場的禮物精華接成一支合集（同一個手機錄屏剪的，畫面照抄接起來，很快）."""
+        S = self._jh_S()
+        if S['busy']: return {'ok': False, 'message': '背景正在做別的，等一下再按'}
+        I = self._jh_load('items', {})
+        L = sorted([x for x in I.values() if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'gift' and not x.get('hid') and Path(str(x.get('f') or '')).is_file()], key=lambda x: float(x.get('t') or 0))
+        if len(L) < 2: return {'ok': False, 'message': '這場的禮物精華不到 2 段，不用接'}
+        ff = self._experiment_ffmpeg()
+        if not ff: return {'ok': False, 'message': '找不到 ffmpeg'}
+        S['busy'] = True
+        def run_():
+            try:
+                od = Path(str(L[0]['f'])).parent; lst = od / f'_combo_{int(time.time())}.txt'
+                lst.write_text(''.join(f"file '{Path(str(x['f'])).as_posix()}'\n" for x in L), encoding='utf-8')
+                out = od / f'合集_{len(L)}段.mp4'; k_ = 2
+                while out.exists(): out = od / f'合集_{len(L)}段_{k_}.mp4'; k_ += 1
+                tmp = out.with_name(out.stem + '.part.mp4'); S['cur'] = f'#{sid} 接合集'
+                rc, err = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', '-y', str(tmp)], _no_window_kwargs(idle=True), 900)
+                try: lst.unlink()
+                except Exception: pass
+                if rc == 0 and tmp.exists() and tmp.stat().st_size > 10000:
+                    os.replace(str(tmp), str(out)); d = sum(float(x.get('d') or 0) for x in L)
+                    self._jh_add({'k': 'combo', 'u': L[0]['u'], 'sid': int(sid), 't': -1, 'd': round(d, 1), 'f': str(out), 'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L)})
+                    self._jh_log(f"@{L[0]['u']} #{sid} 合集 {len(L)} 段")
+                else:
+                    try: tmp.unlink()
+                    except Exception: pass
+                    self._jh_log(f'#{sid} 合集失敗：{str(err)[-150:]}')
+            finally: S['busy'] = False; S['cur'] = ''
+        threading.Thread(target=run_, name='TikLiveJHCombo', daemon=True).start()
+        return {'ok': True, 'message': f'開始把 {len(L)} 段接成合集（背景），好了會出現在這場最上面'}
+
     # ---------- 網頁 ----------
     def _jh_home(self):
         G = self._jh_grades(); I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
         per = {}
         for it in list(I.values()):
+            if it.get('hid'): continue                                          # V1.2.81 👎／重找藏起來的不算
             u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0})
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN: p['new'] += 1
@@ -13404,7 +13500,7 @@ class MainWindow(QMainWindow):
 
     def _jh_user(self, u):
         u = str(u or ''); I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); cfg = self._jh_cfg()
-        L = [dict(x) for x in I.values() if x.get('u') == u]
+        L = [dict(x) for x in I.values() if x.get('u') == u and not x.get('hid')]
         sids = sorted({int(x['sid']) for x in L}, reverse=True); info = {}
         if sids:
             for sid, ls, sa, ea in self._web_db(f"SELECT id, live_start_epoch, started_at, ended_at FROM sessions WHERE id IN ({','.join('?' * len(sids))})", tuple(sids)) or []:
