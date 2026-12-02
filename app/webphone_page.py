@@ -7617,7 +7617,7 @@ function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();const
   if(!d){R.innerHTML=h+"</div>";return;}
   for(const g of d.groups||[]){const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
     h+=`<div class="jhGH"><i style="background:${G[1]}">${G[0]}</i><span>${G[2]}</span><small>${(g.rows||[]).length} 位${nw?` · 新的 ${nw} 支`:""}</small></div>`;
-    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.n?r.n+" 支":"還沒有"}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
+    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
   R.innerHTML=h+`<div class="jhSt" style="margin-top:14px">S：主播下播後，用手機錄屏那邊的影片，把 ${(d.cfg||{}).s_min||100} 鑽以上的禮物前後剪下來（12 秒內連著送的併成一段）。A／AD／AS：不看禮物，找「站起來、全身在動」的段落整段剪下來（至少 ${(d.cfg||{}).min_len||40} 秒，不限長度）。錄影優先：電腦忙、搬檔中、C 槽吃緊就先等。</div></div>`;}
 function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d.g:"";const G=JHG[g]||[g,"#888",""];
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
@@ -7654,9 +7654,19 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   else if(a==="cfg")jhCfg();}
 function jhGoU(u){if(jhPhone())location.hash="#fxh/"+encodeURIComponent(u);else{JH.u=u;JH.ud=null;jhDraw();jhLoad();}}
 if(typeof document!=="undefined")document.addEventListener("change",e=>{const r=e.target;if(!r||r.dataset.jr!=="sens"||!JH.u)return;const v=+r.value;const sv=document.querySelector(".jhSv");if(sv)sv.textContent=v.toFixed(1);jhPost("/api/pc/jh/cfg",{u:JH.u,sens:v});});
-async function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};const v=prompt(`S 級：幾鑽以上的禮物才剪？（現在 ${c.s_min||100}）\n留空＝不改`,"");if(v===null)return;
-  const d={};if(v.trim())d.s_min=+v;const on=confirm(`精華自動處理：按「確定」＝開（現在${c.on===false?"關":"開"}），「取消」＝暫停`);d.on=on;d.now=on;
-  const r=await jhPost("/api/pc/jh/cfg",d);if(r&&r.message&&typeof toast==="function")toast(r.message);jhLoad(true);}
+function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};let ov=document.getElementById("jhCfgOv");if(ov)ov.remove();ov=document.createElement("div");ov.id="jhCfgOv";
+  ov.style.cssText="position:fixed;inset:0;z-index:9995;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px";
+  ov.innerHTML=`<div style="background:var(--panel,#1b1f27);border:1px solid rgba(140,150,165,.35);border-radius:14px;padding:16px;max-width:420px;width:100%;color:inherit;font-size:14px;line-height:1.6">
+<b style="font-size:16px">⚙ 精華設定</b>
+<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" data-c="on"${c.on===false?"":" checked"}> 自動處理（關掉＝全部暫停）</label>
+<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-c="a_on"${c.a_on===false?"":" checked"}> A／AD／AS 找跳舞段落</label>
+<div style="margin-top:6px">S：幾鑽以上的禮物才剪 <input type="number" data-c="s_min" value="${c.s_min||100}" min="1" style="width:90px"></div>
+<div>跳舞段落至少 <input type="number" data-c="min_len" value="${c.min_len||40}" min="15" max="600" style="width:70px"> 秒</div>
+<div>處理最近 <select data-c="days">${[1,2,3,5,7,14].map(v=>`<option${+(c.days||3)===v?" selected":""}>${v}</option>`).join("")}</select> 天下播的</div>
+<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="jhBtn" data-c="x">取消</button><button class="jhBtn" data-c="run">存＋現在跑一輪</button><button class="jhBtn on" data-c="save">存</button></div></div>`;
+  document.body.appendChild(ov);ov.onclick=async e=>{const b=e.target.closest("[data-c]");if(e.target===ov||(b&&b.dataset.c==="x")){ov.remove();return;}if(!b||!["save","run"].includes(b.dataset.c))return;
+    const q=k=>ov.querySelector(`[data-c="${k}"]`);const d={on:q("on").checked,a_on:q("a_on").checked,s_min:+q("s_min").value||100,min_len:+q("min_len").value||40,days:+q("days").value||3};if(b.dataset.c==="run")d.now=true;
+    const r=await jhPost("/api/pc/jh/cfg",d);if(r&&r.message&&typeof toast==="function")toast(r.message);ov.remove();jhLoad(true);};}
 let JHSN=[],JHSNt=0;function jhSeen(id){JHSN.push(id);clearTimeout(JHSNt);JHSNt=setTimeout(()=>{const ids=JHSN.splice(0);if(ids.length)jhPost("/api/pc/jh/seen",{ids});},1500);}
 function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.length-1,i));let V=document.getElementById("jhV");
   if(!V){V=document.createElement("div");V.id="jhV";V.innerHTML=`<video playsinline controls autoplay></video><div class="bar"><button data-jv="x">✕</button><button data-jv="p">◀ 上一段</button><button data-jv="n">下一段 ▶</button><span class="ttl"></span><button data-jv="up" title="對，是跳舞">👍</button><button data-jv="dn" title="不是跳舞：藏起來，這位的靈敏度降一點">👎</button><button data-jv="a">連播</button></div>`;

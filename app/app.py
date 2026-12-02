@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.82"
+APP_VERSION = "1.2.83"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13217,7 +13217,36 @@ class MainWindow(QMainWindow):
                     self._jh_add({'k': 'gift', 'u': u, 'sid': int(sid), 't': round(e0 + st - t0, 1), 'd': round(b - st, 1), 'f': str(out), 'dia': dia, 'gn': '、'.join(names[:4]),
                                   'who': big[2], 'n': len(c['g'])}); n += 1
                 break
+        if n >= 2:                                                              # V1.2.83 S 自動接成一支合集（畫面照抄接起來，很快）
+            try: self._jh_combo_sync(sid)
+            except Exception as ex: self._jh_log(f'#{sid} 合集失敗：{ex}')
         return ('done', n)
+
+    def _jh_combo_sync(self, sid):
+        """這場的禮物精華（沒藏起來的）接成一支合集；舊的合集藏起來 → 新合集的 id；不到 2 段回 None."""
+        I = self._jh_load('items', {})
+        L = sorted([x for x in I.values() if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'gift' and not x.get('hid') and Path(str(x.get('f') or '')).is_file()], key=lambda x: float(x.get('t') or 0))
+        if len(L) < 2: return None
+        ff = self._experiment_ffmpeg()
+        if not ff: return None
+        od = Path(str(L[0]['f'])).parent; lst = od / f'_combo_{int(time.time())}_{threading.get_ident()}.txt'
+        lst.write_text(''.join(f"file '{Path(str(x['f'])).as_posix()}'\n" for x in L), encoding='utf-8')
+        out = od / f'合集_{len(L)}段.mp4'; k_ = 2
+        while out.exists(): out = od / f'合集_{len(L)}段_{k_}.mp4'; k_ += 1
+        tmp = out.with_name(out.stem + '.part.mp4'); self._jh_S()['cur'] = f'#{sid} 接合集'
+        rc, err = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', '-y', str(tmp)], _no_window_kwargs(idle=True), 900)
+        try: lst.unlink()
+        except Exception: pass
+        if rc != 0 or not tmp.exists() or tmp.stat().st_size < 10000:
+            try: tmp.unlink()
+            except Exception: pass
+            raise RuntimeError(str(err)[-150:])
+        os.replace(str(tmp), str(out))
+        with self._jh_S()['lk']:
+            for x in I.values():
+                if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'combo' and not x.get('hid'): x['hid'] = 3
+        return self._jh_add({'k': 'combo', 'u': L[0]['u'], 'sid': int(sid), 't': -1, 'd': round(sum(float(x.get('d') or 0) for x in L), 1), 'f': str(out),
+                             'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L)})
 
     # ---------- A／AD／AS：跳舞段落 ----------
     def _jh_scan_file(self, ff, path, rate):
@@ -13369,7 +13398,7 @@ class MainWindow(QMainWindow):
     def _jh_work(self):
         S = self._jh_S(); t_end = time.time() + 1200
         try:
-            C = self._jh_cands(); S['qn'] = len(C)
+            C = self._jh_cands(); S['qn'] = len(C); S['cq'] = dict(Counter(c[1] for c in C))
             if not C: S['msg'] = '都做完了'; return
             done = self._jh_load('done', {})
             for sid, u, g, t0, te in C:
@@ -13451,36 +13480,20 @@ class MainWindow(QMainWindow):
         return {'ok': True, 'message': '開始重找（背景），等一下重新整理'}
 
     def _jh_combo(self, sid):
-        """POST jh/combo：把這場的禮物精華接成一支合集（同一個手機錄屏剪的，畫面照抄接起來，很快）."""
+        """POST jh/combo：把這場的禮物精華接成一支合集（背景）."""
         S = self._jh_S()
         if S['busy']: return {'ok': False, 'message': '背景正在做別的，等一下再按'}
         I = self._jh_load('items', {})
-        L = sorted([x for x in I.values() if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'gift' and not x.get('hid') and Path(str(x.get('f') or '')).is_file()], key=lambda x: float(x.get('t') or 0))
-        if len(L) < 2: return {'ok': False, 'message': '這場的禮物精華不到 2 段，不用接'}
-        ff = self._experiment_ffmpeg()
-        if not ff: return {'ok': False, 'message': '找不到 ffmpeg'}
+        n = sum(1 for x in I.values() if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'gift' and not x.get('hid'))
+        if n < 2: return {'ok': False, 'message': '這場的禮物精華不到 2 段，不用接'}
         S['busy'] = True
         def run_():
             try:
-                od = Path(str(L[0]['f'])).parent; lst = od / f'_combo_{int(time.time())}.txt'
-                lst.write_text(''.join(f"file '{Path(str(x['f'])).as_posix()}'\n" for x in L), encoding='utf-8')
-                out = od / f'合集_{len(L)}段.mp4'; k_ = 2
-                while out.exists(): out = od / f'合集_{len(L)}段_{k_}.mp4'; k_ += 1
-                tmp = out.with_name(out.stem + '.part.mp4'); S['cur'] = f'#{sid} 接合集'
-                rc, err = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', '-y', str(tmp)], _no_window_kwargs(idle=True), 900)
-                try: lst.unlink()
-                except Exception: pass
-                if rc == 0 and tmp.exists() and tmp.stat().st_size > 10000:
-                    os.replace(str(tmp), str(out)); d = sum(float(x.get('d') or 0) for x in L)
-                    self._jh_add({'k': 'combo', 'u': L[0]['u'], 'sid': int(sid), 't': -1, 'd': round(d, 1), 'f': str(out), 'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L)})
-                    self._jh_log(f"@{L[0]['u']} #{sid} 合集 {len(L)} 段")
-                else:
-                    try: tmp.unlink()
-                    except Exception: pass
-                    self._jh_log(f'#{sid} 合集失敗：{str(err)[-150:]}')
+                if self._jh_combo_sync(sid): self._jh_log(f'#{sid} 合集 {n} 段')
+            except Exception as ex: self._jh_log(f'#{sid} 合集失敗：{ex}')
             finally: S['busy'] = False; S['cur'] = ''
         threading.Thread(target=run_, name='TikLiveJHCombo', daemon=True).start()
-        return {'ok': True, 'message': f'開始把 {len(L)} 段接成合集（背景），好了會出現在這場最上面'}
+        return {'ok': True, 'message': f'開始把 {n} 段接成合集（背景），好了會出現在這場最上面'}
 
     # ---------- 網頁 ----------
     def _jh_home(self):
@@ -13494,7 +13507,8 @@ class MainWindow(QMainWindow):
         live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
         groups = []
         for g in self.JH_GRADES:
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
+            cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
