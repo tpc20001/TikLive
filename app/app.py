@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.87"
+APP_VERSION = "1.2.88"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13264,17 +13264,29 @@ class MainWindow(QMainWindow):
                     if m: TS.append(float(m.group(1)))
                     elif len(ER) < 30: ER.append(s)
             th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time(); TB = bytes(1 if i > 25 else 0 for i in range(256))
+            t_st = time.time(); pz_tot = 0.0; drv = self._jh_hdd_drv(path)
             try:
                 while True:
                     ch = p.stdout.read(2304)
                     if not ch or len(ch) < 2304: break
                     mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3),))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
-                    if time.time() - last > 5:
+                    if rate and len(TS) >= len(F) > 0:                           # V1.2.88 自己控速度：先停下不讀 → FFmpeg 寫不出來就停（暫停後也不會一口氣追進度）
+                        ahead = TS[len(F) - 1] - float(rate) * (time.time() - t_st - pz_tot)
+                        if ahead > 20: time.sleep(min(1.0, ahead / float(rate)))
+                    if time.time() - last > 2:
                         last = time.time()
                         if _app_closing(): p.kill(); return None
                         try: lv_ = int(self._cg2_level() or 0)
                         except Exception: lv_ = 0
                         if lv_ >= 2: p.kill(); return None
+                        t_p = time.time()                                        # V1.2.88 電腦忙／搬檔／那顆硬碟很忙：先停（不讀 → FFmpeg 也停），好了再繼續；停超過 15 分鐘就下次再掃
+                        while True:
+                            w_ = self._jh_scan_pause(drv)
+                            if not w_: break
+                            self._jh_S()['pz'] = w_
+                            if _app_closing() or time.time() - t_p > 900: p.kill(); self._jh_S()['pz'] = ''; return None
+                            time.sleep(2)
+                        if time.time() - t_p > 0.5: pz_tot += time.time() - t_p; self._jh_S()['pz'] = ''
             finally:
                 try: p.wait(timeout=30)
                 except Exception:
@@ -13285,6 +13297,28 @@ class MainWindow(QMainWindow):
             n = min(len(F), len(TS))
             return [(TS[i],) + F[i] for i in range(n)]
         return []
+
+    def _jh_hdd_drv(self, path):
+        """V1.2.88 這個檔在傳統硬碟 → 磁碟代號（'E:'）；SSD／看不出來回空字串."""
+        try:
+            if self._is_ssd_path(Path(str(path))): return ''
+        except Exception: return ''
+        return (Path(str(path)).drive or '').upper()[:2]
+
+    def _jh_scan_pause(self, drv):
+        """V1.2.88 看動作掃到一半要不要先停：電腦忙、搬檔、別的在剪…（_jh_why_not）或那顆硬碟忙超過 thumb.max_disk（預設 80%）."""
+        try:
+            w = self._jh_why_not()
+            if w and '程式正在關' not in w: return w
+        except Exception: pass
+        if drv:
+            try:
+                lim = float(self.cfg('thumb.max_disk') or 80)
+                d = (getattr(getattr(self, 'sysmon', None), 'data', {}) or {})
+                b = next((float(v) for k, v in (d.get('disk_busy') or {}).items() if str(k).upper()[:2] == drv), None)
+                if lim < 100 and b is not None and b >= lim: return f'{drv} 很忙 {b:.0f}%'
+            except Exception: pass
+        return ''
 
     @staticmethod
     def _jh_dance_find(T, B, sens=1.0, min_len=40.0, speech=None, cap=0.0):
@@ -13537,7 +13571,7 @@ class MainWindow(QMainWindow):
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
         return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
-                'qn': int(S.get('qn') or 0), 'done': len(done), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
+                'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg()}
 
     def _jh_allg(self):
