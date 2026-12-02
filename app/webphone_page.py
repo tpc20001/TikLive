@@ -7665,9 +7665,11 @@ function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};let ov=document.getElementById("jh
 <div style="margin-top:6px">S：幾鑽以上的禮物才剪 <input type="number" data-c="s_min" value="${c.s_min||100}" min="1" style="width:90px"></div>
 <div>跳舞段落至少 <input type="number" data-c="min_len" value="${c.min_len||40}" min="15" max="600" style="width:70px"> 秒</div>
 <div>處理最近 <select data-c="days">${[1,2,3,5,7,14].map(v=>`<option${+(c.days||3)===v?" selected":""}>${v}</option>`).join("")}</select> 天下播的</div>
+<div>CPU 超過 <input type="number" data-c="cpu_max" value="${c.cpu_max||80}" min="30" max="100" style="width:64px"> % 一分鐘就先等</div>
+<div>影片庫那顆剩不到 <input type="number" data-c="min_free" value="${c.min_free||50}" min="5" max="2000" style="width:70px"> GB 就先不剪</div>
 <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="jhBtn" data-c="x">取消</button><button class="jhBtn" data-c="run">存＋現在跑一輪</button><button class="jhBtn on" data-c="save">存</button></div></div>`;
   document.body.appendChild(ov);ov.onclick=async e=>{const b=e.target.closest("[data-c]");if(e.target===ov||(b&&b.dataset.c==="x")){ov.remove();return;}if(!b||!["save","run"].includes(b.dataset.c))return;
-    const q=k=>ov.querySelector(`[data-c="${k}"]`);const d={on:q("on").checked,a_on:q("a_on").checked,s_min:+q("s_min").value||100,min_len:+q("min_len").value||40,days:+q("days").value||3};if(b.dataset.c==="run")d.now=true;
+    const q=k=>ov.querySelector(`[data-c="${k}"]`);const d={on:q("on").checked,a_on:q("a_on").checked,s_min:+q("s_min").value||100,min_len:+q("min_len").value||40,days:+q("days").value||3,cpu_max:+q("cpu_max").value||80,min_free:+q("min_free").value||50};if(b.dataset.c==="run")d.now=true;
     const r=await jhPost("/api/pc/jh/cfg",d);if(r&&r.message&&typeof toast==="function")toast(r.message);ov.remove();jhLoad(true);};}
 let JHSN=[],JHSNt=0;function jhSeen(id){JHSN.push(id);clearTimeout(JHSNt);JHSNt=setTimeout(()=>{const ids=JHSN.splice(0);if(ids.length)jhPost("/api/pc/jh/seen",{ids});},1500);}
 function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.length-1,i));let V=document.getElementById("jhV");
