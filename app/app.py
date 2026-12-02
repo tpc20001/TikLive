@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.97"
+APP_VERSION = "1.2.98"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13112,6 +13112,11 @@ class MainWindow(QMainWindow):
         except Exception: RG = {}
         return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g') in self.JH_GRADES}
 
+    @staticmethod
+    def _jh_gzh(g):
+        try: return _gift_zh(g) or str(g or '')
+        except Exception: return str(g or '')
+
     def _jh_keys(self, sid):
         """V1.2.91 這場已經剪好（沒藏起來）的段落記號（禮物 g開始秒、跳舞 d開始秒）."""
         return {str(x.get('key')) for x in self._jh_load('items', {}).values() if int(x.get('sid') or 0) == int(sid) and x.get('key') and x.get('hid') not in (2, 3)}   # 👎 藏起來的也算剪過（不要又剪回來）
@@ -13252,7 +13257,7 @@ class MainWindow(QMainWindow):
                 a = max(0.0, a); b = min(dur, b)
                 if b - a < 2: break
                 od = od or self._jh_outdir(u, sid, t0)
-                dia = sum(x[1] for x in c['g']); nm = re.sub(r'[\\/:*?"<>|\s]+', '_', big[0])[:20] or '禮物'
+                dia = sum(x[1] for x in c['g']); nm = re.sub(r'[\\/:*?"<>|\s]+', '_', self._jh_gzh(big[0]))[:20] or '禮物'   # V1.2.98 檔名用官方中文禮物名
                 out = od / f"{datetime.fromtimestamp(c['t0']).strftime('%H%M%S')}_{nm}_{dia}鑽.mp4"
                 self._jh_S()['cur'] = f'@{u} 🎁 {nm}'
                 ok, st, out = self._jh_cut(ff, p, a, b, out, aac=True)
@@ -13495,7 +13500,12 @@ class MainWindow(QMainWindow):
                 if ok:
                     rh = self._jh_rhythm(ff, out, 0.0, fb - st)                  # V1.2.86 剪好的那支（小）拿來算節奏，不再讀大檔
                     if rh is not None and rh >= 0.3: sc = round(sc * 1.3, 2)
-                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}'}); n += 1
+                    t_c = ra + st - float(off); pk = None                        # V1.2.98 封面用動最大的那一刻（不是固定中間）
+                    try:
+                        PK = [(sum(bb[4:8]), tt) for tt, bb in zip(F['t'], F['b']) if a <= tt <= b and len(bb) >= 8]
+                        if PK: pk = round(max(0.0, min(fb - st - 0.5, max(PK)[1] - t_c)), 1)
+                    except Exception: pk = None
+                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}', 'pk': pk}); n += 1
                 break
         return ('done', n)
 
@@ -13708,7 +13718,7 @@ class MainWindow(QMainWindow):
             ff = self._experiment_ffmpeg()
             if not ff: return None
             d.mkdir(parents=True, exist_ok=True)
-            t = min(float(it.get('d') or 4) * (0.5 if it.get('k') == 'dance' else 0.35), 30.0); tmp = out.with_name(f'{out.stem}.{threading.get_ident()}.part.jpg')
+            t = float(it['pk']) if it.get('pk') is not None else min(float(it.get('d') or 4) * (0.5 if it.get('k') == 'dance' else 0.35), 30.0); tmp = out.with_name(f'{out.stem}.{threading.get_ident()}.part.jpg')
             for ss in (f'{t:.2f}', '0'):
                 try:
                     subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', ss, '-i', str(p), '-an', '-sn', '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '5', str(tmp)],
