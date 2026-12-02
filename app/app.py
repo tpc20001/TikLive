@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.84"
+APP_VERSION = "1.2.85"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13513,7 +13513,14 @@ class MainWindow(QMainWindow):
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
         return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
-                'qn': int(S.get('qn') or 0), 'done': len(done), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10]}
+                'qn': int(S.get('qn') or 0), 'done': len(done), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
+                'allg': self._jh_allg()}
+
+    def _jh_allg(self):
+        """V1.2.85 每位主播的等級（全部等級；「舊的」頁照等級分組用）."""
+        try: RG = self._rv_grades() or {}
+        except Exception: RG = {}
+        return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g')}
 
     def _jh_user(self, u):
         u = str(u or ''); I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); cfg = self._jh_cfg()
