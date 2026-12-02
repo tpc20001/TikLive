@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.93"
+APP_VERSION = "1.2.94"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13130,8 +13130,19 @@ class MainWindow(QMainWindow):
     def _jh_why_not(self):
         """現在不適合做 → 原因（空字串＝可以）：跟下播後自動剪同一套（程式在關、別的在剪、刪 MP4、電腦忙、搬檔中）；
         V1.2.82 C 槽守門員 2 級才擋（精華寫到影片庫硬碟，C 槽只放很小的封面／數字；1 級常常亮，擋了就永遠做不到）."""
-        try: return self._clipaf_why_not(True)
+        try: w = self._clipaf_why_not(True)
         except Exception as ex: return str(ex)
+        if w: return w
+        try:                                                                    # V1.2.94 精華比別的背景工作更讓：CPU ≥ cpu_max（預設 80%）持續 1 分鐘就先等（一般的「電腦忙」要 95% 兩分鐘）
+            d = (getattr(getattr(self, 'sysmon', None), 'data', {}) or {}); now = time.time()
+            cpu = d.get('cpu') if d.get('t') and now - float(d.get('t') or 0) <= 30 else None
+            lim = float(self._jh_cfg().get('cpu_max') or 80); S = self._jh_S()
+            if cpu is not None and float(cpu) >= lim:
+                S.setdefault('cpu_t', now)
+                if now - float(S['cpu_t']) >= 60: return f'CPU {float(cpu):.0f}%（精華讓錄影先）'
+            else: S.pop('cpu_t', None)
+        except Exception: pass
+        return ''
 
     def _jh_cands(self):
         """[(sid, u, g, 開播 epoch, 下播 epoch)]：S／A／AD／AS、最近 N 天、已經下播、還沒做過的（新的先）."""
@@ -13718,7 +13729,7 @@ class MainWindow(QMainWindow):
         with S['lk']:
             if 'on' in d: c['on'] = bool(d['on'])
             if 'a_on' in d: c['a_on'] = bool(d['a_on'])
-            for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600), ('min_free', 5, 2000)):
+            for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600), ('min_free', 5, 2000), ('cpu_max', 30, 100)):
                 if k in d:
                     try: c[k] = max(lo, min(hi, int(d[k])))
                     except Exception: pass
