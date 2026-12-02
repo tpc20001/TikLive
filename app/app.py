@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.81"
+APP_VERSION = "1.2.82"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13113,8 +13113,9 @@ class MainWindow(QMainWindow):
         return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g') in self.JH_GRADES}
 
     def _jh_why_not(self):
-        """現在不適合做 → 原因（空字串＝可以）：跟下播後自動剪同一套（程式在關、別的在剪、刪 MP4、C 槽守門員、電腦忙、搬檔中）."""
-        try: return self._clipaf_why_not(False)
+        """現在不適合做 → 原因（空字串＝可以）：跟下播後自動剪同一套（程式在關、別的在剪、刪 MP4、電腦忙、搬檔中）；
+        V1.2.82 C 槽守門員 2 級才擋（精華寫到影片庫硬碟，C 槽只放很小的封面／數字；1 級常常亮，擋了就永遠做不到）."""
+        try: return self._clipaf_why_not(True)
         except Exception as ex: return str(ex)
 
     def _jh_cands(self):
@@ -13233,12 +13234,12 @@ class MainWindow(QMainWindow):
                     m = re.search(r'pts_time:\s*([0-9.]+)', s)
                     if m: TS.append(float(m.group(1)))
                     elif len(ER) < 30: ER.append(s)
-            th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time()
+            th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time(); TB = bytes(1 if i > 25 else 0 for i in range(256))
             try:
                 while True:
                     ch = p.stdout.read(2304)
                     if not ch or len(ch) < 2304: break
-                    mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)))   # 上到下 8 條（每條 8 列）
+                    mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3),))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
                     if time.time() - last > 5:
                         last = time.time()
                         if _app_closing(): p.kill(); return None
@@ -13262,7 +13263,9 @@ class MainWindow(QMainWindow):
         n = len(T)
         if n < 15: return []
         sens = max(0.3, min(3.0, float(sens or 1.0)))
-        K = len(B[0]); h = K // 2
+        K = 8 if len(B[0]) >= 9 else len(B[0]); h = K // 2
+        CF = [float(b[8]) if len(b) >= 9 else 0.0 for b in B]                  # V1.2.82 整張有幾成在變：鏡頭在晃／被拿起來走動／燈光閃 → 幾乎整張都變（跳舞只有人那一塊在變）
+        B = [b[:K] for b in B]
         M = [sum(b) / K for b in B]; LO = [sum(b[h:]) / (K - h) for b in B]; UP = [sum(b[:h]) / h for b in B]
         pc = lambda v, q: sorted(v)[int(q * (len(v) - 1))]
         BB = [max(0.6, pc([b[k] for b in B], 0.3)) for k in range(K)]
@@ -13271,7 +13274,7 @@ class MainWindow(QMainWindow):
         bl = max(0.8, pc(LO, 0.3)); bm = max(1.0, pc(M, 0.3))
         tl = max(3.0, bl * 2.5 / sens); tm = max(3.0, bm * 1.8 / sens)
         if cap: tl = min(tl, cap / sens); tm = min(tm, cap / sens)               # A-Dance：大半場都在跳的，「平常」本身就很動 → 動得夠大就算
-        act = [LO[i] >= tl and M[i] >= tm and LO[i] >= 0.3 * UP[i] and EX[i] >= need for i in range(n)]   # 下半部也要動、而且大部分高度都在動（坐著講話只有上面在動）
+        act = [LO[i] >= tl and M[i] >= tm and LO[i] >= 0.3 * UP[i] and EX[i] >= need and CF[i] <= 0.6 for i in range(n)]   # 下半部也要動、而且大部分高度都在動（坐著講話只有上面在動）
         on = [False] * n; j0 = 0; j1 = 0; cnt = 0                                # 前後 15 秒（約 15 張）一半以上在動
         for i in range(n):
             while j1 < n and T[j1] <= T[i] + 15: cnt += act[j1]; j1 += 1
@@ -13323,7 +13326,7 @@ class MainWindow(QMainWindow):
             for ft, *bb in R:
                 if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
                     T.append(round(ra + ft - float(off), 2)); B.append(list(bb)); src.append(len(T))
-        F = {'v': 2, 'sid': int(sid), 'u': str(u), 't': T, 'b': B, 'rng': rng}
+        F = {'v': 3, 'sid': int(sid), 'u': str(u), 't': T, 'b': B, 'rng': rng}
         try: fp.parent.mkdir(parents=True, exist_ok=True); fp.write_text(json.dumps(F), encoding='utf-8')
         except Exception: pass
         return F
@@ -13410,11 +13413,11 @@ class MainWindow(QMainWindow):
         except Exception: return {'ok': True, 'none': True}
         T = F.get('t') or []; B = F.get('b') or []
         if not T: return {'ok': True, 'none': True}
-        K = len(B[0]); h = K // 2; out = []; i = 0; step = 10.0
+        K = 8 if len(B[0]) >= 9 else len(B[0]); h = K // 2; out = []; i = 0; step = 10.0
         while i < len(T):
             j = i; lo = ex = 0.0; n = 0
             while j < len(T) and T[j] < T[i] + step:
-                b = B[j]; lo += sum(b[h:]) / (K - h); ex += sum(1 for x in b if x >= 2.0); n += 1; j += 1
+                b = B[j][:K]; lo += sum(b[h:]) / (K - h); ex += sum(1 for x in b if x >= 2.0); n += 1; j += 1
             out.append([round(T[i], 1), round(lo / n, 2), round(ex / n, 2)]); i = j
         c = self._jh_cfg(); u = u or str(F.get('u') or '')
         try: sp = (json.loads(_stt_sub_path(sid).read_text(encoding='utf-8')).get('segs') or [])
@@ -27028,6 +27031,20 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: pass
             ev += self._logx_jsonl(f, t0, t1)
         files['events.jsonl'] = '\n'.join(ev); n += len(ev)
+        try:                                                                    # V1.2.82 🎬 精華：每一場的動作數字摘要（第 10／30／50／70／90／99 百分位、抓到的段落、👍👎）→ 給 Claude 調跳舞的門檻
+            fd_ = self._jh_d() / 'feat'; JI_ = self._jh_load('items', {}); out_ = []
+            for f in sorted(fd_.glob('*.json'), key=lambda q: -q.stat().st_mtime)[:120] if fd_.exists() else []:
+                try: F_ = json.loads(f.read_text(encoding='utf-8'))
+                except Exception: continue
+                B_ = F_.get('b') or []
+                if not B_: continue
+                K_ = 8 if len(B_[0]) >= 9 else len(B_[0]); h_ = K_ // 2; LO_ = sorted(sum(b[h_:K_]) / (K_ - h_) for b in B_); UP_ = sorted(sum(b[:h_]) / h_ for b in B_)
+                EX_ = sorted(sum(1 for x in b[:K_] if x >= 2.0) for b in B_); CF_ = sorted(float(b[8]) if len(b) >= 9 else 0.0 for b in B_); pq = lambda v: [round(v[int(q * (len(v) - 1))], 2) for q in (0.1, 0.3, 0.5, 0.7, 0.9, 0.99)]
+                sid_ = int(F_.get('sid') or f.stem); its_ = [x for x in JI_.values() if int(x.get('sid') or 0) == sid_ and x.get('k') == 'dance']
+                out_.append({'sid': sid_, 'u': F_.get('u', ''), 'g': self._jh_grades().get(F_.get('u', ''), ''), 'n': len(B_), 'dur': round((F_['t'][-1] - F_['t'][0]) if F_.get('t') else 0), 'lo': pq(LO_), 'up': pq(UP_), 'ex': pq(EX_), 'cf': pq(CF_),
+                             'segs': [[x.get('t'), x.get('d'), x.get('sc'), int(x.get('fb') or 0), int(x.get('hid') or 0)] for x in its_]})
+            if out_: files['jh_feat_summary.json'] = json.dumps(out_, ensure_ascii=False); n += len(out_)
+        except Exception: pass
         try:                                                                    # V1.2.78 禮物送給誰的紀錄（送給別人的全部＋一些樣本）
             gt_ = []
             for f in sorted((Path(PACKAGE_ROOT) / '_DB_SSD' / 'gift_to').glob('*.jsonl')):
@@ -27313,6 +27330,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 o.append(f"📌 標記：這段時間標了 {len(mw_)} 個（剪好 {sum(1 for m in mw_ if m.get('st') == 'done')}、沒剪成 {sum(1 for m in mw_ if m.get('st') == 'fail')}），現在還在等影片 {sum(1 for m in ML_ if m.get('st') == 'wait')} 個"
                          + (f"；{(self.__dict__.get('_fxmk') or {}).get('msg')}" if (self.__dict__.get('_fxmk') or {}).get('msg') else '')
                          + (f"　🔥 熱門時刻：這段時間算了 {sum(1 for v in HC_.values() if t0 <= float(v.get('t') or 0) <= t1)} 場（共記 {len(HC_)} 場）" if HC_ else ''))
+        except Exception: pass
+        try:                                                                    # V1.2.82 🎬 精華新版：做了幾場、每位主播抓到幾段、動作數字的分佈（給 Claude 調門檻）
+            JS_ = self._jh_S(); JD_ = self._jh_load('done', {}); JI_ = self._jh_load('items', {})
+            if JD_ or JI_:
+                c_ = Counter((v.get('g'), v.get('st')) for v in JD_.values()); k_ = Counter(x.get('k') for x in JI_.values() if not x.get('hid'))
+                fb_ = Counter(int(x.get('fb') or 0) for x in JI_.values() if x.get('k') == 'dance')
+                o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、🎞 {k_.get('combo', 0)}；"
+                         + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}")
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
