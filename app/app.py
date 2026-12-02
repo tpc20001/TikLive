@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.99"
+APP_VERSION = "1.2.100"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13144,8 +13144,9 @@ class MainWindow(QMainWindow):
         try:                                                                    # V1.2.94 精華比別的背景工作更讓：CPU ≥ cpu_max（預設 80%）持續 1 分鐘就先等（一般的「電腦忙」要 95% 兩分鐘）
             d = (getattr(getattr(self, 'sysmon', None), 'data', {}) or {}); now = time.time()
             cpu = d.get('cpu') if d.get('t') and now - float(d.get('t') or 0) <= 30 else None
-            lim = float(self._jh_cfg().get('cpu_max') or 80); S = self._jh_S()
-            if cpu is not None and float(cpu) >= lim:
+            lim = float(self._jh_cfg().get('cpu_max') or 80); S = self._jh_S(); hard = max(lim + 12.0, 92.0)
+            self.__dict__['_jh_slow'] = bool(cpu is not None and float(cpu) >= lim)   # V1.2.100 超過上限＝慢慢看（10 倍速、最低優先權）；再高（≥92%）一分鐘才整個停
+            if cpu is not None and float(cpu) >= min(hard, 100.0) and lim < 100:
                 S.setdefault('cpu_t', now)
                 if now - float(S['cpu_t']) >= 60: return f'CPU {float(cpu):.0f}%（精華讓錄影先）'
             else: S.pop('cpu_t', None)
@@ -13315,7 +13316,7 @@ class MainWindow(QMainWindow):
                     if m: TS.append(float(m.group(1)))
                     elif len(ER) < 30: ER.append(s)
             th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time(); TB = bytes(1 if i > 25 else 0 for i in range(256))
-            t_st = time.time(); pz_tot = 0.0; drv = self._jh_hdd_drv(path)
+            t_st = time.time(); pz_tot = 0.0; drv = self._jh_hdd_drv(path); bud = 0.0; bt = time.time()
             WD = {'t': time.time(), 'end': False, 'lim': float(self.__dict__.get('_jh_wd_lim') or 600)}                                 # V1.2.93 看門狗：FFmpeg 卡住 10 分鐘沒東西出來（不是我們自己停的）就關掉，不讓精華整個卡死
             def wd_(pp=p, WD=WD):
                 while not WD['end']:
@@ -13332,8 +13333,10 @@ class MainWindow(QMainWindow):
                     if not ch or len(ch) < 2304: break
                     mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3),))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
                     if rate and len(TS) >= len(F) > 0:                           # V1.2.88 自己控速度：先停下不讀 → FFmpeg 寫不出來就停（暫停後也不會一口氣追進度）
-                        ahead = TS[len(F) - 1] - float(rate) * (time.time() - t_st - pz_tot)
-                        if ahead > 20: time.sleep(min(1.0, ahead / float(rate)))
+                        now_ = time.time(); cr = float(rate) if not self.__dict__.get('_jh_slow') else min(float(rate), 10.0)   # V1.2.100 CPU 有點忙：慢慢看（10 倍速）
+                        bud += cr * max(0.0, now_ - bt); bt = now_
+                        ahead = TS[len(F) - 1] - bud
+                        if ahead > 20: time.sleep(min(1.0, ahead / cr))
                     if time.time() - last > 2:
                         last = time.time()
                         if _app_closing(): p.kill(); return None
@@ -13347,7 +13350,7 @@ class MainWindow(QMainWindow):
                             self._jh_S()['pz'] = w_
                             if _app_closing() or time.time() - t_p > 900: p.kill(); self._jh_S()['pz'] = ''; return None
                             time.sleep(2); WD['t'] = time.time()
-                        if time.time() - t_p > 0.5: pz_tot += time.time() - t_p; self._jh_S()['pz'] = ''
+                        if time.time() - t_p > 0.5: pz_tot += time.time() - t_p; bt = time.time(); self._jh_S()['pz'] = ''   # 停的時間不算預算
             finally:
                 WD['end'] = True
                 try: p.wait(timeout=30)
@@ -13653,7 +13656,7 @@ class MainWindow(QMainWindow):
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
         return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
-                'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
+                'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
     def _jh_allg(self):
