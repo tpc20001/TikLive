@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.85"
+APP_VERSION = "1.2.86"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13360,6 +13360,23 @@ class MainWindow(QMainWindow):
         except Exception: pass
         return F
 
+    def _jh_rhythm(self, ff, src, a, b):
+        """V1.2.86 這一段動作有沒有節奏（跳舞＝跟著拍子一下一下動）：從段落中間取最多 90 秒、每秒 10 張、24×42 灰階相減 → 動作量的自我相關（0.3～1.2 秒一拍）. 0～1，算不出來 None."""
+        d = min(90.0, max(0.0, b - a)); st = a + max(0.0, (b - a - d) / 2)
+        if d < 15: return None
+        try:
+            p = subprocess.run([ff, '-hide_banner', '-nostdin', '-v', 'error', '-threads', '1', '-ss', f'{st:.2f}', '-t', f'{d:.2f}', '-i', str(src), '-map', '0:v:0', '-an', '-sn',
+                                '-vf', 'fps=10,scale=24:42:flags=area,format=gray,tblend=all_mode=difference', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1'],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, **_no_window_kwargs(idle=True))
+            bb = p.stdout; n = len(bb) // 1008
+            if n < 100: return None
+            E = [sum(bb[i * 1008:(i + 1) * 1008]) for i in range(n)]; w = 10; M = []; acc = 0.0; q = []
+            for i in range(n):
+                lo_, hi_ = max(0, i - w), min(n, i + w + 1); M.append(sum(E[lo_:hi_]) / (hi_ - lo_))
+            D = [E[i] - M[i] for i in range(n)]; v = sum(x * x for x in D) or 1.0
+            return round(max(sum(D[i] * D[i + L] for i in range(n - L)) / v for L in range(3, 13)), 2)
+        except Exception: return None
+
     def _jh_do_dance(self, sid, u, t0, te):
         cfg = self._jh_cfg(); nl = len([1 for x in self.video_recorders]) if hasattr(self, 'video_recorders') else 0
         F = self._jh_feat(sid, u, rate=(20 if nl >= 15 else 60))
@@ -13382,7 +13399,9 @@ class MainWindow(QMainWindow):
                 self._jh_S()['cur'] = f'@{u} 💃 剪 {int(b - a)} 秒'
                 ok, st, out = self._jh_cut(ff, files[nm], fa, fb, out)
                 if ok:
-                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc}); n += 1
+                    rh = self._jh_rhythm(ff, out, 0.0, fb - st)                  # V1.2.86 剪好的那支（小）拿來算節奏，不再讀大檔
+                    if rh is not None and rh >= 0.3: sc = round(sc * 1.3, 2)
+                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh}); n += 1
                 break
         return ('done', n)
 
@@ -13542,6 +13561,18 @@ class MainWindow(QMainWindow):
             out.append({'sid': sid, 't0': info.get(sid, 0), 'items': its})
         out.sort(key=lambda s: -(s['t0'] or 0))
         return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0)}
+
+    def _jh_newlist(self):
+        """V1.2.86 GET jh/new：全部還沒看過的（新的場次先、同一場照時間），首頁「▶ 看全部新的」."""
+        I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); G = self._jh_grades()
+        L = [dict(x) for x in I.values() if not x.get('hid') and x.get('id') not in SN and G.get(x.get('u'))]
+        L.sort(key=lambda x: (-int(x.get('sid') or 0), float(x.get('t') or 0)))
+        for x in L[:500]:
+            x.pop('f', None); x['seen'] = False; x['name'] = self.streamer_names.get(x.get('u'), x.get('u'))
+            if x.get('gn'):
+                try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))
+                except Exception: pass
+        return {'ok': True, 'items': L[:500], 'n': len(L)}
 
     def _jh_path(self, id_):
         it = self._jh_load('items', {}).get(str(id_ or ''))

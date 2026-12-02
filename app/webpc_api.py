@@ -960,6 +960,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'fxh/new' and method == 'GET': s_ = q.get('since', ''); _bg(win, sock, lambda: win._fxh_new(s_)); return True                          # V1.2.74 分頁上的小數字（只讀）
     if name == 'fxh/hot' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._hot_feed(q_)); return True                                    # V1.2.74 🔥 熱門時刻（只讀；go=1 只是去算，不改任何東西）
     if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
+    if name == 'jh/new' and method == 'GET': _bg(win, sock, lambda: win._jh_newlist()); return True                                  # V1.2.86 全部還沒看過的（只讀）
     if name == 'jh/user' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_user(u_)); return True
     if name == 'jh/feat' and method == 'GET': s_ = q.get('sid', '0'); u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_featv(s_, u_)); return True   # V1.2.81 這場的動作曲線（只讀）
     if name == 'jh/th' and method == 'GET':

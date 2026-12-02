@@ -7612,7 +7612,7 @@ function jhAvHtml(u,name,live,nw){return `<span class="jhAv"><i>${jhE((String(na
 function jhStatus(d){if(!d)return "讀取中…";const c=d.cfg||{};let s=d.busy?`⏳ 正在做：${jhE(d.cur||"…")}`:(d.msg?`上一輪：${jhE(d.msg)}`:"等下一輪（5 分鐘一次）");
   return s+` · 已處理 ${d.done||0} 場、還有 ${d.qn||0} 場在排 · S 只剪 ≥${c.s_min||100} 鑽的禮物 · 看最近 ${c.days||3} 天${c.on===false?" · ⏸ 已暫停":""}`;}
 function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();const d=JH.d;
-  let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span><button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
+  let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span>${d&&d.new?`<button class="jhBtn on" data-ja="allnew">▶ 看全部新的（${d.new}）</button>`:""}<button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
 <div class="jhSt">${jhStatus(d)}</div>`;
   if(!d){R.innerHTML=h+"</div>";return;}
   for(const g of d.groups||[]){const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
@@ -7631,7 +7631,7 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
     h+=`<div class="jhSs">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")} 開播`:"#"+s.sid}<small>${s.items.length} 段 · #${s.sid}</small>${g==="S"&&ng>=2&&!hasC?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jc="${s.sid}">🎞 接成合集</button>`:""}${g&&g!=="S"?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jr2="${s.sid}" title="用存著的動作數字重新判斷（不用重掃）；舊的段落藏起來">🔄 用現在的靈敏度重找</button>`:""}</div>${g&&g!=="S"?`<canvas class="jhMo" data-ms="${s.sid}" title="這場的動作：灰＝下半部動多少、橘＝會被當成跳舞的段落、藍＝已經剪的"></canvas>`:""}<div class="jhCl">`;
     for(const x of s.items){const gift=x.k==="gift";
       const combo=x.k==="combo";h+=`<button class="jhK${x.seen?"":" nw"}" data-ji="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">${combo?"🎞 合集":gift?"🎁 禮物":"💃 跳舞"}${x.fb>0?" 👍":""}</span><span class="du">${jhT(x.d)}</span>${x.seen?"":'<span class="nb">NEW</span>'}
-<span class="tx"><b>${combo?`${x.n||""} 段接成一支 · 💎 ${(x.dia||0).toLocaleString()}`:gift?jhE(x.gn||"禮物")+` · 💎 ${(x.dia||0).toLocaleString()}`:`跳舞 ${jhT(x.d)}`}</b><small>${combo?"整場的禮物精華":"開播後 "+jhT(x.t)}${gift&&x.who?" · "+jhE(x.who):""}${!gift&&x.sc?` · 動作 ${x.sc}×`:""}</small></span></button>`;k++;}
+<span class="tx"><b>${combo?`${x.n||""} 段接成一支 · 💎 ${(x.dia||0).toLocaleString()}`:gift?jhE(x.gn||"禮物")+` · 💎 ${(x.dia||0).toLocaleString()}`:`跳舞 ${jhT(x.d)}`}</b><small>${combo?"整場的禮物精華":"開播後 "+jhT(x.t)}${gift&&x.who?" · "+jhE(x.who):""}${!gift&&!combo&&x.sc?` · 動作 ${x.sc}×`:""}${x.rh!=null&&x.rh>=0.3?` · 🎵 有節奏`:""}</small></span></button>`;k++;}
     h+=`</div>`;}
   R.innerHTML=h+`</div>`;jhMoLoad();}
 async function jhMoLoad(){const cs=[...(JH.root?JH.root.querySelectorAll("canvas.jhMo"):[])].slice(0,8);for(const c of cs){const sid=c.dataset.ms;let j=JH.mo&&JH.mo[sid];
@@ -7650,6 +7650,7 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   if(a==="back"){if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
   else if(a==="old"){if(jhPhone())location.hash="#fxh/__old";else{JH.u="__old";jhOld();}}
   else if(a==="playall"){jhOpen(0);}
+  else if(a==="allnew"){jhGet("/api/pc/jh/new").then(j=>{if(!j||!j.ok||!(j.items||[]).length)return;JH.L=j.items;jhOpen(0);}).catch(()=>{});}
   else if(a==="seenall"){const ids=JH.L.filter(x=>!x.seen).map(x=>x.id);JH.L.forEach(x=>x.seen=true);jhDraw();jhPost("/api/pc/jh/seen",{ids}).then(()=>jhLoad(true));}
   else if(a==="cfg")jhCfg();}
 function jhGoU(u){if(jhPhone())location.hash="#fxh/"+encodeURIComponent(u);else{JH.u=u;JH.ud=null;jhDraw();jhLoad();}}
@@ -7680,12 +7681,12 @@ function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.l
     let sy=0;V.addEventListener("touchstart",e=>{sy=e.touches[0].clientY;},{passive:true});V.addEventListener("touchend",e=>{const dy=e.changedTouches[0].clientY-sy;if(Math.abs(dy)>90&&e.target.tagName!=="BUTTON"){jhOpen(JH.i+(dy<0?1:-1));}},{passive:true});
     if(jhPhone()){try{history.pushState({jhv:1},"");}catch(e){}window.addEventListener("popstate",jhPop);}}
   const x=L[JH.i],vd=V.querySelector("video");vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.play().catch(()=>{});
-  V.querySelector(".ttl").textContent=`${JH.i+1}/${L.length} · ${x.k==="gift"?"🎁 "+(x.gn||"禮物")+" 💎"+(x.dia||0):"💃 跳舞 "+jhT(x.d)} · 開播後 ${jhT(x.t)}`;V.querySelector('[data-jv="a"]').classList.toggle("on",JH.auto);jhFbBtn(V,x);
+  V.querySelector(".ttl").textContent=`${JH.i+1}/${L.length}${x.name?" · "+x.name:""} · ${x.k==="combo"?"🎞 合集 "+(x.n||"")+" 段 💎"+(x.dia||0):x.k==="gift"?"🎁 "+(x.gn||"禮物")+" 💎"+(x.dia||0):"💃 跳舞 "+jhT(x.d)}${x.t>=0?" · 開播後 "+jhT(x.t):""}`;V.querySelector('[data-jv="a"]').classList.toggle("on",JH.auto);jhFbBtn(V,x);
   if(!x.seen){x.seen=true;jhSeen(x.id);}}
 function jhFbBtn(V,x){const d=x.k==="dance";V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});const u=V.querySelector('[data-jv="up"]'),n=V.querySelector('[data-jv="dn"]');if(u)u.classList.toggle("on",x.fb>0);if(n)n.classList.toggle("on",x.fb<0);}
 function jhPop(){if(document.getElementById("jhV"))jhClose(true);}
 function jhClose(fromPop){const V=document.getElementById("jhV");if(V){try{V.querySelector("video").pause();}catch(e){}V.remove();}document.body.classList.remove("jhvOn");window.removeEventListener("popstate",jhPop);
-  if(!fromPop&&jhPhone()){try{if(history.state&&history.state.jhv)history.back();}catch(e){}}jhDraw();}
+  if(!fromPop&&jhPhone()){try{if(history.state&&history.state.jhv)history.back();}catch(e){}}jhDraw();if(!JH.u)setTimeout(()=>jhLoad(true),1600);}
 function jhOld(){const R=JH.root;if(!R)return;R.onclick=null;
   R.innerHTML=`<div class="jhOldBar"><button class="jhBtn" data-jo="back">← 新的精華</button><b>🕘 舊的（以前用禮物剪的、剪輯成品…都還在）</b><span class="jhGrow"></span><button class="jhBtn" data-jo="tg">▾ 主播</button></div><div class="jhOldG"></div><div id="fxhOldRoot"></div>`;
   R.querySelector('[data-jo="back"]').onclick=()=>{if(jhPhone())location.hash="#fxh";else{JH.u="";jhMount(R);}};
