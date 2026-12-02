@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.91"
+APP_VERSION = "1.2.92"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13138,12 +13138,13 @@ class MainWindow(QMainWindow):
         G = self._jh_grades(); cfg = self._jh_cfg(); done = self._jh_load('done', {})
         if not G: return []
         since = datetime.fromtimestamp(time.time() - max(1, int(cfg.get('days') or 3)) * 86400).strftime('%Y-%m-%d')
-        us = sorted(G); out = []
+        us = sorted(G); out = []; GL = {str(k).lower(): k for k in G}
         for i in range(0, len(us), 400):
             ch = us[i:i + 400]
-            rows = self._web_db(f"SELECT id, username, live_start_epoch, started_at, ended_at, status FROM sessions WHERE started_at >= ? AND username IN ({','.join('?' * len(ch))}) ORDER BY id DESC", (since, *ch)) or []
+            rows = self._web_db(f"SELECT id, username, live_start_epoch, started_at, ended_at, status FROM sessions WHERE started_at >= ? AND username COLLATE NOCASE IN ({','.join('?' * len(ch))}) ORDER BY id DESC", (since, *ch)) or []
             for sid, u, ls, sa, ea, st in rows:
                 if str(sid) in done or not ea or str(st or '').upper() in ('RUNNING', 'LIVE'): continue
+                u = GL.get(str(u).lower(), u)                                    # V1.2.92 審核名單和資料庫的大小寫不一樣也對得上
                 e = self.engines.get(u)
                 if e is not None and getattr(e, 'session_id', None) == sid: continue  # 還在播（斷線等重連中）
                 try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
@@ -13169,7 +13170,10 @@ class MainWindow(QMainWindow):
         S = self._jh_S()
         with S['lk']:
             I = self._jh_load('items', {}); I[it['id']] = it
-        self._jh_save('items'); return it['id']
+        self._jh_save('items')
+        try: self._jh_thumb(it['id'])                                           # V1.2.92 剛剪好、檔案還在記憶體快取裡：順便做封面（打開主播頁就不用一張一張現做、不再去讀硬碟）
+        except Exception: pass
+        return it['id']
 
     def _jh_cut(self, ff, src, a, b, out, aac=False):
         """無損剪一段（從 a 之前最近的關鍵格開始；畫面解不出來才重壓）→ (ok, 實際開始秒數, 檔案).
@@ -13209,7 +13213,7 @@ class MainWindow(QMainWindow):
     # ---------- S：手機錄屏的禮物精華 ----------
     def _jh_do_gift(self, sid, u, t0, te):
         segs = self._pfx_segs(sid)
-        if not segs: return ('wait', 0) if time.time() - te < 86400 else ('none', 0)
+        if not segs: return ('wait', 0) if time.time() - te < 3 * 86400 else ('none', 0)   # V1.2.92 手機錄屏晚一點才匯入也等得到（原本 24 小時）
         cfg = self._jh_cfg(); ff = self._experiment_ffmpeg()
         if not ff: return ('wait', 0)
         rows = self._web_db('SELECT id, ts, gift_name, diamonds, nickname FROM gifts WHERE session_id=? AND diamonds>=? ORDER BY ts', (int(sid), int(cfg.get('s_min') or 100))) or []
@@ -13557,7 +13561,7 @@ class MainWindow(QMainWindow):
         if S['busy']: return {'ok': False, 'message': '背景正在做別的，等一下再按'}
         r = self._web_db('SELECT username, live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (int(sid),))
         if not r: return {'ok': False, 'message': '找不到這場'}
-        u, ls, sa, ea = r[0]
+        u, ls, sa, ea = r[0]; u = {str(k).lower(): k for k in self._jh_grades()}.get(str(u).lower(), u)   # V1.2.92 大小寫照審核名單
         try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp() if ea else time.time()
         except Exception: return {'ok': False, 'message': '這場的時間讀不到'}
         S['busy'] = True
