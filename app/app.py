@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.92"
+APP_VERSION = "1.2.93"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13297,9 +13297,19 @@ class MainWindow(QMainWindow):
                     elif len(ER) < 30: ER.append(s)
             th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time(); TB = bytes(1 if i > 25 else 0 for i in range(256))
             t_st = time.time(); pz_tot = 0.0; drv = self._jh_hdd_drv(path)
+            WD = {'t': time.time(), 'end': False, 'lim': float(self.__dict__.get('_jh_wd_lim') or 600)}                                 # V1.2.93 看門狗：FFmpeg 卡住 10 分鐘沒東西出來（不是我們自己停的）就關掉，不讓精華整個卡死
+            def wd_(pp=p, WD=WD):
+                while not WD['end']:
+                    time.sleep(15)
+                    if not WD['end'] and time.time() - WD['t'] > float(WD.get('lim') or 600):
+                        WD['killed'] = True
+                        try: pp.kill()
+                        except Exception: pass
+                        return
+            threading.Thread(target=wd_, name='TikLiveJHWd', daemon=True).start()
             try:
                 while True:
-                    ch = p.stdout.read(2304)
+                    ch = p.stdout.read(2304); WD['t'] = time.time()
                     if not ch or len(ch) < 2304: break
                     mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3),))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
                     if rate and len(TS) >= len(F) > 0:                           # V1.2.88 自己控速度：先停下不讀 → FFmpeg 寫不出來就停（暫停後也不會一口氣追進度）
@@ -13317,15 +13327,17 @@ class MainWindow(QMainWindow):
                             if not w_: break
                             self._jh_S()['pz'] = w_
                             if _app_closing() or time.time() - t_p > 900: p.kill(); self._jh_S()['pz'] = ''; return None
-                            time.sleep(2)
+                            time.sleep(2); WD['t'] = time.time()
                         if time.time() - t_p > 0.5: pz_tot += time.time() - t_p; self._jh_S()['pz'] = ''
             finally:
+                WD['end'] = True
                 try: p.wait(timeout=30)
                 except Exception:
                     try: p.kill()
                     except Exception: pass
                 th.join(timeout=5)
             if not F and rr and any('readrate' in x for x in ER): continue       # 舊版 ffmpeg 沒有 -readrate
+            if WD.get('killed'): self._jh_log(f'看動作卡住 10 分鐘，先放掉：{Path(str(path)).name}'); return None   # 被看門狗關掉＝這次不算（下次重掃）
             n = min(len(F), len(TS))
             return [(TS[i],) + F[i] for i in range(n)]
         return []
@@ -27493,7 +27505,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 c_ = Counter((v.get('g'), v.get('st')) for v in JD_.values()); k_ = Counter(x.get('k') for x in JI_.values() if not x.get('hid'))
                 fb_ = Counter(int(x.get('fb') or 0) for x in JI_.values() if x.get('k') == 'dance')
                 o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、🎞 {k_.get('combo', 0)}；"
-                         + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}")
+                         + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}"
+                         + f"；共 {round(sum(int(x.get('sz') or 0) for x in JI_.values()) / 1e9, 1)} GB、影片庫剩 {self._jh_free_gb()} GB；等著的 {sum(1 for v in (JS_.get('wt') or {}).values() if float(v or 0) > time.time())} 場"   # V1.2.93
+                         + (f"；暫停中：{JS_.get('pz')}" if JS_.get('pz') else '') + ('；最近：' + ' ／ '.join(str(x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else x) for x in list(JS_.get('log') or [])[-5:]) if JS_.get('log') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
