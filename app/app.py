@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.88"
+APP_VERSION = "1.2.89"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13246,7 +13246,7 @@ class MainWindow(QMainWindow):
             for x in I.values():
                 if int(x.get('sid') or 0) == int(sid) and x.get('k') == 'combo' and not x.get('hid'): x['hid'] = 3
         return self._jh_add({'k': 'combo', 'u': L[0]['u'], 'sid': int(sid), 't': -1, 'd': round(sum(float(x.get('d') or 0) for x in L), 1), 'f': str(out),
-                             'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L)})
+                             'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L), 'parts': [x['id'] for x in L]})
 
     # ---------- A／AD／AS：跳舞段落 ----------
     def _jh_scan_file(self, ff, path, rate):
@@ -13558,7 +13558,7 @@ class MainWindow(QMainWindow):
         G = self._jh_grades(); I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
         per = {}
         for it in list(I.values()):
-            if it.get('hid'): continue                                          # V1.2.81 👎／重找藏起來的不算
+            if it.get('hid') or it.get('k') == 'combo': continue                # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算
             u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0})
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN: p['new'] += 1
@@ -13593,7 +13593,7 @@ class MainWindow(QMainWindow):
         for sid in sids:
             its = sorted([x for x in L if int(x['sid']) == sid], key=lambda x: float(x.get('t') or 0))
             for x in its:
-                x['seen'] = x['id'] in SN; x.pop('f', None)
+                x['seen'] = x['id'] in SN or bool(x.get('parts') and all(i_ in SN for i_ in x['parts'])); x.pop('f', None)   # V1.2.89 合集：裡面每段都看過＝看過
                 if x.get('gn'):
                     try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))   # 官方中文禮物名
                     except Exception: pass
@@ -13606,7 +13606,7 @@ class MainWindow(QMainWindow):
     def _jh_newlist(self):
         """V1.2.86 GET jh/new：全部還沒看過的（新的場次先、同一場照時間），首頁「▶ 看全部新的」."""
         I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); G = self._jh_grades()
-        L = [dict(x) for x in I.values() if not x.get('hid') and x.get('id') not in SN and G.get(x.get('u'))]
+        L = [dict(x) for x in I.values() if not x.get('hid') and x.get('k') != 'combo' and x.get('id') not in SN and G.get(x.get('u'))]   # V1.2.89 合集不重複放
         L.sort(key=lambda x: (-int(x.get('sid') or 0), float(x.get('t') or 0)))
         for x in L[:500]:
             x.pop('f', None); x['seen'] = False; x['name'] = self.streamer_names.get(x.get('u'), x.get('u'))
@@ -13642,9 +13642,11 @@ class MainWindow(QMainWindow):
 
     def _jh_seen_set(self, ids, on=True):
         S = self._jh_S(); n = 0
+        I = self._jh_load('items', {}); ids = [str(x) for x in (ids or [])][:5000]
+        ids = ids + [str(p_) for i in ids for p_ in ((I.get(i) or {}).get('parts') or [])]   # V1.2.89 看了合集＝裡面那幾段也看過
         with S['lk']:
             SN = self._jh_load('seen', {})
-            for i in [str(x) for x in (ids or [])][:5000]:
+            for i in ids:
                 if on and i not in SN: SN[i] = round(time.time()); n += 1
                 elif not on and i in SN: SN.pop(i, None); n += 1
         if n: self._jh_save('seen')
