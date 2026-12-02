@@ -1497,7 +1497,7 @@ PAGES[50]={render(pg,arg){pg.innerHTML=`<div class="pg" style="overflow:auto;pad
 PAGES[54]={render(pg,arg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px;max-width:900px"><div id="gfsRoot"></div></div>`;gfsMount(pg.querySelector("#gfsRoot"),arg||window.GIFS_U);}};   /* TK_V1.0.75 */
 PAGES[56]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px;max-width:960px"><div id="yhcRoot"></div></div>`;yhcMount(pg.querySelector("#yhcRoot"));}};   /* TK_V1.0.97 */
 PAGES[59]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px;max-width:1000px"><div id="ruRoot"></div></div>`;rulesMount(pg.querySelector("#ruRoot"));}};   /* V1.1.32 */
-PAGES[62]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px"><div id="fxhRoot"></div></div>`;fxhMount(pg.querySelector("#fxhRoot"));}};   /* V1.2.71 精彩畫面 */
+PAGES[62]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px"><div id="fxhRoot"></div></div>`;jhMount(pg.querySelector("#fxhRoot"));}};   /* V1.2.71 精彩畫面 → V1.2.80 新版精華 */
 PAGES[61]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px"><div id="gavRoot"></div></div>`;gavMount(pg.querySelector("#gavRoot"));}};   /* V1.1.77 禮物陣列影片 */
 PAGES[60]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px"><div id="pfxRoot"></div></div>`;pfxMount(pg.querySelector("#pfxRoot"));}};   /* V1.1.63 手機錄特效 */
 PAGES[58]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px;max-width:900px"><div id="mrgRoot"></div></div>`;mrgMount(pg.querySelector("#mrgRoot"));}};   /* V1.1.25 */

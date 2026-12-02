@@ -959,6 +959,19 @@ def route(win, sock, method, rest, q, body):
     if name == 'fxh/marks' and method == 'GET': i_ = str(q.get('id', '')); _bg(win, sock, lambda: win._mark_info(i_)); return True                 # V1.2.73 📌 標記：狀態（只讀）
     if name == 'fxh/new' and method == 'GET': s_ = q.get('since', ''); _bg(win, sock, lambda: win._fxh_new(s_)); return True                          # V1.2.74 分頁上的小數字（只讀）
     if name == 'fxh/hot' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._hot_feed(q_)); return True                                    # V1.2.74 🔥 熱門時刻（只讀；go=1 只是去算，不改任何東西）
+    if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
+    if name == 'jh/user' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_user(u_)); return True
+    if name == 'jh/th' and method == 'GET':
+        i_ = str(q.get('id', '')); win._img_bg_send(sock, lambda: win._jh_thumb(i_), lane='_jhth_lane'); return True
+    if name == 'jh/file' and method == 'GET':
+        i_ = str(q.get('id', '')); dl_ = q.get('dl') == '1'
+        def work():
+            p_ = win._jh_path(i_)
+            def send(p_=p_):
+                if p_ is None: win._phone_send(sock, '404 Not Found', 'not found'); return
+                win._web_send_file(sock, p_, 'video/mp4', dlname=p_.name if dl_ else '')
+            win._ui_call.emit(send)
+        threading.Thread(target=work, daemon=True).start(); return True
     if name == 'fxh/th' and method == 'GET':
         i_ = str(q.get('id', '')); win._img_bg_send(sock, lambda: win._fxh_thumb(i_), lane='_fxhth_lane'); return True
     if name == 'fxh/file' and method == 'GET':
@@ -1169,6 +1182,8 @@ def route(win, sock, method, rest, q, body):
         J(win._clip_make_bg(sid) if sid else {'ok': True, 'message': '設定已儲存'}); return True
     if name == 'vb/clip/cfg': J(dict(win._clip_set_cfg(d.get('cfg') or {}), ok=True)); return True
     if name == 'vb/clip/star': J(win._clip_star(int(d.get('sid') or 0), str(d.get('f') or ''), bool(d.get('on')))); return True
+    if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
+    if name == 'jh/cfg': J(win._jh_set(d)); return True                                                                    # V1.2.80 精華設定／現在跑一輪（要密碼）
     if name == 'fxh/star': i_, on_ = str(d.get('id') or ''), bool(d.get('on')); _bg(win, sock, lambda: win._fxh_star(i_, on_)); return True   # V1.2.71 精彩畫面收藏（要密碼）
     if name == 'fxh/auto': J(win._clipaf_set(d)); return True                                                              # V1.2.72 開關／鑽石門檻／現在剪一次（要密碼）
     if name == 'fxh/mark': _bg(win, sock, lambda: win._mark_add(d.get('sid'), d.get('t'), d.get('pre') or 30, d.get('post') or 5, now=bool(d.get('now')))); return True   # V1.2.73 📌 標記這一刻（要密碼）

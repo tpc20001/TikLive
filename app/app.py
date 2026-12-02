@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.79"
+APP_VERSION = "1.2.80"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13064,6 +13064,417 @@ class MainWindow(QMainWindow):
         return {'ok': True, 'items': items[:200], 'total': len(items), 'sess': len(SS), 'have': len(SS) - len(miss), 'miss': len(miss), 'busy': bool(S['busy']), 'done': S['done'], 'batch': S['total'], 'msg': S.get('msg') or '',
                 'users': [[uu, str(nm.get(uu) or uu), c] for uu, c in users.most_common(60)], 'lab': lab, 'days': days, 'now': time.time()}
 
+    # ================= V1.2.80 🎬 精華（新版）：S＝手機錄屏的禮物精華；A／AD／AS＝跳舞段落（不看禮物）=================
+    #   你 12/02 13:13：精彩頁改成跟審核一樣（等級分組、一位一個頭像、上面有「新的幾支」）；S 只用手機錄屏那邊的影片剪禮物；
+    #   A 開頭的找「站起來跳舞」那一整段（不限長度）。錄影優先：一次一件、最低優先權、電腦忙／搬檔中／C 槽吃緊就等。
+    #   判斷跳舞（不用另外裝 AI）：ffmpeg 只解關鍵格（大約 2 秒一張）→ 縮成 36×64 灰階 → 跟上一張相減 → 上下分 4 條算「動了多少」；
+    #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
+    JH_ALG = 1
+    JH_GRADES = ('S', 'A', 'AD', 'AS')
+
+    def _jh_d(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'jh'
+
+    def _jh_S(self):
+        S = self.__dict__.get('_jh_s')
+        if S is None:
+            S = self.__dict__['_jh_s'] = {'lk': threading.RLock(), 'items': None, 'done': None, 'seen': None, 'cfg': None, 'busy': False, 't': 0.0, 'msg': '', 'cur': '', 'log': [], 'scan': None}
+        return S
+
+    def _jh_load(self, k, dflt):
+        S = self._jh_S()
+        with S['lk']:
+            if S.get(k) is None:
+                try: S[k] = json.loads((self._jh_d() / f'{k}.json').read_text(encoding='utf-8'))
+                except Exception: S[k] = dflt
+                if not isinstance(S[k], type(dflt)): S[k] = dflt
+            return S[k]
+
+    def _jh_save(self, k):
+        S = self._jh_S()
+        with S['lk']:
+            try:
+                d = self._jh_d(); d.mkdir(parents=True, exist_ok=True); p = d / f'{k}.json'; tp = p.with_suffix(f'.{threading.get_ident()}.tmp')
+                tp.write_text(json.dumps(S.get(k), ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(p))
+            except Exception: pass
+
+    def _jh_cfg(self):
+        c = self._jh_load('cfg', {})
+        for k, v in (('on', True), ('s_min', 100), ('s_pre', 3.0), ('s_post', 12.0), ('a_on', True), ('days', 3), ('min_len', 40), ('sens', {})): c.setdefault(k, v)
+        return c
+
+    def _jh_log(self, m):
+        S = self._jh_S(); S['log'] = (S.get('log') or [])[-40:] + [[round(time.time()), str(m)]]
+        try: self._wd_log('🎬 精華：' + str(m))
+        except Exception: pass
+
+    def _jh_grades(self):
+        try: RG = self._rv_grades() or {}
+        except Exception: RG = {}
+        return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g') in self.JH_GRADES}
+
+    def _jh_why_not(self):
+        """現在不適合做 → 原因（空字串＝可以）：跟下播後自動剪同一套（程式在關、別的在剪、刪 MP4、C 槽守門員、電腦忙、搬檔中）."""
+        try: return self._clipaf_why_not(False)
+        except Exception as ex: return str(ex)
+
+    def _jh_cands(self):
+        """[(sid, u, g, 開播 epoch, 下播 epoch)]：S／A／AD／AS、最近 N 天、已經下播、還沒做過的（新的先）."""
+        G = self._jh_grades(); cfg = self._jh_cfg(); done = self._jh_load('done', {})
+        if not G: return []
+        since = datetime.fromtimestamp(time.time() - max(1, int(cfg.get('days') or 3)) * 86400).strftime('%Y-%m-%d')
+        us = sorted(G); out = []
+        for i in range(0, len(us), 400):
+            ch = us[i:i + 400]
+            rows = self._web_db(f"SELECT id, username, live_start_epoch, started_at, ended_at, status FROM sessions WHERE started_at >= ? AND username IN ({','.join('?' * len(ch))}) ORDER BY id DESC", (since, *ch)) or []
+            for sid, u, ls, sa, ea, st in rows:
+                if str(sid) in done or not ea or str(st or '').upper() in ('RUNNING', 'LIVE'): continue
+                e = self.engines.get(u)
+                if e is not None and getattr(e, 'session_id', None) == sid: continue  # 還在播（斷線等重連中）
+                try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
+                except Exception: continue
+                if time.time() - te < 600: continue
+                g = G.get(u, '')
+                if g == 'S' or cfg.get('a_on', True): out.append((int(sid), str(u), g, t0, te))
+        out.sort(key=lambda x: -x[4])
+        return out
+
+    def _jh_outdir(self, u, sid, t0):
+        nick = self.streamer_names.get(u, u) or u
+        safe = lambda s: re.sub(r'[\\/:*?"<>|\s]+', '_', str(s)).strip('._')[:40] or 'x'
+        d = Path(self.video_root()) / 'TikLive_精華' / f'{safe(nick)}_@{safe(u)}' / f"{datetime.fromtimestamp(t0).strftime('%Y%m%d-%H%M')}_#{sid}"
+        d.mkdir(parents=True, exist_ok=True); return d
+
+    def _jh_add(self, it):
+        import hashlib
+        it['id'] = hashlib.sha1(f"{it['k']}:{it['sid']}:{round(float(it['t']), 1)}:{it['f']}".encode('utf-8')).hexdigest()[:12]
+        it['made'] = round(time.time())
+        S = self._jh_S()
+        with S['lk']:
+            I = self._jh_load('items', {}); I[it['id']] = it
+        self._jh_save('items'); return it['id']
+
+    def _jh_cut(self, ff, src, a, b, out, aac=False):
+        """無損剪一段（從 a 之前最近的關鍵格開始；畫面解不出來才重壓）→ (ok, 實際開始秒數, 檔案).
+        aac＝手機錄屏（MKV、聲音可能是 PCM，MP4 裝不下）：畫面照抄、聲音轉 AAC（很輕）."""
+        kw = _no_window_kwargs(idle=True); tmp = out.with_name(out.stem + '.part.mp4')
+        if aac:
+            kf = self._clip_keyframe(ff, str(src), max(0.0, a), kw); st = kf if kf is not None and a - kf <= 15 else max(0.0, a)
+            rc, _e = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?',
+                                     '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-avoid_negative_ts', 'make_zero', '-use_editlist', '0', '-movflags', '+faststart', '-y', str(tmp)], kw, 300)
+            ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000 and self._clip_video_ok(ff, tmp, kw)
+            if not ok:
+                enc = str(self.cfg('rec.video_encoder') or 'auto')
+                venc = self._video_encoder_args(enc) if enc not in ('auto', '') else ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-threads', '2']
+                st = max(0.0, a)
+                rc, _e = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?'] + venc +
+                                        ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', '-y', str(tmp)], kw, 600)
+                ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000
+        else:
+            ok, _mode, st = self._clip_cut(ff, str(src), max(0.0, a), b, tmp, kw)
+        if ok and tmp.exists():
+            k_ = 2
+            while out.exists(): out = out.with_name(f'{out.stem}_{k_}.mp4'); k_ += 1
+            os.replace(str(tmp), str(out)); return True, float(st), out
+        try: tmp.unlink()
+        except Exception: pass
+        return False, a, out
+
+    # ---------- S：手機錄屏的禮物精華 ----------
+    def _jh_do_gift(self, sid, u, t0, te):
+        segs = self._pfx_segs(sid)
+        if not segs: return ('wait', 0) if time.time() - te < 86400 else ('none', 0)
+        cfg = self._jh_cfg(); ff = self._experiment_ffmpeg()
+        if not ff: return ('wait', 0)
+        rows = self._web_db('SELECT id, ts, gift_name, diamonds, nickname FROM gifts WHERE session_id=? AND diamonds>=? ORDER BY ts', (int(sid), int(cfg.get('s_min') or 100))) or []
+        if not rows: return ('done', 0)
+        CL = []                                                                 # 12 秒內連著送的併成一段
+        for rid, ts, g, dd, nk in rows:
+            if CL and float(ts) - CL[-1]['t1'] <= 12: c = CL[-1]; c['t1'] = float(ts); c['g'].append((str(g or ''), int(dd or 0), str(nk or '')))
+            else: CL.append({'t0': float(ts), 't1': float(ts), 'g': [(str(g or ''), int(dd or 0), str(nk or ''))]})
+        n = 0; od = None
+        for c in CL:
+            why = self._jh_why_not()
+            if why: return ('wait', n)
+            big = max(c['g'], key=lambda x: x[1]); dp = None
+            try: dp = self._pfx_gdef(big[0])
+            except Exception: dp = None
+            pre, post = (dp[0], dp[1]) if dp else (float(cfg.get('s_pre') or 3), float(cfg.get('s_post') or 12))
+            for p, e0, dur, _al, _ix in segs:
+                a = c['t0'] - e0 - pre; b = c['t1'] - e0 + post
+                if b <= 0 or a >= dur: continue
+                a = max(0.0, a); b = min(dur, b)
+                if b - a < 2: break
+                od = od or self._jh_outdir(u, sid, t0)
+                dia = sum(x[1] for x in c['g']); nm = re.sub(r'[\\/:*?"<>|\s]+', '_', big[0])[:20] or '禮物'
+                out = od / f"{datetime.fromtimestamp(c['t0']).strftime('%H%M%S')}_{nm}_{dia}鑽.mp4"
+                self._jh_S()['cur'] = f'@{u} 🎁 {nm}'
+                ok, st, out = self._jh_cut(ff, p, a, b, out, aac=True)
+                if ok:
+                    names = []
+                    for gn, _d, _n in c['g']:
+                        if gn not in names: names.append(gn)
+                    self._jh_add({'k': 'gift', 'u': u, 'sid': int(sid), 't': round(e0 + st - t0, 1), 'd': round(b - st, 1), 'f': str(out), 'dia': dia, 'gn': '、'.join(names[:4]),
+                                  'who': big[2], 'n': len(c['g'])}); n += 1
+                break
+        return ('done', n)
+
+    # ---------- A／AD／AS：跳舞段落 ----------
+    def _jh_scan_file(self, ff, path, rate):
+        """一個 MP4 → [(檔內秒數, 8 條由上到下的動作量)]（只解關鍵格、36×64 灰階、跟上一張相減）；中途要停回 None."""
+        cmd0 = [ff, '-hide_banner', '-nostdin', '-v', 'info', '-skip_frame', 'nokey', '-threads', '1']
+        tail = ['-i', str(path), '-map', '0:v:0', '-an', '-sn', '-vf', 'scale=36:64:flags=area,format=gray,tblend=all_mode=difference,showinfo', '-vsync', '0', '-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1']
+        for rr in ([['-readrate', str(rate)]] if rate else []) + [[]]:
+            p = subprocess.Popen(cmd0 + rr + tail, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_no_window_kwargs(idle=True))
+            TS = []; ER = []
+            def rd(pp=p):
+                for ln in pp.stderr:
+                    try: s = ln.decode('utf-8', 'ignore')
+                    except Exception: continue
+                    m = re.search(r'pts_time:\s*([0-9.]+)', s)
+                    if m: TS.append(float(m.group(1)))
+                    elif len(ER) < 30: ER.append(s)
+            th = threading.Thread(target=rd, daemon=True); th.start(); F = []; last = time.time()
+            try:
+                while True:
+                    ch = p.stdout.read(2304)
+                    if not ch or len(ch) < 2304: break
+                    mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)))   # 上到下 8 條（每條 8 列）
+                    if time.time() - last > 5:
+                        last = time.time()
+                        if _app_closing(): p.kill(); return None
+                        try: lv_ = int(self._cg2_level() or 0)
+                        except Exception: lv_ = 0
+                        if lv_ >= 2: p.kill(); return None
+            finally:
+                try: p.wait(timeout=30)
+                except Exception:
+                    try: p.kill()
+                    except Exception: pass
+                th.join(timeout=5)
+            if not F and rr and any('readrate' in x for x in ER): continue       # 舊版 ffmpeg 沒有 -readrate
+            n = min(len(F), len(TS))
+            return [(TS[i],) + F[i] for i in range(n)]
+        return []
+
+    @staticmethod
+    def _jh_dance_find(T, B, sens=1.0, min_len=40.0, speech=None, cap=0.0):
+        """關鍵格的時間 T（開播第幾秒）、四條動作量 B → [(開始, 結束, 分數)]."""
+        n = len(T)
+        if n < 15: return []
+        sens = max(0.3, min(3.0, float(sens or 1.0)))
+        K = len(B[0]); h = K // 2
+        M = [sum(b) / K for b in B]; LO = [sum(b[h:]) / (K - h) for b in B]; UP = [sum(b[:h]) / h for b in B]
+        pc = lambda v, q: sorted(v)[int(q * (len(v) - 1))]
+        BB = [max(0.6, pc([b[k] for b in B], 0.3)) for k in range(K)]
+        EX = [sum(1 for k in range(K) if b[k] >= max(2.0, 2.0 * BB[k] / sens)) for b in B]   # 有幾條在動＝人有多「高」（站著全身入鏡＝大部分都在動；坐著只有上面幾條）
+        need = max(2, int(round(K * 0.6)))
+        bl = max(0.8, pc(LO, 0.3)); bm = max(1.0, pc(M, 0.3))
+        tl = max(3.0, bl * 2.5 / sens); tm = max(3.0, bm * 1.8 / sens)
+        if cap: tl = min(tl, cap / sens); tm = min(tm, cap / sens)               # A-Dance：大半場都在跳的，「平常」本身就很動 → 動得夠大就算
+        act = [LO[i] >= tl and M[i] >= tm and LO[i] >= 0.3 * UP[i] and EX[i] >= need for i in range(n)]   # 下半部也要動、而且大部分高度都在動（坐著講話只有上面在動）
+        on = [False] * n; j0 = 0; j1 = 0; cnt = 0                                # 前後 15 秒（約 15 張）一半以上在動
+        for i in range(n):
+            while j1 < n and T[j1] <= T[i] + 15: cnt += act[j1]; j1 += 1
+            while T[j0] < T[i] - 15: cnt -= act[j0]; j0 += 1
+            on[i] = (j1 - j0) >= 4 and cnt / (j1 - j0) >= 0.5
+        segs = []
+        for i in range(n):
+            if not on[i]: continue
+            if segs and T[i] - segs[-1][1] <= 20: segs[-1][1] = T[i]; segs[-1][2].append(i)
+            else: segs.append([T[i], T[i], [i]])
+        SPK = []
+        if speech:
+            tot = sum(len(str(x[2] or '')) for x in speech); span = max(60.0, T[-1] - T[0])
+            avg = tot / span
+            for a, b, ix in segs:
+                ch = sum(len(str(x[2] or '')) for x in speech if x[0] < b and x[1] > a)
+                SPK.append((ch / max(1.0, b - a)) / avg if avg > 0 else 0.0)
+        out = []
+        for k, (a, b, ix) in enumerate(segs):
+            a = max(T[0], a - 4); b = b + 4
+            if b - a < min_len: continue
+            sc = sum(LO[i] for i in ix) / len(ix) / bl
+            if SPK:
+                r = SPK[k]
+                if r > 1.3: sc *= 0.6                                            # 講話比平常多：比較不像在跳舞
+                elif r < 0.5: sc *= 1.2
+            out.append((round(a, 1), round(b, 1), round(sc, 2)))
+        return out
+
+    def _jh_feat(self, sid, u, rate=60):
+        """這一場每張關鍵格的動作量（存 _DB_SSD\\jh\\feat\\場次.json，掃過就不用再掃）；還不能掃回 'wait'／沒有影片回 'none'."""
+        fp = self._jh_d() / 'feat' / f'{int(sid)}.json'
+        try: return json.loads(fp.read_text(encoding='utf-8'))
+        except Exception: pass
+        try: rng = self._hist_ranges(sid)
+        except Exception: rng = []
+        files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}
+        if not rng: return 'wait'                                               # 還沒有影片（還在轉／沒錄到）：等；3 天後放棄
+        if any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return 'wait'
+        ff = self._experiment_ffmpeg()
+        if not ff: return 'wait'
+        T = []; B = []; src = []
+        for ra, rb, nm, off in rng:
+            why = self._jh_why_not()
+            if why: return 'wait'
+            self._jh_S()['cur'] = f'@{u} 💃 看動作 {nm}'
+            R = self._jh_scan_file(ff, files[nm], rate)
+            if R is None: return 'wait'
+            for ft, *bb in R:
+                if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
+                    T.append(round(ra + ft - float(off), 2)); B.append(list(bb)); src.append(len(T))
+        F = {'v': 2, 'sid': int(sid), 't': T, 'b': B, 'rng': rng}
+        try: fp.parent.mkdir(parents=True, exist_ok=True); fp.write_text(json.dumps(F), encoding='utf-8')
+        except Exception: pass
+        return F
+
+    def _jh_do_dance(self, sid, u, t0, te):
+        cfg = self._jh_cfg(); nl = len([1 for x in self.video_recorders]) if hasattr(self, 'video_recorders') else 0
+        F = self._jh_feat(sid, u, rate=(20 if nl >= 15 else 60))
+        if F == 'wait': return ('wait', 0) if time.time() - te < 3 * 86400 else ('none', 0)
+        if F == 'none' or not isinstance(F, dict): return ('none', 0)
+        try: sp = (json.loads(_stt_sub_path(sid).read_text(encoding='utf-8')).get('segs') or [])
+        except Exception: sp = None
+        sens = float((cfg.get('sens') or {}).get(u) or 1.0)
+        segs = self._jh_dance_find(F['t'], F['b'], sens, float(cfg.get('min_len') or 40), sp, cap=(7.0 if self._jh_grades().get(u) == 'AD' else 0.0))
+        if not segs: return ('done', 0)
+        files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}; ff = self._experiment_ffmpeg(); n = 0; od = None
+        for a, b, sc in segs:
+            why = self._jh_why_not()
+            if why: return ('wait', n)
+            for ra, rb, nm, off in F.get('rng') or []:
+                if not (ra - 1 <= a <= rb) or nm not in files: continue
+                fa = float(off) + (a - ra); fb = float(off) + (min(b, rb) - ra)
+                od = od or self._jh_outdir(u, sid, t0)
+                out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_跳舞_{int(round(b - a))}秒.mp4"
+                self._jh_S()['cur'] = f'@{u} 💃 剪 {int(b - a)} 秒'
+                ok, st, out = self._jh_cut(ff, files[nm], fa, fb, out)
+                if ok:
+                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc}); n += 1
+                break
+        return ('done', n)
+
+    # ---------- 背景工作 ----------
+    def _jh_tick(self):
+        """_anom_tick 每分鐘（主執行緒，只看時間）：5 分鐘一輪，開背景執行緒."""
+        S = self._jh_S(); now = time.time()
+        if S['busy'] or now - float(S['t'] or 0) < 300: return
+        if not self._jh_cfg().get('on', True): return
+        S['t'] = now; S['busy'] = True
+        threading.Thread(target=self._jh_work, name='TikLiveJH', daemon=True).start()
+
+    def _jh_work(self):
+        S = self._jh_S(); t_end = time.time() + 1200
+        try:
+            C = self._jh_cands(); S['qn'] = len(C)
+            if not C: S['msg'] = '都做完了'; return
+            done = self._jh_load('done', {})
+            for sid, u, g, t0, te in C:
+                why = self._jh_why_not()
+                if why: S['msg'] = f'先等：{why}'; return
+                if time.time() > t_end: S['msg'] = '這一輪做到這裡，5 分鐘後繼續'; return
+                S['cur'] = f'@{u} #{sid}'
+                try: st, n = self._jh_do_gift(sid, u, t0, te) if g == 'S' else self._jh_do_dance(sid, u, t0, te)
+                except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 失敗：{ex}')
+                if st == 'wait': continue
+                with S['lk']: done[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': g, 'v': self.JH_ALG}
+                self._jh_save('done')
+                if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物' if g == 'S' else '💃 跳舞'} {n} 段")
+            S['msg'] = '這一輪做完了'
+        finally:
+            S['busy'] = False; S['cur'] = ''
+
+    # ---------- 網頁 ----------
+    def _jh_home(self):
+        G = self._jh_grades(); I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
+        per = {}
+        for it in list(I.values()):
+            u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0})
+            p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
+            if it.get('id') not in SN: p['new'] += 1
+        live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
+        groups = []
+        for g in self.JH_GRADES:
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
+            rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
+            groups.append({'g': g, 'rows': rows})
+        S = self._jh_S(); done = self._jh_load('done', {})
+        return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+                'qn': int(S.get('qn') or 0), 'done': len(done), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10]}
+
+    def _jh_user(self, u):
+        u = str(u or ''); I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); cfg = self._jh_cfg()
+        L = [dict(x) for x in I.values() if x.get('u') == u]
+        sids = sorted({int(x['sid']) for x in L}, reverse=True); info = {}
+        if sids:
+            for sid, ls, sa, ea in self._web_db(f"SELECT id, live_start_epoch, started_at, ended_at FROM sessions WHERE id IN ({','.join('?' * len(sids))})", tuple(sids)) or []:
+                try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp()
+                except Exception: t0 = 0
+                info[int(sid)] = t0
+        out = []
+        for sid in sids:
+            its = sorted([x for x in L if int(x['sid']) == sid], key=lambda x: float(x.get('t') or 0))
+            for x in its:
+                x['seen'] = x['id'] in SN; x.pop('f', None)
+                if x.get('gn'):
+                    try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))   # 官方中文禮物名
+                    except Exception: pass
+            out.append({'sid': sid, 't0': info.get(sid, 0), 'items': its})
+        out.sort(key=lambda s: -(s['t0'] or 0))
+        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0)}
+
+    def _jh_path(self, id_):
+        it = self._jh_load('items', {}).get(str(id_ or ''))
+        if not it: return None
+        p = Path(str(it.get('f') or ''))
+        return p if p.is_file() else None
+
+    def _jh_thumb(self, id_):
+        it = self._jh_load('items', {}).get(str(id_ or '')); p = self._jh_path(id_)
+        if not it or p is None: return None
+        d = self._jh_d() / 'th'; out = d / f"{it['id']}.jpg"
+        if out.is_file(): return out
+        with self.__dict__.setdefault('_jh_thsem', threading.BoundedSemaphore(2)):
+            if out.is_file(): return out
+            ff = self._experiment_ffmpeg()
+            if not ff: return None
+            d.mkdir(parents=True, exist_ok=True)
+            t = min(float(it.get('d') or 4) * (0.5 if it.get('k') == 'dance' else 0.35), 30.0); tmp = out.with_name(f'{out.stem}.{threading.get_ident()}.part.jpg')
+            for ss in (f'{t:.2f}', '0'):
+                try:
+                    subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', ss, '-i', str(p), '-an', '-sn', '-frames:v', '1', '-vf', 'scale=360:-2', '-q:v', '5', str(tmp)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40, **_no_window_kwargs(idle=True))
+                except Exception: pass
+                if tmp.is_file() and tmp.stat().st_size > 500: os.replace(str(tmp), str(out)); return out
+        return None
+
+    def _jh_seen_set(self, ids, on=True):
+        S = self._jh_S(); n = 0
+        with S['lk']:
+            SN = self._jh_load('seen', {})
+            for i in [str(x) for x in (ids or [])][:5000]:
+                if on and i not in SN: SN[i] = round(time.time()); n += 1
+                elif not on and i in SN: SN.pop(i, None); n += 1
+        if n: self._jh_save('seen')
+        return {'ok': True, 'n': n}
+
+    def _jh_set(self, d):
+        """POST jh/cfg：開關、S 的鑽石門檻、A 開頭的開關、往前看幾天、某位主播的靈敏度、現在跑一輪."""
+        S = self._jh_S(); c = self._jh_cfg()
+        with S['lk']:
+            if 'on' in d: c['on'] = bool(d['on'])
+            if 'a_on' in d: c['a_on'] = bool(d['a_on'])
+            for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600)):
+                if k in d:
+                    try: c[k] = max(lo, min(hi, int(d[k])))
+                    except Exception: pass
+            if d.get('u') and 'sens' in d:
+                try: c.setdefault('sens', {})[str(d['u'])] = round(max(0.3, min(3.0, float(d['sens']))), 2)
+                except Exception: pass
+        self._jh_save('cfg')
+        if d.get('now') and not S['busy']: S['t'] = 0; self._jh_tick()
+        return {'ok': True, 'message': '已存' + ('，開始跑一輪' if d.get('now') else '')}
+
     def _shr_dir(self):
         return self._edit_roots()[0] / '_share'
 
@@ -24983,6 +25394,8 @@ try { NLConnect | Out-Null; Unset
         try: self._repeat_tick()                                                # V1.2.64 同一個失敗一小時重複幾百次 → 畫面上的資源異常提醒
         except Exception: pass
         try: self._clipaf_tick()                                                # V1.2.72 下播後自動剪禮物片段（預設關）
+        except Exception: pass
+        try: self._jh_tick()                                                    # V1.2.80 🎬 精華（S 手機禮物／A 開頭跳舞）
         except Exception: pass
         try: self._ssd_heal_tick()                                              # V1.2.20 SSD 轉好沒排隊的放回排隊
         except Exception: pass
