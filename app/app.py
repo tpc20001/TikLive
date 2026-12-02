@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.83"
+APP_VERSION = "1.2.84"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15887,13 +15887,13 @@ try { NLConnect | Out-Null; Unset
             big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > c0_ and e[1] >= 1.0]
             if len(big) >= 3 or sum(1 for e in big if e[1] >= 2) >= 2:
                 _gc.freeze(); S['frozen'] = now; S['fz_n'] = int(S.get('fz_n') or 0) + 1; S['cnt_from'] = now
-                self._wd_log(f'🧊 Python 整理記憶體一次卡 {max(e[1] for e in big):.1f} 秒（1 小時 {len(big)} 次）→ 現在的 {_gc.get_freeze_count():,} 個物件先冷凍，之後只整理新的')
+                self._wd_log(f'🧊 Python 整理記憶體一次卡 {max(e[1] for e in big):.1f} 秒（1 小時 {len(big)} 次）→ 現在的物件先冷凍，之後只整理新的')   # V1.2.84 不再數冷凍了幾個：gc.get_freeze_count() 要一個一個數（2400 萬個＝畫面卡 6～7 秒，LOG 12/01 15:28、20:36）
         else:
             big = [e for e in list(S['ev']) if e[2] == 2 and e[0] > float(S['frozen']) and e[1] >= 0.8]
             if len(big) >= 2 and now - float(S['frozen']) >= 1800:
-                t0 = time.perf_counter(); n_ = _gc.collect(2); d = time.perf_counter() - t0; fz0 = _gc.get_freeze_count(); _gc.freeze()
-                S['frozen'] = time.time(); S['rf_n'] = int(S.get('rf_n') or 0) + 1; S['rf_last'] = (round(S['frozen']), round(d, 2), int(n_), _gc.get_freeze_count() - fz0)
-                self._wd_log(f'🧊 冷凍後新的物件又變多（全部掃一遍 {max(e[1] for e in big):.1f} 秒）→ 先整理沒冷凍的（{d:.1f} 秒，收掉 {n_:,} 個）再冷凍 {_gc.get_freeze_count() - fz0:,} 個（第 {S["rf_n"]} 次）')
+                t0 = time.perf_counter(); n_ = _gc.collect(2); d = time.perf_counter() - t0; _gc.freeze()
+                S['frozen'] = time.time(); S['rf_n'] = int(S.get('rf_n') or 0) + 1; S['rf_last'] = (round(S['frozen']), round(d, 2), int(n_), 0)
+                self._wd_log(f'🧊 冷凍後新的物件又變多（全部掃一遍 {max(e[1] for e in big):.1f} 秒）→ 先整理沒冷凍的（{d:.1f} 秒，收掉 {n_:,} 個）再冷凍（第 {S["rf_n"]} 次）')
 
     def _fw_adopt(self):
         """V1.2.60 卡頓紀錄器（_FreezeWatch）一個程式只有一個，VER 一樣就一直沿用開程式時最早那個模組建的那個 →
@@ -15911,8 +15911,8 @@ try { NLConnect | Out-Null; Unset
         import gc as _gc
         S = _gcmon()
         if S.get('frozen'):
-            fz = _gc.get_freeze_count(); _gc.unfreeze(); S['frozen'] = 0.0; S['cnt_from'] = time.time()
-            self._wd_log(f'🧊 {why}：冷凍的 {fz:,} 個物件先拿出來（等下全部整理一次）')
+            _gc.unfreeze(); S['frozen'] = 0.0; S['cnt_from'] = time.time()
+            self._wd_log(f'🧊 {why}：冷凍的物件先拿出來（等下全部整理一次）')
 
     def _bg_takeover_tick(self):
         """V1.2.55 每 60 秒（視窗執行緒、只看時間）：最多 10 分鐘一次，背景檢查熱更新留下的舊版背景迴圈."""
@@ -25186,7 +25186,9 @@ try { NLConnect | Out-Null; Unset
             first[k] = t; R.setdefault(d, set()).add(rid); U.setdefault(d, set()).add(str(u))
             if t - d * 86400 <= sod: early[d] += 1                               # 這一天在「現在這個鐘點」之前開了幾個（推算今天整天）
             if d >= dnow - 7: per_u[str(u)] += 1
-        days = [[d, len(R.get(d, ())), len(U.get(d, ()))] for d in range(d0, dnow)]
+        try: SU = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'sign_used.json').read_text(encoding='utf-8'))   # V1.2.84 每天實際用掉幾個簽章（比資料庫多：連上又失敗的也算）
+        except Exception: SU = {}
+        days = [[d, max(len(R.get(d, ())), int(SU.get(str(d)) or 0)), len(U.get(d, ()))] for d in range(d0, dnow)]
         tn = len(R.get(dnow, ())); full = [x for x in days[-7:] if x[1]]
         rest = [x[1] - early.get(x[0], 0) for x in full]
         pred = tn + (sum(rest) / len(rest) if rest else 0)
@@ -25198,6 +25200,7 @@ try { NLConnect | Out-Null; Unset
         used = len(D.get('s') or ()) if D.get('d') == dnow else 0
         nm_ = getattr(self, 'streamer_names', {}) or {}
         top = [{'u': u, 'n': n, 'nm': str(nm_.get(u) or ''), 'g': str((RG.get(u) or {}).get('g') or '') if isinstance(RG.get(u), dict) else ''} for u, n in per_u.most_common(15)]
+        if used > tn: pred += used - tn; tn = used                              # V1.2.84 實際用掉的比資料庫多 → 照實際的
         out = {'ok': True, 'days': days, 'today': {'day': dnow, 'rooms': tn, 'users': len(U.get(dnow, ())), 'pred': round(pred, 1), 'used': used, 'nows': len(G.get('nows') or {})},
                'roster': roster, 'top': top, 'warn': self.SQ_WARN, 'bad': self.SQ_BAD, 'cap': 100, 'since': d0 * 86400, 't': round(now)}
         out.update(self._sq_fit(days, roster))
@@ -25239,6 +25242,16 @@ try { NLConnect | Out-Null; Unset
         S = self.__dict__.setdefault('_sq_s', {'t': 0, 'busy': False, 'said': {}}); now = time.time()
         G = _cg(); D = G.get('sroom') or {}; dnow = int(now // 86400)
         used = len(D.get('s') or ()) if D.get('d') == dnow else 0
+        if used and S.get('su') != (dnow, used):                                # V1.2.84 記下每天實際用掉幾個（只在數字變的時候寫）
+            S['su'] = (dnow, used)
+            try:
+                fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'sign_used.json'
+                try: SU = json.loads(fp.read_text(encoding='utf-8'))
+                except Exception: SU = {}
+                if int(SU.get(str(dnow)) or 0) < used:
+                    SU[str(dnow)] = used; SU = {k: v for k, v in SU.items() if int(k) >= dnow - 400}
+                    tp = fp.with_suffix('.tmp'); tp.write_text(json.dumps(SU), encoding='utf-8'); os.replace(str(tp), str(fp))
+            except Exception: pass
         for lim in (self.SQ_BAD, self.SQ_WARN):
             if used >= lim and S['said'].get(lim) != dnow:
                 S['said'][lim] = dnow
@@ -27326,7 +27339,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if E_ or G_.get('frozen'):
                 o.append(f"🧹 Python 整理記憶體：全部掃一遍 {len(E2)} 次" + (f"（平均 {sum(e[1] for e in E2) / len(E2):.1f} 秒、最久 {max(e[1] for e in E2):.1f} 秒）" if E2 else '') +
                          f"；超過 1 秒 {len(Es)} 次" + (f"（{Counter(e[4] for e in Es).most_common(1)[0][0]} 最多）" if Es else '') +
-                         (f"；冷凍中 {_gc.get_freeze_count():,} 個（{datetime.fromtimestamp(G_['frozen']).strftime('%m/%d %H:%M')} 起）" if G_.get('frozen') else '')
+                         (f"；冷凍中（{datetime.fromtimestamp(G_['frozen']).strftime('%m/%d %H:%M')} 起）" if G_.get('frozen') else '')
                          + (f"；冷凍後又變慢、整理再冷凍 {G_['rf_n']} 次（上次 {datetime.fromtimestamp(G_['rf_last'][0]).strftime('%m/%d %H:%M')}、整理花 {G_['rf_last'][1]} 秒）" if G_.get('rf_n') and G_.get('rf_last') else '')   # V1.2.78
                          + f"；從 {datetime.fromtimestamp(G_['since']).strftime('%m/%d %H:%M')} 開始量")
         except Exception: pass
