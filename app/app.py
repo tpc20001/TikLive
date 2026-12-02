@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.86"
+APP_VERSION = "1.2.87"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13420,15 +13420,20 @@ class MainWindow(QMainWindow):
             C = self._jh_cands(); S['qn'] = len(C); S['cq'] = dict(Counter(c[1] for c in C))
             if not C: S['msg'] = '都做完了'; return
             done = self._jh_load('done', {})
+            WT = S.setdefault('wt', {})                                          # V1.2.87 還不能做的（影片還在轉、手機錄屏還沒進來）30 分鐘後再看
             for sid, u, g, t0, te in C:
+                if time.time() < float(WT.get(sid) or 0): continue
                 why = self._jh_why_not()
                 if why: S['msg'] = f'先等：{why}'; return
                 if time.time() > t_end: S['msg'] = '這一輪做到這裡，5 分鐘後繼續'; return
                 S['cur'] = f'@{u} #{sid}'
                 try: st, n = self._jh_do_gift(sid, u, t0, te) if g == 'S' else self._jh_do_dance(sid, u, t0, te)
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 失敗：{ex}')
-                if st == 'wait': continue
-                with S['lk']: done[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': g, 'v': self.JH_ALG}
+                if st == 'wait':
+                    WT[sid] = time.time() + 1800
+                    if len(WT) > 2000: WT.clear()
+                    continue
+                with S['lk']: done[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': g, 'v': self.JH_ALG, 'u': u}
                 self._jh_save('done')
                 if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物' if g == 'S' else '💃 跳舞'} {n} 段")
             S['msg'] = '這一輪做完了'
@@ -13560,7 +13565,9 @@ class MainWindow(QMainWindow):
                     except Exception: pass
             out.append({'sid': sid, 't0': info.get(sid, 0), 'items': its})
         out.sort(key=lambda s: -(s['t0'] or 0))
-        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0)}
+        D = self._jh_load('done', {}); st_ = Counter(v.get('st') for v in D.values() if v.get('u') == u)   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
+        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0),
+                'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0)}
 
     def _jh_newlist(self):
         """V1.2.86 GET jh/new：全部還沒看過的（新的場次先、同一場照時間），首頁「▶ 看全部新的」."""

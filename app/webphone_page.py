@@ -7625,7 +7625,8 @@ function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d
 ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播</button>`:""}${nw?`<button class="jhBtn" data-ja="seenall">✔ 全部標成看過（${nw}）</button>`:""}</div>`;
   if(g&&g!=="S"&&d)h+=`<div class="jhSt">💃 找跳舞的靈敏度：<input type="range" min="0.5" max="2" step="0.1" value="${d.sens||1}" data-jr="sens" style="vertical-align:middle;width:140px"> <b class="jhSv">${(+(d.sens||1)).toFixed(1)}</b>（越大抓越多；從下一場開始用）</div>`;
   if(!d){R.innerHTML=h+`<div class="jhSt">讀取中…</div></div>`;return;}
-  if(!all.length)h+=`<div class="jhSt">還沒有精華。${g==="S"?"S 要有手機錄屏那邊的影片才會剪。":"下播、影片轉好以後會自動找跳舞的段落。"}</div>`;
+  {const P=d.proc||{};h+=`<div class="jhSt">處理過 ${(P.done||0)+(P.none||0)} 場${P.none?`（${P.none} 場${g==="S"?"沒有手機錄屏":"沒有影片"}）`:""}${d.q?` · 還有 ${d.q} 場在排`:""}${P.err?` · ${P.err} 場失敗`:""}</div>`;}
+  if(!all.length)h+=`<div class="jhSt">還沒有精華。${g==="S"?"S 要有手機錄屏那邊的影片才會剪。":"下播、影片轉好以後會自動找跳舞的段落；沒有找到站起來跳舞的場次不會有片段。"}</div>`;
   let k=0;for(const s of d.sessions||[]){const t=s.t0?new Date(s.t0*1000):null;
     const ng=s.items.filter(x=>x.k==="gift").length,hasC=s.items.some(x=>x.k==="combo");
     h+=`<div class="jhSs">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")} 開播`:"#"+s.sid}<small>${s.items.length} 段 · #${s.sid}</small>${g==="S"&&ng>=2&&!hasC?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jc="${s.sid}">🎞 接成合集</button>`:""}${g&&g!=="S"?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jr2="${s.sid}" title="用存著的動作數字重新判斷（不用重掃）；舊的段落藏起來">🔄 用現在的靈敏度重找</button>`:""}</div>${g&&g!=="S"?`<canvas class="jhMo" data-ms="${s.sid}" title="這場的動作：灰＝下半部動多少、橘＝會被當成跳舞的段落、藍＝已經剪的"></canvas>`:""}<div class="jhCl">`;
