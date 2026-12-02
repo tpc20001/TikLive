@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.100"
+APP_VERSION = "1.3.01"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -6040,7 +6040,7 @@ class MainWindow(QMainWindow):
                 x_ = hlc.setdefault(str(u or '').lower(), [0, 0]); x_[0] += len(d_.get('segs') or []); x_[1] += 1
         except Exception: pass
         users = rs + sorted(u for u, x in gr.items() if u.lower() not in rl and isinstance(x, dict) and not x.get('done') and u.lower() in cnt)
-        rows = []; PIN_ = self._roster_pins(); NO_ = {u: i for i, u in enumerate(rs, 1)}; PZ_ = dict(self._paused())
+        rows = []; PIN_ = self._roster_pins(); NO_ = {u: i for i, u in enumerate(rs, 1)}; PZ_ = dict(self._paused()); NC_ = dict(self._nc())
         for u in users:
             x = gr.get(u) if isinstance(gr.get(u), dict) else {}
             if x.get('done'):
@@ -6052,10 +6052,11 @@ class MainWindow(QMainWindow):
             rows.append({'u': u, 'name': self.streamer_names.get(u, u), 'g': x.get('g', ''), 'n': n, 'last': last[:16].replace('T', ' '), 'lt': lt_, 'mp4': by.get(u.lower(), 0),
                          'live': self.engine_status.get(u) == 'LIVE', 'mon': u.lower() in rl, 'hl': hlc.get(u.lower()), 'no': NO_.get(u, 0), 'pin': u in PIN_})
             if u in PZ_: rows[-1]['pz'] = 1; rows[-1]['pt'] = PZ_[u]              # V1.1.62 封存中：審核頁收到最下面「封存」那一欄
+            if u in NC_: rows[-1]['nc'] = 1                                       # V1.3.01 🔇 不收集資料（紫框）
         GD = self._rv_gdefs(); cn = {k: sum(1 for r in rows if r['g'] == k) for k in [x['k'] for x in GD] + ['']}
         F = [r for r in rows if r['g'] == 'F']
         return {'ok': True, 'rows': rows, 'counts': cn, 'f': {'n': len(F), 'sessions': sum(r['n'] for r in F), 'mp4': sum(r['mp4'] for r in F), 'live': sum(1 for r in F if r['live'])},
-                'purge': self._rv_purge_pub(), 'pre': self._rv_pre_pub(), 'gdefs': GD}
+                'purge': self._rv_purge_pub(), 'pre': self._rv_pre_pub(), 'gdefs': GD, 'st': self._nc_stat(rows)}
 
     def _rv_thumb_dirs(self):
         """{sid: {檔名雜湊: {高度: 資料夾名}}}（C 槽 _thumbs 只列一次目錄，1 分鐘快取）."""
@@ -18587,6 +18588,57 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         return {'ok': True, 'paused': False, 'message': f'▶ {nm} 恢復監控' + ('，已經開始連線' if started else '（下次開始監控時一起連）')}
 
+    # ---------------- V1.3.01 🔇 不收集資料（只錄影片＋聲音＋字幕，不佔簽章一天 100 個直播間） ----------------
+    def _nc_path(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'nochat_streamers.json'
+
+    def _nc(self):
+        """{帳號: 設定的時間}. 你 12/03：簽章一天只有 100 個 → 長按主播設「不收集資料」：照錄影片、聲音、字幕、精華（跳舞），只是不連聊天室（沒有留言、禮物）."""
+        d = self.__dict__.get('_nc_d')
+        if d is None:
+            try: d = {str(k): float(v or 0) for k, v in (json.loads(self._nc_path().read_text(encoding='utf-8')) or {}).items()}
+            except Exception: d = {}
+            self.__dict__['_nc_d'] = d
+            try: _cg()['nochat'] = {str(k).lower() for k in d}
+            except Exception: pass
+        return d
+
+    def _host_nochat(self, u, on, src=''):
+        u = str(u or '').lstrip('@').strip(); roster = set(self._roster_ids())
+        if u not in roster:
+            m = {x.casefold(): x for x in roster}; u = m.get(u.casefold(), u)
+        if u not in roster: return {'ok': False, 'message': '主播清單裡沒有這位'}
+        d = self._nc(); nm = self.streamer_names.get(u, u)
+        if on: d[u] = time.time()
+        else: d.pop(u, None)
+        try:
+            p = self._nc_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp')
+            tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+        except Exception as ex: return {'ok': False, 'message': f'存不起來：{ex}'}
+        try: _cg()['nochat'] = {str(k).lower() for k in d}
+        except Exception: pass
+        try: self._wd_log(f'{"🔇 不收集資料" if on else "💬 恢復收集資料"}：{nm}（@{u}）（{src or "網頁"}）')
+        except Exception: pass
+        live = self.engine_status.get(u) == 'LIVE'
+        if on: msg = f'🔇 {nm} 不收集資料：之後開播只錄影片＋聲音＋字幕，不佔簽章' + ('（現在這一場已經連上聊天室，照收到下播）' if live else '')
+        else: msg = f'💬 {nm} 恢復收集資料（留言、禮物）' + ('：直播中的這一場 1 分鐘內接回聊天室' if live else '')
+        return {'ok': True, 'nc': bool(on), 'message': msg}
+
+    def _nc_stat(self, rows):
+        """V1.3.01 審核（主播清單）最上面那一行：總共（不含封存）、收資料幾位、這些人平均一天開幾場、不收資料、封存."""
+        try: NC = {k.lower() for k in self._nc()}
+        except Exception: NC = set()
+        on = [r for r in rows if r.get('mon') and not r.get('pz')]; pz = [r for r in rows if r.get('mon') and r.get('pz')]
+        ch = {r['u'].lower() for r in on if r['u'].lower() not in NC}; nc = {r['u'].lower() for r in on if r['u'].lower() in NC}
+        now = time.time(); dnow = int(now // 86400); per = Counter()
+        try:
+            for u, rid, sa in self._web_db('SELECT username, room_id, started_at FROM sessions WHERE started_at >= ?', (datetime.fromtimestamp((dnow - 8) * 86400).strftime('%Y-%m-%d'),)) or []:
+                try: d = int(datetime.fromisoformat(str(sa)).timestamp() // 86400)
+                except Exception: continue
+                if dnow - 7 <= d < dnow: per[(str(u).lower(), d, str(rid or ''))] = 1
+        except Exception: pass
+        a_ch = sum(1 for k in per if k[0] in ch) / 7.0; a_nc = sum(1 for k in per if k[0] in nc) / 7.0
+        return {'total': len(on), 'chat': len(ch), 'avg': round(a_ch, 1), 'nc': len(nc), 'avg_nc': round(a_nc, 1), 'pz': len(pz)}
+
     def _remove_streamer_from_roster(self, username):
         username=str(username)
         try: self._roster_removed_log(username, self.streamer_names.get(username, username))   # TK_V0.8.34.042 記下什麼時候移除（之後再加回來會提醒）
@@ -24367,6 +24419,7 @@ try { NLConnect | Out-Null; Unset
         self._cg_cfg_push(); G = _cg(); c = G['cfg']; now = time.time()
         try:                                                                    # V1.2.30 重點（S／A／A-Dance／A-Sing＋紅色重點）：簽章額度快用完時留給他們
             RG = self._rv_grades() or {}
+            G['nochat'] = {str(k).lower() for k in self._nc()}                  # V1.3.01 🔇 不收集資料
             G['vip'] = {str(u).lower() for u, x in RG.items() if isinstance(x, dict) and x.get('g') in ('S', 'A')}   # V1.2.79 你 12/01：用到 90 個之後，最後 10 個只留給 S、A（AD／AS、紅色重點不留）
         except Exception: pass
         if G.get('patch_code') is not _cg_patch.__code__:                        # V1.2.25 輕量更新換了 _cg_patch 的內容 → 重新裝一次（可以重複裝），新的連線規則馬上生效
@@ -26124,6 +26177,9 @@ try { NLConnect | Out-Null; Unset
         PZ = self._paused()
         for r in roster:
             if r['u'] in PZ: r['paused'] = 1; r['pt'] = PZ[r['u']]                 # V1.1.45
+        NC = self._nc()
+        for r in roster:
+            if r['u'] in NC: r['nc'] = 1                                         # V1.3.01 🔇 不收集資料
         for c in cats: c['count'] = sum(1 for r in roster if r['cat'] == c['id'])
         try:                                                     # V0.6.32 每位主播的統計（場次、MP4 合計、鑽石、留言、時長、觀眾、錄到 %…）
             stt = self._streamer_stats(); mp = self._mp4_sizes()
@@ -43430,7 +43486,7 @@ exit /b 1
         first = min(ts) if ts else None; last = max(ts) if ts else None
         days_seen = len({datetime.fromtimestamp(t).strftime('%Y-%m-%d') for t in ts})
         PZL_ = [list(x) for x in (self._pzlog().get(u) or [])[-30:]]                # V1.1.62 封存／解封紀錄
-        return {'ok': True, 'u': u, 'pzlog': PZL_, 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        return {'ok': True, 'u': u, 'pzlog': PZL_, 'nc': u in self._nc(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}
 
@@ -44844,6 +44900,7 @@ exit /b 1
             if d.get('nows') and not d.get('resumed'):                            # V1.2.29 簽章額度用完：只錄影片
                 try:
                     w_=str(d.get('nows_why') or '')
+                    if 'nochat' in w_: self._wd_log(f"🔇 {self.streamer_names.get(u,u)}（@{u}）開播了：你設定不收集資料 → 只錄影片＋聲音（不佔簽章）"); raise StopIteration   # V1.3.01 不跳狀態列
                     why_=('簽章額度快用完，最後 10 個留給 S／A' if 'reserve' in w_ else '簽章伺服器今天的額度用完（Euler 免費版一天 100 個直播間），早上 8 點額度重算後自動接回聊天室' if ('day' in w_.lower() or 'rooms' in w_) else '簽章伺服器連不上／回錯誤，15 分鐘後再試聊天室')
                     m_=f"📼 {self.streamer_names.get(u,u)}（@{u}）開播了，但{why_} → 先只錄影片（沒有留言／禮物）"
                     self._wd_log(m_); self.statusBar().showMessage(m_, 15000)
@@ -50725,6 +50782,7 @@ def _cg_patch():
                     if miss >= 2: why = 'ENDED'; break                       # 下播了
                     if unk >= 10: break                                       # 一直問不到：交回一般流程確認
                     if time.time() >= retry_at: break                         # 額度應該回來了：交回一般流程接聊天室（同一場續寫）
+                    if 'nochat' in str(box.get('msg') or '') and str(self.username).lower() not in (G.get('nochat') or set()): break   # V1.3.01 你取消「不收集資料」：接回聊天室（同一場續寫）
                 if self.session_id: self._enter_grace(why)
                 return None
             finally:
@@ -50887,6 +50945,9 @@ def _cg_patch():
                 cap_ = int(G.get('sign_cap') or 0); rsv_ = int(G['cfg'].get('sign_reserve', 10))   # V1.2.79 15 → 10（90 個以後只給 S、A）
                 if cap_ <= 0 and G.get('sign_hit'): cap_ = 100                    # V1.2.61 還沒學到一天幾個、但以前撞過額度 → 先當免費版的 100 個（不然要等一整天從早上 8 點算起才學得到，這段時間重點主播沒有保留）
                 box_ = getattr(LiveEngine, '_tlm_cv').get(); u_ = str(getattr((box_ or {}).get('eng'), 'username', '') or '').lower()
+                if u_ and box_ is not None and u_ in (G.get('nochat') or set()):   # V1.3.01 你設定不收集資料：不用簽章、照錄影片
+                    box_['sign'] = True; box_['client'] = getattr(box_.get('eng'), 'client', None); box_['msg'] = 'nochat day（你設定不收集資料）'
+                    raise RuntimeError('[RATE_LIMIT] 你設定這位不收集資料：只錄影片 (nochat day)')
                 if cap_ > 20 and rsv_ > 0 and rid_ and rid_ not in D['s'] and len(D['s']) >= cap_ - rsv_ and u_ and u_ not in (G.get('vip') or set()):
                     G.setdefault('sign_saved', set()).add(u_)
                     box_['sign'] = True; box_['client'] = getattr(box_.get('eng'), 'client', None); box_['msg'] = 'reserve day'

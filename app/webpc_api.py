@@ -1228,6 +1228,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'pfx/set':
         if str(d.get('op') or '') in ('gav_save', 'mix', 'glearn', 'gav_onset'): _bg(win, sock, lambda: win._pfx_set(d)); return True   # V1.1.82 寫檔／查資料庫的放背景
         J(win._pfx_set(d)); return True                      # V1.1.63 手機錄特效（要密碼）
+    if name == 'host/nochat': J(win._host_nochat(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.3.01 🔇 不收集資料（要密碼）
     if name == 'host/pause': J(win._host_pause(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True     # V1.1.45 ⏸ 暫停監控並封存／恢復（要密碼）                  # V1.1.42 容量預測套用（要密碼）
     if name == 'rules/set': J(win._rules_set(d)); return True                        # V1.1.35 規則頁改數字（要密碼）                    # V1.1.25 合併重複場次（要密碼）                      # V1.1.13 ☁ 雲端更新：檢查／更新／略過（要密碼）                      # V1.1.07 搬硬碟（要密碼）
     if name == 'th/alert':                                                         # TK_V1.0.100 解除斷電警報（要密碼）
