@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.95"
+APP_VERSION = "1.2.96"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13629,10 +13629,13 @@ class MainWindow(QMainWindow):
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN: p['new'] += 1
         live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
-        groups = []
+        groups = []; DN = self._jh_load('done', {}); dz = Counter(); nn = Counter()   # V1.2.96 還沒有片段的：處理過幾場沒找到／幾場沒有手機錄屏（影片）
+        for v in list(DN.values()):
+            if v.get('st') == 'none': nn[v.get('u')] += 1
+            elif v.get('st') == 'done' and not v.get('n'): dz[v.get('u')] += 1
         for g in self.JH_GRADES:
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})

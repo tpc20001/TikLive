@@ -7617,7 +7617,7 @@ function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();const
   if(!d){R.innerHTML=h+"</div>";return;}
   for(const g of d.groups||[]){const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
     h+=`<div class="jhGH"><i style="background:${G[1]}">${G[0]}</i><span>${G[2]}</span><small>${(g.rows||[]).length} 位${nw?` · 新的 ${nw} 支`:""}</small></div>`;
-    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
+    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":r.nn&&g.g==="S"?`📵 ${r.nn} 場沒手機錄屏`:r.nn?`${r.nn} 場沒影片`:r.dz?`看過 ${r.dz} 場・沒找到`:"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
   R.innerHTML=h+`<div class="jhSt" style="margin-top:14px">S：主播下播後，用手機錄屏那邊的影片，把 ${(d.cfg||{}).s_min||100} 鑽以上的禮物前後剪下來（12 秒內連著送的併成一段）。A／AD／AS：不看禮物，找「站起來、全身在動」的段落整段剪下來（至少 ${(d.cfg||{}).min_len||40} 秒，不限長度）。錄影優先：電腦忙、搬檔中、C 槽吃緊就先等。</div></div>`;}
 function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d.g:"";const G=JHG[g]||[g,"#888",""];
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
