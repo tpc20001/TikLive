@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.2.90"
+APP_VERSION = "1.2.91"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13112,6 +13112,21 @@ class MainWindow(QMainWindow):
         except Exception: RG = {}
         return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g') in self.JH_GRADES}
 
+    def _jh_keys(self, sid):
+        """V1.2.91 這場已經剪好（沒藏起來）的段落記號（禮物 g開始秒、跳舞 d開始秒）."""
+        return {str(x.get('key')) for x in self._jh_load('items', {}).values() if int(x.get('sid') or 0) == int(sid) and x.get('key') and x.get('hid') not in (2, 3)}   # 👎 藏起來的也算剪過（不要又剪回來）
+
+    def _jh_free_gb(self):
+        """V1.2.91 精華那顆（影片庫）還剩幾 GB；讀不到 -1."""
+        try: return round(shutil.disk_usage(str(Path(self.video_root()))).free / 1e9, 1)
+        except Exception: return -1.0
+
+    def _jh_space_ok(self, need_s=0.0):
+        """V1.2.91 影片庫那顆夠不夠放：至少留 jh.min_free_gb（預設 50 GB）＋這段大概的大小（每秒 1 MB 估）."""
+        f = self._jh_free_gb()
+        if f < 0: return True
+        return f >= float(self._jh_cfg().get('min_free') or 50) + float(need_s or 0) / 1000.0
+
     def _jh_why_not(self):
         """現在不適合做 → 原因（空字串＝可以）：跟下播後自動剪同一套（程式在關、別的在剪、刪 MP4、電腦忙、搬檔中）；
         V1.2.82 C 槽守門員 2 級才擋（精華寫到影片庫硬碟，C 槽只放很小的封面／數字；1 級常常亮，擋了就永遠做不到）."""
@@ -13149,6 +13164,8 @@ class MainWindow(QMainWindow):
         import hashlib
         it['id'] = hashlib.sha1(f"{it['k']}:{it['sid']}:{round(float(it['t']), 1)}:{it['f']}".encode('utf-8')).hexdigest()[:12]
         it['made'] = round(time.time())
+        try: it['sz'] = int(Path(str(it['f'])).stat().st_size)                    # V1.2.91 首頁寫精華共佔多少
+        except Exception: pass
         S = self._jh_S()
         with S['lk']:
             I = self._jh_load('items', {}); I[it['id']] = it
@@ -13170,6 +13187,15 @@ class MainWindow(QMainWindow):
                 rc, _e = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?'] + venc +
                                         ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', '-y', str(tmp)], kw, 600)
                 ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000
+        elif b - a > 240:                                                        # V1.2.91 長的跳舞段落：照抄、限速讀（不搶硬碟）、時間照長度給；抄不成也不重壓（長片重壓太吃顯示卡／CPU）
+            kf = self._clip_keyframe(ff, str(src), max(0.0, a), kw); st = kf if kf is not None and a - kf <= 15 else max(0.0, a)
+            tmo = int(max(300, (b - st) / 30.0 * 1.5 + 120))
+            for rr in (['-readrate', '40'], []):
+                rc, e_ = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin'] + rr + ['-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?',
+                                         '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-use_editlist', '0', '-movflags', '+faststart', '-y', str(tmp)], kw, tmo)
+                if rc != 0 and rr and 'readrate' in str(e_): continue                # 舊版 FFmpeg 沒有 -readrate
+                break
+            ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000 and self._clip_video_ok(ff, tmp, kw)
         else:
             ok, _mode, st = self._clip_cut(ff, str(src), max(0.0, a), b, tmp, kw)
         if ok and tmp.exists():
@@ -13192,10 +13218,12 @@ class MainWindow(QMainWindow):
         for rid, ts, g, dd, nk in rows:
             if CL and float(ts) - CL[-1]['t1'] <= 12: c = CL[-1]; c['t1'] = float(ts); c['g'].append((str(g or ''), int(dd or 0), str(nk or '')))
             else: CL.append({'t0': float(ts), 't1': float(ts), 'g': [(str(g or ''), int(dd or 0), str(nk or ''))]})
-        n = 0; od = None
+        n = 0; mk = 0; od = None; have = self._jh_keys(sid)
         for c in CL:
+            if f"g{int(c['t0'])}" in have: n += 1; continue                    # V1.2.91 上次等到一半已經剪好的不重剪
             why = self._jh_why_not()
             if why: return ('wait', n)
+            if not self._jh_space_ok(30): self._jh_S()['msg'] = '影片庫那顆空間不夠，先等'; return ('wait', n)
             big = max(c['g'], key=lambda x: x[1]); dp = None
             try: dp = self._pfx_gdef(big[0])
             except Exception: dp = None
@@ -13215,9 +13243,9 @@ class MainWindow(QMainWindow):
                     for gn, _d, _n in c['g']:
                         if gn not in names: names.append(gn)
                     self._jh_add({'k': 'gift', 'u': u, 'sid': int(sid), 't': round(e0 + st - t0, 1), 'd': round(b - st, 1), 'f': str(out), 'dia': dia, 'gn': '、'.join(names[:4]),
-                                  'who': big[2], 'n': len(c['g'])}); n += 1
+                                  'who': big[2], 'n': len(c['g']), 'key': f"g{int(c['t0'])}"}); n += 1; mk += 1
                 break
-        if n >= 2:                                                              # V1.2.83 S 自動接成一支合集（畫面照抄接起來，很快）
+        if n >= 2 and mk:                                                       # V1.2.83 S 自動接成一支合集（畫面照抄接起來，很快）；V1.2.91 這次沒剪新的就不重接
             try: self._jh_combo_sync(sid)
             except Exception as ex: self._jh_log(f'#{sid} 合集失敗：{ex}')
         return ('done', n)
@@ -13421,10 +13449,12 @@ class MainWindow(QMainWindow):
         sens = float((cfg.get('sens') or {}).get(u) or 1.0)
         segs = self._jh_dance_find(F['t'], F['b'], sens, float(cfg.get('min_len') or 40), sp, cap=(7.0 if self._jh_grades().get(u) == 'AD' else 0.0))
         if not segs: return ('done', 0)
-        files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}; ff = self._experiment_ffmpeg(); n = 0; od = None
+        files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}; ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
         for a, b, sc in segs:
+            if f'd{int(a)}' in have: n += 1; continue                            # V1.2.91 上次等到一半已經剪好的不重剪
             why = self._jh_why_not()
             if why: return ('wait', n)
+            if not self._jh_space_ok(b - a): self._jh_S()['msg'] = '影片庫那顆空間不夠，先等'; return ('wait', n)
             for ra, rb, nm, off in F.get('rng') or []:
                 if not (ra - 1 <= a <= rb) or nm not in files: continue
                 fa = float(off) + (a - ra); fb = float(off) + (min(b, rb) - ra)
@@ -13435,7 +13465,7 @@ class MainWindow(QMainWindow):
                 if ok:
                     rh = self._jh_rhythm(ff, out, 0.0, fb - st)                  # V1.2.86 剪好的那支（小）拿來算節奏，不再讀大檔
                     if rh is not None and rh >= 0.3: sc = round(sc * 1.3, 2)
-                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh}); n += 1
+                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}'}); n += 1
                 break
         return ('done', n)
 
@@ -13451,6 +13481,13 @@ class MainWindow(QMainWindow):
     def _jh_work(self):
         S = self._jh_S(); t_end = time.time() + 1200
         try:
+            I0 = self._jh_load('items', {}); nsz = 0                             # V1.2.91 舊的補上檔案大小（首頁寫共佔多少）
+            for x in list(I0.values()):
+                if 'sz' not in x and nsz < 300:
+                    nsz += 1
+                    try: x['sz'] = int(Path(str(x.get('f') or '')).stat().st_size)
+                    except Exception: x['sz'] = 0
+            if nsz: self._jh_save('items')
             C = self._jh_cands(); S['qn'] = len(C); S['cq'] = dict(Counter(c[1] for c in C))
             if not C: S['msg'] = '都做完了'; return
             done = self._jh_load('done', {})
@@ -13574,7 +13611,7 @@ class MainWindow(QMainWindow):
         S = self._jh_S(); done = self._jh_load('done', {})
         return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
-                'allg': self._jh_allg()}
+                'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
     def _jh_allg(self):
         """V1.2.85 每位主播的等級（全部等級；「舊的」頁照等級分組用）."""
@@ -13665,7 +13702,7 @@ class MainWindow(QMainWindow):
         with S['lk']:
             if 'on' in d: c['on'] = bool(d['on'])
             if 'a_on' in d: c['a_on'] = bool(d['a_on'])
-            for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600)):
+            for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600), ('min_free', 5, 2000)):
                 if k in d:
                     try: c[k] = max(lo, min(hi, int(d[k])))
                     except Exception: pass
