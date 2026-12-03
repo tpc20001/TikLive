@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.01"
+APP_VERSION = "1.3.02"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -3812,6 +3812,10 @@ class MainWindow(QMainWindow):
         """V0.7.42.021 主程式主播清單上方：接下來 3 小時可能開播（點名字＝搜尋那位）."""
         lb = getattr(self, 'soon_label', None)
         if lb is None: return
+        if True:                                                                # V1.3.02 使用者 12/03：用不到、太佔版面 → 不顯示
+            try: lb.setVisible(False)
+            except Exception: pass
+            return
         import html as _h
         D = self._soon(3); R_ = D.get('rows') or []
         if not R_: lb.setVisible(False); return

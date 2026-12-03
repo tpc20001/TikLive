@@ -7238,9 +7238,9 @@ function pf2Flt(D,base){const R=D.rows,cnt=f=>R.filter(f).length,GC={"-":"#8994a
 /* V0.7.42.021 接下來 3 小時可能開播：智慧排程記的開播習慣（星期幾＋幾點）；只讀，不會多發 TikTok 請求。點名字＝跳到那位主播（各介面自己定義 soonPick） */
 const SOON={d:null,t:0,busy:false};
 const soonE=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-async function soonLoad(cb){if(SOON.busy||Date.now()-SOON.t<60000)return;SOON.busy=true;
+async function soonLoad(cb){return;/* V1.3.02 使用者 12/03：「接下來 3 小時可能開播」用不到、太佔版面 → 拿掉 */if(SOON.busy||Date.now()-SOON.t<60000)return;SOON.busy=true;
   try{const r=await fetch((typeof B==="string"?B:"")+"/api/pc/soon?h=3",{cache:"no-store"});const j=await r.json();if(j&&Array.isArray(j.rows)){const ch=JSON.stringify(j.rows)!==JSON.stringify((SOON.d||{}).rows);SOON.d=j;if(ch&&cb)cb();}}catch(e){}finally{SOON.busy=false;SOON.t=Date.now();}}   /* V0.7.42.025 失敗也等 1 分鐘再試 */
-function soonHtml(){const D=SOON.d;if(!D||!(D.rows||[]).length)return "";
+function soonHtml(){return "";const D=SOON.d;if(!D||!(D.rows||[]).length)return "";
   return `<div class="soonBar"><b>⏰ 接下來 3 小時可能開播</b><span class="soonL">${D.rows.map(r=>{const h=new Date(r.t*1000).getHours();
     return `<button class="soonP${r.pri?" soonPri":""}${r.now?" soonNow":""}" data-soon="${soonE(r.u)}" title="@${soonE(r.u)}：平常這個時段開播的機率約 ${r.p}%（看過去的開播紀錄推算）">${r.pri?"★ ":""}${soonE(r.name)} <small>${r.now?"這個鐘頭":h+" 點"} · ${r.p}%</small></button>`;}).join("")}${D.more?`<span class="soonM">還有 ${D.more} 位</span>`:""}</span></div>`;}
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-soon]");if(!b)return;e.preventDefault();e.stopPropagation();if(typeof tapGuard==="function"&&tapGuard())return;   /* V0.7.42.025 手機滑動慣性中的誤點不算 */if(typeof soonPick==="function")soonPick(b.dataset.soon);},true);
