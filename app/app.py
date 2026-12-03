@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.02"
+APP_VERSION = "1.3.03"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13684,6 +13684,7 @@ class MainWindow(QMainWindow):
             its = sorted([x for x in L if int(x['sid']) == sid], key=lambda x: float(x.get('t') or 0))
             for x in its:
                 x['seen'] = x['id'] in SN or bool(x.get('parts') and all(i_ in SN for i_ in x['parts'])); x.pop('f', None)   # V1.2.89 合集：裡面每段都看過＝看過
+                if x.get('k') == 'gift' and x.get('gn'): x['gn'] = '、'.join(self._jh_gzh(g_) for g_ in str(x['gn']).split('、'))   # V1.3.03 顯示官方中文名
                 if x.get('gn'):
                     try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))   # 官方中文禮物名
                     except Exception: pass
@@ -13705,6 +13706,7 @@ class MainWindow(QMainWindow):
         L.sort(key=lambda x: (-int(x.get('sid') or 0), float(x.get('t') or 0)))
         for x in L[:500]:
             x.pop('f', None); x['seen'] = False; x['name'] = self.streamer_names.get(x.get('u'), x.get('u'))
+            if x.get('k') == 'gift' and x.get('gn'): x['gn'] = '、'.join(self._jh_gzh(g_) for g_ in str(x['gn']).split('、'))
             if x.get('gn'):
                 try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))
                 except Exception: pass
@@ -17150,6 +17152,7 @@ try { NLConnect | Out-Null; Unset
         """V0.6.76 一次請求抓 TikTok 繁體中文禮物清單（成功 12 小時一次、失敗 1 小時後再試）；設定 → 禮物動畫可以關。"""
         if not self.cfg('gift.zh_names'): return
         st = _gfx_store(); now = time.time(); last = float(st.get('zh_t') or 0)
+        if st.get('zh_v') != 3: last = 0                                         # V1.3.03 換了抓法：更新後（有人在播時）馬上試一次
         if not force and now - last < (12 * 3600 if st.get('zh_ok') else 3600): return
         rid = ''
         for u, e in list(self.engines.items()):
@@ -17159,7 +17162,7 @@ try { NLConnect | Out-Null; Unset
                     if rid: break
             except Exception: pass
         if not rid and not force: return                                       # 等有人在直播（禮物清單要直播間編號）
-        st['zh_t'] = now
+        st['zh_t'] = now; st['zh_v'] = 3
         try:
             n, msg = _gift_zh_fetch(rid); st['zh_ok'] = n > 0; st['zh_msg'] = msg if n > 0 else msg + '（TikTok 沒有給中文，就照原名顯示）'
         except Exception as ex:
@@ -49900,10 +49903,26 @@ def _gift_zh_fetch(room_id):
     import urllib.request, urllib.parse
     q = {'aid': '1988', 'app_language': 'zh-Hant', 'app_name': 'tiktok_web', 'browser_language': 'zh-TW', 'browser_name': 'Mozilla', 'browser_platform': 'Win32',
          'device_platform': 'web_pc', 'webcast_language': 'zh-Hant', 'language': 'zh-Hant', 'region': 'TW', 'priority_region': 'TW', 'room_id': str(room_id or '')}
-    url = 'https://webcast.tiktok.com/webcast/gift/list/?' + urllib.parse.urlencode(q)
-    req = urllib.request.Request(url, headers={'User-Agent': _PROBE_UA, 'Referer': 'https://www.tiktok.com/', 'Accept-Language': 'zh-TW,zh;q=0.9'})
-    with urllib.request.urlopen(req, timeout=20) as r: raw = r.read(8_000_000)
-    d = json.loads(raw.decode('utf-8', 'ignore')).get('data') or {}
+    # V1.3.03 使用者 12/03「禮物怎麼又變英文」：LOG 每次都只有 3 個中文 → 換幾種語言寫法輪流試（一次最多 3 個請求、12 小時一次），哪種有效記在 LOG
+    TW = 'zh-Hant-TW'
+    VAR = [('原本', q, 'zh-TW,zh;q=0.9', ''),
+           ('zh-Hant-TW', dict(q, app_language=TW, webcast_language=TW, language=TW, locale=TW, browser_language='zh-TW', current_region='TW', user_is_login='false'), 'zh-Hant-TW,zh-TW;q=0.9,zh;q=0.8', f'tt-target-idc=useast1a; lang={TW}; tt_lang={TW}'),
+           ('zh-TW', dict(q, app_language='zh-TW', webcast_language='zh-TW', language='zh-TW', locale='zh-TW', browser_language='zh-TW'), 'zh-TW', 'lang=zh-TW')]
+    best = None; tried = []
+    for vn, vq, al, ck in VAR:
+        try:
+            hd = {'User-Agent': _PROBE_UA, 'Referer': 'https://www.tiktok.com/', 'Accept-Language': al}
+            if ck: hd['Cookie'] = ck
+            req = urllib.request.Request('https://webcast.tiktok.com/webcast/gift/list/?' + urllib.parse.urlencode(vq), headers=hd)
+            with urllib.request.urlopen(req, timeout=20) as r: raw = r.read(8_000_000)
+            d_ = json.loads(raw.decode('utf-8', 'ignore')).get('data') or {}
+            nz = len(_ZH_RE.findall(json.dumps(d_, ensure_ascii=False)[:8_000_000]))
+            tried.append(f'{vn} {nz}')
+            if best is None or nz > best[0]: best = (nz, d_)
+            if nz >= 2000: break
+        except Exception as ex: tried.append(f'{vn} ✖{str(ex)[:40]}')
+    if best is None: raise RuntimeError('；'.join(tried))
+    d = best[1]
     gifts = []
     def walk(o, depth=0):
         if depth > 4: return
@@ -49929,7 +49948,7 @@ def _gift_zh_fetch(room_id):
             _gfx_meta(gid, x)
         except Exception: pass
     st['zh_idx'] = None; st['dirty'] = True; _gfx_save(force=True)
-    return n_zh, f'TikTok 禮物清單 {len(gifts)} 個，其中 {n_zh} 個有官方中文名稱'
+    return n_zh, f'TikTok 禮物清單 {len(gifts)} 個，其中 {n_zh} 個有官方中文名稱（試過：{"；".join(tried)}）'
 
 
 def _patch_gift_icons():
