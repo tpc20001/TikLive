@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.03"
+APP_VERSION = "1.3.04"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13205,17 +13205,24 @@ class MainWindow(QMainWindow):
         aac＝手機錄屏（MKV、聲音可能是 PCM，MP4 裝不下）：畫面照抄、聲音轉 AAC（很輕）."""
         kw = _no_window_kwargs(idle=True); tmp = out.with_name(out.stem + '.part.mp4')
         if aac:
-            kf = self._clip_keyframe(ff, str(src), max(0.0, a), kw); st = kf if kf is not None and a - kf <= 15 else max(0.0, a)
-            rc, _e = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?',
-                                     '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-avoid_negative_ts', 'make_zero', '-use_editlist', '0', '-movflags', '+faststart', '-y', str(tmp)], kw, 300)
-            ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000 and self._clip_video_ok(ff, tmp, kw)
-            if not ok:
-                enc = str(self.cfg('rec.video_encoder') or 'auto')
-                venc = self._video_encoder_args(enc) if enc not in ('auto', '') else ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-threads', '2']
-                st = max(0.0, a)
-                rc, _e = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?'] + venc +
+            # V1.3.04 使用者 12/04「手機錄的精華聲音快了十幾秒」：手機錄屏的關鍵格隔很久，畫面照抄只能從前面的關鍵格開始、聲音卻從要的那一秒開始
+            # → 新版 FFmpeg 兩邊各自歸零就差了十幾秒。手機的禮物片段很短（十幾秒～一分鐘）→ 改成整段重壓（優先顯示卡），畫面聲音從同一秒開始
+            st = max(0.0, a); ok = False
+            try:
+                C_ = getattr(QApplication.instance(), '_tlm_enc_ok', None) or {}
+                ffg = self._ff_gpu() if C_.get('nvenc_alt') else None
+            except Exception: ffg = None
+            plans = []
+            if ffg: plans.append((ffg, self._video_encoder_args('h264_nvenc')))
+            try: e_ = self._video_encoder(ff)
+            except Exception: e_ = 'libx264'
+            if e_ != 'libx264': plans.append((ff, self._video_encoder_args(e_)))
+            plans.append((ff, self._video_encoder_args('libx264')))
+            for fx, venc in plans:
+                rc, _e = self._clip_run([fx, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?'] + venc +
                                         ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', '-y', str(tmp)], kw, 600)
                 ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000
+                if ok: break
         elif b - a > 240:                                                        # V1.2.91 長的跳舞段落：照抄、限速讀（不搶硬碟）、時間照長度給；抄不成也不重壓（長片重壓太吃顯示卡／CPU）
             kf = self._clip_keyframe(ff, str(src), max(0.0, a), kw); st = kf if kf is not None and a - kf <= 15 else max(0.0, a)
             tmo = int(max(300, (b - st) / 30.0 * 1.5 + 120))
@@ -13529,6 +13536,16 @@ class MainWindow(QMainWindow):
     def _jh_work(self):
         S = self._jh_S(); t_end = time.time() + 1200
         try:
+            CF_ = self._jh_cfg()
+            if not CF_.get('gfix'):                                              # V1.3.04 以前剪的手機禮物片段聲音不同步 → 藏起來（檔案留著）、那幾場重剪
+                I_ = self._jh_load('items', {}); D_ = self._jh_load('done', {}); rs = set()
+                with S['lk']:
+                    for x in I_.values():
+                        if x.get('k') in ('gift', 'combo') and not x.get('hid'): x['hid'] = 3; rs.add(str(x.get('sid')))
+                    for k_ in rs: D_.pop(k_, None)
+                    CF_['gfix'] = 1
+                self._jh_save('items'); self._jh_save('done'); self._jh_save('cfg')
+                if rs: self._jh_log(f'手機禮物片段聲音不同步：{len(rs)} 場重剪（舊的藏起來）')
             I0 = self._jh_load('items', {}); nsz = 0                             # V1.2.91 舊的補上檔案大小（首頁寫共佔多少）
             for x in list(I0.values()):
                 if 'sz' not in x and nsz < 300:
