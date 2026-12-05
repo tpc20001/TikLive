@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.11"
+APP_VERSION = "1.3.12"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39719,8 +39719,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
         out = []; cats = [c for c, _ in self.PF_CATS]
         ASK = [(c, _re.compile(p)) for c, p in self.PF_ASK]
         SELF = _re.compile(self.PF_SELF)
-        def ctx_subs(t, a=-8, b=20): return [[round(s0, 1), s2] for s0, s1, s2 in subs if t + a <= s0 <= t + b][:6]
-        def ctx_cm(t, a=-60, b=10): return [[round(c0, 1), c1, c2] for c0, c1, c2 in cm if t + a <= c0 <= t + b][-6:]
+        import bisect as _bs                                                    # V1.3.12 用二分搜尋找前後文（留言很多的場次也快）
+        cm.sort(key=lambda z: z[0]); CT = [z[0] for z in cm]; ST = [z[0] for z in subs]; JT = [z[0] for z in J]
+        def rng(T, L, a, b): return L[_bs.bisect_left(T, a):_bs.bisect_right(T, b)]
+        def ctx_subs(t, a=-8, b=20): return [[round(s0, 1), s2] for s0, s1, s2 in rng(ST, subs, t + a, t + b)][:6]
+        def ctx_cm(t, a=-60, b=10): return [[round(c0, 1), c1, c2] for c0, c1, c2 in rng(CT, cm, t + a, t + b)][-6:]
         # 1) 主播自己講（字幕一句以「我」開頭、有具體的值）
         for s0, s1, t in J:
             if len(t) < 3 or len(t) > 60 or not SELF.search(t): continue
@@ -39733,8 +39736,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
         for c0, nk, tx in cm:
             for c, rx in ASK:
                 if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx) or c0 - last_ask.get(c, -999) < 60: continue
-                for s0, s1, t in J:
-                    if s0 < c0 - 2 or s0 > c0 + 90: continue
+                for s0, s1, t in rng(JT, J, c0 - 2, c0 + 90):
                     if len(t) > 60: continue
                     v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 and c in ('height', 'weight', 'age', 'star', 'home') else None)   # 問了身高 → 主播只回「一百六十二啦」也算
                     if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你|他說|她說|他说|她说|我媽|我妈|我爸|我妹|我弟|我哥|我姊|我姐|朋友|男友|女友|老公|老婆', t):   # V1.3.08 講別人的不算
@@ -39745,8 +39747,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
             for c, rx in ASK:
                 if not rx.search(t): continue
                 seen = set()
-                for c0, nk, tx in cm:
-                    if c0 < s0 or c0 > s0 + 60 or nk in seen or len(tx) > 30: continue
+                for c0, nk, tx in rng(CT, cm, s0, s0 + 60):
+                    if nk in seen or len(tx) > 30: continue
                     v = self._pf_val(c, tx) or (self._pf_bare(c, tx) if len(tx) <= 8 else None)
                     if v: seen.add(nk); out.append((c, v, 'fan', c0, {'who': nk, 'q': [round(s0, 1), t], 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(s0, -5, 10)}))
         # 4) 觀眾講自己（「我172」「我10月10號生日」）
@@ -39756,7 +39758,13 @@ $r | ConvertTo-Json -Depth 4 -Compress
             for c in ('star', 'bday', 'age', 'height', 'weight', 'blood', 'mbti', 'home', 'job'):
                 v = self._pf_val(c, tx)
                 if v and (c, v, nk, round(c0)) not in had: out.append((c, v, 'fan', c0, {'who': nk, 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(c0, -30, 10)}))
-        return out
+        keep = []; per = Counter(); seen_ = set()                               # V1.3.12 一場最多：同一個答案 3 筆、同一位觀眾同一類 1 筆、自己說／問答各 40、觀眾 60（不讓檔案越長越大）
+        for c, v, how, t, ev in out:
+            k1 = (how, c, v) if how != 'fan' else (how, c, (ev or {}).get('who'))
+            if k1 in seen_ and (how == 'fan' or per[k1] >= 3): continue
+            if per[how] >= (60 if how == 'fan' else 40): continue
+            seen_.add(k1); per[k1] += 1; per[how] += 1; keep.append((c, v, how, t, ev))
+        return keep
 
     def _pf_path(self, u): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof' / (re.sub(r'[^0-9A-Za-z._-]+', '_', str(u).lower())[:80] + '.json')
 
