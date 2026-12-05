@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.20"
+APP_VERSION = "1.3.21"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39594,9 +39594,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 4                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 5                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
-               ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'))
+               ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
     PF_PLACES = ('台北', '臺北', '新北', '基隆', '桃園', '新竹', '苗栗', '台中', '臺中', '彰化', '南投', '雲林', '嘉義', '台南', '臺南', '高雄', '屏東', '宜蘭', '花蓮', '台東', '臺東', '澎湖', '金門', '馬祖',
                  '香港', '澳門', '馬來西亞', '新加坡', '越南', '泰國', '日本', '韓國', '美國', '加拿大', '澳洲', '上海', '北京', '廣州', '深圳', '福建', '廈門')
@@ -39671,6 +39671,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
         elif cat == 'pet':
             m = _re.search(r'(?:養了|养了|養|养|我家的|我的)\s*(?:一隻|一只|兩隻|两只)?\s*(柯基|柴犬|博美|貴賓|贵宾|法鬥|法斗|哈士奇|黃金|金毛|貓咪|猫咪|貓|猫|狗狗|狗|兔子|倉鼠|仓鼠|鸚鵡|鹦鹉)', t)
             if m: return m.group(1)
+        elif cat == 'news':                                                     # V1.3.21 近況／計畫：「我下禮拜要去日本」「我最近感冒」「我搬家了」
+            m = _re.search(r'我(?:最近|前幾天|昨天|今天|明天|後天|后天|下禮拜|下礼拜|下週|下周|下個月|下个月|這週末|这周末|週末|周末|過幾天|过几天)?(?:要|會|会|準備|准备|剛|刚|剛剛|刚刚|已經|已经|打算)?(去|搬家|生病|感冒|發燒|发烧|住院|開刀|开刀|考試|考试|面試|面试|離職|离职|辭職|辞职|換工作|换工作|出國|出国|回台灣|回台湾|回老家|結婚|结婚|訂婚|订婚|分手|畢業|毕业|開店|开店|整形|做醫美|做医美)([^\s，。,.!！?？啦喔哦嗎吗呢了]{0,8})', t)
+            if m and not _re.search(r'廁所|厕所|洗澡|睡覺|睡觉|吃飯|吃饭|拿|一下|上班', m.group(0)):
+                w = re.sub(r'^我', '', m.group(0))[:16]
+                if len(w) >= 2: return w
         elif cat == 'like':
             m = _re.search(r'(?:最喜歡|最喜欢|最愛|最爱)(?:吃|喝|的)?\s*([^\s，。,.!！?？的了啦喔哦嗎吗呢]{2,8})', t)
             if m and not _re.search(r'你們|你们|大家|哥哥|寶寶|宝宝', m.group(1)): return m.group(1)
@@ -39877,8 +39882,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 ev_ = [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in L]
                 ids_ = [y['id'] for y in (G.get(c) or {}).get(v, [])]
                 vals.append({'ids': ids_, 'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'last': max((str(e_.get('start') or '') for e_ in ev_), default='')[:10], 'ev': ev_})   # V1.3.19 最近一次哪天講的
-            vals.sort(key=lambda z: -z['sc'])
-            if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:5]})
+            vals.sort(key=lambda z: (z['last'], z['sc']) if c == 'news' else (z['sc'],), reverse=True)   # 近況照日期（新的先），其他照講過幾場
+            if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:8 if c == 'news' else 5]})
         fans = []
         for who, L in F.items():
             byc = {}
@@ -39907,6 +39912,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             g = G.setdefault(x['c'], {}).setdefault(x['v'], [set(), False]); g[0].add(x['sid']); g[1] = g[1] or M.get(x['id']) == 'ok'
         out = []
         for c, lb in self.PF_CATS:
+            if c == 'news': continue                                            # 近況不放在一行摘要裡
             if MAN.get(c): out.append([lb, MAN[c], 0, 1]); continue
             if G.get(c):
                 v, (ss, ok) = max(G[c].items(), key=lambda kv: (kv[1][1], len(kv[1][0])))
