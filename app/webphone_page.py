@@ -3084,7 +3084,7 @@ function hpfEv(e,i){const sub=(e.ev&&e.ev.sub)||[],cm=(e.ev&&e.ev.cm)||[],ask=e.
 function hpfDraw(el){const j=HPF.d;HPF.E=[];const E=HPF.E;const add=e=>{E.push(e);return E.length-1;};
   const cats=j.cats||[],fans=j.fans||[];
   const head=`<div class="pfN">從<b>字幕</b>（主播講的話）和<b>留言</b>（觀眾問、主播答）找出來的。點 ▶ 開小視窗看那一刻，對的按 ✔、不對按 ✖（藏起來、以後不算），也可以 ✏ 自己填。
-    已整理 ${j.done} / ${j.sessions} 場（有字幕的 ${j.subs} 場）${j.busy?" · ⏳ 整理中":""} <button class="pfNow" data-pfa="now">🔄 現在整理這位</button></div>`;
+    已整理 ${j.done} / ${j.sessions} 場（有字幕的 ${j.subs} 場）${j.busy?" · ⏳ 整理中":""} <button class="pfNow" data-pfa="now">🔄 現在整理這位</button><button class="pfNow" data-pfa="cp">📋 複製全部</button></div>`;
   const C=cats.map(c=>{const top=c.vals[0];const val=c.man||(top?top.v:"");const open=HPF.open[c.c];
     return `<div class="pfK${open?" on":""}" data-pfc="${c.c}"><div class="pfKh" data-pfo="${c.c}"><b>${esc(c.lab)}</b><span class="pfV">${esc(val)||"—"}${c.man?" ✏":top&&top.ok?" ✔":""}</span>
       <small>${top?`${top.ss} 場講過${c.vals.length>1?` · 另有 ${c.vals.slice(1).map(v=>esc(v.v)+"×"+v.ss).join("、")}`:""}`:""}</small><button class="pfEd" data-pfe="${c.c}" title="自己填／改">✏</button></div>
@@ -3099,13 +3099,14 @@ function hpfMini(e,ix){if(ix!=null)HPF.ix=ix;let w=document.getElementById("hpfM
     w.addEventListener("pointermove",ev=>{if(!drag)return;w.style.left=Math.max(0,Math.min(innerWidth-80,ox+ev.clientX-sx))+"px";w.style.top=Math.max(0,Math.min(innerHeight-40,oy+ev.clientY-sy))+"px";w.style.right="auto";w.style.bottom="auto";});
     w.addEventListener("pointerup",()=>{drag=false;});}
   const m=String(e.yt||"").match(/youtu\.be\/([A-Za-z0-9_-]{6,})(?:\?t=(\d+))?/);let body;
-  if(m)body=`<iframe src="https://www.youtube.com/embed/${m[1]}?start=${m[2]||0}&autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
-  else if(e.k!=null)body=`<video src="${typeof B==="string"?B:""}/api/pc/vb/file?sid=${e.sid}&k=${e.k}#t=${e.pos||0}" controls autoplay playsinline preload="metadata"></video>`;
+  if(m&&!HPF.local)body=`<iframe src="https://www.youtube.com/embed/${m[1]}?start=${m[2]||0}&autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><div class="pfMt" style="opacity:.7">YouTube 播不出來（私人影片）？${e.k!=null?'按 <button data-pfx="loc" style="border:1px solid #556;background:#1d242e;color:#fff;border-radius:6px">本機影片</button>，或':"按"} ⤢ 用回放看</div>`;
+  else if(e.k!=null)body=(m?`<div class="pfMt" style="opacity:.7"><button data-pfx="yt" style="border:1px solid #556;background:#1d242e;color:#fff;border-radius:6px">換回 YouTube</button></div>`:"")+`<video src="${typeof B==="string"?B:""}/api/pc/vb/file?sid=${e.sid}&k=${e.k}#t=${e.pos||0}" controls autoplay playsinline preload="metadata"></video>`;
   else body=`<div class="sbkE">這一場沒有 YouTube 也沒有本機影片了（只剩文字）</div>`;
-  const tip=(e.ev&&((e.ev.sub||[])[0]||[]))[1]||"";
+  const tip=(((e.ev&&e.ev.sub)||[])[0]||[])[1]||"";
   w.innerHTML=`<div class="pfMh"><b>${esc((e.start||"").slice(5,16))} · 開播後 ${hpfT(e.t)}</b><span>${m?"YouTube":e.k!=null?"本機影片":""}</span>${e.yt?`<a href="${esc(e.yt)}" target="_blank" rel="noopener" title="在 YouTube 打開">↗</a>`:""}<button data-pfx="rp" title="在回放裡看（大畫面）">⤢</button><button data-pfx="x" title="關掉">✕</button></div>${body}${tip?`<div class="pfMt">🎤 ${esc(tip)}</div>`:""}
   <div class="pfMb"><button data-pfx="prev" title="上一筆"${(HPF.ix||0)<=0?" disabled":""}>◀</button><b>${esc(e.v||"")}</b><small>${(HPF.ix||0)+1}/${(HPF.E||[]).length}</small><button data-pfx="ok" class="${e.m==="ok"?"on":""}" title="對：記下來">✔ 對</button><button data-pfx="no" title="不對：藏起來，以後不算">✖ 不對</button><button data-pfx="next" title="下一筆"${(HPF.ix||0)>=(HPF.E||[]).length-1?" disabled":""}>▶</button></div>`;   /* V1.3.11 在小視窗裡直接 ✔／✖、上一筆／下一筆 */
   w.style.display="block";w.onclick=async ev=>{const b=ev.target.closest("[data-pfx]");if(!b)return;const k=b.dataset.pfx;if(k==="x"){w.style.display="none";w.innerHTML="";return;}
+    if(k==="loc"||k==="yt"){HPF.local=k==="loc";hpfMini(e);return;}   /* V1.3.18 YouTube／本機影片切換 */
     if(k==="prev"||k==="next"){const n=(HPF.ix||0)+(k==="next"?1:-1);if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);return;}
     if(k==="ok"||k==="no"){const m=k==="ok"&&e.m==="ok"?"":k;const r=await kPost("/api/pc/hostprof/mark",{u:HPF.u,id:e.id,m});if(!(r&&r.ok)){toast("✖ "+((r&&r.message)||"沒有成功"));return;}
       e.m=m;toast(m==="no"?"✖ 藏起來了":m==="ok"?"✔ 記下了":"已取消");const el=document.getElementById("hoPf");if(el)hpfLoad(el,HPF.u);const n=(HPF.ix||0)+1;if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);else{w.style.display="none";w.innerHTML="";}return;}
@@ -3116,6 +3117,8 @@ function hpfBind(el){el.addEventListener("click",async ev=>{ev.stopPropagation()
     const r=await kPost("/api/pc/hostprof/mark",{u:HPF.u,id,m});if(r&&r.ok){toast(m==="no"?"✖ 藏起來了，以後不算":m==="ok"?"✔ 記下了：這筆是對的":"已取消");hpfLoad(el,HPF.u);}else toast("✖ "+((r&&r.message)||"沒有成功"));return;}
   const ed=t.closest("[data-pfe]");if(ed){const c=(HPF.d.cats||[]).find(x=>x.c===ed.dataset.pfe)||{};const v=prompt(`${c.lab||""}：自己填（空白＝清掉，照找到的）`,c.man||((c.vals||[])[0]||{}).v||"");if(v===null)return;
     const r=await kPost("/api/pc/hostprof/man",{u:HPF.u,c:ed.dataset.pfe,v});if(r&&r.ok){toast("✏ 存好了");hpfLoad(el,HPF.u);}else toast("✖ "+((r&&r.message)||"沒有成功"));return;}
+  if(t.closest('[data-pfa="cp"]')){const j=HPF.d||{};const L=[`${j.u?"@"+j.u:""} 主播資料`];(j.cats||[]).forEach(c=>{const v=c.man||((c.vals||[])[0]||{}).v;if(v)L.push(`${c.lab}：${v}${c.man?"（自己填）":`（${(c.vals[0]||{}).ss||0} 場講過）`}`);});   /* V1.3.18 */
+    const v=L.join("\n"),fb=()=>{const ta=document.createElement("textarea");ta.value=v;ta.style.cssText="position:fixed;opacity:0;top:0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(x){}ta.remove();toast("📋 已複製");};try{if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(v).then(()=>toast("📋 已複製"),fb);else fb();}catch(x){fb();}return;}
   const nw=t.closest('[data-pfa="now"]');if(nw){nw.disabled=true;const r=await kPost("/api/pc/hostprof/now",{u:HPF.u});toast((r&&r.message)||"開始整理");setTimeout(()=>hpfLoad(el,HPF.u),8000);return;}
   const o=t.closest("[data-pfo]");if(o){const k=o.dataset.pfo;HPF.open[k]=!HPF.open[k];hpfDraw(el);}});}
 /* V1.3.13 送禮者／觀眾頁：這位觀眾在各直播間自己說過的（身高、生日…），點 ▶ 開小視窗看那一刻 */
