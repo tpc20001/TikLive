@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.08"
+APP_VERSION = "1.3.09"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39781,6 +39781,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 try: mon = {str(x).lower() for x in (list(self.engines) or self._roster_ids())}
                 except Exception: mon = set()
                 rows = [r for r in (self._web_db('SELECT id, username FROM sessions WHERE ended_at IS NOT NULL AND started_at >= ? ORDER BY id DESC', (since,)) or []) if str(r[1]).lower() in mon]
+            if not only_u:                                                      # V1.3.09 幾乎沒人在播（白天）一輪多做一點
+                try:
+                    if sum(1 for v_ in (getattr(self, 'engine_status', {}) or {}).values() if v_ == 'LIVE') <= 3: max_n = max(max_n, 90)
+                except Exception: pass
             for sid, u in rows:
                 if n >= max_n or time.time() > t_end or _app_closing(): break
                 d = self._pf_load(u)
@@ -39915,7 +39919,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
             try: UL = self._phr_users()
             except Exception: UL = []
             pri = set(getattr(self, 'priority_streamers', ()) or ()); es = dict(getattr(self, 'engine_status', {}) or {})
-            return {'ok': True, 'pick': [[str(r[0]), str(r[1]), es.get(r[0]) == 'LIVE', r[0] in pri] for r in UL][:300]}
+            def pfq_(u_):                                                       # V1.3.09 選主播時也能用主播資料找（「巨蟹座」「台中」）
+                try: return ' · '.join(str(x[1]) for x in self._pf_quick(u_))
+                except Exception: return ''
+            return {'ok': True, 'pick': [[str(r[0]), str(r[1]), es.get(r[0]) == 'LIVE', r[0] in pri, pfq_(str(r[0]))] for r in UL][:300]}
         S = self._web_sessions(n=100000, u=u); now = time.time()
         S60 = [x for x in S if x.get('ts') and now - x['ts'] < 60 * 86400]; S14 = [x for x in S60 if now - x['ts'] < 14 * 86400]
         hm = [[0] * 24 for _ in range(7)]
