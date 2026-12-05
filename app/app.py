@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.09"
+APP_VERSION = "1.3.10"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39594,7 +39594,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 1
+    PF_V = 2                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39679,6 +39679,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _pf_bare(self, c, t):
         """已經知道在問哪一類（觀眾問身高、主播問你們幾歲）→ 一句裡只有一個數字也算."""
         import re as _re
+        if c == 'star':                                                         # V1.3.10 問星座 → 主播只回「天蠍啊」也算
+            m = _re.findall('(' + '|'.join(self.PF_ZOD) + ')', t)
+            return self._pf_val('star', m[0] + '座') if len(set(m)) == 1 else None
+        if c == 'home':
+            return self._pf_val('home', t) if len(t) <= 10 else None
         m = _re.findall(r'[0-9]{2,3}|[一二兩两三四五六七八九十百]{2,5}', t)
         if len(m) != 1: return None
         v = self._pf_num(m[0])
@@ -39702,6 +39707,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
             try: subs.append((float(x[0]), float(x[1]), str(x[2] or '').replace(' ', '')))
             except Exception: pass
         if not subs: return None
+        J = []                                                                  # V1.3.10 字幕常把一句切兩段（「我是」｜「巨蟹座的」）→ 很短的一段跟下一段接起來再比對
+        for i, (s0, s1, t) in enumerate(subs):
+            if len(t) <= 6 and i + 1 < len(subs) and subs[i + 1][0] - s1 <= 1.5: J.append((s0, subs[i + 1][1], t + subs[i + 1][2]))
+            else: J.append((s0, s1, t))
         cm = []
         try:
             for ls, nk, tx in (self._web_db('SELECT live_sec, nickname, comment FROM comments WHERE session_id=? AND live_sec IS NOT NULL ORDER BY ts LIMIT 30000', (int(sid),)) or []):
@@ -39713,7 +39722,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
         def ctx_subs(t, a=-8, b=20): return [[round(s0, 1), s2] for s0, s1, s2 in subs if t + a <= s0 <= t + b][:6]
         def ctx_cm(t, a=-60, b=10): return [[round(c0, 1), c1, c2] for c0, c1, c2 in cm if t + a <= c0 <= t + b][-6:]
         # 1) 主播自己講（字幕一句以「我」開頭、有具體的值）
-        for s0, s1, t in subs:
+        for s0, s1, t in J:
             if len(t) < 3 or len(t) > 60 or not SELF.search(t): continue
             for c in cats:
                 if c in ('like',) and not _re.search(r'我最(?:喜歡|喜欢|愛|爱)', t): continue
@@ -39724,10 +39733,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
         for c0, nk, tx in cm:
             for c, rx in ASK:
                 if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx) or c0 - last_ask.get(c, -999) < 60: continue
-                for s0, s1, t in subs:
+                for s0, s1, t in J:
                     if s0 < c0 - 2 or s0 > c0 + 90: continue
                     if len(t) > 60: continue
-                    v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 else None)   # 問了身高 → 主播只回「一百六十二啦」也算
+                    v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 and c in ('height', 'weight', 'age', 'star', 'home') else None)   # 問了身高 → 主播只回「一百六十二啦」也算
                     if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你|他說|她說|他说|她说|我媽|我妈|我爸|我妹|我弟|我哥|我姊|我姐|朋友|男友|女友|老公|老婆', t):   # V1.3.08 講別人的不算
                         out.append((c, v, 'qa', s0, {'ask': [round(c0, 1), nk, tx], 'sub': ctx_subs(s0, -10, 15), 'cm': ctx_cm(c0, -20, 5)})); last_ask[c] = c0; break
         # 3) 主播問觀眾（「你們幾歲」「你們生日幾號」）→ 後面 60 秒觀眾打的（「10/10」「我172」）＝那位觀眾的資料
