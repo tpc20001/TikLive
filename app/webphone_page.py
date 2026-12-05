@@ -3073,14 +3073,14 @@ function hoColApply(root){const C=hoColGet();let hide=false;for(const el of [...
 /* ---------- V1.3.07 🪪 主播資料（主播總覽裡）：字幕＋留言推出來的星座、生日、身高…；點證據開小浮窗（YouTube 從那一秒播，沒有就用本機影片） ---------- */
 const HPF={u:"",d:null,open:{}};
 const hpfT=s=>{s=Math.max(0,Math.round(+s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0");};
-const hpfHow={self:"主播自己說",qa:"觀眾問、主播答",fan:"觀眾說",crowd:"主播講到生日、觀眾打日期"};
+const hpfHow={self:"主播自己說",qa:"觀眾問、主播答",fan:"觀眾說",crowd:"主播講到生日、觀眾打日期",ask:"觀眾問的那一刻（還沒找到答案）"};
 async function hpfLoad(el,u){HPF.u=u;const j=await (typeof api==="function"?api:J)("/api/pc/hostprof?u="+encodeURIComponent(u));if(!el.isConnected)return;
   if(!j||!j.ok){el.innerHTML='<div class="sbkE">讀不到</div>';return;}HPF.d=j;hpfDraw(el);}
 function hpfEv(e,i){const sub=(e.ev&&e.ev.sub)||[],cm=(e.ev&&e.ev.cm)||[],ask=e.ev&&e.ev.ask,q=e.ev&&e.ev.q;
   const lines=[];if(ask)lines.push(`<p class="pfC">💬 ${esc(ask[1]||"觀眾")}：${esc(ask[2])}<small>${hpfT(ask[0])}</small></p>`);if(q)lines.push(`<p class="pfS">🎤 ${esc(q[1])}<small>${hpfT(q[0])}</small></p>`);
   sub.slice(0,4).forEach(s=>lines.push(`<p class="pfS">🎤 ${esc(s[1])}<small>${hpfT(s[0])}</small></p>`));if(!ask)cm.slice(-3).forEach(c=>lines.push(`<p class="pfC">💬 ${esc(c[1]||"觀眾")}：${esc(c[2])}<small>${hpfT(c[0])}</small></p>`));
   return `<div class="pfE${e.m==="ok"?" ok":""}" data-pfi="${esc(e.id)}"><div class="pfEh"><button class="pfPlay" data-pfp="${i}" title="開小視窗看這一刻">▶ ${esc((e.start||"").slice(5,16))} · 開播後 ${hpfT(e.t)}</button><span class="hpfHow">${hpfHow[e.how]||""}${e.yt?" · ▶YouTube":""}</span>
-    <button class="pfOk${e.m==="ok"?" on":""}" data-pfm="ok" title="看過了，是對的">✔</button><button class="pfNo" data-pfm="no" title="不對：藏起來，以後不算">✖</button></div>${lines.join("")}</div>`;}
+    ${e.id?`<button class="pfOk${e.m==="ok"?" on":""}" data-pfm="ok" title="看過了，是對的">✔</button><button class="pfNo" data-pfm="no" title="不對：藏起來，以後不算">✖</button>`:`<button class="pfAll" data-pfe="${esc(e.c||"")}" title="聽到答案了：自己填">✏ 填答案</button>`}</div>${lines.join("")}</div>`;}
 function hpfDraw(el){const j=HPF.d;HPF.E=[];const E=HPF.E;const add=e=>{E.push(e);return E.length-1;};
   const cats=j.cats||[],fans=j.fans||[];
   const head=`<div class="pfN">從<b>字幕</b>（主播講的話）和<b>留言</b>（觀眾問、主播答）找出來的。點 ▶ 開小視窗看那一刻，對的按 ✔、不對按 ✖（藏起來、以後不算），也可以 ✏ 自己填。
@@ -3092,7 +3092,8 @@ function hpfDraw(el){const j=HPF.d;HPF.E=[];const E=HPF.E;const add=e=>{E.push(e
   const Fh=fans.length?`<div class="pfFt">👥 觀眾自己說的（${fans.length} 位）<small>主播問「你們幾歲／生日幾號」時觀眾打的，或觀眾說「我 172」</small></div>`+fans.slice(0,20).map(f=>{const open=HPF.open["f:"+f.who];
     return `<div class="pfF${open?" on":""}"><div class="pfFh" data-pfo="f:${esc(f.who)}"><b>${esc(f.who)}${f.dia?`<small class="pfDia">💎 ${(+f.dia).toLocaleString()}</small>`:""}</b><span>${f.items.slice(0,4).map(x=>`${esc(x.lab.split(" ")[0])} ${esc(x.v)}`).join(" · ")}</span></div>
       ${open?f.items.map(x=>`<div class="pfVv"><div class="pfVh">${esc(x.lab)}：${esc(x.v)}</div>${x.ev.map(e=>hpfEv(e,add(e))).join("")}</div>`).join(""):""}</div>`;}).join(""):"";
-  const AS=(j.asked||[]).length?`<div class="pfAsk">❓ 觀眾最常問：${j.asked.map(x=>`${esc(x[0].split(" ")[1]||x[0])} ${x[1]} 次${x[2]?"":"（還沒找到答案）"}`).join("、")}</div>`:"";   /* V1.3.15 */
+  const AS=(j.asked||[]).length?`<div class="pfAsk">❓ 觀眾最常問：${j.asked.map((x,qi)=>`${esc(x[0].split(" ")[1]||x[0])} ${x[1]} 次${x[2]?"":(x[3]||[]).length?`（還沒找到答案 <button class="pfAll" data-pfo="q:${qi}" title="列出觀眾問的那幾刻，點 ▶ 聽主播怎麼回">${HPF.open["q:"+qi]?"收起":"▶ 自己聽"}</button>）`:"（還沒找到答案）"}`).join("、")}
+    ${j.asked.map((x,qi)=>!x[2]&&HPF.open["q:"+qi]&&(x[3]||[]).length?`<div class="pfVv"><div class="pfVh">${esc(x[0])}：觀眾問的那幾刻 <small>聽到答案按 ✏ 填</small></div>${x[3].map(e=>hpfEv(e,add(e))).join("")}</div>`:"").join("")}</div>`:"";   /* V1.3.15；V1.3.35 還沒找到答案 → 列出問的那幾刻 */
   if(HPF.tl){const L=[];cats.forEach(c=>(c.vals||[]).forEach(v=>(v.ev||[]).forEach(e=>L.push([c.lab.split(" ")[0]+" "+v.v,e]))));   /* V1.3.34 時間軸：每一類的證據照日期排在一起 */
     L.sort((a,b)=>String(b[1].start||"").localeCompare(String(a[1].start||""))||(a[1].t-b[1].t));let lastD="";
     const T=L.map(([lb,e])=>{const d=String(e.start||"").slice(0,10);const h=d!==lastD?`<div class="pfTd">${esc(d||"（不知道日期）")}</div>`:"";lastD=d;return h+`<div class="pfTl"><b>${esc(lb)}</b>${hpfEv(e,add(e))}</div>`;}).join("");
@@ -3109,9 +3110,10 @@ function hpfMini(e,ix){if(ix!=null)HPF.ix=ix;let w=document.getElementById("hpfM
   else body=`<div class="pfMt">這一場的影片已經刪了，先聽錄音（時間可能差幾秒）</div><audio src="${typeof B==="string"?B:""}/radio/${e.sid}#t=${Math.max(0,Math.round((+e.t||0)-6))}" controls autoplay preload="metadata" style="width:100%;display:block;background:#11161c"></audio>`;   /* V1.3.23 影片刪了 → 聽錄音 */
   const tip=(((e.ev&&e.ev.sub)||[])[0]||[])[1]||"";
   w.innerHTML=`<div class="pfMh"><b>${esc((e.start||"").slice(5,16))} · 開播後 ${hpfT(e.t)}</b><span>${m?"YouTube":e.k!=null?"本機影片":""}</span>${e.yt?`<a href="${esc(e.yt)}" target="_blank" rel="noopener" title="在 YouTube 打開">↗</a>`:""}<button data-pfx="sz" title="換大小（小／中／大）">⇲</button><button data-pfx="rp" title="在回放裡看（大畫面）">⤢</button><button data-pfx="x" title="關掉">✕</button></div>${body}${tip?`<div class="pfMt">🎤 ${esc(tip)}</div>`:""}
-  <div class="pfMb"><button data-pfx="prev" title="上一筆"${(HPF.ix||0)<=0?" disabled":""}>◀</button><b>${esc(e.v||"")}</b><small>${(HPF.ix||0)+1}/${(HPF.E||[]).length}</small><button data-pfx="ok" class="${e.m==="ok"?"on":""}" title="對：記下來">✔ 對</button><button data-pfx="no" title="不對：藏起來，以後不算">✖ 不對</button><button data-pfx="next" title="下一筆"${(HPF.ix||0)>=(HPF.E||[]).length-1?" disabled":""}>▶</button></div>`;   /* V1.3.11 在小視窗裡直接 ✔／✖、上一筆／下一筆 */
+  <div class="pfMb"><button data-pfx="prev" title="上一筆"${(HPF.ix||0)<=0?" disabled":""}>◀</button><b>${esc(e.v||"")}</b><small>${(HPF.ix||0)+1}/${(HPF.E||[]).length}</small>${e.id?`<button data-pfx="ok" class="${e.m==="ok"?"on":""}" title="對：記下來">✔ 對</button><button data-pfx="no" title="不對：藏起來，以後不算">✖ 不對</button>`:`<button data-pfx="ed" title="聽到答案了：自己填">✏ 填答案</button>`}<button data-pfx="next" title="下一筆"${(HPF.ix||0)>=(HPF.E||[]).length-1?" disabled":""}>▶</button></div>`;   /* V1.3.11 在小視窗裡直接 ✔／✖、上一筆／下一筆 */
   w.style.display="block";w.onclick=async ev=>{const b=ev.target.closest("[data-pfx]");if(!b)return;const k=b.dataset.pfx;if(k==="x"){w.style.display="none";w.innerHTML="";return;}
     if(k==="sz"){HPF.sz=((HPF.sz==null?1:HPF.sz)+1)%3;try{localStorage.setItem("hpfSz",HPF.sz);}catch(x){}w.classList.remove("sz0","sz1","sz2");w.classList.add("sz"+HPF.sz);return;}
+    if(k==="ed"){const L=(HPF.d&&HPF.d.cats||[]).find(x=>x.c===e.c)||{};const v=prompt(`${(e.v||L.lab||"")}：聽到主播怎麼回了嗎？自己填`,"");if(!v)return;const r=await kPost("/api/pc/hostprof/man",{u:HPF.u,c:e.c,v});if(r&&r.ok){toast("✏ 存好了");const el=document.getElementById("hoPf");if(el)hpfLoad(el,HPF.u);w.style.display="none";w.innerHTML="";}else toast("✖ "+((r&&r.message)||"沒有成功"));return;}   /* V1.3.35 */
     if(k==="loc"||k==="yt"){HPF.local=k==="loc";hpfMini(e);return;}   /* V1.3.18 YouTube／本機影片切換 */
     if(k==="prev"||k==="next"){const n=(HPF.ix||0)+(k==="next"?1:-1);if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);return;}
     if(k==="ok"||k==="no"){const m=k==="ok"&&e.m==="ok"?"":k;const r=await kPost("/api/pc/hostprof/mark",{u:HPF.u,id:e.id,m});if(!(r&&r.ok)){toast("✖ "+((r&&r.message)||"沒有成功"));return;}

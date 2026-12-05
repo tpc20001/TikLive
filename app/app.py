@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.34"
+APP_VERSION = "1.3.35"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 12                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 13                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39759,11 +39759,12 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     v = self._pf_bare(c, m_.group(1))
                     if v: out.append((c, v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
         # 2) 觀眾問 → 主播 90 秒內回（字幕裡有那一類的值）
-        last_ask = {}; AK = Counter()
+        last_ask = {}; AK = Counter(); AKS = {}
         for c0, nk, tx in cm:
             for c, rx in ASK:
                 if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx): continue
                 AK[c] += 1                                                      # V1.3.15 觀眾問了幾次（有沒有答都算）
+                if len(AKS.setdefault(c, [])) < 2 and (not AKS[c] or c0 - AKS[c][-1][0] > 120): AKS[c].append([round(c0, 1), nk, tx[:40], ctx_subs(c0, 0, 45)[:4]])   # V1.3.35 記下問的那一刻（找不到答案時給你自己聽）
                 if c0 - last_ask.get(c, -999) < 60: continue
                 for s0, s1, t in rng(JT, J, c0 - 2, c0 + 90):
                     if len(t) > 60: continue
@@ -39814,7 +39815,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if k1 in seen_ and (how == 'fan' or per[k1] >= 3): continue
             if per[how] >= (60 if how == 'fan' else 40): continue
             seen_.add(k1); per[k1] += 1; per[how] += 1; keep.append((c, v, how, t, ev))
-        self.__dict__['_pf_ak'] = dict(AK)
+        self.__dict__['_pf_ak'] = dict(AK); self.__dict__['_pf_aks'] = AKS
         return keep
 
     def _pf_path(self, u): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof' / (re.sub(r'[^0-9A-Za-z._-]+', '_', str(u).lower())[:80] + '.json')
@@ -39880,6 +39881,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 ak_ = self.__dict__.get('_pf_ak') or {}
                 if ak_: d.setdefault('ask', {})[str(sid)] = ak_
                 else: d.setdefault('ask', {}).pop(str(sid), None)
+                aks_ = self.__dict__.get('_pf_aks') or {}
+                if aks_: d.setdefault('aks', {})[str(sid)] = aks_
+                else: d.setdefault('aks', {}).pop(str(sid), None)
                 d['done'][str(sid)] = self.PF_V; self._pf_save(u); n += 1
                 time.sleep(0.05)
             S['n'] = n
@@ -39954,6 +39958,19 @@ $r | ConvertTo-Json -Depth 4 -Compress
         for v_ in (d.get('ask') or {}).values(): AKc.update(v_)
         have = {c['c'] for c in cats if c['vals'] or c['man']}; LB = dict(self.PF_CATS)
         asked = [[LB.get(c, c), n_, c in have] for c, n_ in AKc.most_common(8) if n_ >= 2]   # V1.3.15 觀眾最常問什麼（有沒有找到答案）
+        try:                                                                    # V1.3.35 還沒找到答案的：列出觀眾問的那幾刻（最近 6 場），點 ▶ 自己聽主播怎麼回，再 ✏ 填
+            AQ = d.get('aks') or {}
+            for a_ in asked:
+                if a_[2]: continue
+                c_ = next((k for k, l in self.PF_CATS if l == a_[0]), '')
+                L_ = []
+                for sid_ in sorted(AQ, key=lambda z: -int(z)):
+                    for q_ in (AQ[sid_].get(c_) or []):
+                        t_, nk_, tx_ = q_[:3]
+                        L_.append({'c': c_, 'sid': int(sid_), 't': t_, 'id': '', 'how': 'ask', 'v': a_[0].split(' ')[-1], 'm': '', 'ev': {'ask': [t_, nk_, tx_], 'sub': q_[3] if len(q_) > 3 else [], 'cm': []}, **at(int(sid_), t_ + 6)})
+                    if len(L_) >= 6: break
+                a_.append(L_[:6]); a_.append(c_)
+        except Exception: pass
         return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
 
     def _pf_zod(self, bv):
