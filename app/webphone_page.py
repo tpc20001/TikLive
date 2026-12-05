@@ -3073,7 +3073,7 @@ function hoColApply(root){const C=hoColGet();let hide=false;for(const el of [...
 /* ---------- V1.3.07 🪪 主播資料（主播總覽裡）：字幕＋留言推出來的星座、生日、身高…；點證據開小浮窗（YouTube 從那一秒播，沒有就用本機影片） ---------- */
 const HPF={u:"",d:null,open:{}};
 const hpfT=s=>{s=Math.max(0,Math.round(+s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0");};
-const hpfHow={self:"主播自己說",qa:"觀眾問、主播答",fan:"觀眾說"};
+const hpfHow={self:"主播自己說",qa:"觀眾問、主播答",fan:"觀眾說",crowd:"主播講到生日、觀眾打日期"};
 async function hpfLoad(el,u){HPF.u=u;const j=await (typeof api==="function"?api:J)("/api/pc/hostprof?u="+encodeURIComponent(u));if(!el.isConnected)return;
   if(!j||!j.ok){el.innerHTML='<div class="sbkE">讀不到</div>';return;}HPF.d=j;hpfDraw(el);}
 function hpfEv(e,i){const sub=(e.ev&&e.ev.sub)||[],cm=(e.ev&&e.ev.cm)||[],ask=e.ev&&e.ev.ask,q=e.ev&&e.ev.q;

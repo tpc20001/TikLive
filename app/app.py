@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.30"
+APP_VERSION = "1.3.31"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27769,7 +27769,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     except Exception: continue
                     nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values())
                 PS_ = self.__dict__.get('_pf_s') or {}
-                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 11                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 12                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39791,6 +39791,23 @@ $r | ConvertTo-Json -Depth 4 -Compress
             for c in ('star', 'bday', 'age', 'height', 'weight', 'blood', 'mbti', 'home', 'job'):
                 v = self._pf_val(c, tx)
                 if v and (c, v, nk, round(c0)) not in had: out.append((c, v, 'fan', c0, {'who': nk, 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(c0, -30, 10)}))
+        # 5) V1.3.31 主播講到自己生日（「謝謝你們記得我的生日」「我生日快到了」）→ 前後觀眾打的日期（「10/10」「主播10/10生日快樂」）：2 位以上一樣、或有人明講主播生日
+        last5 = -999
+        for s0, s1, t in J:
+            if s0 - last5 < 300 or not _re.search(r'我的?生日|生日快樂|生日快乐|生日禮物|生日礼物|壽星|寿星|慶生|庆生', t) or _re.search(r'(?:你們|你们|大家|妳|你)(?:的)?生日|(?<![其吉])他|她|朋友|我媽|我妈|我爸', t): continue
+            vs = Counter(); who = {}; strong = Counter(); used = []
+            for c0, nk, tx in rng(CT, cm, s0 - 120, s0 + 60):
+                if len(tx) > 30 or _re.search(r'我|嗎|吗|\?|？|還是|还是|猜', tx): continue
+                v = self._pf_val('bday', tx) or (self._pf_bare('bday', tx) if len(tx) <= 10 else None)
+                if not v or nk in who.get(v, ()): continue
+                who.setdefault(v, set()).add(nk); vs[v] += 1; used.append((c0, nk, tx, v))
+                if _re.search(r'主播|妳|你|姊|姐|寶|宝|生日快樂|生日快乐', tx): strong[v] += 1
+            if not vs: continue
+            v, n = vs.most_common(1)[0]
+            if n < 2 and not strong[v]: continue
+            if len(vs) > 1 and vs.most_common(2)[1][1] >= n: continue                # 兩個日期一樣多 → 不確定，不記
+            last5 = s0
+            out.append(('bday', v, 'crowd', s0, {'sub': ctx_subs(s0), 'cm': [[round(c0, 1), nk, tx] for c0, nk, tx, v_ in used if v_ == v][-6:], 'n': n}))
         keep = []; per = Counter(); seen_ = set()                               # V1.3.12 一場最多：同一個答案 3 筆、同一位觀眾同一類 1 筆、自己說／問答各 40、觀眾 60（不讓檔案越長越大）
         for c, v, how, t, ev in out:
             k1 = (how, c, v) if how != 'fan' else (how, c, (ev or {}).get('who'))
