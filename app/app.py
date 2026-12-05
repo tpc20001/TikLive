@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.36"
+APP_VERSION = "1.3.37"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 13                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 14                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39627,7 +39627,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         import re as _re
         N = r'([0-9]{1,3}|[零〇一二兩两三四五六七八九十百]{1,5})'
         if cat == 'star':
-            m = _re.search('(' + '|'.join(self.PF_ZOD) + ')座', t)
+            m = _re.search('(' + '|'.join(self.PF_ZOD) + ')座', t) or _re.search(r'我(?:是|算)(' + '|'.join(self.PF_ZOD) + r')(?:的|啦|喔|哦|啊)?$', t)   # V1.3.37「我是巨蟹」沒講座也算
+            if m and _re.search(r'(?:上升|月亮|金星|火星|水星)\s*(?:是|在)?\s*$', t[:m.start(1)]): m = None   # V1.3.37「我上升處女座」不是太陽星座
             if m:
                 z = m.group(1); z = {'白羊': '牡羊', '双子': '雙子', '狮子': '獅子', '处女': '處女', '天平': '天秤', '天蝎': '天蠍', '人馬': '射手', '人马': '射手', '魔羯': '摩羯', '双鱼': '雙魚'}.get(z, z)
                 return z + '座'
@@ -39636,22 +39637,38 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if m:
                 mo, d = self._pf_num(m.group(1)), self._pf_num(m.group(2))
                 if mo and d and 1 <= mo <= 12 and 1 <= d <= 31: return f'{mo}/{d}'
+            if '生日' in t:                                                     # V1.3.37「我生日在聖誕節」
+                for k_, v_ in (('聖誕', '12/25'), ('圣诞', '12/25'), ('情人節', '2/14'), ('情人节', '2/14'), ('光棍節', '11/11'), ('光棍节', '11/11'), ('元旦', '1/1'), ('愚人節', '4/1'), ('愚人节', '4/1'), ('國慶', '10/10'), ('国庆', '10/1'), ('萬聖', '10/31'), ('万圣', '10/31')):
+                    if k_ in t: return v_
         elif cat == 'age':
             m = _re.search(N + r'\s*(?:歲|岁)(?!的時候|的时候|那年|那時|那时|時候|时候|以前|之前|就|開始|开始|的時|的时)', t) or _re.search(r'([0-9]{2})\s*年次', t)   # V1.3.26「我十八歲的時候」是以前，不算
             if m:
                 v = self._pf_num(m.group(1))
                 if m.group(0).endswith('年次') and v: return f'{v} 年次（約 {datetime.now().year - 1911 - v} 歲）' if 60 <= v <= 99 else f'{v} 年次'   # V1.3.17 民國年次換成大概幾歲
                 if v and 16 <= v <= 60: return f'{v} 歲'
+            m = _re.search(r'今年(?:才|已經|已经|都)?\s*' + N + r'(?![年月號号日點点分塊块個个公斤])', t)   # V1.3.37「我今年二十五」
+            if m:
+                v = self._pf_num(m.group(1))
+                if v and 16 <= v <= 60: return f'{v} 歲'
+            m = _re.search(r'民國\s*' + N + r'\s*年(?:生|出生|次)', t)
+            if m:
+                v = self._pf_num(m.group(1))
+                if v and 60 <= v <= 99: return f'{v} 年次（約 {datetime.now().year - 1911 - v} 歲）'
+            m = _re.search(r'(?<![0-9])(0[0-9]|19[0-9]{2}|20[01][0-9]|[89][0-9])\s*年(?:生|出生|的)(?!時|时|事)', t)   # 「我00年的」「我98年生」
+            if m:
+                y = int(m.group(1)); y = y if y > 1900 else (2000 + y if y < 30 else 1900 + y); a_ = datetime.now().year - y
+                if 16 <= a_ <= 60: return f'{y} 年生（約 {a_} 歲）'
         elif cat == 'height':
-            m = _re.search(N + r'\s*(?:公分|cm|CM|釐米|厘米)', t) or _re.search(r'(?:身高|高)\s*(?:是|有|大概|才|差不多)?\s*' + N, t) or _re.search(r'([一壹]米[五六七八]{1}[0-9一二三四五六七八九]?)', t)
+            m = _re.search(r'([一壹]米[五六七八]{1}[0-9一二三四五六七八九]?)', t) or _re.search(N + r'\s*(?:公分|cm|CM|釐米|厘米)', t) or _re.search(r'(?:身高|高)\s*(?:是|有|大概|才|差不多)?\s*' + N, t)   # V1.3.37「一米六」先找
             if m:
                 g = m.group(1)
+                if _re.fullmatch(r'一[四五六七八九][〇零一二三四五六七八九]', g): g = ''.join(str('零一二三四五六七八九'.find(ch)) if ch != '〇' else '0' for ch in g)   # 「一六二」→ 162
                 if '米' in g:
                     rest = g.split('米')[1]; v = 100 + (self._pf_num(rest[0]) or 0) * 10 + (self._pf_num(rest[1]) or 0 if len(rest) > 1 else 0)
                 else: v = self._pf_num(g)
                 if v and 140 <= v <= 200: return f'{v} cm'
         elif cat == 'weight':
-            m = _re.search(N + r'\s*(公斤|kg|KG|斤)', t)
+            m = _re.search(N + r'\s*(公斤|kg|KG|斤)', t) or _re.search(r'(?:體重|体重)\s*(?:是|有|大概|才|差不多)?\s*' + N + r'()(?![0-9])', t)   # V1.3.37「我體重50」
             if m:
                 v = self._pf_num(m.group(1))
                 if v and m.group(2) == '斤': v = round(v * 0.6) if v > 70 else v   # 台斤
@@ -39672,8 +39689,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if _re.search(r'(?:有|交了)(?:男朋友|男友|女朋友|女友)', t) and not _re.search(r'沒有|没有|沒|没', t): return '有男／女朋友'
             if _re.search(r'(?:結婚|结婚)了|(?:我|她|他)老公|(?:我|她|他)老婆', t) and not _re.search(r'還沒|还没|沒有|没有', t): return '已婚'
         elif cat == 'job':
-            m = _re.search(r'(護士|护士|老師|老师|美甲師|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|大學生|大学生|高中生|學生|学生|上班族|服務生|服务生|房仲|保險|保险|設計師|设计师|網拍|网拍)', t)
+            m = _re.search(r'(護士|护士|老師|老师|美甲師|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|大學生|大学生|高中生|學生|学生|上班族|服務生|服务生|房仲|保險|保险|設計師|设计师|網拍|网拍|護理師|护理师|研究生|健身教練|健身教练|瑜伽老師|瑜珈老師|客服|店員|店员|廚師|厨师|櫃姐|柜姐|美容師|美容师|紋身師|纹身师|攝影師|摄影师|軍人|军人|警察)', t)
             if m: return m.group(1)
+            m = _re.search(r'(?:讀|读|念|唸)(?:大學|大学|高中|高職|高职|研究所|五專|五专)', t)   # V1.3.37「我還在讀大學」
+            if m: return {'大學': '大學生', '大学': '大學生', '高中': '高中生', '高職': '高職生', '高职': '高職生', '研究所': '研究生', '五專': '五專生', '五专': '五專生'}.get(m.group(0)[1:], '學生')
         elif cat == 'pet':
             m = _re.search(r'(?:養了|养了|養|养|我家的|我的)\s*(?:一隻|一只|兩隻|两只)?\s*(柯基|柴犬|博美|貴賓|贵宾|法鬥|法斗|哈士奇|黃金|金毛|貓咪|猫咪|貓|猫|狗狗|狗|兔子|倉鼠|仓鼠|鸚鵡|鹦鹉)', t)
             if m: return m.group(1)
