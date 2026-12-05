@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.05"
+APP_VERSION = "1.3.06"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -25557,33 +25557,45 @@ try { NLConnect | Out-Null; Unset
             if d >= dnow - 7: per_u[str(u)] += 1
         try: SU = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'sign_used.json').read_text(encoding='utf-8'))   # V1.2.84 每天實際用掉幾個簽章（比資料庫多：連上又失敗的也算）
         except Exception: SU = {}
-        days = [[d, max(len(R.get(d, ())), int(SU.get(str(d)) or 0)), len(U.get(d, ()))] for d in range(d0, dnow)]
+        # V1.3.06 使用者 12/06：設了「不收集資料」／只錄影片的很多，開播數跟簽章差很多 → 圖和預測都照「實際用掉的簽章」（有記的那幾天）；沒記的舊日子才用開播數
+        days = [[d, int(SU[str(d)]) if str(d) in SU else len(R.get(d, ())), len(U.get(d, ())), len(R.get(d, ()))] for d in range(d0, dnow)]
         tn = len(R.get(dnow, ())); full = [x for x in days[-7:] if x[1]]
+        fr = [early.get(x[0], 0) / len(R[x[0]]) for x in full if R.get(x[0])]      # 過去幾天到「現在這個鐘點」已經開了全天的幾成
+        fr_ = sum(fr) / len(fr) if fr else 0.0
         rest = [x[1] - early.get(x[0], 0) for x in full]
         pred = tn + (sum(rest) / len(rest) if rest else 0)
         try: roster = len(self.engines) or len(self._roster_ids())
         except Exception: roster = 0
+        try:                                                                    # V1.3.06 不收集資料的不佔簽章：算「每位一天幾個」只算要簽章的那些
+            NC_ = {k.lower() for k in self._nc()}; ncn = sum(1 for u_ in (list(self.engines) or self._roster_ids()) if str(u_).lower() in NC_)
+        except Exception: NC_ = set(); ncn = 0
+        roster_all = roster; roster = max(0, roster - ncn)
         try: RG = self._rv_grades() or {}
         except Exception: RG = {}
         G = _cg(); D = G.get('sroom') or {}
         used = len(D.get('s') or ()) if D.get('d') == dnow else 0
         nm_ = getattr(self, 'streamer_names', {}) or {}
-        top = [{'u': u, 'n': n, 'nm': str(nm_.get(u) or ''), 'g': str((RG.get(u) or {}).get('g') or '') if isinstance(RG.get(u), dict) else ''} for u, n in per_u.most_common(15)]
-        if used > tn: pred += used - tn; tn = used                              # V1.2.84 實際用掉的比資料庫多 → 照實際的
-        out = {'ok': True, 'days': days, 'today': {'day': dnow, 'rooms': tn, 'users': len(U.get(dnow, ())), 'pred': round(pred, 1), 'used': used, 'nows': len(G.get('nows') or {})},
-               'roster': roster, 'top': top, 'warn': self.SQ_WARN, 'bad': self.SQ_BAD, 'cap': 100, 'since': d0 * 86400, 't': round(now)}
+        top = [{'u': u, 'n': n, 'nm': str(nm_.get(u) or ''), 'g': str((RG.get(u) or {}).get('g') or '') if isinstance(RG.get(u), dict) else ''} for u, n in per_u.most_common(40) if str(u).lower() not in NC_][:15]
+        opened = tn
+        if SU or used:                                                          # V1.3.06 今天：照實際用掉的簽章，再照過去幾天「這個鐘點前開了幾成」推全天
+            sig = used
+            pred = sig / fr_ if fr_ >= 0.15 else sig + (sum(rest) / len(rest) if rest else 0) * (sum(x[1] for x in full) / max(1, sum(x[3] for x in full)))
+            pred = max(pred, sig); tn = sig
+        elif used > tn: pred += used - tn; tn = used                            # V1.2.84 實際用掉的比資料庫多 → 照實際的
+        out = {'ok': True, 'days': days, 'today': {'day': dnow, 'rooms': tn, 'opened': opened, 'users': len(U.get(dnow, ())), 'pred': round(pred, 1), 'used': used, 'nows': len(G.get('nows') or {})},
+               'roster': roster, 'roster_all': roster_all, 'nc': ncn, 'sig': bool(SU), 'top': top, 'warn': self.SQ_WARN, 'bad': self.SQ_BAD, 'cap': 100, 'since': d0 * 86400, 't': round(now)}
         out.update(self._sq_fit(days, roster))
         try:                                                                    # 每天記一次主播數（加／刪主播的速度 → 預測）
             fp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'sign_daily.json'
             try: RD = json.loads(fp.read_text(encoding='utf-8'))
             except Exception: RD = {}
-            if roster and RD.get(str(dnow)) != roster:
-                RD[str(dnow)] = roster; RD = {k: v for k, v in RD.items() if int(k) >= dnow - 120}
+            if roster_all and RD.get(str(dnow)) != roster_all:                 # 記的是全部主播數（加／刪主播的速度）
+                RD[str(dnow)] = roster_all; RD = {k: v for k, v in RD.items() if int(k) >= dnow - 120}
                 tp = fp.with_suffix('.tmp'); tp.write_text(json.dumps(RD), encoding='utf-8'); os.replace(str(tp), str(fp))
             old = [(int(k), int(v)) for k, v in RD.items() if int(k) <= dnow - 3]
             if old:
                 k0, v0 = min(old, key=lambda kv: abs(kv[0] - (dnow - 7)))
-                out['roster_then'] = [k0 * 86400, v0]; out['roster_rate'] = round((roster - v0) / max(1, dnow - k0) * 7, 1)   # 每週幾位
+                out['roster_then'] = [k0 * 86400, v0]; out['roster_rate'] = round((roster_all - v0) / max(1, dnow - k0) * 7, 1)   # 每週幾位
                 out['roster_eff'] = round(out['roster_rate'] * float(out.get('per') or 0), 1)                                   # 每週讓「每天」多幾個
         except Exception: pass
         self.__dict__['_sq_c'] = (now, out)

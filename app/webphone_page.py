@@ -6329,7 +6329,7 @@ function csWire(cv){if(!cv||cv._cs)return;cv._cs=1;let tm=0,sx=0,sy=0;const clr=
   cv.addEventListener("contextmenu",e=>{e.preventDefault();clr();csOpen();});}
 /* ---------- V1.2.79 🔑 簽章用量：每天開了幾個直播間（免費一天 100 個；80 提醒、90 嚴重）；長按＝預測 ---------- */
 const SQ={d:null,t:0,busy:false,pred:false};
-function sqHtml(){return `<div class="dhBox sqBox" id="sqBox"><div class="dhHd"><b>🔑 簽章用量（每天開播的直播間）</b><span class="dhR"><button data-sqp="1" class="${SQ.pred?"on":""}">📈 預測</button></span></div><canvas class="dhC sqC"></canvas><div class="dhF sqF">讀取中…</div></div>`;}
+function sqHtml(){return `<div class="dhBox sqBox" id="sqBox"><div class="dhHd"><b>🔑 簽章用量（每天實際用掉的簽章）</b><span class="dhR"><button data-sqp="1" class="${SQ.pred?"on":""}">📈 預測</button></span></div><canvas class="dhC sqC"></canvas><div class="dhF sqF">讀取中…</div></div>`;}
 async function sqLoad(){if(SQ.busy)return;SQ.busy=true;try{const j=await fetch(`${typeof B==="string"?B:""}/api/pc/sign/hist`,{cache:"no-store"}).then(r=>r.json());if(j&&j.ok){SQ.d=j;SQ.t=Date.now();}}catch(e){}SQ.busy=false;const b=document.getElementById("sqBox");if(b)sqDraw(b);}
 function sqMount(box){if(!box)return;if(!SQ.d||Date.now()-SQ.t>600000)sqLoad();
   if(!box._on){box._on=1;box.onclick=e=>{if(e.target.closest("[data-sqp]")){e.stopPropagation();SQ.pred=!SQ.pred;box.querySelector("[data-sqp]").classList.toggle("on",SQ.pred);sqDraw(box);}};
@@ -6342,7 +6342,7 @@ function sqDraw(box){const cv=box.querySelector(".sqC"),ft=box.querySelector(".s
   cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
   if(!D){ft.textContent="讀取中…";return;}
   const days=(D.days||[]).slice(),T=D.today||{},n=days.length,fut=SQ.pred?14:0,N=n+1+fut,F="system-ui,-apple-system,'Segoe UI',sans-serif";
-  const vals=days.map(x=>x[1]).concat([T.pred||T.rooms||0]);if(SQ.pred&&D.avg7)vals.push(Math.max(0,D.avg7+(D.slope||0)*(fut+1)));const top=Math.min(400,Math.max(110,...vals)*1.08);
+  const vals=days.map(x=>x[1]).concat([T.pred||T.rooms||0]);   /* V1.3.06 x[1]＝實際用掉的簽章（沒記的舊日子＝開播數）、x[3]＝開播數 */if(SQ.pred&&D.avg7)vals.push(Math.max(0,D.avg7+(D.slope||0)*(fut+1)));const top=Math.min(400,Math.max(110,...vals)*1.08);
   const Lm=34,Rm=10,Tm=10,Bm=20,X=i=>Lm+(i+0.5)/N*(W-Lm-Rm),Y=v=>Tm+(1-v/top)*(H-Tm-Bm),bw=Math.max(2,(W-Lm-Rm)/N*0.7);
   g.font=`10px ${F}`;for(const v of [0,25,50,75,100]){const y=Math.round(Y(v))+.5;g.strokeStyle="rgba(150,160,175,.12)";g.beginPath();g.moveTo(Lm,y);g.lineTo(W-Rm,y);g.stroke();g.fillStyle="rgba(150,160,175,.8)";g.textAlign="right";g.fillText(String(v),Lm-4,y+3);}
   const lim=(v,c,t)=>{const y=Math.round(Y(v))+.5;g.save();g.setLineDash([5,4]);g.strokeStyle=c;g.lineWidth=1.3;g.beginPath();g.moveTo(Lm,y);g.lineTo(W-Rm,y);g.stroke();g.restore();g.font=`bold 10px ${F}`;const tw=g.measureText(t).width;g.fillStyle="rgba(12,15,20,.8)";g.fillRect(W-Rm-tw-8,y-13,tw+6,12);g.fillStyle=c;g.textAlign="left";g.fillText(t,W-Rm-tw-5,y-4);};
@@ -6357,10 +6357,10 @@ function sqDraw(box){const cv=box.querySelector(".sqC"),ft=box.querySelector(".s
   const step=Math.max(1,Math.ceil(N/Math.max(2,Math.floor((W-Lm-Rm)/46))));for(let i=0;i<N;i+=step){const d=(days[0]?days[0][0]:T.day)+i;g.fillText(fd(d),X(i),H-5);}
   const E=D.eta||{},et=k=>E[k]===0?"已經超過":E[k]!=null?`約 ${Math.round(E[k])} 天後`:"照現在的趨勢不會到";
   const a7=D.avg7||0,cls=a7>=(D.cap||100)||(T.pred||0)>=(D.cap||100)?"ubad":a7>=(D.bad||90)?"ubad":a7>=(D.warn||80)?"uwarn":"";
-  ft.innerHTML=`<div class="dhNt${cls?" "+cls:""}" style="opacity:1">最近 7 天平均 <b>${a7}</b> 個／天（趨勢 每天 ${(D.slope||0)>=0?"＋":"−"}${Math.abs(D.slope||0)}）· 今天已開 <b>${T.rooms||0}</b> 個、預計 <b>${Math.round(T.pred||0)}</b> 個 · 實際用掉簽章 ${T.used||0}/100${T.nows?` · 📼 只錄影片 ${T.nows} 位`:""}</div>`+
-    `<div class="dhNt">監控 ${D.roster||0} 位主播，平均每位一天 ${D.per||0} 個直播間（每多 1 位 ≈ 每天 ＋${D.per||0}）。到 80：${et("80")}；到 90：${et("90")}；到 100：${et("100")}${D.cut?`。<b>要降到 90 以下，大約要少 ${D.cut} 位主播</b>`:""}${D.roster_then?`。主播數 ${new Date(D.roster_then[0]*1000).getMonth()+1}/${new Date(D.roster_then[0]*1000).getDate()} ${D.roster_then[1]} 位 → 現在 ${D.roster} 位（每週 ${D.roster_rate>=0?"＋":"−"}${Math.abs(D.roster_rate)} 位 ≈ 每天的用量每週 ${D.roster_eff>=0?"＋":"−"}${Math.abs(D.roster_eff)}）`:"（主播數從今天開始每天記，過幾天就算得出你加／刪主播的速度）"}</div>`+
+  ft.innerHTML=`<div class="dhNt${cls?" "+cls:""}" style="opacity:1">最近 7 天平均 <b>${a7}</b> 個簽章／天（趨勢 每天 ${(D.slope||0)>=0?"＋":"−"}${Math.abs(D.slope||0)}）· 今天已用掉 <b>${T.rooms||0}</b>/100、預計 <b>${Math.round(T.pred||0)}</b> 個${T.opened!=null&&T.opened!==T.rooms?` · 今天開了 ${T.opened} 個直播間（不收集資料、只錄影片的不用簽章）`:""}${T.nows?` · 📼 現在只錄影片 ${T.nows} 位`:""}</div>`+
+    `<div class="dhNt">要用簽章的主播 ${D.roster||0} 位${D.nc?`（另外 🔇 不收集資料 ${D.nc} 位不算）`:""}，平均每位一天 ${D.per||0} 個簽章（每多 1 位 ≈ 每天 ＋${D.per||0}）。到 80：${et("80")}；到 90：${et("90")}；到 100：${et("100")}${D.cut?`。<b>要降到 90 以下，大約要少 ${D.cut} 位主播</b>`:""}${D.roster_then?`。主播數 ${new Date(D.roster_then[0]*1000).getMonth()+1}/${new Date(D.roster_then[0]*1000).getDate()} ${D.roster_then[1]} 位 → 現在 ${D.roster} 位（每週 ${D.roster_rate>=0?"＋":"−"}${Math.abs(D.roster_rate)} 位 ≈ 每天的用量每週 ${D.roster_eff>=0?"＋":"−"}${Math.abs(D.roster_eff)}）`:"（主播數從今天開始每天記，過幾天就算得出你加／刪主播的速度）"}</div>`+
     `<div class="dhNt dhNs">最常開播（最近 7 天開幾次）：${(D.top||[]).slice(0,10).map(x=>`${esc(x.nm||"@"+x.u)}×${x.n}${x.g?`（${esc(x.g)}）`:""}`).join("、")||"—"}</div>`+
-    `<div class="dhNt dhNs">一天＝台灣早上 8 點換日（簽章伺服器的換日）；每開播一次算一個直播間（同一位一天開 3 次＝3 個）；只錄影片的也算。用到 90 個以後，最後 10 個只留給 S、A。<b>長按圖表＝預測</b>。</div>`;}
+    `<div class="dhNt dhNs">一天＝台灣早上 8 點換日（簽章伺服器的換日）；每連一次聊天室用掉一個簽章（同一位一天開 3 次＝3 個）；🔇 不收集資料、額度不夠先只錄影片的<b>不算</b>。12/1 以前沒有記實際用量，那幾天照開播數。用到 90 個以後，最後 10 個只留給 S、A。<b>長按圖表＝預測</b>。</div>`;}
 /* ---------- V0.7.27 各槽容量變化曲線（手機／網頁版共用；電腦效能 → 容量） ---------- */
 const DH={days:30,d:"",data:null,t:0,busy:false};
 const dhB=b=>{b=+b||0;return b>=1e12?(b/1e12).toFixed(2)+" TB":(b/1e9).toFixed(1)+" GB";};
