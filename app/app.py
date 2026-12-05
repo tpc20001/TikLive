@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.06"
+APP_VERSION = "1.3.07"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -25904,6 +25904,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._jh_tick()                                                    # V1.2.80 🎬 精華（S 手機禮物／A 開頭跳舞）
         except Exception: pass
+        try: self._pf_tick()                                                    # V1.3.07 🪪 主播資料（字幕＋留言）
+        except Exception: pass
         try: self._ssd_heal_tick()                                              # V1.2.20 SSD 轉好沒排隊的放回排隊
         except Exception: pass
         try: self._health_tick()
@@ -27754,6 +27756,16 @@ $r | ConvertTo-Json -Depth 4 -Compress
                          + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}"
                          + f"；共 {round(sum(int(x.get('sz') or 0) for x in JI_.values()) / 1e9, 1)} GB、影片庫剩 {self._jh_free_gb()} GB；等著的 {sum(1 for v in (JS_.get('wt') or {}).values() if float(v or 0) > time.time())} 場"   # V1.2.93
                          + (f"；暫停中：{JS_.get('pz')}" if JS_.get('pz') else '') + ('；最近：' + ' ／ '.join(str(x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else x) for x in list(JS_.get('log') or [])[-5:]) if JS_.get('log') else ''))
+        except Exception: pass
+        try:                                                                    # V1.3.07 🪪 主播資料：整理了幾位、幾場、找到幾筆（自己說／問答／觀眾）
+            pd_ = Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof'; nU = nS = 0; hw = Counter(); cc = Counter(); mk = Counter()
+            if pd_.exists():
+                for f_ in list(pd_.glob('*.json'))[:800]:
+                    try: d_ = json.loads(f_.read_text(encoding='utf-8'))
+                    except Exception: continue
+                    nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values())
+                PS_ = self.__dict__.get('_pf_s') or {}
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
@@ -39577,6 +39589,293 @@ $r | ConvertTo-Json -Depth 4 -Compress
         top = sorted(([k, v[0], v[1], v[2]] for k, v in G.items() if k), key=lambda z: -z[2])[:10]
         wk = [{'d': (mon - timedelta(weeks=7 - i)).strftime('%m/%d'), 'v': W8[i]} for i in range(8)]
         return {'ok': True, 'wk': wk, 'top': top, 'tot': sum(v[1] for v in G.values()), 'n': len(G)}
+
+    # ===================== V1.3.07 🪪 主播資料（字幕＋留言一問一答推出來的個人資料） =====================
+    # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
+    # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
+    # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
+    PF_V = 1
+    PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
+               ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'))
+    PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
+    PF_PLACES = ('台北', '臺北', '新北', '基隆', '桃園', '新竹', '苗栗', '台中', '臺中', '彰化', '南投', '雲林', '嘉義', '台南', '臺南', '高雄', '屏東', '宜蘭', '花蓮', '台東', '臺東', '澎湖', '金門', '馬祖',
+                 '香港', '澳門', '馬來西亞', '新加坡', '越南', '泰國', '日本', '韓國', '美國', '加拿大', '澳洲', '上海', '北京', '廣州', '深圳', '福建', '廈門')
+
+    @staticmethod
+    def _pf_num(s):
+        """'172'、'一百七十二'、'一七二'、'一百七'、'兩百' → 數字；認不出來 None."""
+        s = str(s or '').strip()
+        if not s: return None
+        if s.isdigit(): return int(s)
+        D = {'零': 0, '〇': 0, '一': 1, '二': 2, '兩': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+        if all(c in D for c in s): return int(''.join(str(D[c]) for c in s))           # 一七二
+        tot = 0; cur = 0; last_unit = 1
+        for c in s:
+            if c in D: cur = D[c]
+            elif c == '十': tot += (cur or 1) * 10; cur = 0; last_unit = 10
+            elif c == '百': tot += (cur or 1) * 100; cur = 0; last_unit = 100
+            else: return None
+        if cur: tot += cur * (last_unit // 10 if last_unit >= 100 and tot % 100 == 0 else 1)   # 一百七＝170
+        return tot or None
+
+    def _pf_val(self, cat, t):
+        """從一句話抓這一類的值（不管是誰講的）；抓不到回 None."""
+        import re as _re
+        N = r'([0-9]{1,3}|[零〇一二兩两三四五六七八九十百]{1,5})'
+        if cat == 'star':
+            m = _re.search('(' + '|'.join(self.PF_ZOD) + ')座', t)
+            if m:
+                z = m.group(1); z = {'白羊': '牡羊', '双子': '雙子', '狮子': '獅子', '处女': '處女', '天平': '天秤', '天蝎': '天蠍', '人馬': '射手', '人马': '射手', '魔羯': '摩羯', '双鱼': '雙魚'}.get(z, z)
+                return z + '座'
+        elif cat == 'bday':
+            m = _re.search(N + r'\s*月\s*' + N + r'\s*(?:號|号|日)', t) or _re.search(r'(?<![0-9/])([01]?[0-9])\s*[/／.]\s*([0-3]?[0-9])(?![0-9/])', t)
+            if m:
+                mo, d = self._pf_num(m.group(1)), self._pf_num(m.group(2))
+                if mo and d and 1 <= mo <= 12 and 1 <= d <= 31: return f'{mo}/{d}'
+        elif cat == 'age':
+            m = _re.search(N + r'\s*(?:歲|岁)', t) or _re.search(r'([0-9]{2})\s*年次', t)
+            if m:
+                v = self._pf_num(m.group(1))
+                if m.group(0).endswith('年次') and v: return f'{v} 年次'
+                if v and 16 <= v <= 60: return f'{v} 歲'
+        elif cat == 'height':
+            m = _re.search(N + r'\s*(?:公分|cm|CM|釐米|厘米)', t) or _re.search(r'(?:身高|高)\s*(?:是|有|大概|才|差不多)?\s*' + N, t) or _re.search(r'([一壹]米[五六七八]{1}[0-9一二三四五六七八九]?)', t)
+            if m:
+                g = m.group(1)
+                if '米' in g:
+                    rest = g.split('米')[1]; v = 100 + (self._pf_num(rest[0]) or 0) * 10 + (self._pf_num(rest[1]) or 0 if len(rest) > 1 else 0)
+                else: v = self._pf_num(g)
+                if v and 140 <= v <= 200: return f'{v} cm'
+        elif cat == 'weight':
+            m = _re.search(N + r'\s*(公斤|kg|KG|斤)', t)
+            if m:
+                v = self._pf_num(m.group(1))
+                if v and m.group(2) == '斤': v = round(v * 0.6) if v > 70 else v   # 台斤
+                if v and 35 <= v <= 120: return f'{v} kg'
+        elif cat == 'blood':
+            m = _re.search(r'(?<![A-Za-z])(AB|A|B|O)\s*型', t)
+            if m: return m.group(1) + ' 型'
+        elif cat == 'mbti':
+            m = _re.search(r'(?<![A-Za-z])([IEie][NSns][TFtf][JPjp])(?![A-Za-z])', t)
+            if m: return m.group(1).upper()
+        elif cat == 'home':
+            m = _re.search('(' + '|'.join(self.PF_PLACES) + ')', t)
+            if m: return {'臺北': '台北', '臺中': '台中', '臺南': '台南', '臺東': '台東'}.get(m.group(1), m.group(1))
+        elif cat == 'love':
+            if _re.search(r'單身|单身', t): return '單身'
+            if _re.search(r'(?:有|交了)(?:男朋友|男友|女朋友|女友)', t) and not _re.search(r'沒有|没有|沒|没', t): return '有男／女朋友'
+            if _re.search(r'(?:結婚|结婚)了|(?:我|她|他)老公|(?:我|她|他)老婆', t) and not _re.search(r'還沒|还没|沒有|没有', t): return '已婚'
+        elif cat == 'job':
+            m = _re.search(r'(護士|护士|老師|老师|美甲師|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|大學生|大学生|高中生|學生|学生|上班族|服務生|服务生|房仲|保險|保险|設計師|设计师|網拍|网拍|主播)', t)
+            if m: return m.group(1)
+        elif cat == 'pet':
+            m = _re.search(r'(?:養了|养了|養|养|我家的|我的)\s*(?:一隻|一只|兩隻|两只)?\s*(柯基|柴犬|博美|貴賓|贵宾|法鬥|法斗|哈士奇|黃金|金毛|貓咪|猫咪|貓|猫|狗狗|狗|兔子|倉鼠|仓鼠|鸚鵡|鹦鹉)', t)
+            if m: return m.group(1)
+        elif cat == 'like':
+            m = _re.search(r'(?:最喜歡|最喜欢|最愛|最爱)(?:吃|喝|的)?\s*([^\s，。,.!！?？的了啦喔哦嗎吗呢]{2,8})', t)
+            if m and not _re.search(r'你們|你们|大家|哥哥|寶寶|宝宝', m.group(1)): return m.group(1)
+        return None
+
+    def _pf_bare(self, c, t):
+        """已經知道在問哪一類（觀眾問身高、主播問你們幾歲）→ 一句裡只有一個數字也算."""
+        import re as _re
+        m = _re.findall(r'[0-9]{2,3}|[一二兩两三四五六七八九十百]{2,5}', t)
+        if len(m) != 1: return None
+        v = self._pf_num(m[0])
+        if not v: return None
+        if c == 'height' and 140 <= v <= 200: return f'{v} cm'
+        if c == 'weight' and 35 <= v <= 120: return f'{v} kg'
+        if c == 'age' and 16 <= v <= 60: return f'{v} 歲'
+        return None
+
+    # 觀眾問的話（問主播）：哪一類
+    PF_ASK = (('star', r'星座'), ('bday', r'生日|幾月幾號|几月几号'), ('age', r'幾歲|几岁|多大|年紀|年纪|幾年次|几年次'), ('height', r'身高|幾公分|几公分|多高|幾cm|几cm'),
+              ('weight', r'體重|体重|幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti|[ie]人還是|i人|e人'), ('home', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的|在哪個縣市'),
+              ('love', r'單身|单身|男朋友|男友|女朋友|女友|結婚|结婚|老公'), ('job', r'做什麼工作|做什么工作|上班|讀什麼|读什么|學生嗎|学生吗|職業|职业'), ('pet', r'養什麼|养什么|寵物|宠物|養狗|養貓'))
+    PF_SELF = r'^(?:我|本人|我今年|我的|我是|我才|我已經|我已经)'                # 主播講自己（句子開頭是「我」）
+
+    def _pf_session(self, sid, u):
+        """一場：[(類別, 值, 方式, 時間, 證據)]. 方式：self＝主播自己講；qa＝觀眾問、主播回；fan＝觀眾講自己的（放「粉絲說的」）."""
+        import re as _re
+        subs = []
+        for x in (self._stt_sub(sid).get('segs') or []):
+            try: subs.append((float(x[0]), float(x[1]), str(x[2] or '').replace(' ', '')))
+            except Exception: pass
+        if not subs: return None
+        cm = []
+        try:
+            for ls, nk, tx in (self._web_db('SELECT live_sec, nickname, comment FROM comments WHERE session_id=? AND live_sec IS NOT NULL ORDER BY ts LIMIT 30000', (int(sid),)) or []):
+                if tx: cm.append((float(ls or 0), str(nk or ''), str(tx)[:120]))
+        except Exception: cm = []
+        out = []; cats = [c for c, _ in self.PF_CATS]
+        ASK = [(c, _re.compile(p)) for c, p in self.PF_ASK]
+        SELF = _re.compile(self.PF_SELF)
+        def ctx_subs(t, a=-8, b=20): return [[round(s0, 1), s2] for s0, s1, s2 in subs if t + a <= s0 <= t + b][:6]
+        def ctx_cm(t, a=-60, b=10): return [[round(c0, 1), c1, c2] for c0, c1, c2 in cm if t + a <= c0 <= t + b][-6:]
+        # 1) 主播自己講（字幕一句以「我」開頭、有具體的值）
+        for s0, s1, t in subs:
+            if len(t) < 3 or len(t) > 60 or not SELF.search(t): continue
+            for c in cats:
+                if c in ('like',) and not _re.search(r'我最(?:喜歡|喜欢|愛|爱)', t): continue
+                v = self._pf_val(c, t)
+                if v: out.append((c, v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
+        # 2) 觀眾問 → 主播 90 秒內回（字幕裡有那一類的值）
+        last_ask = {}
+        for c0, nk, tx in cm:
+            for c, rx in ASK:
+                if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx) or c0 - last_ask.get(c, -999) < 60: continue
+                for s0, s1, t in subs:
+                    if s0 < c0 - 2 or s0 > c0 + 90: continue
+                    if len(t) > 60: continue
+                    v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 else None)   # 問了身高 → 主播只回「一百六十二啦」也算
+                    if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你', t):
+                        out.append((c, v, 'qa', s0, {'ask': [round(c0, 1), nk, tx], 'sub': ctx_subs(s0, -10, 15), 'cm': ctx_cm(c0, -20, 5)})); last_ask[c] = c0; break
+        # 3) 主播問觀眾（「你們幾歲」「你們生日幾號」）→ 後面 60 秒觀眾打的（「10/10」「我172」）＝那位觀眾的資料
+        for s0, s1, t in subs:
+            if not _re.search(r'你們|你们|大家|寶寶們|宝宝们|哥哥們|哥哥们', t): continue
+            for c, rx in ASK:
+                if not rx.search(t): continue
+                seen = set()
+                for c0, nk, tx in cm:
+                    if c0 < s0 or c0 > s0 + 60 or nk in seen or len(tx) > 30: continue
+                    v = self._pf_val(c, tx) or (self._pf_bare(c, tx) if len(tx) <= 8 else None)
+                    if v: seen.add(nk); out.append((c, v, 'fan', c0, {'who': nk, 'q': [round(s0, 1), t], 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(s0, -5, 10)}))
+        # 4) 觀眾講自己（「我172」「我10月10號生日」）
+        had = {(c, v, (ev or {}).get('who'), round(t)) for c, v, how, t, ev in out if how == 'fan'}
+        for c0, nk, tx in cm:
+            if len(tx) > 30 or not SELF.search(tx): continue
+            for c in ('star', 'bday', 'age', 'height', 'weight', 'blood', 'mbti', 'home', 'job'):
+                v = self._pf_val(c, tx)
+                if v and (c, v, nk, round(c0)) not in had: out.append((c, v, 'fan', c0, {'who': nk, 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(c0, -30, 10)}))
+        return out
+
+    def _pf_path(self, u): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof' / (re.sub(r'[^0-9A-Za-z._-]+', '_', str(u).lower())[:80] + '.json')
+
+    def _pf_load(self, u):
+        C = self.__dict__.setdefault('_pf_c', {}); k = str(u).lower()
+        if k in C: return C[k]
+        try: d = json.loads(self._pf_path(u).read_text(encoding='utf-8'))
+        except Exception: d = {}
+        d.setdefault('done', {}); d.setdefault('f', []); d.setdefault('mark', {}); d.setdefault('man', {})
+        C[k] = d; return d
+
+    def _pf_save(self, u):
+        d = self._pf_load(u); p = self._pf_path(u)
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(p))
+        except Exception: pass
+
+    def _pf_tick(self):
+        """_anom_tick 呼叫（只看時間）：10 分鐘一輪，背景一條執行緒；一輪最多 30 場、5 分鐘."""
+        S = self.__dict__.setdefault('_pf_s', {'t': 0, 'busy': False, 'n': 0, 'last': ''}); now = time.time()
+        if S['busy'] or now - S['t'] < 600 or self.cfg('prof.on') is False: return
+        S['t'] = now; S['busy'] = True
+        threading.Thread(target=self._pf_work, daemon=True, name='TikLiveProf').start()
+
+    def _pf_work(self, only_u=None, max_n=30):
+        S = self.__dict__.setdefault('_pf_s', {'t': 0, 'busy': False, 'n': 0, 'last': ''}); t_end = time.time() + 300; n = 0
+        try:
+            since = datetime.fromtimestamp(time.time() - 60 * 86400).strftime('%Y-%m-%d')
+            if only_u: rows = self._web_db('SELECT id, username FROM sessions WHERE username=? COLLATE NOCASE AND ended_at IS NOT NULL AND started_at >= ? ORDER BY id DESC', (only_u, since)) or []
+            else:
+                try: mon = {str(x).lower() for x in (list(self.engines) or self._roster_ids())}
+                except Exception: mon = set()
+                rows = [r for r in (self._web_db('SELECT id, username FROM sessions WHERE ended_at IS NOT NULL AND started_at >= ? ORDER BY id DESC', (since,)) or []) if str(r[1]).lower() in mon]
+            for sid, u in rows:
+                if n >= max_n or time.time() > t_end or _app_closing(): break
+                d = self._pf_load(u)
+                if int(d['done'].get(str(sid)) or 0) >= self.PF_V: continue
+                if not only_u:
+                    try:
+                        if self._jh_why_not(): break                            # 電腦忙、C 槽吃緊…：下一輪再做
+                    except Exception: pass
+                try: R = self._pf_session(int(sid), u)
+                except Exception as ex: R = None; S['last'] = f'#{sid} {ex}'
+                if R is None:                                                   # 還沒有字幕：之後再看（不記 done）
+                    continue
+                d['f'] = [x for x in d['f'] if int(x.get('sid') or 0) != int(sid)]
+                for c, v, how, t, ev in R:
+                    import hashlib
+                    d['f'].append({'id': hashlib.md5(f'{sid}:{c}:{v}:{how}:{round(t)}'.encode('utf-8')).hexdigest()[:10], 'c': c, 'v': v, 'how': how, 'sid': int(sid), 't': round(t, 1), 'ev': ev})
+                d['done'][str(sid)] = self.PF_V; self._pf_save(u); n += 1
+                time.sleep(0.05)
+            S['n'] = n
+        except Exception as ex: S['last'] = str(ex)[:200]
+        finally: S['busy'] = False
+        return n
+
+    def _pf_info(self, u):
+        """主播總覽「🪪 主播資料」：每一類合併（同一個值幾場都講）、證據、時間軸（YouTube／本機）、你標的 ✔✖✏."""
+        u = str(u or '').strip().lstrip('@')
+        if not u: return {'ok': False}
+        d = self._pf_load(u); M = d['mark']; MAN = d['man']
+        try: lab = {int(x['id']): x for x in self._web_sessions(n=100000, u=u)}
+        except Exception: lab = {}
+        RC = {}
+        def at(sid, t):
+            o = {'yt': ''}
+            try: o['yt'] = self._yt_at(sid, max(0.0, float(t) - 6))           # 早 6 秒開始（聽得到前因後果）
+            except Exception: pass
+            x = lab.get(int(sid)) or {}
+            o['start'] = x.get('start') or ''; o['lab'] = self._sid_label(int(sid)) if lab else f'#{sid}'
+            try:                                                                # 本機影片：第幾個檔、檔內幾秒（小浮窗沒有 YouTube 時用）
+                R_ = RC.get(int(sid))
+                if R_ is None: R_ = RC[int(sid)] = (self._hist_ranges(int(sid)) or [], [Path(str(p_)).name for p_ in (self._vb_index().get(int(sid)) or [])])
+                for ra, rb, nm, off in R_[0]:
+                    if ra - 1 <= float(t) <= rb and nm in R_[1]: o['k'] = R_[1].index(nm); o['pos'] = round(float(off) + max(0.0, float(t) - 6 - ra), 1); break
+            except Exception: pass
+            return o
+        G = {}; F = {}
+        for x in d['f']:
+            if M.get(x['id']) == 'no': continue
+            if x['how'] == 'fan':
+                who = str((x.get('ev') or {}).get('who') or '?'); F.setdefault(who, []).append(x); continue
+            g = G.setdefault(x['c'], {}); g.setdefault(x['v'], []).append(x)
+        cats = []
+        for c, lb in self.PF_CATS:
+            vals = []
+            for v, L in (G.get(c) or {}).items():
+                ss = len({y['sid'] for y in L}); ok = any(M.get(y['id']) == 'ok' for y in L)
+                sc = ss * 2 + sum(1.5 if y['how'] == 'self' else 1.0 for y in L) + (100 if ok else 0)
+                L = sorted(L, key=lambda y: (-(M.get(y['id']) == 'ok'), -y['sid'], y['t']))[:12]
+                vals.append({'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'ev': [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in L]})
+            vals.sort(key=lambda z: -z['sc'])
+            if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:5]})
+        fans = []
+        for who, L in F.items():
+            byc = {}
+            for y in L: byc.setdefault(y['c'], {}).setdefault(y['v'], []).append(y)
+            items = [{'c': c, 'lab': dict(self.PF_CATS).get(c, c), 'v': v, 'n': len(Y), 'ev': [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in sorted(Y, key=lambda y: -y['sid'])[:4]]}
+                     for c, V in byc.items() for v, Y in V.items()]
+            fans.append({'who': who, 'items': sorted(items, key=lambda z: -z['n']), 'n': len(L)})
+        fans.sort(key=lambda z: -z['n'])
+        S = self.__dict__.get('_pf_s') or {}
+        try: nsub = sum(1 for s in lab if _stt_sub_path(int(s)).exists())
+        except Exception: nsub = 0
+        return {'ok': True, 'u': u, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
+
+    def _pf_mark(self, u, fid, m):
+        """✔ ok／✖ no／清掉 ''（對一筆證據）."""
+        d = self._pf_load(u)
+        if m in ('ok', 'no'): d['mark'][str(fid)] = m
+        else: d['mark'].pop(str(fid), None)
+        self._pf_save(u); return {'ok': True}
+
+    def _pf_man(self, u, c, v):
+        """✏ 你自己填（空的＝清掉）."""
+        d = self._pf_load(u); v = str(v or '').strip()[:40]
+        if c not in dict(self.PF_CATS): return {'ok': False, 'message': '沒有這一類'}
+        if v: d['man'][c] = v
+        else: d['man'].pop(c, None)
+        self._pf_save(u); return {'ok': True}
+
+    def _pf_now(self, u):
+        """「🔄 現在整理這位」：背景只做這位（最多 200 場），不等 10 分鐘一輪."""
+        S = self.__dict__.setdefault('_pf_s', {'t': 0, 'busy': False, 'n': 0, 'last': ''})
+        if S['busy']: return {'ok': True, 'message': '正在整理中，等一下再按重新整理'}
+        S['busy'] = True
+        threading.Thread(target=lambda: self._pf_work(only_u=str(u), max_n=200), daemon=True, name='TikLiveProf').start()
+        return {'ok': True, 'message': '開始整理這位的字幕和留言（背景，不影響錄影）'}
 
     def _host_info(self, u):
         """TK_V1.0.42 一位主播的總覽（只讀，背景算）：60 天開播時段熱圖（星期×小時）、14／60 天場數與時數、錄到幾成、保存等級分布、最近 8 場、手機錄屏、YouTube."""
