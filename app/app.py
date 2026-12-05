@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.24"
+APP_VERSION = "1.3.25"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 6                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 7                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39739,6 +39739,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if len(t) < 3 or len(t) > 60 or not SELF.search(t): continue
             for c in cats:
                 if c in ('like',) and not _re.search(r'我最(?:喜歡|喜欢|愛|爱)', t): continue
+                if c == 'home' and not _re.search(r'住|老家|家在|出生|長大|长大|.人(?![家氣气])|是.{1,4}的', t): continue   # V1.3.25「我要去台中」不是住台中
                 v = self._pf_val(c, t)
                 if v: out.append((c, v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
         # 2) 觀眾問 → 主播 90 秒內回（字幕裡有那一類的值）
