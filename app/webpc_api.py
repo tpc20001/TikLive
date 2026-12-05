@@ -1234,7 +1234,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'pfx/set':
         if str(d.get('op') or '') in ('gav_save', 'mix', 'glearn', 'gav_onset'): _bg(win, sock, lambda: win._pfx_set(d)); return True   # V1.1.82 寫檔／查資料庫的放背景
         J(win._pfx_set(d)); return True                      # V1.1.63 手機錄特效（要密碼）
-    if name == 'hostprof/mark': J(win._pf_mark(str(d.get('u') or ''), str(d.get('id') or ''), str(d.get('m') or ''))); return True   # V1.3.07 🪪 主播資料：✔／✖（要密碼）
+    if name == 'hostprof/mark': J(win._pf_mark(str(d.get('u') or ''), d.get('ids') if isinstance(d.get('ids'), list) else str(d.get('id') or ''), str(d.get('m') or ''))); return True   # V1.3.07 🪪 主播資料：✔／✖（要密碼）
     if name == 'hostprof/man': J(win._pf_man(str(d.get('u') or ''), str(d.get('c') or ''), str(d.get('v') or ''))); return True
     if name == 'hostprof/now': J(win._pf_now(str(d.get('u') or ''))); return True
     if name == 'host/nochat': J(win._host_nochat(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.3.01 🔇 不收集資料（要密碼）

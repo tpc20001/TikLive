@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.19"
+APP_VERSION = "1.3.20"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39875,7 +39875,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 sc = ss * 2 + sum(1.5 if y['how'] == 'self' else 1.0 for y in L) + (100 if ok else 0)
                 L = sorted(L, key=lambda y: (-(M.get(y['id']) == 'ok'), -y['sid'], y['t']))[:12]
                 ev_ = [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in L]
-                vals.append({'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'last': max((str(e_.get('start') or '') for e_ in ev_), default='')[:10], 'ev': ev_})   # V1.3.19 最近一次哪天講的
+                ids_ = [y['id'] for y in (G.get(c) or {}).get(v, [])]
+                vals.append({'ids': ids_, 'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'last': max((str(e_.get('start') or '') for e_ in ev_), default='')[:10], 'ev': ev_})   # V1.3.19 最近一次哪天講的
             vals.sort(key=lambda z: -z['sc'])
             if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:5]})
         fans = []
@@ -39957,7 +39958,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _pf_mark(self, u, fid, m):
         """✔ ok／✖ no／清掉 ''（對一筆證據）."""
         d = self._pf_load(u)
-        d['mark'][str(fid)] = m if m in ('ok', 'no') else ''                    # 清掉＝記成空的（存檔合併時才不會被舊的蓋回來）
+        for f_ in (fid if isinstance(fid, list) else [fid])[:500]:              # V1.3.20 一次標很多筆（整個答案都不對）
+            d['mark'][str(f_)] = m if m in ('ok', 'no') else ''                  # 清掉＝記成空的（存檔合併時才不會被舊的蓋回來）
         self._pf_save(u); return {'ok': True}
 
     def _pf_man(self, u, c, v):
