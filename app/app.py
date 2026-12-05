@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.14"
+APP_VERSION = "1.3.15"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39733,10 +39733,12 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 v = self._pf_val(c, t)
                 if v: out.append((c, v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
         # 2) 觀眾問 → 主播 90 秒內回（字幕裡有那一類的值）
-        last_ask = {}
+        last_ask = {}; AK = Counter()
         for c0, nk, tx in cm:
             for c, rx in ASK:
-                if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx) or c0 - last_ask.get(c, -999) < 60: continue
+                if not rx.search(tx) or not _re.search(r'你|妳|主播|姊|姐|寶|宝|妹', tx): continue
+                AK[c] += 1                                                      # V1.3.15 觀眾問了幾次（有沒有答都算）
+                if c0 - last_ask.get(c, -999) < 60: continue
                 for s0, s1, t in rng(JT, J, c0 - 2, c0 + 90):
                     if len(t) > 60: continue
                     v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 and c in ('height', 'weight', 'age', 'star', 'home') else None)   # 問了身高 → 主播只回「一百六十二啦」也算
@@ -39765,6 +39767,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if k1 in seen_ and (how == 'fan' or per[k1] >= 3): continue
             if per[how] >= (60 if how == 'fan' else 40): continue
             seen_.add(k1); per[k1] += 1; per[how] += 1; keep.append((c, v, how, t, ev))
+        self.__dict__['_pf_ak'] = dict(AK)
         return keep
 
     def _pf_path(self, u): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof' / (re.sub(r'[^0-9A-Za-z._-]+', '_', str(u).lower())[:80] + '.json')
@@ -39821,6 +39824,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if how == 'fan' and isinstance(ev, dict) and WU.get(ev.get('who')): ev['wu'] = WU[ev['who']]
                     import hashlib
                     d['f'].append({'id': hashlib.md5(f'{sid}:{c}:{v}:{how}:{round(t)}'.encode('utf-8')).hexdigest()[:10], 'c': c, 'v': v, 'how': how, 'sid': int(sid), 't': round(t, 1), 'ev': ev})
+                ak_ = self.__dict__.get('_pf_ak') or {}
+                if ak_: d.setdefault('ask', {})[str(sid)] = ak_
+                else: d.setdefault('ask', {}).pop(str(sid), None)
                 d['done'][str(sid)] = self.PF_V; self._pf_save(u); n += 1
                 time.sleep(0.05)
             S['n'] = n
@@ -39879,7 +39885,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
         S = self.__dict__.get('_pf_s') or {}
         try: nsub = sum(1 for s in lab if _stt_sub_path(int(s)).exists())
         except Exception: nsub = 0
-        return {'ok': True, 'u': u, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
+        AKc = Counter()
+        for v_ in (d.get('ask') or {}).values(): AKc.update(v_)
+        have = {c['c'] for c in cats if c['vals'] or c['man']}; LB = dict(self.PF_CATS)
+        asked = [[LB.get(c, c), n_, c in have] for c, n_ in AKc.most_common(8) if n_ >= 2]   # V1.3.15 觀眾最常問什麼（有沒有找到答案）
+        return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
 
     def _pf_quick(self, u):
         """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）."""
