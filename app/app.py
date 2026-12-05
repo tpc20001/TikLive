@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.31"
+APP_VERSION = "1.3.32"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39926,6 +39926,16 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 vals.append({'ids': ids_, 'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'last': max((str(e_.get('start') or '') for e_ in ev_), default='')[:10], 'ev': ev_})   # V1.3.19 最近一次哪天講的
             vals.sort(key=lambda z: (z['last'], z['sc']) if c == 'news' else (z['sc'],), reverse=True)   # 近況照日期（新的先），其他照講過幾場
             if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:8 if c == 'news' else 5]})
+        try:                                                                    # V1.3.32 有生日 → 推算星座（沒找到星座就補上；對不上就提醒）
+            CB = {c_['c']: c_ for c_ in cats}; bd = CB.get('bday'); bv = bd and (bd['man'] or (bd['vals'][0]['v'] if bd['vals'] else ''))
+            zs = self._pf_zod(bv) if bv else ''
+            if zs:
+                st = CB.get('star')
+                if not st: cats.insert(0, {'c': 'star', 'lab': dict(self.PF_CATS)['star'], 'man': '', 'vals': [], 'der': zs, 'derf': bv})
+                else:
+                    sv = st['man'] or (st['vals'][0]['v'] if st['vals'] else '')
+                    if sv and sv != zs: st['clash'] = f'生日 {bv} 推算是{zs}'
+        except Exception: pass
         fans = []
         for who, L in F.items():
             byc = {}
@@ -39945,6 +39955,15 @@ $r | ConvertTo-Json -Depth 4 -Compress
         have = {c['c'] for c in cats if c['vals'] or c['man']}; LB = dict(self.PF_CATS)
         asked = [[LB.get(c, c), n_, c in have] for c, n_ in AKc.most_common(8) if n_ >= 2]   # V1.3.15 觀眾最常問什麼（有沒有找到答案）
         return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
+
+    def _pf_zod(self, bv):
+        """V1.3.32「10/10」→ 天秤座."""
+        try:
+            m, d = [int(x) for x in str(bv).split('/')[:2]]
+            E = ((20, '水瓶座'), (19, '雙魚座'), (21, '牡羊座'), (20, '金牛座'), (21, '雙子座'), (22, '巨蟹座'), (23, '獅子座'), (23, '處女座'), (23, '天秤座'), (24, '天蠍座'), (23, '射手座'), (22, '摩羯座'))   # 每個月從幾號開始是哪一座
+            if not (1 <= m <= 12 and 1 <= d <= 31): return ''
+            return E[m - 1][1] if d >= E[m - 1][0] else E[m - 2][1]
+        except Exception: return ''
 
     def _pf_quick(self, u):
         """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）.
