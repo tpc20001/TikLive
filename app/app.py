@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.29"
+APP_VERSION = "1.3.30"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 10                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 11                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39679,6 +39679,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if m: return m.group(1)
         elif cat == 'news':                                                     # V1.3.21 近況／計畫：「我下禮拜要去日本」「我最近感冒」「我搬家了」
             m = _re.search(r'我(?:最近|前幾天|昨天|今天|明天|後天|后天|下禮拜|下礼拜|下週|下周|下個月|下个月|這週末|这周末|週末|周末|過幾天|过几天)?(?:要|會|会|準備|准备|剛|刚|剛剛|刚刚|已經|已经|打算)?(去|搬家|生病|感冒|發燒|发烧|住院|開刀|开刀|考試|考试|面試|面试|離職|离职|辭職|辞职|換工作|换工作|出國|出国|回台灣|回台湾|回老家|結婚|结婚|訂婚|订婚|分手|畢業|毕业|開店|开店|整形|做醫美|做医美)([^\s，。,.!！?？啦喔哦嗎吗呢了]{0,8})', t)
+            if m and m.group(1) == '去' and not _re.search('|'.join(self.PF_PLACES) + r'|日本|韓國|韩国|泰國|泰国|越南|美國|美国|歐洲|欧洲|澳洲|加拿大|旅行|旅遊|旅游|出差|當兵|当兵|留學|留学|醫院|医院|看醫生|看医生|比賽|比赛|上課|上课|演唱會|演唱会', m.group(2) or ''): m = None   # V1.3.30「我要去喝水」不算近況
             if m and not _re.search(r'廁所|厕所|洗澡|睡覺|睡觉|吃飯|吃饭|拿|一下|上班', m.group(0)):
                 w = re.sub(r'^我', '', m.group(0))[:16]
                 if len(w) >= 2: return w
@@ -39770,7 +39771,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if not v and c == 'love' and len(t) <= 8 and _re.search(r'男朋友|男友|女朋友|女友|單身|单身', tx):   # V1.3.22 問「有男朋友嗎」→ 回「沒有啦」「有啊」
                         if _re.search(r'沒有|没有|沒啊|没啊|單身|单身', t): v = '單身（回答沒有）'
                         elif _re.match(r'^(?:有啊|有喔|有哦|有呀|有的|當然有|当然有)', t): v = '有男／女朋友'
-                    if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你|他說|她說|他说|她说|我媽|我妈|我爸|我妹|我弟|我哥|我姊|我姐|朋友|男友|女友|老公|老婆', t):   # V1.3.08 講別人的不算
+                    if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你|他說|她說|他说|她说|我媽|我妈|我爸|我妹|我弟|我哥|我姊|我姐|朋友|男友|女友|老公|老婆|(?<![其吉])他|她|那個人|那个人|別人|别人', t) \
+                       and not (c == 'home' and _re.search(r'去|到|玩|朋友|在嗎|在吗|的人|你們|你们', t)):   # V1.3.08 講別人的不算；V1.3.30「我今天去台北玩」不是住台北
                         out.append((c, v, 'qa', s0, {'ask': [round(c0, 1), nk, tx], 'sub': ctx_subs(s0, -10, 15), 'cm': ctx_cm(c0, -20, 5)})); last_ask[c] = c0; break
         # 3) 主播問觀眾（「你們幾歲」「你們生日幾號」）→ 後面 60 秒觀眾打的（「10/10」「我172」）＝那位觀眾的資料
         for s0, s1, t in subs:
