@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.16"
+APP_VERSION = "1.3.17"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39594,7 +39594,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 3                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 4                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39636,7 +39636,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             m = _re.search(N + r'\s*(?:歲|岁)', t) or _re.search(r'([0-9]{2})\s*年次', t)
             if m:
                 v = self._pf_num(m.group(1))
-                if m.group(0).endswith('年次') and v: return f'{v} 年次'
+                if m.group(0).endswith('年次') and v: return f'{v} 年次（約 {datetime.now().year - 1911 - v} 歲）' if 60 <= v <= 99 else f'{v} 年次'   # V1.3.17 民國年次換成大概幾歲
                 if v and 16 <= v <= 60: return f'{v} 歲'
         elif cat == 'height':
             m = _re.search(N + r'\s*(?:公分|cm|CM|釐米|厘米)', t) or _re.search(r'(?:身高|高)\s*(?:是|有|大概|才|差不多)?\s*' + N, t) or _re.search(r'([一壹]米[五六七八]{1}[0-9一二三四五六七八九]?)', t)
@@ -39697,7 +39697,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     PF_ASK = (('star', r'星座'), ('bday', r'生日|幾月幾號|几月几号'), ('age', r'幾歲|几岁|多大|年紀|年纪|幾年次|几年次'), ('height', r'身高|幾公分|几公分|多高|幾cm|几cm'),
               ('weight', r'體重|体重|幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti|[ie]人還是|i人|e人'), ('home', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的|在哪個縣市'),
               ('love', r'單身|单身|男朋友|男友|女朋友|女友|結婚|结婚|老公'), ('job', r'做什麼工作|做什么工作|上班|讀什麼|读什么|學生嗎|学生吗|職業|职业'), ('pet', r'養什麼|养什么|寵物|宠物|養狗|養貓'))
-    PF_SELF = r'^(?:我|本人|我今年|我的|我是|我才|我已經|我已经)'                # 主播講自己（句子開頭是「我」）
+    PF_SELF = r'^(?:[嗯恩啊對对其實实就那所以然後然后欸誒哎喔哦]{0,4})(?:我|本人)(?!們|们)'   # 主播講自己（「我…」開頭；V1.3.17 前面有「對啊、其實、嗯」也算）
 
     def _pf_session(self, sid, u):
         """一場：[(類別, 值, 方式, 時間, 證據)]. 方式：self＝主播自己講；qa＝觀眾問、主播回；fan＝觀眾講自己的（放「粉絲說的」）."""
