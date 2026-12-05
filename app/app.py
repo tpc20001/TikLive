@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.32"
+APP_VERSION = "1.3.33"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45749,8 +45749,33 @@ exit /b 1
         self._ov['like'][:] = sorted((float(r[0]), int(r[4] or 1)) for r in likes if r[0] is not None)
         self._chart_dirty = True
 
+    PF_LIVE_Q = (('星座', r'星座'), ('生日', r'生日(?!快樂|快乐)|幾月幾號|几月几号'), ('年紀', r'幾歲|几岁|多大了|年紀|年纪'), ('身高', r'多高|幾公分|几公分|身高'), ('體重', r'幾公斤|几公斤|體重|体重|多重'),
+                 ('血型', r'血型'), ('MBTI', r'(?i)mbti|[ie]人還是|[ie]人还是'), ('住哪', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的'), ('工作', r'做什麼工作|做什么工作|上班嗎|上班吗|學生嗎|学生吗|幾年級|几年级'), ('寵物', r'養.{0,2}(?:貓|狗|寵物)|养.{0,2}(?:猫|狗|宠物)'))
+
+    def _pf_live_ans(self, u, t):
+        """V1.3.33 即時聊天室：觀眾問「主播幾歲／多高／什麼星座」→ 回傳主播資料那一項（「📏 162 cm」）；沒有就空字串. 每位主播的摘要 2 分鐘才讀一次."""
+        try:
+            t = str(t or '')
+            if not u or not t or len(t) > 40 or not re.search(r'你|妳|主播|姊|姐|寶|宝|妹|\?|？|嗎|吗', t): return ''
+            C = self.__dict__.setdefault('_pf_lq', {}); c = C.get(u)
+            if not c or time.time() - c[0] > 120:                              # 讀檔放背景（不在畫面執行緒讀），這次先用舊的
+                C[u] = (time.time(), c[1] if c else [])
+                def wk(u=u):
+                    try: C[u] = (time.time(), self._pf_quick(u) or [])
+                    except Exception: pass
+                threading.Thread(target=wk, name='TikLiveProfQ', daemon=True).start(); c = C[u]
+            if not c[1]: return ''
+            for k, rx in self.PF_LIVE_Q:
+                if re.search(rx, t):
+                    for x in c[1]:
+                        if k in str(x[0]): return f"{str(x[0]).split(' ')[0]} {x[1]}"
+            return ''
+        except Exception: return ''
+
     def add_comment(self,d):
         row=[fmt_real_sec(d['real_ts']),fmt_elapsed(d.get('live_sec')),d.get('username',''),d.get('nickname',''),d.get('comment','')]
+        a_=self._pf_live_ans(self.current_username, row[4])                     # V1.3.33 觀眾問主播幾歲／多高 → 旁邊顯示主播資料
+        if a_: row[4]=f"{row[4]}　〔{a_}〕"
         self._ov_add('comment', float(d.get('real_ts') or time.time()))
         self.chat_rows.append(d); self._append_live_row(self.chat_table,row); self._append_live_row(self.dash_chat,[fmt_real_sec(d['real_ts']),d.get('nickname',''),d.get('comment','')]); self._identity_dirty=True
 

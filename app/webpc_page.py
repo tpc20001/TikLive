@@ -989,7 +989,7 @@ function streamPage(id,title,build){PAGES[id]={render(pg){pg.innerHTML=`<div cla
   async poll(first){clearTimeout(this.pt);const t=this.t;if(!t){$("#spWho").textContent="沒有選取直播";return;}const D=await loadSess(t,id===6);if(this.t!==t||!$("#spT"))return;
     if(D&&D.meta){$("#spWho").textContent=(t.k==="hist"?"歷史 · ":"")+D.meta.name+"  @"+D.meta.u;const pf=$("#spPf");if(pf&&pf.dataset.u!==D.meta.u&&typeof hpfQ==="function"){pf.dataset.u=D.meta.u;pf.innerHTML=hpfQ(D.meta.u);}this.vt.feed(D,first);}   /* V1.3.14 主播資料一行 */this.pt=setTimeout(()=>this.poll(false),t.k==="hist"?60000:1000);}};}
 const TC=(k,t,w,o)=>Object.assign({t,w,k},o||{});
-streamPage(1,"即時聊天室 Chat",host=>{const vt=new VT(host,{key:"chat",cols:[TC(1,"實際時間",100,{f:fmtClk,al:"c"}),TC(2,"直播時間",100,{f:fmtE,al:"c"}),TC(3,"@使用者",150),{t:"暱稱",w:160,v:nick},TC(5,"留言",650)]});
+streamPage(1,"即時聊天室 Chat",host=>{const vt=new VT(host,{key:"chat",cols:[TC(1,"實際時間",100,{f:fmtClk,al:"c"}),TC(2,"直播時間",100,{f:fmtE,al:"c"}),TC(3,"@使用者",150),{t:"暱稱",w:160,v:nick},TC(5,"留言",650,{html:v=>{const a=typeof hpfAns==="function"?hpfAns("",String(v||"")):"";return esc(v)+(a?`<em class="evPf" title="主播資料（字幕＋留言找出來的）">${esc(a)}</em>`:"");}})]});   /* V1.3.33 */
   vt.feed=(D,first)=>first?(vt.setRows(D.rows.c.slice()),vt.body.scrollTop=1e9):vt.push(D.added.c||[]);return vt;});
 streamPage(2,"禮物 Gifts",host=>{const vt=new VT(host,{key:"gifts",cols:[TC(1,"實際時間",100,{f:fmtClk,al:"c"}),TC(2,"直播時間",100,{f:fmtE,al:"c"}),TC(3,"送禮者",150),{t:"暱稱",w:150,v:nick},TC(5,"禮物",160),TC(6,"數量",70,{al:"r"}),TC(7,"鑽石/件",90,{f:v=>v?num(v):"—",al:"r"}),TC(8,"鑽石合計",100,{f:v=>v?num(v):"—",al:"r"})]});
   vt.feed=(D,first)=>first?(vt.setRows(D.rows.g.slice()),vt.body.scrollTop=1e9):vt.push(D.added.g||[]);return vt;});
