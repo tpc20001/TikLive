@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.37"
+APP_VERSION = "1.3.38"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -25908,7 +25908,7 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._jh_tick()                                                    # V1.2.80 🎬 精華（S 手機禮物／A 開頭跳舞）
         except Exception: pass
-        try: self._pf_tick()                                                    # V1.3.07 🪪 主播資料（字幕＋留言）
+        try: self._prf_tick()                                                   # V1.3.07 🪪 主播資料（字幕＋留言）；V1.3.38 改名
         except Exception: pass
         try: self._ssd_heal_tick()                                              # V1.2.20 SSD 轉好沒排隊的放回排隊
         except Exception: pass
@@ -39859,8 +39859,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
             p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(p))
         except Exception: pass
 
-    def _pf_tick(self):
-        """_anom_tick 呼叫（只看時間）：10 分鐘一輪，背景一條執行緒；一輪最多 30 場、5 分鐘."""
+    def _prf_tick(self):
+        """V1.3.38 改名（原本叫 _pf_tick，跟「效能」頁的 _pf_tick 撞名，害效能頁不會更新）. _anom_tick 呼叫（只看時間）：10 分鐘一輪，背景一條執行緒；一輪最多 30 場、5 分鐘."""
         S = self.__dict__.setdefault('_pf_s', {'t': 0, 'busy': False, 'n': 0, 'last': ''}); now = time.time()
         if S['busy'] or now - S['t'] < 600 or self.cfg('prof.on') is False: return
         S['t'] = now; S['busy'] = True
