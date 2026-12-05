@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.07"
+APP_VERSION = "1.3.08"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39728,7 +39728,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if s0 < c0 - 2 or s0 > c0 + 90: continue
                     if len(t) > 60: continue
                     v = self._pf_val(c, t) or (self._pf_bare(c, t) if len(t) <= 14 else None)   # 問了身高 → 主播只回「一百六十二啦」也算
-                    if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你', t):
+                    if v and not _re.search(r'你們|你们|大家|哥哥你|寶寶你|宝宝你|他說|她說|他说|她说|我媽|我妈|我爸|我妹|我弟|我哥|我姊|我姐|朋友|男友|女友|老公|老婆', t):   # V1.3.08 講別人的不算
                         out.append((c, v, 'qa', s0, {'ask': [round(c0, 1), nk, tx], 'sub': ctx_subs(s0, -10, 15), 'cm': ctx_cm(c0, -20, 5)})); last_ask[c] = c0; break
         # 3) 主播問觀眾（「你們幾歲」「你們生日幾號」）→ 後面 60 秒觀眾打的（「10/10」「我172」）＝那位觀眾的資料
         for s0, s1, t in subs:
@@ -39848,11 +39848,42 @@ $r | ConvertTo-Json -Depth 4 -Compress
             items = [{'c': c, 'lab': dict(self.PF_CATS).get(c, c), 'v': v, 'n': len(Y), 'ev': [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in sorted(Y, key=lambda y: -y['sid'])[:4]]}
                      for c, V in byc.items() for v, Y in V.items()]
             fans.append({'who': who, 'items': sorted(items, key=lambda z: -z['n']), 'n': len(L)})
-        fans.sort(key=lambda z: -z['n'])
+        try: FD = self._pf_fandia(u)
+        except Exception: FD = {}
+        for f_ in fans: f_['dia'] = int(FD.get(f_['who']) or 0)
+        fans.sort(key=lambda z: (-z['dia'], -z['n']))                            # V1.3.08 送比較多的大哥排前面
         S = self.__dict__.get('_pf_s') or {}
         try: nsub = sum(1 for s in lab if _stt_sub_path(int(s)).exists())
         except Exception: nsub = 0
         return {'ok': True, 'u': u, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
+
+    def _pf_quick(self, u):
+        """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）."""
+        d = self._pf_load(u); M = d['mark']; MAN = d['man']; G = {}
+        for x in d['f']:
+            if x.get('how') == 'fan' or M.get(x['id']) == 'no': continue
+            g = G.setdefault(x['c'], {}).setdefault(x['v'], [set(), False]); g[0].add(x['sid']); g[1] = g[1] or M.get(x['id']) == 'ok'
+        out = []
+        for c, lb in self.PF_CATS:
+            if MAN.get(c): out.append([lb, MAN[c], 0, 1]); continue
+            if G.get(c):
+                v, (ss, ok) = max(G[c].items(), key=lambda kv: (kv[1][1], len(kv[1][0])))
+                out.append([lb, v, len(ss), int(ok)])
+        return out[:5]
+
+    def _pf_fandia(self, u):
+        """V1.3.08 「觀眾自己說的」旁邊寫他送過這位多少鑽（60 天，照暱稱；10 分鐘快取）."""
+        C = self.__dict__.setdefault('_pf_fd', {}); k = str(u).lower(); c = C.get(k)
+        if c and time.time() - c[0] < 600: return c[1]
+        out = {}
+        try:
+            S = [x for x in self._web_sessions(n=100000, u=u) if x.get('ts') and time.time() - x['ts'] < 60 * 86400]; ids = [int(x['id']) for x in S]
+            for i in range(0, len(ids), 400):
+                part = ids[i:i + 400]
+                for nk, dia in self._web_db(f'SELECT nickname, COALESCE(SUM(diamonds),0) FROM gifts WHERE session_id IN ({",".join("?" * len(part))}) GROUP BY nickname', tuple(part)) or []:
+                    if nk: out[str(nk)] = out.get(str(nk), 0) + int(dia or 0)
+        except Exception: pass
+        C[k] = (time.time(), out); return out
 
     def _pf_mark(self, u, fid, m):
         """✔ ok／✖ no／清掉 ''（對一筆證據）."""
@@ -43945,7 +43976,9 @@ exit /b 1
         first = min(ts) if ts else None; last = max(ts) if ts else None
         days_seen = len({datetime.fromtimestamp(t).strftime('%Y-%m-%d') for t in ts})
         PZL_ = [list(x) for x in (self._pzlog().get(u) or [])[-30:]]                # V1.1.62 封存／解封紀錄
-        return {'ok': True, 'u': u, 'pzlog': PZL_, 'nc': u in self._nc(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        try: PFQ_ = self._pf_quick(u)                                          # V1.3.08 長按選單：主播資料前幾項
+        except Exception: PFQ_ = []
+        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}
 
