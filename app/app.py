@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.18"
+APP_VERSION = "1.3.19"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39874,7 +39874,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 ss = len({y['sid'] for y in L}); ok = any(M.get(y['id']) == 'ok' for y in L)
                 sc = ss * 2 + sum(1.5 if y['how'] == 'self' else 1.0 for y in L) + (100 if ok else 0)
                 L = sorted(L, key=lambda y: (-(M.get(y['id']) == 'ok'), -y['sid'], y['t']))[:12]
-                vals.append({'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'ev': [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in L]})
+                ev_ = [{**y, **at(y['sid'], y['t']), 'm': M.get(y['id'], '')} for y in L]
+                vals.append({'v': v, 'ss': ss, 'n': len(L), 'ok': ok, 'sc': round(sc, 1), 'last': max((str(e_.get('start') or '') for e_ in ev_), default='')[:10], 'ev': ev_})   # V1.3.19 最近一次哪天講的
             vals.sort(key=lambda z: -z['sc'])
             if vals or MAN.get(c): cats.append({'c': c, 'lab': lb, 'man': MAN.get(c, ''), 'vals': vals[:5]})
         fans = []
