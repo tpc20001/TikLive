@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.15"
+APP_VERSION = "1.3.16"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39773,8 +39773,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _pf_path(self, u): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof' / (re.sub(r'[^0-9A-Za-z._-]+', '_', str(u).lower())[:80] + '.json')
 
     def _pf_load(self, u):
-        C = self.__dict__.setdefault('_pf_c', {}); k = str(u).lower()
-        if k in C: return C[k]
+        C = self.__dict__.setdefault('_pf_c', {}); k = str(u).lower()          # V1.3.16 記憶體裡最多留 12 位（每次改都已經存檔，丟掉也不會掉資料）
+        if k in C: C[k] = C.pop(k); return C[k]
+        while len(C) >= 12: C.pop(next(iter(C)))
         try: d = json.loads(self._pf_path(u).read_text(encoding='utf-8'))
         except Exception: d = {}
         d.setdefault('done', {}); d.setdefault('f', []); d.setdefault('mark', {}); d.setdefault('man', {})
@@ -39782,6 +39783,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def _pf_save(self, u):
         d = self._pf_load(u); p = self._pf_path(u)
+        try:                                                                    # V1.3.16 別的地方剛存的 ✔✖✏ 不要被蓋掉（合併）
+            o_ = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}
+            for k_ in ('mark', 'man'):
+                for kk, vv in (o_.get(k_) or {}).items(): d[k_].setdefault(kk, vv)
+        except Exception: pass
         try:
             p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(str(tp), str(p))
         except Exception: pass
@@ -39950,16 +39956,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _pf_mark(self, u, fid, m):
         """✔ ok／✖ no／清掉 ''（對一筆證據）."""
         d = self._pf_load(u)
-        if m in ('ok', 'no'): d['mark'][str(fid)] = m
-        else: d['mark'].pop(str(fid), None)
+        d['mark'][str(fid)] = m if m in ('ok', 'no') else ''                    # 清掉＝記成空的（存檔合併時才不會被舊的蓋回來）
         self._pf_save(u); return {'ok': True}
 
     def _pf_man(self, u, c, v):
         """✏ 你自己填（空的＝清掉）."""
         d = self._pf_load(u); v = str(v or '').strip()[:40]
         if c not in dict(self.PF_CATS): return {'ok': False, 'message': '沒有這一類'}
-        if v: d['man'][c] = v
-        else: d['man'].pop(c, None)
+        d['man'][c] = v
         self._pf_save(u); return {'ok': True}
 
     def _pf_now(self, u):
