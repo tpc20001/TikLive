@@ -984,10 +984,10 @@ async function ytcWatch(){if(ytcWatch.on)return;ytcWatch.on=true;try{for(let k=0
     if(!I.cur&&!I.q){if(I.last)toast((I.last.ok?"✔ ":"✖ ")+I.last.message);break;}}}finally{ytcWatch.on=false;}}
 function lowerBound(rows,t){let a=0,b=rows.length;while(a<b){const m=(a+b)>>1;if((+rows[m][2]||0)<t)a=m+1;else b=m;}return a;}
 /* ================= 1 即時聊天室 · 2 禮物 · 4 進入紀錄 · 5 按讚 · 6 數據（目前選取的分頁的主播） ================= */
-function streamPage(id,title,build){PAGES[id]={render(pg){pg.innerHTML=`<div class="pg fill"><div class="row"><h1 class="title">${title}</h1><span class="grow"></span><span class="sub" id="spWho"></span></div><div id="spT" style="flex:1;display:flex;flex-direction:column;min-height:0"></div></div>`;this.start();},
+function streamPage(id,title,build){PAGES[id]={render(pg){pg.innerHTML=`<div class="pg fill"><div class="row"><h1 class="title">${title}</h1><span class="grow"></span><span id="spPf" style="max-width:46%;overflow:hidden"></span><span class="sub" id="spWho"></span></div><div id="spT" style="flex:1;display:flex;flex-direction:column;min-height:0"></div></div>`;this.start();},
   start(){this.t=tabTarget();this.vt=build($("#spT"));this.n=-1;this.poll(true);},tab(){clearTimeout(this.pt);this.start();},leave(){clearTimeout(this.pt);},
   async poll(first){clearTimeout(this.pt);const t=this.t;if(!t){$("#spWho").textContent="沒有選取直播";return;}const D=await loadSess(t,id===6);if(this.t!==t||!$("#spT"))return;
-    if(D&&D.meta){$("#spWho").textContent=(t.k==="hist"?"歷史 · ":"")+D.meta.name+"  @"+D.meta.u;this.vt.feed(D,first);}this.pt=setTimeout(()=>this.poll(false),t.k==="hist"?60000:1000);}};}
+    if(D&&D.meta){$("#spWho").textContent=(t.k==="hist"?"歷史 · ":"")+D.meta.name+"  @"+D.meta.u;const pf=$("#spPf");if(pf&&pf.dataset.u!==D.meta.u&&typeof hpfQ==="function"){pf.dataset.u=D.meta.u;pf.innerHTML=hpfQ(D.meta.u);}this.vt.feed(D,first);}   /* V1.3.14 主播資料一行 */this.pt=setTimeout(()=>this.poll(false),t.k==="hist"?60000:1000);}};}
 const TC=(k,t,w,o)=>Object.assign({t,w,k},o||{});
 streamPage(1,"即時聊天室 Chat",host=>{const vt=new VT(host,{key:"chat",cols:[TC(1,"實際時間",100,{f:fmtClk,al:"c"}),TC(2,"直播時間",100,{f:fmtE,al:"c"}),TC(3,"@使用者",150),{t:"暱稱",w:160,v:nick},TC(5,"留言",650)]});
   vt.feed=(D,first)=>first?(vt.setRows(D.rows.c.slice()),vt.body.scrollTop=1e9):vt.push(D.added.c||[]);return vt;});

@@ -903,6 +903,8 @@ def route(win, sock, method, rest, q, body):
         d_ = str(q.get('day', '')); _bg(win, sock, lambda: win._day_tl(d_)); return True
     if name == 'hostgift' and method == 'GET':                           # TK_V1.0.61 主播總覽：禮物（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_gift(u_)); return True
+    if name == 'hostprof/quick' and method == 'GET':                     # V1.3.14 直播間上面的主播資料一行（只讀）
+        u_ = str(q.get('u', '')); _bg(win, sock, lambda: {'ok': True, 'pf': win._pf_quick(u_)}); return True
     if name == 'fanprof' and method == 'GET':                            # V1.3.13 送禮者頁：這位觀眾自己說過的（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._pf_fan(u_)); return True
     if name == 'hostprof' and method == 'GET':                           # V1.3.07 🪪 主播資料（只讀）
