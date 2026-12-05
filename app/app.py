@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.12"
+APP_VERSION = "1.3.13"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39594,7 +39594,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 2                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 3                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39713,8 +39713,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
             else: J.append((s0, s1, t))
         cm = []
         try:
-            for ls, nk, tx in (self._web_db('SELECT live_sec, nickname, comment FROM comments WHERE session_id=? AND live_sec IS NOT NULL ORDER BY ts LIMIT 30000', (int(sid),)) or []):
-                if tx: cm.append((float(ls or 0), str(nk or ''), str(tx)[:120]))
+            WU = self.__dict__.setdefault('_pf_wu', {})                          # V1.3.13 暱稱 → 帳號（送禮者頁可以看「這位觀眾在哪些直播間說過」）
+            for ls, nk, tx, un in (self._web_db('SELECT live_sec, nickname, comment, username FROM comments WHERE session_id=? AND live_sec IS NOT NULL ORDER BY ts LIMIT 30000', (int(sid),)) or []):
+                if tx: cm.append((float(ls or 0), str(nk or un or ''), str(tx)[:120])); WU[str(nk or un or '')] = str(un or '')
         except Exception: cm = []
         out = []; cats = [c for c, _ in self.PF_CATS]
         ASK = [(c, _re.compile(p)) for c, p in self.PF_ASK]
@@ -39815,7 +39816,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 if R is None:                                                   # 還沒有字幕：之後再看（不記 done）
                     continue
                 d['f'] = [x for x in d['f'] if int(x.get('sid') or 0) != int(sid)]
+                WU = self.__dict__.get('_pf_wu') or {}
                 for c, v, how, t, ev in R:
+                    if how == 'fan' and isinstance(ev, dict) and WU.get(ev.get('who')): ev['wu'] = WU[ev['who']]
                     import hashlib
                     d['f'].append({'id': hashlib.md5(f'{sid}:{c}:{v}:{how}:{round(t)}'.encode('utf-8')).hexdigest()[:10], 'c': c, 'v': v, 'how': how, 'sid': int(sid), 't': round(t, 1), 'ev': ev})
                 d['done'][str(sid)] = self.PF_V; self._pf_save(u); n += 1
@@ -39905,6 +39908,34 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if nk: out[str(nk)] = out.get(str(nk), 0) + int(dia or 0)
         except Exception: pass
         C[k] = (time.time(), out); return out
+
+    def _pf_fan(self, wu):
+        """V1.3.13 送禮者頁：這位觀眾（帳號）在各個直播間自己說過的資料（全部主播的主播資料裡找；5 分鐘快取一份索引）."""
+        wu = str(wu or '').strip().lstrip('@').lower()
+        C = self.__dict__.get('_pf_fx')
+        if not C or time.time() - C[0] > 300:
+            idx = {}; pd = Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof'
+            for f in (list(pd.glob('*.json')) if pd.exists() else [])[:2000]:
+                try: d = json.loads(f.read_text(encoding='utf-8'))
+                except Exception: continue
+                host = f.stem; M = d.get('mark') or {}
+                for x in d.get('f') or []:
+                    ev = x.get('ev') or {}
+                    if x.get('how') != 'fan' or not ev.get('wu') or M.get(x.get('id')) == 'no': continue
+                    idx.setdefault(str(ev['wu']).lower(), []).append({**x, 'host': host})
+            C = (time.time(), idx); self.__dict__['_pf_fx'] = C
+        L = sorted(C[1].get(wu) or [], key=lambda y: (-int(y.get('sid') or 0), y.get('t') or 0))[:60]
+        lab = dict(self.PF_CATS); out = []
+        for y in L:
+            o = {**y, 'lab': lab.get(y['c'], y['c'])}
+            try: o['yt'] = self._yt_at(y['sid'], max(0.0, float(y['t']) - 6))
+            except Exception: o['yt'] = ''
+            try:
+                r_ = self._web_db('SELECT username, started_at FROM sessions WHERE id=?', (int(y['sid']),)) or []
+                if r_: o['hu'] = str(r_[0][0]); o['hn'] = self.streamer_names.get(str(r_[0][0]), str(r_[0][0])); o['start'] = str(r_[0][1] or '')[:16].replace('T', ' ')
+            except Exception: pass
+            out.append(o)
+        return {'ok': True, 'u': wu, 'items': out}
 
     def _pf_mark(self, u, fid, m):
         """✔ ok／✖ no／清掉 ''（對一筆證據）."""
