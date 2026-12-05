@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.35"
+APP_VERSION = "1.3.36"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27769,7 +27769,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     except Exception: continue
                     nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values())
                 PS_ = self.__dict__.get('_pf_s') or {}
-                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
@@ -39868,6 +39868,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     try:
                         if self._jh_why_not(): break                            # 電腦忙、C 槽吃緊…：下一輪再做
                     except Exception: pass
+                t0_ = time.time()
                 try: R = self._pf_session(int(sid), u)
                 except Exception as ex: R = None; S['last'] = f'#{sid} {ex}'
                 if R is None:                                                   # 還沒有字幕：之後再看（不記 done）
@@ -39885,7 +39886,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 if aks_: d.setdefault('aks', {})[str(sid)] = aks_
                 else: d.setdefault('aks', {}).pop(str(sid), None)
                 d['done'][str(sid)] = self.PF_V; self._pf_save(u); n += 1
-                time.sleep(0.05)
+                S['ms'] = round((S.get('ms') or 0) * 0.8 + (time.time() - t0_) * 1000 * 0.2) if S.get('ms') else round((time.time() - t0_) * 1000); S['tot'] = int(S.get('tot') or 0) + 1   # V1.3.36 一場平均花幾毫秒（LOG 看）
+                time.sleep(min(3.0, max(0.2, time.time() - t0_)))                # V1.3.36 算多久就休息多久（最多一半時間在算，不搶主程式）
             S['n'] = n
         except Exception as ex: S['last'] = str(ex)[:200]
         finally: S['busy'] = False
