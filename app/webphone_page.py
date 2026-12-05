@@ -8418,7 +8418,7 @@ function rvMount(root,u){RV.root=root;root.classList.add("rv");rvLpBind(root);ro
   if(u)rvOpen(u);else rvList();}
 function rvRows(){const j=RV.L;if(!j)return [];if(RV.ed){const m={};(j.rows||[]).forEach(x=>m[x.u]=x);return RV.ed.ids.map(u=>m[u]).filter(Boolean);}let r=(j.rows||[]).slice();const q=RV.q.trim().toLowerCase();
   if(RV.f!=="all")r=r.filter(x=>RV.f==="none"?!x.g:x.g===RV.f);
-  if(q)r=r.filter(x=>((x.name||"")+" "+x.u).toLowerCase().includes(q));
+  if(q)r=r.filter(x=>((x.name||"")+" "+x.u+" "+(x.pf||"")).toLowerCase().includes(q));   /* V1.3.24 也搜主播資料 */
   if(RV.sort==="lv"){const O={};RVGK.forEach((k,i)=>O[k]=i);r.sort((a,b)=>((O[a.g]??99)-(O[b.g]??99))||((b.live?1:0)-(a.live?1:0))||((b.lt||0)-(a.lt||0)));}   /* V1.1.03 同等級：直播中→最近開播→最久沒開 */   /* TK_V1.0.86 依依等級排（照等級設定的順序）→未分類（同等級照名單順序） */
   else if(RV.sort==="n")r.sort((a,b)=>b.n-a.n);else if(RV.sort==="mp4")r.sort((a,b)=>b.mp4-a.mp4);else if(RV.sort==="last")r.sort((a,b)=>(b.last||"").localeCompare(a.last||""));else if(RV.sort==="hl")r.sort((a,b)=>((b.hl&&b.hl[1]?b.hl[0]/b.hl[1]:-1)-(a.hl&&a.hl[1]?a.hl[0]/a.hl[1]:-1)));
   if(RV.rev)r.reverse();   /* V0.8.15 倒過來（從最後一位開始看） */
@@ -8557,7 +8557,7 @@ function rvDrawList(){const R=RV.root,j=RV.L;if(!R||!j)return;if(j.gdefs)rvgAppl
   RV.rows=rvRows();
   R.innerHTML=`<div class="rvPreW">${rvPreBtn()}</div><div class="rvTop"><div class="rvT1"><b>🗂 主播清單</b><span class="rvSub">已分級 ${total-(c[""]||0)} / ${total} 位 · 點主播看每一場的樣子；長按＝選單（🔇 不收集資料…）</span><span class="rvGrow"></span>
 <button type="button" class="rvGset" data-gset="1" title="新增等級、改名稱、改顏色、排順序">🏷 等級設定</button><button type="button" class="rvDo" data-ra="purge"${f.n&&!p.running&&!RV.ed?"":" disabled"} title="把標 F 的主播整位刪掉：影片、錄音、截圖、場次、留言、禮物、觀眾紀錄，並停止監控">🗑 處置 F（${f.n||0} 位${f.mp4?" · "+rvGB(f.mp4):""}）</button></div>${rvStatHtml(j.st)}
-${RV.ed?rvEdBar():`<div class="rvT2"><span class="rvChips">${rvChips()}</span><button type="button" class="rvEdB" data-ra="edon" title="長按卡片拖曳，照你的意思排直播間序號（#0001 在左上）">✋ 調整序號</button><select data-rs="sort">${[["roster","名單順序"],["lv","依等級排（照等級設定的順序）"],["last","最近開播"],["n","場次多"],["mp4","影片大"],["hl","精選多（每場）"]].map(([v,t])=>`<option value="${v}"${RV.sort===v?" selected":""}>${t}</option>`).join("")}</select><label class="rvOpt"><input type="checkbox" data-rs="rev"${RV.rev?" checked":""}>⇅ 倒過來</label><input type="search" data-rs="q" placeholder="搜尋主播" value="${rvE(RV.q)}"></div>`}${rvPurgeHtml(p)}</div>
+${RV.ed?rvEdBar():`<div class="rvT2"><span class="rvChips">${rvChips()}</span><button type="button" class="rvEdB" data-ra="edon" title="長按卡片拖曳，照你的意思排直播間序號（#0001 在左上）">✋ 調整序號</button><select data-rs="sort">${[["roster","名單順序"],["lv","依等級排（照等級設定的順序）"],["last","最近開播"],["n","場次多"],["mp4","影片大"],["hl","精選多（每場）"]].map(([v,t])=>`<option value="${v}"${RV.sort===v?" selected":""}>${t}</option>`).join("")}</select><label class="rvOpt"><input type="checkbox" data-rs="rev"${RV.rev?" checked":""}>⇅ 倒過來</label><input type="search" data-rs="q" placeholder="搜尋主播（也能打巨蟹座、台中…）" value="${rvE(RV.q)}"></div>`}${rvPurgeHtml(p)}</div>
 <div class="rvBody"><div class="rvGrid">${rvGridHtml()}</div></div>`;
   const b=R.querySelector(".rvBody");if(keep)b.scrollTop=keep;if(RV.ed)rvDragSetup();}
 function rvDrawGrid(){const R=RV.root;if(!R)return;const G=R.querySelector(".rvGrid");if(!G)return;RV.rows=rvRows();rvPreSend();G.innerHTML=rvGridHtml();

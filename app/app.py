@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.23"
+APP_VERSION = "1.3.24"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -6057,6 +6057,10 @@ class MainWindow(QMainWindow):
                          'live': self.engine_status.get(u) == 'LIVE', 'mon': u.lower() in rl, 'hl': hlc.get(u.lower()), 'no': NO_.get(u, 0), 'pin': u in PIN_})
             if u in PZ_: rows[-1]['pz'] = 1; rows[-1]['pt'] = PZ_[u]              # V1.1.62 封存中：審核頁收到最下面「封存」那一欄
             if u in NC_: rows[-1]['nc'] = 1                                       # V1.3.01 🔇 不收集資料（紫框）
+            try:                                                                # V1.3.24 主播清單的搜尋也找得到主播資料（巨蟹座、台中…）
+                pf_ = self._pf_quick(u)
+                if pf_: rows[-1]['pf'] = ' '.join(str(x[1]) for x in pf_)
+            except Exception: pass
         GD = self._rv_gdefs(); cn = {k: sum(1 for r in rows if r['g'] == k) for k in [x['k'] for x in GD] + ['']}
         F = [r for r in rows if r['g'] == 'F']
         return {'ok': True, 'rows': rows, 'counts': cn, 'f': {'n': len(F), 'sessions': sum(r['n'] for r in F), 'mp4': sum(r['mp4'] for r in F), 'live': sum(1 for r in F if r['live'])},
@@ -39908,7 +39912,15 @@ $r | ConvertTo-Json -Depth 4 -Compress
         return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
 
     def _pf_quick(self, u):
-        """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）."""
+        """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）.
+        V1.3.24 另外記一份「檔案時間 → 結果」：選主播、主播清單一次問很多位時不用每位都整份讀進來."""
+        QC = self.__dict__.setdefault('_pf_qc', {}); k_ = str(u).lower()
+        try: mt = self._pf_path(u).stat().st_mtime
+        except Exception: mt = 0
+        if k_ not in (self.__dict__.get('_pf_c') or {}):
+            c_ = QC.get(k_)
+            if c_ and c_[0] == mt: return c_[1]
+            if not mt: QC[k_] = (0, []); return []
         d = self._pf_load(u); M = d['mark']; MAN = d['man']; G = {}
         for x in d['f']:
             if x.get('how') == 'fan' or M.get(x['id']) == 'no': continue
@@ -39920,6 +39932,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if G.get(c):
                 v, (ss, ok) = max(G[c].items(), key=lambda kv: (kv[1][1], len(kv[1][0])))
                 out.append([lb, v, len(ss), int(ok)])
+        QC[k_] = (mt, out[:5])
         return out[:5]
 
     def _pf_fandia(self, u):
