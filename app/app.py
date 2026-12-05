@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.25"
+APP_VERSION = "1.3.26"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 7                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 8                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39637,7 +39637,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 mo, d = self._pf_num(m.group(1)), self._pf_num(m.group(2))
                 if mo and d and 1 <= mo <= 12 and 1 <= d <= 31: return f'{mo}/{d}'
         elif cat == 'age':
-            m = _re.search(N + r'\s*(?:歲|岁)', t) or _re.search(r'([0-9]{2})\s*年次', t)
+            m = _re.search(N + r'\s*(?:歲|岁)(?!的時候|的时候|那年|那時|那时|時候|时候|以前|之前|就|開始|开始|的時|的时)', t) or _re.search(r'([0-9]{2})\s*年次', t)   # V1.3.26「我十八歲的時候」是以前，不算
             if m:
                 v = self._pf_num(m.group(1))
                 if m.group(0).endswith('年次') and v: return f'{v} 年次（約 {datetime.now().year - 1911 - v} 歲）' if 60 <= v <= 99 else f'{v} 年次'   # V1.3.17 民國年次換成大概幾歲
@@ -39670,7 +39670,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if _re.search(r'(?:有|交了)(?:男朋友|男友|女朋友|女友)', t) and not _re.search(r'沒有|没有|沒|没', t): return '有男／女朋友'
             if _re.search(r'(?:結婚|结婚)了|(?:我|她|他)老公|(?:我|她|他)老婆', t) and not _re.search(r'還沒|还没|沒有|没有', t): return '已婚'
         elif cat == 'job':
-            m = _re.search(r'(護士|护士|老師|老师|美甲師|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|大學生|大学生|高中生|學生|学生|上班族|服務生|服务生|房仲|保險|保险|設計師|设计师|網拍|网拍|主播)', t)
+            m = _re.search(r'(護士|护士|老師|老师|美甲師|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|大學生|大学生|高中生|學生|学生|上班族|服務生|服务生|房仲|保險|保险|設計師|设计师|網拍|网拍)', t)
             if m: return m.group(1)
         elif cat == 'pet':
             m = _re.search(r'(?:養了|养了|養|养|我家的|我的)\s*(?:一隻|一只|兩隻|两只)?\s*(柯基|柴犬|博美|貴賓|贵宾|法鬥|法斗|哈士奇|黃金|金毛|貓咪|猫咪|貓|猫|狗狗|狗|兔子|倉鼠|仓鼠|鸚鵡|鹦鹉)', t)
