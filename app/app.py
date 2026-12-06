@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.65"
+APP_VERSION = "1.3.66"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40043,7 +40043,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if len(L_) >= 6: break
                 a_.append(L_[:6]); a_.append(c_)
         except Exception: pass
-        return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'nosub': nosub, 'busy': bool(S.get('busy'))}
+        return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'nosub': nosub, 'allc': [[c_, l_] for c_, l_ in self.PF_CATS if c_ != 'news'], 'busy': bool(S.get('busy'))}
 
     def _pf_agek(self, v, y=None):
         """V1.3.39 年紀：「25 歲」（那場是哪一年講的）、「88 年次」、「1998 年生」→ 都換成「約 N 歲」（照出生年算到今年），不同時間講的才合得起來."""
