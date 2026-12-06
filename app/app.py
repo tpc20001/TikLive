@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.48"
+APP_VERSION = "1.3.49"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 16                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 17                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39703,7 +39703,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 w = re.sub(r'^我', '', m.group(0))[:16]
                 if len(w) >= 2: return w
         elif cat == 'like':
-            m = _re.search(r'(?:最喜歡|最喜欢|最愛|最爱)(?:吃|喝|的)?\s*([^\s，。,.!！?？的了啦喔哦嗎吗呢]{2,8})', t)
+            m = _re.search(r'(?:最喜歡|最喜欢|最愛|最爱|喜歡|喜欢|愛|爱)(吃|喝)(?:的是|的)?\s*([^\s，。,.!！?？的了啦喔哦嗎吗呢什麼什么]{1,8})', t)   # V1.3.49「我喜歡吃火鍋」→ 吃火鍋
+            if m and _re.search(r'不|沒|没|別|别|討厭|讨厌', t[max(0, m.start() - 4):m.start()]): m = None   # 「我不喜歡吃香菜」「我沒有很愛吃辣」
+            if m and not _re.search(r'你們|你们|大家|哥哥|寶寶|宝宝|東西|东西', m.group(2)): return m.group(1) + m.group(2)
+            m = _re.search(r'(?:最喜歡|最喜欢|最愛|最爱)(?:的)?\s*([^\s，。,.!！?？的了啦喔哦嗎吗呢]{2,8})', t)
             if m and not _re.search(r'你們|你们|大家|哥哥|寶寶|宝宝', m.group(1)): return m.group(1)
         return None
 
@@ -39727,7 +39730,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 觀眾問的話（問主播）：哪一類
     PF_ASK = (('star', r'星座'), ('bday', r'生日|幾月幾號|几月几号'), ('age', r'幾歲|几岁|多大|年紀|年纪|幾年次|几年次'), ('height', r'身高|幾公分|几公分|多高|幾cm|几cm'),
               ('weight', r'體重|体重|幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti|[ie]人還是|i人|e人'), ('home', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的|在哪個縣市'),
-              ('love', r'單身|单身|男朋友|男友|女朋友|女友|結婚|结婚|老公'), ('job', r'做什麼工作|做什么工作|上班|讀什麼|读什么|學生嗎|学生吗|職業|职业'), ('pet', r'養什麼|养什么|寵物|宠物|養狗|養貓'))
+              ('love', r'單身|单身|男朋友|男友|女朋友|女友|結婚|结婚|老公'), ('job', r'做什麼工作|做什么工作|上班|讀什麼|读什么|學生嗎|学生吗|職業|职业'), ('pet', r'養什麼|养什么|寵物|宠物|養狗|養貓'), ('like', r'喜歡吃什麼|喜欢吃什么|愛吃什麼|爱吃什么|喜歡喝什麼|喜欢喝什么|最喜歡什麼|最喜欢什么'))   # V1.3.49 問喜歡吃什麼
     PF_SELF = r'^(?:[嗯恩啊對对其實实就那所以然後然后欸誒哎喔哦]{0,4})(?:我|本人)(?!們|们)'   # 主播講自己（「我…」開頭；V1.3.17 前面有「對啊、其實、嗯」也算）
 
     def _pf_session(self, sid, u):
@@ -39764,12 +39767,12 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 if v: out.append(('home', v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
             if len(t) < 3 or len(t) > 60 or not SELF.search(t): continue
             for c in cats:
-                if c in ('like',) and not _re.search(r'我最(?:喜歡|喜欢|愛|爱)', t): continue
+                if c in ('like',) and not _re.search(r'我最(?:喜歡|喜欢|愛|爱)|我(?:超|很|最|蠻|蛮)?(?:喜歡|喜欢|愛|爱)(?:吃|喝)', t): continue
                 if c == 'home' and not _re.search(r'住|老家|家在|出生|長大|长大|.人(?![家氣气])|是.{1,4}的', t): continue   # V1.3.25「我要去台中」不是住台中
                 v = self._pf_val(c, t)
                 if v:                                                           # V1.3.27「我妹妹是射手座」「我覺得天蠍座的男生…」講的是別人
                     i_ = t.find(re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(v))[:2]); pre = t[:i_] if i_ > 0 else t
-                    if _re.search(r'覺得|觉得|妹妹|弟弟|哥哥|姊姊|姐姐|媽|妈|爸|朋友|男友|女友|老公|老婆|同學|同学|閨蜜|闺蜜|客人|粉絲|粉丝|他|她|喜歡|喜欢|討厭|讨厌|遇到|最怕', pre.replace('覺得我', '').replace('觉得我', '')): continue
+                    if _re.search(r'覺得|觉得|妹妹|弟弟|哥哥|姊姊|姐姐|媽|妈|爸|朋友|男友|女友|老公|老婆|同學|同学|閨蜜|闺蜜|客人|粉絲|粉丝|他|她|喜歡|喜欢|討厭|讨厌|遇到|最怕', pre.replace('覺得我', '').replace('觉得我', '')) and c != 'like': continue
                     out.append((c, v, 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
             for c, rx_ in (('height', r'^.{0,4}我(?:才|有|只有|大概)?([0-9]{3}|一百[四五六七八九]十?[一二三四五六七八九]?|一[四五六七八九][0-9一二三四五六七八九])(?:公分|cm)?(?:啦|喔|哦|了)?(?:[，, ]?(?:不要|別|别|不用)再?問.{0,3})?$'),
                            ('age', r'^.{0,4}我(?:才|已經|已经|今年)?([0-9]{2}|[二三四]十[一二三四五六七八九]?|十[六七八九])(?:了|啦|喔|哦)+$')):   # V1.3.27 「我一百五十八啦」「我二十三了啦」
