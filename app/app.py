@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.56"
+APP_VERSION = "1.3.57"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40024,6 +40024,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         S = self.__dict__.get('_pf_s') or {}
         try: nsub = sum(1 for s in lab if _stt_sub_path(int(s)).exists())
         except Exception: nsub = 0
+        try: nosub = [int(s) for s in sorted(lab, reverse=True)[:30] if not _stt_sub_path(int(s)).exists()][:5]   # V1.3.57 最近還沒字幕的（給「排去轉字幕」按鈕）
+        except Exception: nosub = []
         AKc = Counter()
         for v_ in (d.get('ask') or {}).values(): AKc.update(v_)
         have = {c['c'] for c in cats if c['vals'] or c['man']}; LB = dict(self.PF_CATS)
@@ -40041,7 +40043,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     if len(L_) >= 6: break
                 a_.append(L_[:6]); a_.append(c_)
         except Exception: pass
-        return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
+        return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'nosub': nosub, 'busy': bool(S.get('busy'))}
 
     def _pf_agek(self, v, y=None):
         """V1.3.39 年紀：「25 歲」（那場是哪一年講的）、「88 年次」、「1998 年生」→ 都換成「約 N 歲」（照出生年算到今年），不同時間講的才合得起來."""
