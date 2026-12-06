@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.49"
+APP_VERSION = "1.3.50"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40046,6 +40046,42 @@ $r | ConvertTo-Json -Depth 4 -Compress
             return E[m - 1][1] if d >= E[m - 1][0] else E[m - 2][1]
         except Exception: return ''
 
+    def _pf_all(self):
+        """V1.3.50 主播資料表：監控中每位主播每一類最多人講（或你 ✔／✏）的值. 每個檔照修改時間快取，沒變不重讀."""
+        C = self.__dict__.setdefault('_pf_ac', {}); out = []
+        try: ids = list(self._roster_ids() or [])
+        except Exception: ids = []
+        cats = [c for c, _ in self.PF_CATS]
+        for u in ids[:3000]:
+            try:
+                p = self._pf_path(u)
+                try: mt = p.stat().st_mtime
+                except Exception: continue
+                c_ = C.get(p.name)
+                if not c_ or c_[0] != mt:
+                    d = json.loads(p.read_text(encoding='utf-8')); M = d.get('mark') or {}; MAN = d.get('man') or {}; G = {}
+                    for x in d.get('f') or []:
+                        if x.get('how') == 'fan' or M.get(x.get('id')) == 'no' or x.get('c') == 'news': continue
+                        v = self._pf_agek(x['v'], x.get('y')) if x.get('c') == 'age' else x.get('v')
+                        g = G.setdefault(x['c'], {}).setdefault(v, [set(), False]); g[0].add(x.get('sid')); g[1] = g[1] or M.get(x.get('id')) == 'ok'
+                    top = {}
+                    for c in cats:
+                        if MAN.get(c): top[c] = [MAN[c], 1, 9]; continue
+                        V = G.get(c)
+                        if V:
+                            v, (ss, ok) = max(V.items(), key=lambda kv: (kv[1][1], len(kv[1][0])))
+                            top[c] = [v, 2 if ok else 0, len(ss)]
+                    if 'star' not in top and 'bday' in top:
+                        z = self._pf_zod(top['bday'][0])
+                        if z: top['star'] = [z, 0, 0]
+                    c_ = C[p.name] = (mt, top)
+                if c_[1]: out.append({'u': u, 'name': self.streamer_names.get(u, u), 'pf': c_[1]})
+            except Exception: continue
+        for r in out:
+            b = (r['pf'].get('bday') or [''])[0]; n_ = self._pf_bdsoon(b) if b else None
+            if n_ is not None: r['bd'] = n_
+        return {'ok': True, 'cats': [[c, l] for c, l in self.PF_CATS if c != 'news'], 'rows': out}
+
     def _pf_sid(self, u, sid):
         """V1.3.48 回放頁：這一場找到的主播資料（不含你標 ✖ 的、不含觀眾自己的），照時間排."""
         try:
@@ -45887,7 +45923,7 @@ exit /b 1
         self._chart_dirty = True
 
     PF_LIVE_Q = (('星座', r'星座'), ('生日', r'生日(?!快樂|快乐)|幾月幾號|几月几号'), ('年紀', r'幾歲|几岁|多大了|年紀|年纪'), ('身高', r'多高|幾公分|几公分|身高'), ('體重', r'幾公斤|几公斤|體重|体重|多重'),
-                 ('血型', r'血型'), ('MBTI', r'(?i)mbti|[ie]人還是|[ie]人还是'), ('住哪', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的'), ('工作', r'做什麼工作|做什么工作|上班嗎|上班吗|學生嗎|学生吗|幾年級|几年级'), ('寵物', r'養.{0,2}(?:貓|狗|寵物)|养.{0,2}(?:猫|狗|宠物)'))
+                 ('血型', r'血型'), ('MBTI', r'(?i)mbti|[ie]人還是|[ie]人还是'), ('住哪', r'哪裡人|哪里人|住哪|老家|哪裡的|哪里的'), ('工作', r'做什麼工作|做什么工作|上班嗎|上班吗|學生嗎|学生吗|幾年級|几年级'), ('寵物', r'養.{0,2}(?:貓|狗|寵物)|养.{0,2}(?:猫|狗|宠物)'), ('喜歡', r'喜歡吃什麼|喜欢吃什么|愛吃什麼|爱吃什么|喜歡喝什麼|喜欢喝什么'))
 
     def _pf_live_ans(self, u, t):
         """V1.3.33 即時聊天室：觀眾問「主播幾歲／多高／什麼星座」→ 回傳主播資料那一項（「📏 162 cm」）；沒有就空字串. 每位主播的摘要 2 分鐘才讀一次."""
