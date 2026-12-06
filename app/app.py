@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.79"
+APP_VERSION = "1.3.80"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40199,11 +40199,18 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     v, L_ = max(V.items(), key=lambda kv: len({y.get('sid') for y in kv[1]}))
                     rep = max(L_, key=lambda y: (y.get('how') == 'self', int(y.get('sid') or 0)))
                     cand.append((len({y.get('sid') for y in L_}), u, c, v, rep, [y['id'] for y in L_]))
+                have_ = set(G) | {c for c, v in MAN.items() if v}                 # V1.3.80 觀眾常問、還沒有答案的也排進來（聽了 ✏ 填）
+                AKc = Counter()
+                for v_ in (d.get('ask') or {}).values(): AKc.update(v_)
+                for c, k_ in AKc.most_common(3):
+                    if k_ < 3 or c in have_ or c == 'news': continue
+                    q_ = next(((int(sid_), q) for sid_ in sorted(d.get('aks') or {}, key=lambda z: -int(z)) for q in ((d['aks'][sid_] or {}).get(c) or [])[:1]), None)
+                    if q_: cand.append((min(k_, 9) / 10.0, u, c, '？', {'id': '', 'sid': q_[0], 't': q_[1][0], 'how': 'ask', 'ev': {'ask': q_[1][:3], 'sub': q_[1][3] if len(q_[1]) > 3 else []}}, []))
                 RC[p.name] = (mt, cand[c0_:])
             except Exception: continue
         cand.sort(key=lambda z: -z[0]); out = []
         for ss, u, c, v, x, ids_ in cand[:n]:
-            o = {'id': x['id'], 'ids': ids_, 'u': u, 'c': c, 'v': f"{self.streamer_names.get(u, u)}：{LB.get(c, c).split(' ')[0]} {v}", 'how': x.get('how'), 'sid': int(x['sid']), 't': x.get('t') or 0, 'ev': x.get('ev') or {}, 'm': '', 'ss': ss}
+            o = {'id': x['id'], 'ids': ids_, 'u': u, 'c': c, 'v': f"{self.streamer_names.get(u, u)}：{LB.get(c, c).split(' ')[0]} {v}" if v != '？' else f"{self.streamer_names.get(u, u)}：{LB.get(c, c)}？（觀眾常問、還沒答案）", 'how': x.get('how'), 'sid': int(x['sid']), 't': x.get('t') or 0, 'ev': x.get('ev') or {}, 'm': '', 'ss': ss}
             try: o['yt'] = self._yt_at(o['sid'], max(0.0, float(o['t']) - 6))
             except Exception: o['yt'] = ''
             try:
