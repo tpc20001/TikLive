@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.43"
+APP_VERSION = "1.3.44"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40043,6 +40043,20 @@ $r | ConvertTo-Json -Depth 4 -Compress
             return E[m - 1][1] if d >= E[m - 1][0] else E[m - 2][1]
         except Exception: return ''
 
+    def _pf_bd_live(self, u):
+        """V1.3.44 主播開播時：主播資料說今天（或明天）生日 → 狀態列＋LOG 提醒一次（讀檔在背景）."""
+        def wk():
+            try:
+                bv = next((str(x[1]) for x in (self._pf_quick0(u) or []) if '生日' in str(x[0])), '')
+                n_ = self._pf_bdsoon(bv) if bv else None
+                if n_ is None or n_ > 1: return
+                k_ = f'{u}:{datetime.now():%Y%m%d}'; D = self.__dict__.setdefault('_pf_bdn', set())
+                if k_ in D: return
+                D.add(k_); m_ = f"🎂 {self.streamer_names.get(u, u)}（@{u}）開播了：主播資料說{'今天' if n_ == 0 else '明天'}是主播生日（{bv}），禮物可能會比較多"
+                self._wd_log(m_); self._ui_call.emit(lambda: self.statusBar().showMessage(m_, 20000))
+            except Exception: pass
+        threading.Thread(target=wk, name='TikLiveProfBd', daemon=True).start()
+
     def _pf_bdsoon(self, bv):
         """V1.3.40 生日「12/10」→ 還有幾天（今天＝0）；看不懂回 None."""
         try:
@@ -45649,6 +45663,9 @@ exit /b 1
                     self._wd_log(m_); self.statusBar().showMessage(m_, 15000)
                 except Exception: pass
             self._nickname_from_engine(u)
+            if not d.get('resumed'):
+                try: self._pf_bd_live(u)                                         # V1.3.44 今天生日的主播開播 → 提醒
+                except Exception: pass
         elif k=='viewers':
             self.stream_viewers[u]=int(d.get('viewers',0) or 0)
             self.stream_total_viewers[u]=int(d.get('total_viewers',0) or 0)
