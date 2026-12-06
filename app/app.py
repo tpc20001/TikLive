@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.66"
+APP_VERSION = "1.3.67"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40142,6 +40142,21 @@ $r | ConvertTo-Json -Depth 4 -Compress
             out.append(o)
             if len(out) >= 80: break
         return {'ok': True, 'items': out, 'days': int(days or 14)}
+
+    def _pf_news1(self, u, days=7):
+        """V1.3.67 直播間那一行用：這位最近 N 天最新的一則近況（沒有就 None）. 跟 _pf_news 共用每檔快取."""
+        try:
+            p = self._pf_path(u); mt = p.stat().st_mtime; C = self.__dict__.setdefault('_pf_nc', {}); c_ = C.get(p.name)
+            if not c_ or c_[0] != mt:
+                d = json.loads(p.read_text(encoding='utf-8')); M = d.get('mark') or {}
+                c_ = C[p.name] = (mt, [dict(x, m=M.get(x.get('id'), '')) for x in (d.get('f') or []) if x.get('c') == 'news' and x.get('how') != 'fan' and M.get(x.get('id')) != 'no'])
+            if not c_[1]: return None
+            x = max(c_[1], key=lambda z: (int(z.get('sid') or 0), z.get('t') or 0))
+            r_ = self._web_db('SELECT started_at FROM sessions WHERE id=?', (int(x['sid']),)) or []
+            st = str((r_[0][0] if r_ else '') or '')[:16].replace('T', ' ')
+            if not st or st[:10] < (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d'): return None
+            return {'v': x['v'], 'start': st, 'sid': int(x['sid']), 't': x.get('t') or 0}
+        except Exception: return None
 
     def _pf_sid(self, u, sid):
         """V1.3.48 回放頁：這一場找到的主播資料（不含你標 ✖ 的、不含觀眾自己的），照時間排."""
