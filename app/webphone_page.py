@@ -3124,7 +3124,7 @@ function hpfMini(e,ix){if(ix!=null)HPF.ix=ix;let w=document.getElementById("hpfM
     if(k==="loc"||k==="yt"){HPF.local=k==="loc";hpfMini(e);return;}   /* V1.3.18 YouTube／本機影片切換 */
     if(k==="prev"||k==="next"){const n=(HPF.ix||0)+(k==="next"?1:-1);if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);return;}
     if(k==="ok"||k==="no"){const m=k==="ok"&&e.m==="ok"?"":k;const r=await kPost("/api/pc/hostprof/mark",Object.assign({u:e.u||HPF.u,m},m==="no"&&e.ids?{ids:e.ids}:{id:e.id}));if(!(r&&r.ok)){toast("✖ "+((r&&r.message)||"沒有成功"));return;}
-      e.m=m;toast(m==="no"?"✖ 藏起來了":m==="ok"?"✔ 記下了":"已取消");const el=document.getElementById("hoPf");if(el)hpfLoad(el,HPF.u);const n=(HPF.ix||0)+1;if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);else{w.style.display="none";w.innerHTML="";}return;}
+      e.m=m;toast(m==="no"?"✖ 藏起來了":m==="ok"?"✔ 記下了":"已取消");const el=document.getElementById("hoPf");if(el)hpfLoad(el,HPF.u);const n=(HPF.ix||0)+1;if(HPF.E&&HPF.E[n])hpfMini(HPF.E[n],n);else{w.style.display="none";w.innerHTML="";if((HPF.E||[]).length>1)setTimeout(()=>toast(`✔ 這一批 ${HPF.E.length} 筆看完了`),900);}return;}   /* V1.3.73 */
     if(typeof openHist==="function"&&typeof PAGES!=="undefined")openHist(e.sid,"","",Math.max(0,e.t-6),"hl");else location.hash=`#rp/${e.sid}/${Math.round(Math.max(0,e.t-6))}/hl`;w.style.display="none";w.innerHTML="";};}
 function hpfBind(el){el.addEventListener("change",async ev=>{const s_=ev.target.closest(".pfAdd");if(!s_||!s_.value)return;const c=s_.value,lb=(s_.selectedOptions[0]||{}).textContent||"";s_.value="";const v=prompt(`${lb}：自己填`,"");if(!v)return;   /* V1.3.66 字幕沒講到的也能自己加 */
     const r=await kPost("/api/pc/hostprof/man",{u:HPF.u,c,v});if(r&&r.ok){toast("✏ 存好了");hpfLoad(el,HPF.u);}else toast("✖ "+((r&&r.message)||"沒有成功"));});
