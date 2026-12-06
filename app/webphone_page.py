@@ -3139,7 +3139,7 @@ function hpfBind(el){el.addEventListener("click",async ev=>{ev.stopPropagation()
     const v=L.join("\n"),fb=()=>{const ta=document.createElement("textarea");ta.value=v;ta.style.cssText="position:fixed;opacity:0;top:0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");}catch(x){}ta.remove();toast("📋 已複製");};try{if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(v).then(()=>toast("📋 已複製"),fb);else fb();}catch(x){fb();}return;}
   const sb=t.closest('[data-pfa="stt"]');if(sb){sb.disabled=true;const r=await kPost("/api/pc/stt/add",{sids:(HPF.d&&HPF.d.nosub)||[]});toast((r&&r.ok!==false?"🎤 ":"✖ ")+((r&&r.message)||"已排進轉字幕"));return;}   /* V1.3.57 */
   if(t.closest('[data-pfa="tl"]')){HPF.tl=!HPF.tl;hpfDraw(el);return;}
-  const nw=t.closest('[data-pfa="now"]');if(nw){nw.disabled=true;const r=await kPost("/api/pc/hostprof/now",{u:HPF.u});toast((r&&r.message)||"開始整理");setTimeout(()=>hpfLoad(el,HPF.u),8000);return;}
+  const nw=t.closest('[data-pfa="now"]');if(nw){nw.disabled=true;const r=await kPost("/api/pc/hostprof/now",{u:HPF.u});toast((r&&r.message)||"開始整理");const u0=HPF.u;let k=0;const poll=async()=>{if(!el.isConnected||HPF.u!==u0)return;await hpfLoad(el,u0);if(HPF.d&&HPF.d.busy&&++k<20)setTimeout(poll,6000);else if(k)toast("🪪 整理好了");};setTimeout(poll,5000);return;}   /* V1.3.64 整理中就每 6 秒更新一次，好了說一聲 */
   const o=t.closest("[data-pfo]");if(o){const k=o.dataset.pfo;HPF.open[k]=!HPF.open[k];hpfDraw(el);}});}
 /* V1.3.13 送禮者／觀眾頁：這位觀眾在各直播間自己說過的（身高、生日…），點 ▶ 開小視窗看那一刻 */
 /* V1.3.14 直播間上面一行：這位的主播資料（星座、身高…；10 分鐘問一次） */
