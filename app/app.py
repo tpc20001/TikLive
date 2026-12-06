@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.70"
+APP_VERSION = "1.3.71"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40142,6 +40142,39 @@ $r | ConvertTo-Json -Depth 4 -Compress
             out.append(o)
             if len(out) >= 80: break
         return {'ok': True, 'items': out, 'days': int(days or 14)}
+
+    def _pf_review(self, n=80):
+        """V1.3.71 全部主播一起審：每位主播每一類最多人講、還沒 ✔／✏ 的那個答案，挑一筆證據（講過越多場越前面）."""
+        try: ids = list(self._roster_ids() or [])
+        except Exception: ids = []
+        LB = dict(self.PF_CATS); cand = []
+        for u in ids[:3000]:
+            try:
+                p = self._pf_path(u)
+                if not p.exists(): continue
+                d = json.loads(p.read_text(encoding='utf-8')); M = d.get('mark') or {}; MAN = d.get('man') or {}; G = {}
+                for x in d.get('f') or []:
+                    c = x.get('c')
+                    if x.get('how') == 'fan' or c == 'news' or M.get(x.get('id')) == 'no' or MAN.get(c): continue
+                    v = self._pf_agek(x['v'], x.get('y')) if c == 'age' else x.get('v')
+                    G.setdefault(c, {}).setdefault(v, []).append(x)
+                for c, V in G.items():
+                    if any(M.get(y.get('id')) == 'ok' for L_ in V.values() for y in L_): continue
+                    v, L_ = max(V.items(), key=lambda kv: len({y.get('sid') for y in kv[1]}))
+                    rep = max(L_, key=lambda y: (y.get('how') == 'self', int(y.get('sid') or 0)))
+                    cand.append((len({y.get('sid') for y in L_}), u, c, v, rep, [y['id'] for y in L_]))
+            except Exception: continue
+        cand.sort(key=lambda z: -z[0]); out = []
+        for ss, u, c, v, x, ids_ in cand[:n]:
+            o = {'id': x['id'], 'ids': ids_, 'u': u, 'c': c, 'v': f"{self.streamer_names.get(u, u)}：{LB.get(c, c).split(' ')[0]} {v}", 'how': x.get('how'), 'sid': int(x['sid']), 't': x.get('t') or 0, 'ev': x.get('ev') or {}, 'm': '', 'ss': ss}
+            try: o['yt'] = self._yt_at(o['sid'], max(0.0, float(o['t']) - 6))
+            except Exception: o['yt'] = ''
+            try:
+                r_ = self._web_db('SELECT started_at FROM sessions WHERE id=?', (o['sid'],)) or []
+                o['start'] = str((r_[0][0] if r_ else '') or '')[:16].replace('T', ' ')
+            except Exception: o['start'] = ''
+            out.append(o)
+        return {'ok': True, 'items': out, 'total': len(cand)}
 
     def _pf_news1(self, u, days=7):
         """V1.3.67 直播間那一行用：這位最近 N 天最新的一則近況（沒有就 None）. 跟 _pf_news 共用每檔快取."""
