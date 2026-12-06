@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.57"
+APP_VERSION = "1.3.58"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45657,6 +45657,19 @@ exit /b 1
         name=str(getattr(self,'streamer_names',{}).get(u,u) or u)
         if hasattr(self,'hero_user'):
             self.hero_user.setText(f'{name}  @{u}' if u else '連線中...')
+            if u:                                                               # V1.3.58 主播資料（星座、身高…）接在名字後面；讀檔在背景
+                self.__dict__['_hero_pf_u']=u
+                def wk(u=u,name=name):
+                    try: q=self._pf_quick(u) or []
+                    except Exception: q=[]
+                    if not q: return
+                    t_=' · '.join(f"{str(x[0]).split(' ')[0]} {x[1]}" for x in q[:3]); tip='🪪 主播資料（字幕＋留言找出來的）\n'+'\n'.join(f'{x[0]}：{x[1]}' for x in q)
+                    def ui():
+                        if self.__dict__.get('_hero_pf_u')!=u or not hasattr(self,'hero_user'): return
+                        self.hero_user.setText(f'{name}  @{u}   {t_}'); self.hero_user.setToolTip(tip)
+                    try: self._ui_call.emit(ui)
+                    except Exception: pass
+                threading.Thread(target=wk,name='TikLiveHeroPf',daemon=True).start()
 
     def _write_mobile_snapshot(self):
         """Write a compact, stable JSON contract for a future Android/PWA/Drive reader."""
