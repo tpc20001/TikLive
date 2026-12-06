@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.67"
+APP_VERSION = "1.3.68"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45677,8 +45677,10 @@ exit /b 1
                 def wk(u=u,name=name):
                     try: q=self._pf_quick(u) or []
                     except Exception: q=[]
-                    if not q: return
-                    t_=' · '.join(f"{str(x[0]).split(' ')[0]} {x[1]}" for x in q[:3]); tip='🪪 主播資料（字幕＋留言找出來的）\n'+'\n'.join(f'{x[0]}：{x[1]}' for x in q)
+                    try: nw=self._pf_news1(u)                                    # V1.3.68 加最新近況
+                    except Exception: nw=None
+                    if not q and not nw: return
+                    t_=' · '.join([f"{str(x[0]).split(' ')[0]} {x[1]}" for x in q[:3]]+([f"📰 {nw['v']}"] if nw else [])); tip='🪪 主播資料（字幕＋留言找出來的）\n'+'\n'.join([f'{x[0]}：{x[1]}' for x in q]+([f"📰 近況：{nw['v']}（{str(nw.get('start') or '')[5:10]}）"] if nw else []))
                     def ui():
                         if self.__dict__.get('_hero_pf_u')!=u or not hasattr(self,'hero_user'): return
                         self.hero_user.setText(f'{name}  @{u}   {t_}'); self.hero_user.setToolTip(tip)
