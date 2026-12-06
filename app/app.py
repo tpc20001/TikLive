@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.74"
+APP_VERSION = "1.3.75"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39837,6 +39837,22 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 x_ = (when + timedelta(days=dd)).date()
                 out.append(('bday', f'{x_.month}/{x_.day}', 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
                 break
+        except Exception: pass
+        # 8) V1.3.75 一堆觀眾在刷「主播生日快樂」（30 分鐘內 6 位以上、其中 3 位有叫主播／姊／寶…），主播那時沒有在「祝某某生日快樂」→ 這場就是生日場
+        try:
+            if not any(c_ == 'bday' and h_ == 'self' for c_, v_, h_, t_, e_ in out):
+                B = [(c0, nk, tx) for c0, nk, tx in cm if _re.search(r'生日快樂|生日快乐|生快|HBD|(?i:happy\s*birthday)', tx)]
+                for i_, (c0, nk, tx) in enumerate(B):
+                    W_ = [z for z in B[i_:] if z[0] - c0 <= 1800]; U_ = {z[1] for z in W_}
+                    if len(U_) < 6: continue
+                    if len({z[1] for z in W_ if _re.search(r'主播|姊|姐|寶|宝|妳|你|老婆|女神|公主', z[2])}) < 3: continue
+                    if any(_re.search(r'祝.{0,10}生日快樂|祝.{0,10}生日快乐|(?:你|妳)生日', t2) for s2, s3, t2 in rng(JT, J, c0 - 300, c0 + 1800)): break
+                    r_ = self._web_db('SELECT started_at FROM sessions WHERE id=?', (int(sid),)) or []
+                    st_ = datetime.fromisoformat(str(r_[0][0]).replace('T', ' ')[:19]) if r_ and r_[0][0] else None
+                    if not st_: break
+                    when = st_ + timedelta(seconds=float(c0)); when = when - timedelta(hours=4) if when.hour < 4 else when
+                    out.append(('bday', f'{when.month}/{when.day}', 'crowd', c0, {'sub': ctx_subs(c0, -10, 30), 'cm': [[round(z[0], 1), z[1], z[2]] for z in W_[:6]], 'n': len(U_)}))
+                    break
         except Exception: pass
         # 6) V1.3.43 主播說「猜猜我幾歲／什麼星座」→ 觀眾猜 → 主播說「答對了／對！」：答對前 20 秒內那個猜的值＝主播的
         GQ = (('age', r'幾歲|几岁|多大'), ('star', r'星座'), ('height', r'多高|幾公分|几公分'), ('home', r'哪裡人|哪里人|住哪'), ('bday', r'生日|幾月幾號|几月几号'), ('weight', r'幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti'))
