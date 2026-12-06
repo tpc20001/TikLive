@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.39"
+APP_VERSION = "1.3.40"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39964,6 +39964,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 else:
                     sv = st['man'] or (st['vals'][0]['v'] if st['vals'] else '')
                     if sv and sv != zs: st['clash'] = f'生日 {bv} 推算是{zs}'
+            n_ = self._pf_bdsoon(bv) if bv else None                            # V1.3.40 生日快到了
+            if n_ is not None and n_ <= 30 and bd: bd['soon'] = n_
         except Exception: pass
         fans = []
         for who, L in F.items():
@@ -40022,7 +40024,31 @@ $r | ConvertTo-Json -Depth 4 -Compress
             return E[m - 1][1] if d >= E[m - 1][0] else E[m - 2][1]
         except Exception: return ''
 
+    def _pf_bdsoon(self, bv):
+        """V1.3.40 生日「12/10」→ 還有幾天（今天＝0）；看不懂回 None."""
+        try:
+            m, d = [int(x) for x in str(bv).split('/')[:2]]; t = datetime.now().date()
+            for yy in (t.year, t.year + 1):
+                try: x = t.replace(year=yy, month=m, day=d)
+                except ValueError: x = t.replace(year=yy, month=3, day=1) if (m, d) == (2, 29) else None
+                if x and x >= t: return (x - t).days
+        except Exception: pass
+        return None
+
     def _pf_quick(self, u):
+        """V1.3.40 外面包一層：生日 30 天內加「再 N 天」（每次算，不進快取）."""
+        out = self._pf_quick0(u)
+        try:
+            o2 = []
+            for x in out:
+                if '生日' in str(x[0]):
+                    n_ = self._pf_bdsoon(x[1])
+                    if n_ is not None and n_ <= 30: x = [x[0], f"{x[1]}（{'今天生日 🎉' if n_ == 0 else f'再 {n_} 天'}）"] + list(x[2:])
+                o2.append(x)
+            return o2
+        except Exception: return out
+
+    def _pf_quick0(self, u):
         """V1.3.08 主播長按選單用：每一類最多人講（或你 ✔／✏）的那個值，最多 5 項（只讀記憶體裡的，不查資料庫）.
         V1.3.24 另外記一份「檔案時間 → 結果」：選主播、主播清單一次問很多位時不用每位都整份讀進來."""
         QC = self.__dict__.setdefault('_pf_qc', {}); k_ = str(u).lower()
