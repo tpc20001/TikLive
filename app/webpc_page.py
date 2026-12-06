@@ -867,6 +867,7 @@ const HP={t:0,sid:0,R:null,page:null,
     new ResizeObserver(()=>this.drawTl()).observe(tl);
     try{this.R=await api("/api/replay?id="+sid);}catch(e){this.R=null;}if(this.sid!==sid)return;this.setupMedia();
     try{this.htl=htlMount($("#hpStrip"),{sid,key:"pc",total:()=>this.total||(this.R&&this.R.total)||1,t:()=>this.t||0,playing:()=>!this.paused(),seek:(t,p)=>this.seek(t,p)});}catch(e){}   /* V0.6.85 縮圖時間軸 */
+    try{let pr=$("#hpPfRp");const st=$("#hpStrip");if(!pr&&st){pr=document.createElement("div");pr.id="hpPfRp";st.insertAdjacentElement("afterend",pr);}if(pr&&this.R&&this.R.u&&typeof hpfRp==="function")hpfRp(pr,{u:this.R.u,id:sid},t=>{if(this.sid!==sid)return;this.follow=true;this.seek(t,true);});}catch(e){}   /* V1.3.48 這場講到的主播資料 */
     try{if(this.R&&this.R.u)this.act=haMount($("#hpAct"),{sid,u:this.R.u,name:this.R.name||this.R.u,pause:()=>this.pause(),after:()=>{}});}catch(e){}   /* V0.6.86 保存等級、只錄聲音、刪除 */
     try{const bx=$("#vidBox");let cp=$("#hpCp");if(bx&&!cp){cp=document.createElement("div");cp.id="hpCp";bx.insertAdjacentElement("afterend",cp);}cpMount(cp,bx,{sid,pause:()=>this.pause(),alive:()=>this.sid===sid,media:()=>this.el});}catch(e){}   /* V0.7.14 剪好的放在完整影片右邊，下面 « ●•••• » 切換 */
     if(this.lv){const lb=$("#hpLive");lb.style.display="";lb.onclick=()=>this.lvSeek(1e12,true);this.lvPoll();clearInterval(this.lvi);this.lvi=setInterval(()=>this.lvPoll(),2000);this.lvSeek(1e12,true);}   /* V0.6.53 LIVE 時移 */

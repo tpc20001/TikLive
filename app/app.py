@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.47"
+APP_VERSION = "1.3.48"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40042,6 +40042,20 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if not (1 <= m <= 12 and 1 <= d <= 31): return ''
             return E[m - 1][1] if d >= E[m - 1][0] else E[m - 2][1]
         except Exception: return ''
+
+    def _pf_sid(self, u, sid):
+        """V1.3.48 回放頁：這一場找到的主播資料（不含你標 ✖ 的、不含觀眾自己的），照時間排."""
+        try:
+            u = str(u or '').strip().lstrip('@'); sid = int(sid or 0)
+            if not u or not sid: return {'ok': True, 'items': []}
+            if not self._pf_path(u).exists(): return {'ok': True, 'items': []}
+            d = self._pf_load(u); M = d['mark']; LB = dict(self.PF_CATS); L = []
+            for x in d['f']:
+                if int(x.get('sid') or 0) != sid or x.get('how') == 'fan' or M.get(x['id']) == 'no': continue
+                L.append({'id': x['id'], 'c': x['c'], 'lab': LB.get(x['c'], x['c']), 'v': x['v'], 'how': x['how'], 't': x['t'], 'm': M.get(x['id'], '')})
+            L.sort(key=lambda z: z['t'])
+            return {'ok': True, 'items': L[:40], 'done': str(sid) in d['done']}
+        except Exception as ex: return {'ok': False, 'message': str(ex)[:120]}
 
     def _pf_bd_live(self, u):
         """V1.3.44 主播開播時：主播資料說今天（或明天）生日 → 狀態列＋LOG 提醒一次（讀檔在背景）."""
