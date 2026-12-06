@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.73"
+APP_VERSION = "1.3.74"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 20                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 21                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39821,6 +39821,23 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     i_ = tx.find(re.sub(r'[^\u4e00-\u9fffA-Za-z0-9]', '', str(v))[:2]); pre = tx[:i_] if i_ > 0 else tx
                     if _re.search(r'覺得|觉得|主播|妳|你|妹妹|弟弟|哥哥|姊姊|姐姐|媽|妈|爸|朋友|男友|女友|老公|老婆|同學|同学|他|她|喜歡|喜欢|討厭|讨厌', pre): continue
                 if v and (c, v, nk, round(c0)) not in had: out.append((c, v, 'fan', c0, {'who': nk, 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(c0, -30, 10)}))
+        # 7) V1.3.74 「今天是我生日」「明天我生日」→ 用這場開播的日期＋講的時間算出幾月幾號
+        try:
+            st_ = None
+            for s0, s1, t in J:
+                m_ = _re.search(r'(今天|明天|昨天|後天|后天)(?:就)?(?:是)?我(?:的)?生日|我(今天|明天|昨天|後天|后天)(?:就)?(?:是)?生日', t)
+                if not m_ or _re.search(r'不是|沒有|没有|是不是|嗎|吗|\?|？', t): continue
+                if st_ is None:
+                    r_ = self._web_db('SELECT started_at FROM sessions WHERE id=?', (int(sid),)) or []
+                    try: st_ = datetime.fromisoformat(str(r_[0][0]).replace('T', ' ')[:19]) if r_ and r_[0][0] else False
+                    except Exception: st_ = False
+                if not st_: break
+                w_ = m_.group(1) or m_.group(2); dd = {'今天': 0, '明天': 1, '昨天': -1, '後天': 2, '后天': 2}.get(w_, 0)
+                when = st_ + timedelta(seconds=float(s0)); when = when - timedelta(hours=4) if when.hour < 4 else when   # 半夜 4 點前還算前一天
+                x_ = (when + timedelta(days=dd)).date()
+                out.append(('bday', f'{x_.month}/{x_.day}', 'self', s0, {'sub': ctx_subs(s0), 'cm': ctx_cm(s0, -40, 5)}))
+                break
+        except Exception: pass
         # 6) V1.3.43 主播說「猜猜我幾歲／什麼星座」→ 觀眾猜 → 主播說「答對了／對！」：答對前 20 秒內那個猜的值＝主播的
         GQ = (('age', r'幾歲|几岁|多大'), ('star', r'星座'), ('height', r'多高|幾公分|几公分'), ('home', r'哪裡人|哪里人|住哪'), ('bday', r'生日|幾月幾號|几月几号'), ('weight', r'幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti'))
         for s0, s1, t in J:
