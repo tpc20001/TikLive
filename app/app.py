@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.38"
+APP_VERSION = "1.3.39"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 14                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 15                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39894,10 +39894,13 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     continue
                 d['f'] = [x for x in d['f'] if int(x.get('sid') or 0) != int(sid)]
                 WU = self.__dict__.get('_pf_wu') or {}
+                try: y_ = str((self._web_db('SELECT started_at FROM sessions WHERE id=?', (int(sid),)) or [['']])[0][0] or '')[:4]   # V1.3.39 哪一年講的（年紀用）
+                except Exception: y_ = ''
+                if not re.fullmatch(r'(?:19|20)\d\d', y_ or ''): y_ = ''
                 for c, v, how, t, ev in R:
                     if how == 'fan' and isinstance(ev, dict) and WU.get(ev.get('who')): ev['wu'] = WU[ev['who']]
                     import hashlib
-                    d['f'].append({'id': hashlib.md5(f'{sid}:{c}:{v}:{how}:{round(t)}'.encode('utf-8')).hexdigest()[:10], 'c': c, 'v': v, 'how': how, 'sid': int(sid), 't': round(t, 1), 'ev': ev})
+                    d['f'].append({'id': hashlib.md5(f'{sid}:{c}:{v}:{how}:{round(t)}'.encode('utf-8')).hexdigest()[:10], 'c': c, 'v': v, 'how': how, 'sid': int(sid), 't': round(t, 1), 'ev': ev, **({'y': y_} if y_ else {})})
                 ak_ = self.__dict__.get('_pf_ak') or {}
                 if ak_: d.setdefault('ask', {})[str(sid)] = ak_
                 else: d.setdefault('ask', {}).pop(str(sid), None)
@@ -39938,7 +39941,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
             if M.get(x['id']) == 'no': continue
             if x['how'] == 'fan':
                 who = str((x.get('ev') or {}).get('who') or '?'); F.setdefault(who, []).append(x); continue
-            g = G.setdefault(x['c'], {}); g.setdefault(x['v'], []).append(x)
+            v_ = self._pf_agek(x['v'], x.get('y') or str((lab.get(int(x['sid'])) or {}).get('start') or '')[:4]) if x['c'] == 'age' else x['v']   # V1.3.39 年紀換成「現在約幾歲」再合併
+            g = G.setdefault(x['c'], {}); g.setdefault(v_, []).append(x)
         cats = []
         for c, lb in self.PF_CATS:
             vals = []
@@ -39994,6 +39998,21 @@ $r | ConvertTo-Json -Depth 4 -Compress
         except Exception: pass
         return {'ok': True, 'u': u, 'asked': asked, 'cats': cats, 'fans': fans[:40], 'done': len(d['done']), 'sessions': len(lab), 'subs': nsub, 'busy': bool(S.get('busy'))}
 
+    def _pf_agek(self, v, y=None):
+        """V1.3.39 年紀：「25 歲」（那場是哪一年講的）、「88 年次」、「1998 年生」→ 都換成「約 N 歲」（照出生年算到今年），不同時間講的才合得起來."""
+        try:
+            v = str(v); now = datetime.now().year
+            try: y = int(str(y)[:4]) if y else now
+            except Exception: y = now
+            m = re.match(r'(\d+) 歲', v)
+            if m: by = y - int(m.group(1))
+            elif re.match(r'(\d+) 年次', v): by = 1911 + int(re.match(r'(\d+)', v).group(1))
+            elif re.match(r'(\d{4}) 年生', v): by = int(v[:4])
+            else: return v
+            a = now - by
+            return f'約 {a} 歲' if 10 <= a <= 80 else v
+        except Exception: return v
+
     def _pf_zod(self, bv):
         """V1.3.32「10/10」→ 天秤座."""
         try:
@@ -40016,7 +40035,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         d = self._pf_load(u); M = d['mark']; MAN = d['man']; G = {}
         for x in d['f']:
             if x.get('how') == 'fan' or M.get(x['id']) == 'no': continue
-            g = G.setdefault(x['c'], {}).setdefault(x['v'], [set(), False]); g[0].add(x['sid']); g[1] = g[1] or M.get(x['id']) == 'ok'
+            v_ = self._pf_agek(x['v'], x.get('y')) if x['c'] == 'age' else x['v']   # V1.3.39
+            g = G.setdefault(x['c'], {}).setdefault(v_, [set(), False]); g[0].add(x['sid']); g[1] = g[1] or M.get(x['id']) == 'ok'
         out = []
         for c, lb in self.PF_CATS:
             if c == 'news': continue                                            # 近況不放在一行摘要裡
