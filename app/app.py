@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.46"
+APP_VERSION = "1.3.47"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27762,14 +27762,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
                          + (f"；暫停中：{JS_.get('pz')}" if JS_.get('pz') else '') + ('；最近：' + ' ／ '.join(str(x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else x) for x in list(JS_.get('log') or [])[-5:]) if JS_.get('log') else ''))
         except Exception: pass
         try:                                                                    # V1.3.07 🪪 主播資料：整理了幾位、幾場、找到幾筆（自己說／問答／觀眾）
-            pd_ = Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof'; nU = nS = 0; hw = Counter(); cc = Counter(); mk = Counter()
+            pd_ = Path(PACKAGE_ROOT) / '_DB_SSD' / 'prof'; nU = nS = 0; hw = Counter(); cc = Counter(); mk = Counter(); cno = Counter()
             if pd_.exists():
                 for f_ in list(pd_.glob('*.json'))[:800]:
                     try: d_ = json.loads(f_.read_text(encoding='utf-8'))
                     except Exception: continue
-                    nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values())
+                    nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values()); M_ = d_.get('mark') or {}; cno.update(f"{x.get('c')}{'✔' if M_.get(x.get('id')) == 'ok' else '✖'}" for x in (d_.get('f') or []) if M_.get(x.get('id')) in ('ok', 'no'))
                 PS_ = self.__dict__.get('_pf_s') or {}
-                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)}、猜中 {hw.get('guess', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)}、猜中 {hw.get('guess', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"（{'、'.join(f'{k} {v}' for k, v in cno.most_common(10))}）" if cno else '') + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
