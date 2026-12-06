@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.53"
+APP_VERSION = "1.3.54"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40100,6 +40100,44 @@ $r | ConvertTo-Json -Depth 4 -Compress
             b = (r['pf'].get('bday') or [''])[0]; n_ = self._pf_bdsoon(b) if b else None
             if n_ is not None: r['bd'] = n_
         return {'ok': True, 'cats': [[c, l] for c, l in self.PF_CATS if c != 'news'], 'rows': out}
+
+    def _pf_news(self, days=14):
+        """V1.3.54 📰 主播近況：監控中的主播最近 N 天講到的近況／計畫（「下禮拜要去日本」「最近感冒」），新的在上面；每筆可開小視窗."""
+        C = self.__dict__.setdefault('_pf_nc', {}); L = []
+        try: ids = list(self._roster_ids() or [])
+        except Exception: ids = []
+        for u in ids[:3000]:
+            try:
+                p = self._pf_path(u)
+                try: mt = p.stat().st_mtime
+                except Exception: continue
+                c_ = C.get(p.name)
+                if not c_ or c_[0] != mt:
+                    d = json.loads(p.read_text(encoding='utf-8')); M = d.get('mark') or {}
+                    c_ = C[p.name] = (mt, [dict(x, m=M.get(x.get('id'), '')) for x in (d.get('f') or []) if x.get('c') == 'news' and x.get('how') != 'fan' and M.get(x.get('id')) != 'no'])
+                L += [dict(x, u=u) for x in c_[1]]
+            except Exception: continue
+        if not L: return {'ok': True, 'items': []}
+        sids = sorted({int(x['sid']) for x in L}, reverse=True)[:400]; info = {}
+        for i in range(0, len(sids), 200):
+            part = sids[i:i + 200]
+            try:
+                for sid_, st_ in self._web_db(f'SELECT id, started_at FROM sessions WHERE id IN ({",".join("?" * len(part))})', tuple(part)) or []: info[int(sid_)] = str(st_ or '')[:16].replace('T', ' ')
+            except Exception: pass
+        since = (datetime.now() - timedelta(days=int(days or 14))).strftime('%Y-%m-%d')
+        L = [x for x in L if info.get(int(x['sid']), '') >= since]
+        L.sort(key=lambda x: (info.get(int(x['sid']), ''), x.get('t') or 0), reverse=True)
+        seen = set(); out = []
+        for x in L:
+            k = (x['u'].lower(), x['v'])
+            if k in seen: continue
+            seen.add(k)
+            o = {'id': x['id'], 'u': x['u'], 'name': self.streamer_names.get(x['u'], x['u']), 'v': x['v'], 'c': 'news', 'how': x.get('how'), 'sid': int(x['sid']), 't': x.get('t') or 0, 'ev': x.get('ev') or {}, 'm': x.get('m', ''), 'start': info.get(int(x['sid']), '')}
+            try: o['yt'] = self._yt_at(o['sid'], max(0.0, float(o['t']) - 6))
+            except Exception: o['yt'] = ''
+            out.append(o)
+            if len(out) >= 80: break
+        return {'ok': True, 'items': out, 'days': int(days or 14)}
 
     def _pf_sid(self, u, sid):
         """V1.3.48 回放頁：這一場找到的主播資料（不含你標 ✖ 的、不含觀眾自己的），照時間排."""

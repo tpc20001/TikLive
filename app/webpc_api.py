@@ -905,6 +905,8 @@ def route(win, sock, method, rest, q, body):
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_gift(u_)); return True
     if name == 'hostprof/quick' and method == 'GET':                     # V1.3.14 直播間上面的主播資料一行（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: {'ok': True, 'pf': win._pf_quick(u_)}); return True
+    if name == 'hostprof/news' and method == 'GET':                      # V1.3.54 📰 主播近況（只讀）
+        _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/all' and method == 'GET':                       # V1.3.50 主播資料表（只讀）
         _bg(win, sock, win._pf_all); return True
     if name == 'hostprof/sid' and method == 'GET':                       # V1.3.48 回放：這一場講到的主播資料（只讀）
