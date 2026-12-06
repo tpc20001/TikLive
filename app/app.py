@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.52"
+APP_VERSION = "1.3.53"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -39905,11 +39905,26 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 try:
                     if sum(1 for v_ in (getattr(self, 'engine_status', {}) or {}).values() if v_ == 'LIVE') <= 3: max_n = max(max_n, 90)
                 except Exception: pass
+            CL = self.__dict__.setdefault('_pf_clean', {}); jw_t = 0.0; pend = {}   # V1.3.53 先挑有字幕的場次、整位都做完的主播不再讀檔（以前每一輪每一場都讀一次主播檔）
             for sid, u in rows:
+                try:
+                    if _stt_sub_path(int(sid)).exists(): pend.setdefault(u, []).append(int(sid))
+                except Exception: pass
+            todo = []
+            for u, sids in pend.items():
+                key = (len(sids), max(sids), self.PF_V)
+                if CL.get(str(u).lower()) == key: continue
+                d = self._pf_load(u); t_ = [s_ for s_ in sids if int(d['done'].get(str(s_)) or 0) < self.PF_V]
+                if not t_: CL[str(u).lower()] = key
+                todo += [(s_, u) for s_ in t_]
+                if len(todo) >= max_n * 3: break
+            todo.sort(key=lambda z: -z[0])
+            for sid, u in todo:
                 if n >= max_n or time.time() > t_end or _app_closing(): break
                 d = self._pf_load(u)
                 if int(d['done'].get(str(sid)) or 0) >= self.PF_V: continue
-                if not only_u:
+                if not only_u and time.time() - jw_t > 20:                      # 「電腦忙嗎」20 秒問一次就好
+                    jw_t = time.time()
                     try:
                         if self._jh_why_not(): break                            # 電腦忙、C 槽吃緊…：下一輪再做
                     except Exception: pass
