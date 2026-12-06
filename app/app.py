@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.42"
+APP_VERSION = "1.3.43"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27769,7 +27769,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     except Exception: continue
                     nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values())
                 PS_ = self.__dict__.get('_pf_s') or {}
-                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)}、猜中 {hw.get('guess', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 15                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 16                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39797,6 +39797,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
         # 3) 主播問觀眾（「你們幾歲」「你們生日幾號」）→ 後面 60 秒觀眾打的（「10/10」「我172」）＝那位觀眾的資料
         for s0, s1, t in subs:
             if not _re.search(r'你們|你们|大家|寶寶們|宝宝们|哥哥們|哥哥们', t): continue
+            if _re.search(r'猜|我(?:幾歲|几岁|多高|幾公分|几公分|什麼星座|什么星座|的生日|生日|哪裡人|哪里人)', t): continue   # V1.3.43「你們猜猜我幾歲」問的是主播，觀眾打的不是自己的
             for c, rx in ASK:
                 if not rx.search(t): continue
                 seen = set()
@@ -39811,6 +39812,24 @@ $r | ConvertTo-Json -Depth 4 -Compress
             for c in ('star', 'bday', 'age', 'height', 'weight', 'blood', 'mbti', 'home', 'job'):
                 v = self._pf_val(c, tx)
                 if v and (c, v, nk, round(c0)) not in had: out.append((c, v, 'fan', c0, {'who': nk, 'cm': [[round(c0, 1), nk, tx]], 'sub': ctx_subs(c0, -30, 10)}))
+        # 6) V1.3.43 主播說「猜猜我幾歲／什麼星座」→ 觀眾猜 → 主播說「答對了／對！」：答對前 20 秒內那個猜的值＝主播的
+        GQ = (('age', r'幾歲|几岁|多大'), ('star', r'星座'), ('height', r'多高|幾公分|几公分'), ('home', r'哪裡人|哪里人|住哪'), ('bday', r'生日|幾月幾號|几月几号'), ('weight', r'幾公斤|几公斤|多重'), ('blood', r'血型'), ('mbti', r'(?i)mbti'))
+        for s0, s1, t in J:
+            if not _re.search(r'猜', t) or not _re.search(r'猜(?:猜|一下|看看|看)?(?:看)?(?:我|姊|姐|主播)', t): continue
+            gc = next((c for c, rx in GQ if _re.search(rx, t)), None)
+            if not gc: continue
+            for s2, s3, t2 in rng(JT, J, s0 + 3, s0 + 150):
+                if _re.search(r'不對|不对|錯|错|不是|差一點|差一点|再猜|接近|很接近', t2) and not _re.search(r'答對|答对|猜對|猜对', t2): continue
+                if not _re.search(r'答對|答对|猜對|猜对|賓果|宾果|沒錯|没错|對對對|对对对|^對+[!！啊耶]|^对+[!！啊耶]|恭喜', t2): continue
+                v = self._pf_val(gc, t2) or (self._pf_bare(gc, t2) if len(t2) <= 12 else None); who = ''
+                if not v:
+                    for c0, nk, tx in reversed(rng(CT, cm, s2 - 20, s2 + 1)):
+                        if len(tx) > 20: continue
+                        v = self._pf_val(gc, tx) or (self._pf_bare(gc, tx) if len(tx) <= 10 else None)
+                        if v: who = nk; break
+                if v:
+                    out.append((gc, v, 'guess', s2, {'q': [round(s0, 1), t], 'sub': ctx_subs(s2, -3, 8), 'cm': [x for x in ctx_cm(s2, -20, 2) if x[1] == who][-3:] if who else []}))
+                break
         # 5) V1.3.31 主播講到自己生日（「謝謝你們記得我的生日」「我生日快到了」）→ 前後觀眾打的日期（「10/10」「主播10/10生日快樂」）：2 位以上一樣、或有人明講主播生日
         last5 = -999
         for s0, s1, t in J:
