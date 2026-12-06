@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.75"
+APP_VERSION = "1.3.76"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27769,7 +27769,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     except Exception: continue
                     nU += 1; nS += len(d_.get('done') or {}); hw.update(x.get('how') for x in (d_.get('f') or [])); cc.update(x.get('c') for x in (d_.get('f') or []) if x.get('how') != 'fan'); mk.update((d_.get('mark') or {}).values()); M_ = d_.get('mark') or {}; cno.update(f"{x.get('c')}{'✔' if M_.get(x.get('id')) == 'ok' else '✖'}" for x in (d_.get('f') or []) if M_.get(x.get('id')) in ('ok', 'no'))
                 PS_ = self.__dict__.get('_pf_s') or {}
-                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0)}、猜中 {hw.get('guess', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"（{'、'.join(f'{k} {v}' for k, v in cno.most_common(10))}）" if cno else '') + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
+                o.append(f"🪪 主播資料：{nU} 位、整理過 {nS} 場；找到 自己說 {hw.get('self', 0)}、問答 {hw.get('qa', 0)}、觀眾 {hw.get('fan', 0)}、生日 {hw.get('crowd', 0) + hw.get('hbd', 0)}、猜中 {hw.get('guess', 0)} 筆（" + '、'.join(f'{k} {v}' for k, v in cc.most_common(8)) + f"）；你標 ✔ {mk.get('ok', 0)}、✖ {mk.get('no', 0)}" + (f"（{'、'.join(f'{k} {v}' for k, v in cno.most_common(10))}）" if cno else '') + (f"；一場約 {PS_.get('ms')} ms（開機後整理 {PS_.get('tot', 0)} 場）" if PS_.get('ms') else '') + (f"；上次錯誤：{PS_.get('last')}" if PS_.get('last') else ''))
         except Exception: pass
         try:                                                                    # V1.2.79 簽章用量（一天 100 個直播間）
             SQ_ = (self.__dict__.get('_sq_c') or (0, None))[1]
@@ -39598,7 +39598,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
     # 使用者 12/06 語音：主播總覽多一塊「主播詳細資料」：從字幕（主播講的話）和觀眾留言的互動，找出星座、生日、身高…這些關鍵訊息；
     # 例：粉絲問「幾公分」主播回「172」；粉絲打「10/10」→ 從主播前後的字幕回推那是在講生日。每一筆要有時間軸，點了開 YouTube 小視窗從那一秒播，可以對照是不是對的。
     # 做法：背景執行緒（TikLiveProf），一場只算一次（_DB_SSD\prof\帳號.json），純文字比對（不碰影片、不用顯示卡）；電腦忙（_jh_why_not）就等。
-    PF_V = 21                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
+    PF_V = 22                                                                    # V1.3.10 規則變了 → 舊的場次重算一次
     PF_CATS = (('star', '♋ 星座'), ('bday', '🎂 生日'), ('age', '🧒 年紀'), ('height', '📏 身高'), ('weight', '⚖ 體重'), ('blood', '🩸 血型'), ('mbti', '🧠 MBTI'),
                ('home', '🏠 住哪／老家'), ('love', '💗 感情'), ('job', '💼 工作／學校'), ('pet', '🐶 寵物'), ('like', '⭐ 喜歡'), ('news', '📰 近況／計畫'))
     PF_ZOD = ('牡羊', '白羊', '金牛', '雙子', '双子', '巨蟹', '獅子', '狮子', '處女', '处女', '天秤', '天平', '天蠍', '天蝎', '射手', '人馬', '人马', '摩羯', '魔羯', '水瓶', '雙魚', '双鱼')
@@ -39851,7 +39851,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     st_ = datetime.fromisoformat(str(r_[0][0]).replace('T', ' ')[:19]) if r_ and r_[0][0] else None
                     if not st_: break
                     when = st_ + timedelta(seconds=float(c0)); when = when - timedelta(hours=4) if when.hour < 4 else when
-                    out.append(('bday', f'{when.month}/{when.day}', 'crowd', c0, {'sub': ctx_subs(c0, -10, 30), 'cm': [[round(z[0], 1), z[1], z[2]] for z in W_[:6]], 'n': len(U_)}))
+                    out.append(('bday', f'{when.month}/{when.day}', 'hbd', c0, {'sub': ctx_subs(c0, -10, 30), 'cm': [[round(z[0], 1), z[1], z[2]] for z in W_[:6]], 'n': len(U_)}))
                     break
         except Exception: pass
         # 6) V1.3.43 主播說「猜猜我幾歲／什麼星座」→ 觀眾猜 → 主播說「答對了／對！」：答對前 20 秒內那個猜的值＝主播的
