@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.61"
+APP_VERSION = "1.3.62"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40098,7 +40098,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                         z = self._pf_zod(top['bday'][0])
                         if z: top['star'] = [z, 0, 0]
                     c_ = C[p.name] = (mt, top)
-                if c_[1]: out.append({'u': u, 'name': self.streamer_names.get(u, u), 'pf': c_[1]})
+                if c_[1]: out.append({'u': u, 'name': self.streamer_names.get(u, u), 'pf': c_[1], **({'live': 1} if (getattr(self, 'engine_status', {}) or {}).get(u) == 'LIVE' else {})})
             except Exception: continue
         for r in out:
             b = (r['pf'].get('bday') or [''])[0]; n_ = self._pf_bdsoon(b) if b else None
