@@ -1801,6 +1801,7 @@ button.lvsCurN b::after{content:" ▾";font-size:11px;opacity:.6}
 .radLv{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}.radLv button{height:30px;padding:0 10px;border-radius:15px;border:1px solid rgba(140,150,165,.45);background:transparent;color:inherit;font-weight:700;width:auto!important;margin:0;cursor:pointer}
 .radLv button.on{background:#1f8ef1;border-color:#1f8ef1;color:#fff}
 .radLN{font-size:12px;color:var(--subtext,#8a93a3);padding:4px 2px}
+.radHG{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.radHC{display:flex;gap:8px;align-items:center;text-align:left;padding:8px;border-radius:12px;border:1px solid rgba(247,143,179,.45);background:rgba(247,143,179,.07);color:inherit;cursor:pointer;min-width:0}.radHC.on{border-color:#f78fb3;background:rgba(247,143,179,.2)}.radHC.emp{opacity:.5}.radHC img{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none}.radHC span{display:flex;flex-direction:column;min-width:0}.radHC b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC small{font-size:11px;opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC em{font-style:normal;font-size:11.5px;color:#f78fb3}.radLive{font-style:normal;color:#ff4d6d;margin-right:3px}.radGs{margin-left:auto;font-size:11.5px;color:#f78fb3}
 .radI{padding:8px 10px;border-radius:10px;border:1px solid rgba(140,150,165,.22);margin:4px 0;cursor:pointer;display:flex;flex-direction:column;gap:2px}
 .radI b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radI small{font-size:11.5px;color:var(--subtext,#8a93a3)}
 .radI.on{border-color:#ffc94d;background:rgba(255,200,80,.12)}.radI.on b::before{content:"♪ ";color:#ffc94d}
@@ -9599,11 +9600,35 @@ function radHost(bgb){if(!bgb.querySelector(".radTop")){bgb.innerHTML='<div clas
 function radListOpen(){let w=document.getElementById("sysPop");if(!w&&typeof sysPopOpen==="function"){sysPopOpen("bg");w=document.getElementById("sysPop");}
   if(!w)return;if(w.dataset.t!=="bg"&&w._tab)w._tab("bg");const g=w.querySelector(".sysPopG");if(!g)return;if(!g.querySelector(".radTop"))radHost(g);
   const L=g.querySelector(".radList"),bb=g.querySelector(".radBgs");if(!L.hidden)return;L.hidden=false;bb.hidden=true;g.scrollTop=0;
-  if(typeof vgBackPush==="function")vgBackPush(radListClose);radListDraw(L);}
+  RAD.s.f.hu="";if(typeof vgBackPush==="function")vgBackPush(radListClose);radListDraw(L);}
 function radListClose(fromBack){const g=document.querySelector("#sysPop .sysPopG");if(!g)return;const L=g.querySelector(".radList"),bb=g.querySelector(".radBgs");if(!L||L.hidden)return;
   L.hidden=true;if(bb)bb.hidden=false;if(fromBack!==true&&typeof vgBackDone==="function")vgBackDone(radListClose);}
 const RAD_LV=[["","全部"],["-2","−2"],["0","0 未分類"],["1","+1"],["2","+2"]];
-function radListDraw(L){const f=RAD.s.f;
+/* V1.3.85 先選主播（只列 AS＝A-Sing 的主播，格子像審核頁），點進去才是那位的場次（新的在上） */
+function radAgo(t){if(!t)return "";const d=Date.now()/1000-t;return d<3600?Math.max(1,Math.round(d/60))+" 分鐘前":d<86400?Math.round(d/3600)+" 小時前":Math.round(d/86400)+" 天前";}
+function radListDraw(L){const f=RAD.s.f;if(f.hu){radHostDraw(L,f.hu);return;}
+  L.innerHTML=`<div class="radLH"><button class="radBk" data-l="back">‹ 回背景</button><b>📻 選一位主播來聽</b><small class="radGs">🎤 AS（A-Sing）</small></div>
+<div class="radLF"><input class="radQ" placeholder="🔍 主播名稱或帳號" value="${radE(f.hq||"")}"></div><div class="radLN">讀取中…</div><div class="radHG"></div>`;
+  const q=L.querySelector(".radQ");q.oninput=()=>{f.hq=q.value;radHostsPaint(L);};
+  L.onclick=e=>{if(e.target.closest("[data-l=back]")){radListClose();return;}const c=e.target.closest("[data-hu]");if(!c)return;
+    f.hu=c.dataset.hu;if(typeof vgBackPush==="function")vgBackPush(radHostBack);radHostDraw(L,f.hu);};
+  if(RAD.hosts)radHostsPaint(L);
+  J("/api/pc/rad/hosts?g=AS").then(d=>{if(!L.isConnected||f.hu)return;if(!d||!d.ok){const N=L.querySelector(".radLN");if(N)N.textContent="讀不到主播清單（電腦忙或連不到），等一下再按一次 📁";return;}RAD.hosts=d.rows||[];radHostsPaint(L);}).catch(()=>{const N=L.querySelector(".radLN");if(N&&!RAD.hosts)N.textContent="讀不到主播清單，等一下再試";});}
+function radHostsPaint(L){const G=L.querySelector(".radHG"),N=L.querySelector(".radLN");if(!G||!RAD.hosts)return;const q=String(RAD.s.f.hq||"").trim().toLowerCase(),cur=radCur();
+  const H=RAD.hosts.filter(h=>!q||(String(h.name)+" "+h.u).toLowerCase().includes(q));
+  if(N)N.textContent=RAD.hosts.length?`AS 主播 ${H.length} 位（照最近一場排；點進去選場次）`:"還沒有 AS 等級的主播（到主播清單把唱歌的主播設成 AS）";
+  G.innerHTML=H.map(h=>`<button type="button" class="radHC${cur&&cur.u===h.u?" on":""}${h.n?"":" emp"}" data-hu="${radE(h.u)}"><img loading="lazy" src="${imgB(typeof B==="string"?B:"")}/avatar/${encodeURIComponent(h.u)}" onerror="this.style.visibility='hidden'"><span><b>${h.live?'<i class="radLive">●</i>':""}${radE(h.name||h.u)}</b><small>@${radE(h.u)}</small><em>${h.n} 場${h.last?" · "+radAgo(h.last):""}</em></span></button>`).join("");}
+function radHostBack(fromBack){const g=document.querySelector("#sysPop .sysPopG .radList");RAD.s.f.hu="";if(g&&!g.hidden)radListDraw(g);if(fromBack!==true&&typeof vgBackDone==="function")vgBackDone(radHostBack);}
+function radHostDraw(L,u){const f=RAD.s.f,h=(RAD.hosts||[]).find(x=>x.u===u)||{u,name:u};
+  L.innerHTML=`<div class="radLH"><button class="radBk" data-l="hb">‹ AS 主播</button><b>📻 ${radE(h.name||u)}</b></div><div class="radLN">讀取中…</div><div class="radLL"></div>`;
+  L.onclick=e=>{if(e.target.closest("[data-l=hb]")){radHostBack();return;}const it=e.target.closest(".radI");if(!it)return;const V=RAD.view||[],k=+it.dataset.k;if(!V[k])return;
+    RAD.s.Q=V.slice(0,3000).map(r=>({sid:r.id,u:r.u,name:r.name,start:r.start,secs:r.secs}));RAD.s.f=Object.assign({},f);radPlayAt(Math.min(k,RAD.s.Q.length-1),0);};
+  const my=++RAD.lt;J(`/api/sessions?u=${encodeURIComponent(u)}`).then(d=>{if(my!==RAD.lt||!L.isConnected||RAD.s.f.hu!==u)return;const N=L.querySelector(".radLN"),LL=L.querySelector(".radLL");
+    if(!Array.isArray(d)){if(N)N.textContent="讀不到場次（電腦忙或連不到），等一下再試";return;}
+    const V=d.filter(r=>!r.live&&r.media).sort((a,b)=>(b.ts||0)-(a.ts||0));RAD.view=V;const cur=radCur();
+    if(N)N.textContent=V.length?`共 ${V.length} 場（新的在上面；按一場就開始播，⏮ ⏭ 在這位的場次裡前後換）`:"這位還沒有能聽的場次";
+    LL.innerHTML=V.map((r,k)=>`<div class="radI${cur&&cur.sid===r.id?" on":""}" data-k="${k}" data-sid="${r.id}"><b>${radE(r.start)} <small style="display:inline">· ${radE(r.dur)}</small></b><small>#${String(r.id).padStart(5,"0")}${r.media==="a"?" · 🎧 只有聲音":""}${r.srt?" · 字幕":""}${r.diamonds?` · 💎 ${(+r.diamonds).toLocaleString()}`:""}</small></div>`).join("");}).catch(()=>{});}
+function radListDrawAll(L){const f=RAD.s.f;
   L.innerHTML=`<div class="radLH"><button class="radBk" data-l="back">‹ 回背景</button><b>📻 選一場來聽</b></div>
 <div class="radLF"><input class="radQ" placeholder="🔍 主播名稱或 #場次" value="${radE(f.q)}"><select class="radCat"><option value="">📁 全部資料夾</option></select>
 <select class="radSort"><option value="new">新→舊</option><option value="old">舊→新</option><option value="long">長→短</option></select></div>

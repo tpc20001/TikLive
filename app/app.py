@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.84"
+APP_VERSION = "1.3.85"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40219,6 +40219,29 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: o['start'] = ''
             out.append(o)
         return {'ok': True, 'items': out, 'total': len(cand)}
+
+    def _rad_hosts(self, g='AS'):
+        """V1.3.85 背景電台：某個等級（預設 AS）的主播格子：名字、有聲音／影片的場數、最近一場時間."""
+        try:
+            g = str(g or 'AS'); GR = self._rv_grades() or {}
+            us = [u for u, x in GR.items() if isinstance(x, dict) and str(x.get('g') or '') == g and not x.get('done')]
+            if not us: return {'ok': True, 'g': g, 'rows': []}
+            media = self._web_media_index(); active = self._web_active_sids(); st = {}
+            for i in range(0, len(us), 500):
+                part = us[i:i + 500]
+                for sid, u, lse, s0 in self._web_db(f'SELECT id, username, live_start_epoch, started_at FROM sessions WHERE username IN ({",".join("?" * len(part))})', tuple(part)) or []:
+                    if not media.get(int(sid)) or int(sid) in active: continue
+                    try: t = float(lse) if lse else datetime.fromisoformat(str(s0)).timestamp()
+                    except Exception: t = 0
+                    x = st.setdefault(u, [0, 0]); x[0] += 1; x[1] = max(x[1], t)
+            rows = []
+            for u in us:
+                n, t = st.get(u, [0, 0]); k = next((k_ for k_ in st if k_.lower() == u.lower()), None) if not n else u
+                if not n and k: n, t = st[k]
+                rows.append({'u': u, 'name': self.streamer_names.get(u, u), 'n': n, 'last': t, 'live': (getattr(self, 'engine_status', {}) or {}).get(u) == 'LIVE'})
+            rows.sort(key=lambda r: -(r['last'] or 0))
+            return {'ok': True, 'g': g, 'rows': rows}
+        except Exception as ex: return {'ok': False, 'message': str(ex)[:120], 'rows': []}
 
     def _pf_news1(self, u, days=7):
         """V1.3.67 直播間那一行用：這位最近 N 天最新的一則近況（沒有就 None）. 跟 _pf_news 共用每檔快取."""

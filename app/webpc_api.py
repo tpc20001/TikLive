@@ -909,6 +909,8 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
+    if name == 'rad/hosts' and method == 'GET':                          # V1.3.85 背景電台：AS 主播格子（只讀）
+        g_ = str(q.get('g', 'AS') or 'AS'); _bg(win, sock, lambda: win._rad_hosts(g_)); return True
     if name == 'hostprof/all' and method == 'GET':                       # V1.3.50 主播資料表（只讀）
         _bg(win, sock, win._pf_all); return True
     if name == 'hostprof/sid' and method == 'GET':                       # V1.3.48 回放：這一場講到的主播資料（只讀）
