@@ -1801,7 +1801,7 @@ button.lvsCurN b::after{content:" ▾";font-size:11px;opacity:.6}
 .radLv{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}.radLv button{height:30px;padding:0 10px;border-radius:15px;border:1px solid rgba(140,150,165,.45);background:transparent;color:inherit;font-weight:700;width:auto!important;margin:0;cursor:pointer}
 .radLv button.on{background:#1f8ef1;border-color:#1f8ef1;color:#fff}
 .radLN{font-size:12px;color:var(--subtext,#8a93a3);padding:4px 2px}
-.radHG{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.radHC{display:flex;gap:8px;align-items:center;text-align:left;padding:8px;border-radius:12px;border:1px solid rgba(247,143,179,.45);background:rgba(247,143,179,.07);color:inherit;cursor:pointer;min-width:0}.radHC.on{border-color:#f78fb3;background:rgba(247,143,179,.2)}.radHC.emp{opacity:.5}.radHC img{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none}.radHC span{display:flex;flex-direction:column;min-width:0}.radHC b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC small{font-size:11px;opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC em{font-style:normal;font-size:11.5px;color:#f78fb3}.radLive{font-style:normal;color:#ff4d6d;margin-right:3px}.radGs{margin-left:auto;font-size:11.5px;color:#f78fb3}
+.radPkI{font-style:normal;opacity:.8}.radPkI.has{color:#ff8fa3}.radPkT.on{border-color:#ff4d6d;color:#ff8fa3}.radHG{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.radHC{display:flex;gap:8px;align-items:center;text-align:left;padding:8px;border-radius:12px;border:1px solid rgba(247,143,179,.45);background:rgba(247,143,179,.07);color:inherit;cursor:pointer;min-width:0}.radHC.on{border-color:#f78fb3;background:rgba(247,143,179,.2)}.radHC.emp{opacity:.5}.radHC img{width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none}.radHC span{display:flex;flex-direction:column;min-width:0}.radHC b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC small{font-size:11px;opacity:.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radHC em{font-style:normal;font-size:11.5px;color:#f78fb3}.radLive{font-style:normal;color:#ff4d6d;margin-right:3px}.radGs{margin-left:auto;font-size:11.5px;color:#f78fb3}
 .radI{padding:8px 10px;border-radius:10px;border:1px solid rgba(140,150,165,.22);margin:4px 0;cursor:pointer;display:flex;flex-direction:column;gap:2px}
 .radI b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.radI small{font-size:11.5px;color:var(--subtext,#8a93a3)}
 .radI.on{border-color:#ffc94d;background:rgba(255,200,80,.12)}.radI.on b::before{content:"♪ ";color:#ffc94d}
@@ -9527,22 +9527,35 @@ function radT(x){x=Math.max(0,Math.round(+x||0));const h=Math.floor(x/3600),m=Ma
 function radToast(m,ms){if(typeof toast==="function")toast(m,ms);}
 function radLoad(){let s=null;try{s=JSON.parse(localStorage.getItem("tlm_radio")||"null");}catch(e){}
   if(!s||typeof s!=="object")s={};s.Q=Array.isArray(s.Q)?s.Q:[];s.qi=Number.isInteger(s.qi)?s.qi:-1;s.pos=+s.pos||0;s.vol=s.vol==null?1:Math.max(0,Math.min(1,+s.vol));
-  s.f=Object.assign({q:"",cat:"",lv:"",sort:"new"},s.f||{});RAD.s=s;}
+  s.f=Object.assign({q:"",cat:"",lv:"",sort:"new"},s.f||{});if(s.skipPk==null)s.skipPk=true;RAD.s=s;}
+/* V1.3.86 跳過 PK：精彩片段分析找到的 PK 時段，播到就直接跳過去（你自己拉進 PK 裡就不跳） */
+RAD.pk={};
+function radPkGet(sids){sids=(sids||[]).filter(x=>x&&RAD.pk[x]===undefined);if(!sids.length)return Promise.resolve();sids.forEach(x=>RAD.pk[x]=null);
+  return J("/api/pc/rad/pk?sids="+sids.join(",")).then(d=>{const P=(d&&d.pk)||{};sids.forEach(x=>{RAD.pk[x]=P[x]||P[String(x)]||{a:false,r:[],tot:0};});radPkBar();}).catch(()=>{sids.forEach(x=>{if(RAD.pk[x]===null)delete RAD.pk[x];});});}
+function radPkIn(sid,t){const i=RAD.pk[sid];if(!i||!i.r)return null;return i.r.find(r=>t>=r[0]&&t<r[1]-1)||null;}
+function radPkStay(t){const x=radCur();if(!x)return;const r=radPkIn(x.sid,t);if(r&&RAD.s.skipPk){RAD.pkStay=x.sid+":"+r[0];radToast("你拉到 PK 裡了：這一段先不跳",2500);}}
+function radPkCheck(){const a=RAD.a,x=radCur();if(!a||!x||!RAD.s.skipPk||!RAD.loaded||a.paused)return;const r=radPkIn(x.sid,a.currentTime);if(!r)return;
+  if(RAD.pkStay===x.sid+":"+r[0])return;const d=radDur();
+  if(d&&r[1]>=d-5){radToast("⏩ 後面都是 PK：換下一場",3000);radNext(true);return;}
+  try{a.currentTime=r[1];}catch(e){return;}radToast(`⏩ 跳過 PK（${radT(r[1]-r[0])}）`,2500);radSave();}
+function radPkBar(){const x=radCur();document.querySelectorAll(".radTop .radSeek").forEach(sk=>{const i=x&&RAD.pk[x.sid],d=radDur();
+  if(!i||!i.r||!i.r.length||!d){sk.style.backgroundImage="";return;}
+  sk.style.backgroundImage="linear-gradient(90deg,"+i.r.map(r=>{const a=Math.max(0,r[0]/d*100),b=Math.min(100,r[1]/d*100);return `transparent ${a}%,rgba(255,77,109,${RAD.s.skipPk?.45:.2}) ${a}%,rgba(255,77,109,${RAD.s.skipPk?.45:.2}) ${b}%,transparent ${b}%`;}).join(",")+")";});}
 function radSave(){const s=RAD.s,a=RAD.a;if(!s)return;try{if(a&&RAD.loaded&&isFinite(a.currentTime))s.pos=a.currentTime;if(a&&isFinite(a.duration)&&a.duration>0)s.dur=a.duration;s.t=Date.now();localStorage.setItem("tlm_radio",JSON.stringify(s));}catch(e){}}
 function radCur(){const s=RAD.s;return (s&&s.Q[s.qi])||null;}
 function radDur(){const a=RAD.a,x=radCur();if(a&&RAD.loaded&&isFinite(a.duration)&&a.duration>0)return a.duration;return +(RAD.s&&RAD.s.dur)||+(x&&x.secs)||0;}
 function radPos(){const a=RAD.a;return (a&&RAD.loaded&&isFinite(a.currentTime))?a.currentTime:(+(RAD.s&&RAD.s.pos)||0);}
 function radUrl(sid){return (typeof B==="string"?B:"")+"/radio/"+sid;}
 function radAudio(){if(RAD.a)return RAD.a;const a=document.createElement("audio");a.id="radAud";a.preload="none";a.hidden=true;document.body.appendChild(a);RAD.a=a;
-  a.addEventListener("loadedmetadata",()=>{RAD.loaded=true;if(RAD.pend!=null){try{a.currentTime=Math.max(0,Math.min(RAD.pend,(a.duration||RAD.pend+1)-1));}catch(e){}RAD.pend=null;}radSave();radPaint();radMeta();});
-  a.addEventListener("timeupdate",()=>{const now=Date.now();if(now-RAD.saveT>3000){RAD.saveT=now;radSave();}radPaint(true);radPos2(false);});
+  a.addEventListener("loadedmetadata",()=>{RAD.loaded=true;setTimeout(radPkBar,50);if(RAD.pend!=null){try{a.currentTime=Math.max(0,Math.min(RAD.pend,(a.duration||RAD.pend+1)-1));}catch(e){}RAD.pend=null;}radSave();radPaint();radMeta();});
+  a.addEventListener("timeupdate",()=>{radPkCheck();const now=Date.now();if(now-RAD.saveT>3000){RAD.saveT=now;radSave();}radPaint(true);radPos2(false);});
   a.addEventListener("play",()=>{radMeta();radPaint();});a.addEventListener("pause",()=>{radSave();radPaint();});
   a.addEventListener("ended",()=>{radSave();radNext(true);});
   a.addEventListener("error",()=>{if(!a.getAttribute("src"))return;RAD.loaded=false;radToast("這場沒有錄音檔，或電腦現在讀不到（可以按 ⏭ 換下一場）",4000);radPaint();});
   return a;}
 function radSrc(x,pos){const a=radAudio();RAD.loaded=false;RAD.pend=+pos||0;a.src=radUrl(x.sid);a.volume=RAD.s.vol;}
-function radPlayAt(i,pos){const s=RAD.s,x=s.Q[i];if(!x)return;s.qi=i;s.sid=x.sid;s.pos=+pos||0;s.dur=+x.secs||0;radSrc(x,s.pos);RAD.a.play().catch(()=>{});radSave();radPaint();radListMark();}
-function radToggle(){const x=radCur();if(!x){radListOpen();return;}const a=radAudio();
+function radPlayAt(i,pos){const s=RAD.s,x=s.Q[i];if(!x)return;RAD.pkStay="";radPkGet([x.sid]);s.qi=i;s.sid=x.sid;s.pos=+pos||0;s.dur=+x.secs||0;radSrc(x,s.pos);RAD.a.play().catch(()=>{});radSave();radPaint();radListMark();}
+function radToggle(){const x=radCur();if(!x){radListOpen();return;}const a=radAudio();radPkGet([x.sid]);
   if(!a.getAttribute("src")||!a.src.endsWith("/radio/"+x.sid))radSrc(x,RAD.s.pos);
   if(a.paused)a.play().catch(e=>radToast("沒辦法播放："+((e&&e.message)||e)));else a.pause();}
 function radNext(auto){const s=RAD.s;if(!s.Q.length)return;const i=s.qi+1;if(i>=s.Q.length){if(!auto)radToast("已經是清單最後一場");radPaint();return;}radPlayAt(i,0);}
@@ -9554,7 +9567,7 @@ function radMeta(){try{if(!("mediaSession" in navigator))return;const x=radCur()
   const sk=d=>{const a=RAD.a;if(!a||!RAD.loaded)return;try{a.currentTime=Math.max(0,Math.min((a.duration||0)-1,a.currentTime+d));}catch(e){}radSave();radPos2(true);};
   const H={play:()=>radToggle(),pause:()=>{if(RAD.a)RAD.a.pause();},previoustrack:()=>radPrev(),nexttrack:()=>radNext(false),
     seekbackward:e=>sk(-((e&&e.seekOffset)||30)),seekforward:e=>sk((e&&e.seekOffset)||30),
-    seekto:e=>{const a=RAD.a;if(!a||!RAD.loaded||!e||e.seekTime==null)return;try{if(e.fastSeek&&a.fastSeek)a.fastSeek(e.seekTime);else a.currentTime=e.seekTime;}catch(x){}radSave();radPos2(true);}};
+    seekto:e=>{const a=RAD.a;if(!a||!RAD.loaded||!e||e.seekTime==null)return;radPkStay(e.seekTime);try{if(e.fastSeek&&a.fastSeek)a.fastSeek(e.seekTime);else a.currentTime=e.seekTime;}catch(x){}radSave();radPos2(true);}};
   for(const k in H){try{ms.setActionHandler(k,H[k]);}catch(e){}}radPos2(true);}catch(e){}}
 function radPos2(now){try{if(!("mediaSession" in navigator)||!navigator.mediaSession.setPositionState)return;const a=RAD.a;if(!a||!RAD.loaded||!isFinite(a.duration)||a.duration<=0)return;
   const t=Date.now();if(!now&&t-(RAD.psT||0)<5000)return;RAD.psT=t;navigator.mediaSession.setPositionState({duration:a.duration,playbackRate:a.playbackRate||1,position:Math.max(0,Math.min(a.duration,a.currentTime))});}catch(e){}}
@@ -9573,7 +9586,7 @@ function radWire(host){host.onclick=e=>{const b=e.target.closest("[data-r]");if(
   const show=(b,s)=>{if(!pop)return;pop.hidden=false;pop.querySelector("b").textContent=b;pop.querySelector("small").textContent=s;},hide=()=>{if(pop)pop.hidden=true;};
   if(sk)radSwipe(sk,{base:()=>radDur()>0?radPos():null,max:()=>radDur()*0.05,lo:0,hi:()=>Math.max(0,radDur()-1),
     move:(v,d)=>{const a=Math.abs(Math.round(d));show((d<0?"⏪ −":"⏩ +")+radT(a),radT(v)+" / "+radT(radDur()));const f=sk.querySelector(".radFill");if(f)f.style.width=(radDur()?v/radDur()*100:0)+"%";},
-    end:v=>{hide();const a=RAD.a;if(a&&RAD.loaded){try{a.currentTime=v;}catch(e){}}else{RAD.s.pos=v;RAD.pend=v;}RAD.s.pos=v;radSave();radPaint();},cancel:()=>{hide();radPaint();}});
+    end:v=>{hide();radPkStay(v);const a=RAD.a;if(a&&RAD.loaded){try{a.currentTime=v;}catch(e){}}else{RAD.s.pos=v;RAD.pend=v;}RAD.s.pos=v;radSave();radPaint();},cancel:()=>{hide();radPaint();}});
   if(vo)radSwipe(vo,{base:()=>RAD.s.vol,max:()=>0.2,lo:0,hi:()=>1,
     move:v=>{RAD.s.vol=v;if(RAD.a)RAD.a.volume=v;show("🔊 "+Math.round(v*100)+"%","左右滑，一次最多 20%");radPaint(true);},end:()=>{hide();radSave();},cancel:()=>hide()});}
 /* 左右滑：跟歷史紀錄一樣，滑越快動越多；一次最多 max；不能直接點位置跳（小視窗裡拉不準） */
@@ -9620,14 +9633,18 @@ function radHostsPaint(L){const G=L.querySelector(".radHG"),N=L.querySelector(".
   G.innerHTML=H.map(h=>`<button type="button" class="radHC${cur&&cur.u===h.u?" on":""}${h.n?"":" emp"}" data-hu="${radE(h.u)}"><img loading="lazy" src="${imgB(typeof B==="string"?B:"")}/avatar/${encodeURIComponent(h.u)}" onerror="this.style.visibility='hidden'"><span><b>${h.live?'<i class="radLive">●</i>':""}${radE(h.name||h.u)}</b><small>@${radE(h.u)}</small><em>${h.n} 場${h.last?" · "+radAgo(h.last):""}</em></span></button>`).join("");}
 function radHostBack(fromBack){const g=document.querySelector("#sysPop .sysPopG .radList");RAD.s.f.hu="";if(g&&!g.hidden)radListDraw(g);if(fromBack!==true&&typeof vgBackDone==="function")vgBackDone(radHostBack);}
 function radHostDraw(L,u){const f=RAD.s.f,h=(RAD.hosts||[]).find(x=>x.u===u)||{u,name:u};
-  L.innerHTML=`<div class="radLH"><button class="radBk" data-l="hb">‹ AS 主播</button><b>📻 ${radE(h.name||u)}</b></div><div class="radLN">讀取中…</div><div class="radLL"></div>`;
-  L.onclick=e=>{if(e.target.closest("[data-l=hb]")){radHostBack();return;}const it=e.target.closest(".radI");if(!it)return;const V=RAD.view||[],k=+it.dataset.k;if(!V[k])return;
+  const pkB=()=>`🚫 跳過 PK：${RAD.s.skipPk?"開":"關"}`;
+  L.innerHTML=`<div class="radLH"><button class="radBk" data-l="hb">‹ AS 主播</button><b>📻 ${radE(h.name||u)}</b><button class="radBk radPkT${RAD.s.skipPk?" on":""}" data-l="pk" style="margin-left:auto" title="精彩片段分析找到的 PK 時段，播到就自動跳過（進度條上紅色那幾段）">${pkB()}</button></div><div class="radLN">讀取中…</div><div class="radLL"></div>`;
+  L.onclick=e=>{if(e.target.closest("[data-l=hb]")){radHostBack();return;}
+    const pt=e.target.closest("[data-l=pk]");if(pt){RAD.s.skipPk=!RAD.s.skipPk;radSave();pt.textContent=pkB();pt.classList.toggle("on",RAD.s.skipPk);radPkBar();radToast(RAD.s.skipPk?"🚫 PK 會自動跳過":"PK 照常播放",2000);return;}const it=e.target.closest(".radI");if(!it)return;const V=RAD.view||[],k=+it.dataset.k;if(!V[k])return;
     RAD.s.Q=V.slice(0,3000).map(r=>({sid:r.id,u:r.u,name:r.name,start:r.start,secs:r.secs}));RAD.s.f=Object.assign({},f);radPlayAt(Math.min(k,RAD.s.Q.length-1),0);};
   const my=++RAD.lt;J(`/api/sessions?u=${encodeURIComponent(u)}`).then(d=>{if(my!==RAD.lt||!L.isConnected||RAD.s.f.hu!==u)return;const N=L.querySelector(".radLN"),LL=L.querySelector(".radLL");
     if(!Array.isArray(d)){if(N)N.textContent="讀不到場次（電腦忙或連不到），等一下再試";return;}
     const V=d.filter(r=>!r.live&&r.media).sort((a,b)=>(b.ts||0)-(a.ts||0));RAD.view=V;const cur=radCur();
     if(N)N.textContent=V.length?`共 ${V.length} 場（新的在上面；按一場就開始播，⏮ ⏭ 在這位的場次裡前後換）`:"這位還沒有能聽的場次";
-    LL.innerHTML=V.map((r,k)=>`<div class="radI${cur&&cur.sid===r.id?" on":""}" data-k="${k}" data-sid="${r.id}"><b>${radE(r.start)} <small style="display:inline">· ${radE(r.dur)}</small></b><small>#${String(r.id).padStart(5,"0")}${r.media==="a"?" · 🎧 只有聲音":""}${r.srt?" · 字幕":""}${r.diamonds?` · 💎 ${(+r.diamonds).toLocaleString()}`:""}</small></div>`).join("");}).catch(()=>{});}
+    LL.innerHTML=V.map((r,k)=>`<div class="radI${cur&&cur.sid===r.id?" on":""}" data-k="${k}" data-sid="${r.id}"><b>${radE(r.start)} <small style="display:inline">· ${radE(r.dur)}</small></b><small>#${String(r.id).padStart(5,"0")}${r.media==="a"?" · 🎧 只有聲音":""}${r.srt?" · 字幕":""}${r.diamonds?` · 💎 ${(+r.diamonds).toLocaleString()}`:""}<i class="radPkI" data-pks="${r.id}"></i></small></div>`).join("");
+    const paintPk=()=>LL.querySelectorAll("[data-pks]").forEach(el=>{const i=RAD.pk[+el.dataset.pks];el.textContent=!i?"":!i.a?" · PK 還沒分析":i.tot>=60?` · PK ${Math.round(i.tot/60)} 分（會跳過）`:" · 沒有 PK";el.classList.toggle("has",!!(i&&i.tot>=60));});
+    const ids=V.slice(0,300).map(r=>r.id);paintPk();(async()=>{for(let k=0;k<ids.length;k+=100){await radPkGet(ids.slice(k,k+100));if(!LL.isConnected)return;paintPk();}})();}).catch(()=>{});}
 function radListDrawAll(L){const f=RAD.s.f;
   L.innerHTML=`<div class="radLH"><button class="radBk" data-l="back">‹ 回背景</button><b>📻 選一場來聽</b></div>
 <div class="radLF"><input class="radQ" placeholder="🔍 主播名稱或 #場次" value="${radE(f.q)}"><select class="radCat"><option value="">📁 全部資料夾</option></select>

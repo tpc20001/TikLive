@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.85"
+APP_VERSION = "1.3.86"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -40219,6 +40219,39 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: o['start'] = ''
             out.append(o)
         return {'ok': True, 'items': out, 'total': len(cand)}
+
+    def _rad_pk(self, sids):
+        """V1.3.86 背景電台跳過 PK：精彩片段分析（_hl）找到的 PK 時段（開播後秒數）換成錄音檔的秒數（錄音從開始監控那一刻算）.
+        回 {sid: {'a': 有沒有分析過, 'r': [[開始, 結束], ...]（錄音秒數）, 'tot': PK 總秒數}}."""
+        out = {}
+        try: L = [int(x) for x in str(sids or '').split(',') if x.strip().isdigit()][:400]
+        except Exception: L = []
+        if not L: return {'ok': True, 'pk': out}
+        info = {}
+        for i in range(0, len(L), 200):
+            part = L[i:i + 200]
+            try:
+                for sid, lse, st in self._web_db(f'SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({",".join("?" * len(part))})', tuple(part)) or []: info[int(sid)] = (lse, st)
+            except Exception: pass
+        for sid in L:
+            try: d = self._hl_light(sid)
+            except Exception: d = None
+            if not d: out[sid] = {'a': False, 'r': [], 'tot': 0}; continue
+            off = 0.0
+            try:
+                lse, st = info.get(sid, (None, None))
+                if lse and st: off = max(0.0, datetime.fromisoformat(str(st).replace('T', ' ')[:19]).timestamp() - float(lse))
+            except Exception: off = 0.0
+            R = []
+            for a_, b_ in sorted([tuple(map(float, x[:2])) for x in (d.get('pk') or []) if len(x) >= 2]):
+                a_ -= off; b_ -= off
+                if b_ <= 0: continue
+                a_ = max(0.0, a_)
+                if R and a_ - R[-1][1] <= 90: R[-1][1] = max(R[-1][1], b_)       # 中間只隔一下下：當同一段
+                else: R.append([a_, b_])
+            R = [[round(a_, 1), round(b_, 1)] for a_, b_ in R if b_ - a_ >= 45]  # 太短的不跳（可能只是一下下的畫面）
+            out[sid] = {'a': True, 'r': R, 'tot': round(sum(b_ - a_ for a_, b_ in R))}
+        return {'ok': True, 'pk': out}
 
     def _rad_hosts(self, g='AS'):
         """V1.3.85 背景電台：某個等級（預設 AS）的主播格子：名字、有聲音／影片的場數、最近一場時間."""
