@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.87"
+APP_VERSION = "1.3.88"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13081,7 +13081,57 @@ class MainWindow(QMainWindow):
     JH_ALG = 1
     JH_GRADES = ('S', 'A', 'AD', 'AS')
 
+    JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
+
     def _jh_d(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'jh'
+
+    def _jh_movemap(self, fresh=False):
+        """V1.3.88 影片庫重整／自動整理的紀錄（_整理紀錄\\*.json，還原過的不算）：搬走的精華檔 原本路徑 → 現在路徑. 10 分鐘快取."""
+        c = self.__dict__.get('_jh_mm')
+        if c and not fresh and time.time() - c[0] < 600: return c[1]
+        M = {}; key = lambda x: str(x).replace('/', '\\').lower()
+        try:
+            for d in self._lib_json_dirs():
+                ld = Path(d) / '_整理紀錄'
+                if not ld.is_dir(): continue
+                for f in sorted(ld.glob('*.json')):
+                    if f.stem.endswith('_已還原'): continue
+                    try: st = json.loads(f.read_text(encoding='utf-8')).get('steps') or []
+                    except Exception: continue
+                    for x in st:
+                        for mv in x.get('moves') or []:
+                            if len(mv) >= 2 and self.JH_LIB.lower() in key(mv[0]): M[key(mv[0])] = str(mv[1])
+        except Exception: pass
+        self.__dict__['_jh_mm'] = (time.time(), M); return M
+
+    def _jh_fmt(self, f):
+        """V1.3.88 影片格式一行字（「h264 High yuv420p 1080x1920 / aac」）：用 ffmpeg -i 讀標頭，很快."""
+        ff = self._experiment_ffmpeg()
+        if not ff: return ''
+        try: r = subprocess.run([ff, '-hide_banner', '-nostdin', '-i', str(f)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20, **_no_window_kwargs(idle=True))
+        except Exception: return ''
+        e = r.stderr.decode('utf-8', 'replace'); v = re.search(r'Video: (\w+)(?: \(([^)]*)\))?[^,]*, (\w+)[^,]*(?:\([^)]*\))?, (\d+x\d+)', e); a = re.search(r'Audio: (\w+)', e)
+        return (f"{v.group(1)} {v.group(2) or ''} {v.group(3)} {v.group(4)}".replace('  ', ' ') if v else '沒畫面') + ' / ' + (a.group(1) if a else '沒聲音')
+
+    def _jh_relink(self):
+        """V1.3.88 使用者 12/08「精華剪出來了但播放不了」：影片庫重整／每 3 小時自動整理把「TikLive_精華」當成還沒分資料夾的舊檔搬走了 → 精華清單指到的檔不見.
+        照整理紀錄把它們搬回原本的位置（同一顆硬碟只是改名，很快）；找不到的記下來. 回 (搬回, 找不到)."""
+        I = self._jh_load('items', {}); M = self._jh_movemap(True); back = miss = 0; key = lambda x: str(x).replace('/', '\\').lower()
+        for it in list(I.values()):
+            try:
+                p = Path(str(it.get('f') or ''))
+                if not str(p) or p.is_file(): continue
+                q = M.get(key(p)); n_ = 0
+                while q and not Path(q).is_file() and key(q) in M and n_ < 5: q = M[key(q)]; n_ += 1
+                if q and Path(q).is_file():
+                    try: self._lib_move(q, p); back += 1
+                    except Exception:
+                        it['f'] = str(q); back += 1                                 # 搬不回去：清單改指到現在的位置
+                else: miss += 1
+            except Exception: miss += 1
+        if back: self._jh_save('items')
+        return back, miss
+
 
     def _jh_S(self):
         S = self.__dict__.get('_jh_s')
@@ -13287,6 +13337,8 @@ class MainWindow(QMainWindow):
         it['id'] = hashlib.sha1(f"{it['k']}:{it['sid']}:{round(float(it['t']), 1)}:{it['f']}".encode('utf-8')).hexdigest()[:12]
         it['made'] = round(time.time())
         try: it['sz'] = int(Path(str(it['f'])).stat().st_size)                    # V1.2.91 首頁寫精華共佔多少
+        except Exception: pass
+        try: it['fmt'] = self._jh_fmt(it['f'])                                  # V1.3.88 記下格式（LOG 看播不了是不是格式問題）
         except Exception: pass
         S = self._jh_S()
         with S['lk']:
@@ -13647,6 +13699,12 @@ class MainWindow(QMainWindow):
         S = self._jh_S(); t_end = time.time() + 1200
         try:
             CF_ = self._jh_cfg()
+            if not S.get('relinked'):                                            # V1.3.88 開機（熱更新）後先把被影片庫整理搬走的精華搬回來
+                S['relinked'] = True
+                try:
+                    b_, m_ = self._jh_relink()
+                    if b_ or m_: self._jh_log(f'被影片庫整理搬走的精華：搬回 {b_} 支' + (f'、找不到 {m_} 支' if m_ else ''))
+                except Exception as ex: self._jh_log(f'搬回精華失敗：{ex}')
             if not CF_.get('gfix'):                                              # V1.3.04 以前剪的手機禮物片段聲音不同步 → 藏起來（檔案留著）、那幾場重剪
                 I_ = self._jh_load('items', {}); D_ = self._jh_load('done', {}); rs = set()
                 with S['lk']:
@@ -13858,7 +13916,12 @@ class MainWindow(QMainWindow):
         it = self._jh_load('items', {}).get(str(id_ or ''))
         if not it: return None
         p = Path(str(it.get('f') or ''))
-        return p if p.is_file() else None
+        if p.is_file(): return p
+        try:                                                                    # V1.3.88 被影片庫整理搬走了：照整理紀錄找現在的位置
+            q = self._jh_movemap().get(str(p).replace('/', '\\').lower())
+            if q and Path(q).is_file(): return Path(q)
+        except Exception: pass
+        return None
 
     def _jh_thumb(self, id_):
         it = self._jh_load('items', {}).get(str(id_ or '')); p = self._jh_path(id_)
@@ -21586,7 +21649,7 @@ try { NLConnect | Out-Null; Unset
         for e in top:
             try:
                 if e.is_dir(follow_symlinks=False):
-                    if e.name in ('_JSON', '_web_dvr', '_beta_dvr', self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB) or e.name.startswith('_整理') or e.name in ('_冗餘暫放', self.PHR_DIR): continue   # TK_V0.9.60 冗餘暫放不算「舊的」
+                    if e.name in ('_JSON', '_web_dvr', '_beta_dvr', self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB, self.JH_LIB) or e.name.startswith('_整理') or e.name in ('_冗餘暫放', self.PHR_DIR): continue   # TK_V0.9.60 冗餘暫放不算「舊的」
                     if e.name in ('ALL_M4A', 'ALL_JSON', 'FLV轉檔失敗'): walk(e.path, False, ''); continue      # V0.6.06 new fixed folders (not 「舊」)
                     c = byf.get(e.name.lower())
                     walk(e.path, c, '' if c or e.name == '_未登記' else names.get(e.name, e.name))
@@ -26668,7 +26731,7 @@ try { NLConnect | Out-Null; Unset
             for e in root.iterdir():
                 try:
                     if e.is_file(): cand.append(e)
-                    elif e.name in ('_web_dvr', '_beta_dvr', '_冗餘暫放', self.PHR_DIR, self.LIB_V2_FLVFAIL, '_JSON', self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB): continue      # V0.6.76 快照／片段／批量剪輯／剪輯成品：不是零散檔案，不動
+                    elif e.name in ('_web_dvr', '_beta_dvr', '_冗餘暫放', self.PHR_DIR, self.LIB_V2_FLVFAIL, '_JSON', self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB, self.JH_LIB): continue   # V1.3.88 精華不准搬      # V0.6.76 快照／片段／批量剪輯／剪輯成品：不是零散檔案，不動
                     elif e.name == self.LIB_V2_JSON:
                         if (e / '_未登記').is_dir(): walk(e / '_未登記')
                     elif e.name.lower() in catf:
@@ -26871,7 +26934,7 @@ try { NLConnect | Out-Null; Unset
             dirs = [r['src'] for r in conv]
             self._ui_call.emit(lambda d=dirs: self._flv_go(d)); ok += len(dirs)
         # empty folders left behind at the top of the library (never the fixed / category ones)
-        keep = {x.lower() for x in self.LIB_V2_FIXED} | {c['folder'].lower() for c in self._cats()} | {'_web_dvr', '_beta_dvr'} | {x.lower() for x in (self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB)}
+        keep = {x.lower() for x in self.LIB_V2_FIXED} | {c['folder'].lower() for c in self._cats()} | {'_web_dvr', '_beta_dvr'} | {x.lower() for x in (self.SNAP_LIB, self.CLIP_LIB, self.SPLIT_LIB, self.EDIT_LIB, self.JH_LIB)}
         removed = 0
         for e in list(root.iterdir()) if root.is_dir() else []:
             if not e.is_dir() or e.name.lower() in keep: continue
@@ -27758,6 +27821,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 fb_ = Counter(int(x.get('fb') or 0) for x in JI_.values() if x.get('k') == 'dance')
                 o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、💬 {k_.get('talk', 0)}、🎞 {k_.get('combo', 0)}；字幕看過 {len(self._jh_load('tdone', {}))} 場；"
                          + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}"
+                         + (lambda R_: f"；最近 {len(R_)} 支：檔案找不到 {sum(1 for x in R_ if not Path(str(x.get('f') or '')).is_file())} 支、格式 " + '、'.join(f'{k} ×{n}' for k, n in Counter(x.get('fmt') or '沒記' for x in R_).most_common(4)))(sorted([x for x in JI_.values() if not x.get('hid')], key=lambda x: -float(x.get('made') or 0))[:40])   # V1.3.88
                          + f"；共 {round(sum(int(x.get('sz') or 0) for x in JI_.values()) / 1e9, 1)} GB、影片庫剩 {self._jh_free_gb()} GB；等著的 {sum(1 for v in (JS_.get('wt') or {}).values() if float(v or 0) > time.time())} 場"   # V1.2.93
                          + (f"；暫停中：{JS_.get('pz')}" if JS_.get('pz') else '') + ('；最近：' + ' ／ '.join(str(x[1] if isinstance(x, (list, tuple)) and len(x) > 1 else x) for x in list(JS_.get('log') or [])[-5:]) if JS_.get('log') else ''))
         except Exception: pass
