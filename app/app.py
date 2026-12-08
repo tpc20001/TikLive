@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.88"
+APP_VERSION = "1.3.89"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -25459,7 +25459,8 @@ try { NLConnect | Out-Null; Unset
         try:                                                                    # V1.2.41 帳號一直找不到（改名／刪帳號）：白白一直查 → 提醒更新主播清單
             Gd_ = _cg(); dd_ = sorted((u for u, n in (Gd_.get('dead') or {}).items() if n >= 30), key=lambda u: -Gd_['dead'][u])
             if dd_: add('dead', '👤', '帳號找不到', f'{len(dd_)} 位一直找不到帳號（可能改名或刪帳號）：' + '、'.join('@' + u for u in dd_[:4]) + '；請到主播清單更新帳號或拿掉', 'warn')
-            nw_ = sorted((Gd_.get('nows') or {}).keys())
+            nc_ = {str(x).lower() for x in (Gd_.get('nochat') or set())}
+            nw_ = sorted(u for u in (Gd_.get('nows') or {}).keys() if str(u).lower() not in nc_)   # V1.3.89 你設定「不收集資料」的不算（不是額度用完）
             if nw_: add('nows', '📼', '只錄影片', f'{len(nw_)} 位在播但簽章伺服器拒絕（額度用完或連不上），只錄影片（沒有留言／禮物）：' + '、'.join('@' + u for u in nw_[:4]), 'warn')
         except Exception: pass
         try:                                                                    # V1.1.70 硬碟有壞掉的資料夾
@@ -25738,7 +25739,7 @@ try { NLConnect | Out-Null; Unset
         return {'on': bool(c.get('on', True)), 'level': lv, 'level_name': _CG_LEVEL_NAME[lv], 'level_min': round((now - float(G['level_t'] or now)) / 60),
                 'rate': int(c.get('rate', 80)), 'rate_now': int(c.get('rate', 80) * _CG_LEVEL_RATE[lv] * (float(G.get('ramp') or 1.0) if lv < 2 else 1.0)), 'ramp': float(G.get('ramp') or 1.0) if lv < 2 else 1.0, 'l1_fail': int(G.get('l1_fail') or 0), 'ceil': float(G.get('ceil') or 0), 'att_min': att1, 'http_min': http_n,
                 'block_pct': round(r5 * 100), 'n5': n5, 'res10': dict(res), 'q': [len(x) for x in G['q']], 'wait_avg': round(sum(waits) / len(waits)) if waits else 0,
-                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted((G.get('nows') or {}).keys()), 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 10)), 'l0_fail': int(G.get('l0_fail') or 0), 'floor_dn': int(G.get('floor_dn') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
+                'stale': len(G['stale']), 'stale_mult': int(c.get('stale_mult', 3)), 'stale_days': int(c.get('stale_days', 7)), 'dead': sum(1 for v in list(G['dead'].values()) if v >= 3), 'probe_n': int(G.get('probe_n') or 0), 'nows': sorted(u for u in (G.get('nows') or {}).keys() if str(u).lower() not in {str(x).lower() for x in (G.get('nochat') or set())}), 'nows_nc': sorted(u for u in (G.get('nows') or {}).keys() if str(u).lower() in {str(x).lower() for x in (G.get('nochat') or set())}),   # V1.3.89 分開：額度用完 vs 你設定不收集資料 'srooms': len((G.get('sroom') or {}).get('s') or ()) if (G.get('sroom') or {}).get('d') == int(time.time() // 86400) else 0, 'scap': max(0, int(G.get('sign_cap') or 0)) or (100 if G.get('sign_hit') else 0), 'scap_guess': int(G.get('sign_cap') or 0) <= 0 and bool(G.get('sign_hit')), 'srsv': int(c.get('sign_reserve', 10)), 'l0_fail': int(G.get('l0_fail') or 0), 'floor_dn': int(G.get('floor_dn') or 0), 'l0_wait': 30 * 2 ** min(3, int(G.get('l0_fail') or 0)),
                 'api_first': bool(c.get('api_first', True)), 'route': {'api': rt('api'), 'html': rt('html')},
                 'sign': {'day': S.get('day'), 'n': int(S.get('n') or 0), 'ok': int(S.get('ok') or 0), 'lim': int(S.get('lim') or 0),
                          'limited': bool(S.get('lim_t') and now - float(S['lim_t']) < 900), 'waiting': sum(1 for t in list(G['sign_err'].values()) if now - t < 3600)},
@@ -27878,7 +27879,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
         except Exception: pass
         try:                                                                    # V1.2.31 這段時間「只錄影片」（簽章額度）、小米防誤觸各幾次
             U2 = ents('update_log.txt'); nw_ = [h for t, h, b in U2 if '只錄影片（沒有留言' in h]
-            if nw_: o.append(f'📼 只錄影片（簽章額度用完／留給重點主播）：{len(nw_)} 場（' + '、'.join(sorted({m.group(1) for m in (re.search(r"（@([^）]+)）", h) for h in nw_) if m})[:8]) + '）')
+            if nw_: o.append(f'📼 只錄影片（簽章額度用完／留給重點主播／你設定不收集資料）：{len(nw_)} 場（' + '、'.join(sorted({m.group(1) for m in (re.search(r"（@([^）]+)）", h) for h in nw_) if m})[:8]) + '）')
             pk_ = [h for t, h, b in U2 if '小米防誤觸畫面' in h or '畫面突然變暗' in h]
             if pk_: o.append(f'📵 手機錄特效：小米防誤觸畫面（手機太靠近牆）自動關掉 {len(pk_)} 次' + ('；' + next((h.split('：', 1)[-1][:120] for t, h, b in U2 if '防誤觸相關設定' in h), '') if any('防誤觸相關設定' in h for t, h, b in U2) else ''))
         except Exception: pass

@@ -4674,7 +4674,7 @@ function cgStatusHtml(I){if(!I)return '<div class="cgS">讀取中…</div>';cons
 <div><b>${I.stale}</b><span>久未開播（${I.stale_days} 天）放慢 ×${I.stale_mult}</span></div><div><b>${I.dead}</b><span>帳號不存在 放慢 ×10</span></div>
 <div><b>${I.live} / ${I.engines}</b><span>直播中 / 監控中</span></div></div>
 ${I.scap||I.srooms?`<p>🔑 今天（台灣早上 8 點換日）用了簽章 <b>${I.srooms}${I.scap?"/"+I.scap:""}</b> 個直播間${I.scap_guess?"（上限還沒學到，先當免費版的 100 個）":""}${I.scap?(I.srsv?`；剩 ${I.srsv} 個時只留給 S／A 級和紅色重點主播，其他人先只錄影片`:""):"（Euler 免費版一天約 100 個；第一次用完時程式會記住實際上限）"}</p>`:""}
-${(I.nows||[]).length?`<p class="cgW">📼 只錄影片中（簽章額度用完，沒有留言／禮物）：${I.nows.map(x=>"@"+cgE(x)).join("、")}</p>`:""}
+${(I.nows||[]).length?`<p class="cgW">📼 簽章額度用完、只錄影片中（沒有留言／禮物）：${I.nows.map(x=>"@"+cgE(x)).join("、")}</p>`:""}${(I.nows_nc||[]).length?`<p class="cgN" style="opacity:.8">🔇 你設定「不收集資料」的 ${I.nows_nc.length} 位在播：只錄影片＋聲音，不佔簽章額度（${I.nows_nc.map(x=>"@"+cgE(x)).join("、")}）</p>`:""}
 ${I.l0_fail?`<p class="cgW">⏳ 回全速後沒多久又被擋 ${I.l0_fail} 次 → 下次要先放慢 ${I.l0_wait} 分鐘才試著回全速（全速撐過 2 小時就重新算）</p>`:""}${I.l1_fail?`<p class="cgW">⏳ 從「大幅放慢」回「放慢」後沒多久又被擋 ${I.l1_fail} 次 → 下次在大幅放慢多等 ${10*Math.pow(2,Math.min(3,I.l1_fail))} 分鐘（撐過 2 小時就重新算）</p>`:""}
 ${cgSmartHtml(I.smart)}<p>查開播的方式：輕量 API 成功 ${rt((I.route||{}).api)}、整頁抓取成功 ${rt((I.route||{}).html)}${I.api_first?"（先用輕量 API）":""}${I.probe_n?`；放慢時偷試另一種 ${I.probe_n} 次`:""}</p>
 <p>確認伺服器意見不同（10 分鐘）：直播頁說在播、確認伺服器說沒播 <b style="color:${I.dis_no?"#f0ad4e":"inherit"}">${I.dis_no||0}</b> 次${I.trust_page?"（已改成相信直播頁，照樣連線）":"（目前相信確認伺服器）"}、兩邊都說在播 ${I.dis_ok||0} 次${I.dns_t?` · 上次自動清 DNS ${new Date(I.dns_t*1000).toTimeString().slice(0,5)}`:""}</p>
