@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.89"
+APP_VERSION = "1.3.90"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13078,7 +13078,7 @@ class MainWindow(QMainWindow):
     #   A 開頭的找「站起來跳舞」那一整段（不限長度）。錄影優先：一次一件、最低優先權、電腦忙／搬檔中／C 槽吃緊就等。
     #   判斷跳舞（不用另外裝 AI）：ffmpeg 只解關鍵格（大約 2 秒一張）→ 縮成 36×64 灰階 → 跟上一張相減 → 上下分 4 條算「動了多少」；
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
-    JH_ALG = 1
+    JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
@@ -13464,7 +13464,7 @@ class MainWindow(QMainWindow):
     def _jh_scan_file(self, ff, path, rate):
         """一個 MP4 → [(檔內秒數, 8 條由上到下的動作量)]（只解關鍵格、36×64 灰階、跟上一張相減）；中途要停回 None."""
         cmd0 = [ff, '-hide_banner', '-nostdin', '-v', 'info', '-skip_frame', 'nokey', '-threads', '1']
-        tail0 = ['-i', str(path), '-map', '0:v:0', '-an', '-sn', '-vf', 'scale=36:64:flags=area,format=gray,tblend=all_mode=difference,showinfo']
+        tail0 = ['-i', str(path), '-map', '0:v:0', '-an', '-sn', '-vf', 'scale=36:64:flags=area,format=gray,split[s][d];[d]tblend=all_mode=difference[dd];[s][dd]vstack,showinfo']   # V1.3.90 上半張＝畫面本身（看 PK 黑邊、坐／站）、下半張＝跟上一張相減（動作量）
         vs = self.__dict__.get('_jh_vs') or ['-fps_mode', 'passthrough']             # V1.3.05 新版 FFmpeg：-vsync 可能不認得 → 先用 -fps_mode，不行再換回 -vsync 0
         self.__dict__['_jh_ser'] = []
         for rr in ([['-readrate', str(rate)]] if rate else []) + [[], 'vs']:
@@ -13495,9 +13495,10 @@ class MainWindow(QMainWindow):
             threading.Thread(target=wd_, name='TikLiveJHWd', daemon=True).start()
             try:
                 while True:
-                    ch = p.stdout.read(2304); WD['t'] = time.time()
-                    if not ch or len(ch) < 2304: break
-                    mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3),))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
+                    ch2 = p.stdout.read(4608); WD['t'] = time.time()
+                    if not ch2 or len(ch2) < 4608: break
+                    sv = ch2[:2304]; ch = ch2[2304:]
+                    mv = memoryview(ch); F.append(tuple(round(sum(mv[k * 288:(k + 1) * 288]) / 288.0, 2) for k in range(8)) + (round(ch.translate(TB).count(1) / 2304.0, 3), self._jh_pkf(sv), bytes(sv[r * 36 + c] for r in range(0, 64, 2) for c in range(0, 36, 2))))   # 上到下 8 條（每條 8 列）＋整張有幾成在變（V1.2.82）
                     if rate and len(TS) >= len(F) > 0:                           # V1.2.88 自己控速度：先停下不讀 → FFmpeg 寫不出來就停（暫停後也不會一口氣追進度）
                         now_ = time.time(); cr = float(rate) if not self.__dict__.get('_jh_slow') else min(float(rate), 10.0)   # V1.2.100 CPU 有點忙：慢慢看（10 倍速）
                         bud += cr * max(0.0, now_ - bt); bt = now_
@@ -13533,6 +13534,15 @@ class MainWindow(QMainWindow):
             return [(TS[i] - z,) + F[i] for i in range(n)]
         return []
 
+    @staticmethod
+    def _jh_pkf(sv):
+        """V1.3.90 使用者 12/09「PK 畫面會切成 2～4 格」：TikTok PK／連線時影片上下是純黑邊、中間才是幾格畫面 → 1＝這張是 PK. sv＝36×64 灰階."""
+        try:
+            top = sv[0:6 * 36]; bot = sv[54 * 36:64 * 36]; mid = sv[14 * 36:46 * 36]
+            if max(top) > 42 or max(bot) > 42: return 0                          # 上下要是純黑（暗的房間也會有雜訊、不會整條都 < 42）
+            return 1 if sum(mid) / len(mid) > 38 else 0
+        except Exception: return 0
+
     def _jh_hdd_drv(self, path):
         """V1.2.88 這個檔在傳統硬碟 → 磁碟代號（'E:'）；SSD／看不出來回空字串."""
         try:
@@ -13561,6 +13571,7 @@ class MainWindow(QMainWindow):
         n = len(T)
         if n < 15: return []
         sens = max(0.3, min(3.0, float(sens or 1.0)))
+        if len(B[0]) >= 12: return MainWindow._jh_dance_find4(T, B, sens, min_len, speech)   # V1.3.90 新算法：排除 PK、看是不是離開平常（坐著）的樣子
         K = 8 if len(B[0]) >= 9 else len(B[0]); h = K // 2
         CF = [float(b[8]) if len(b) >= 9 else 0.0 for b in B]                  # V1.2.82 整張有幾成在變：鏡頭在晃／被拿起來走動／燈光閃 → 幾乎整張都變（跳舞只有人那一塊在變）
         B = [b[:K] for b in B]
@@ -13602,12 +13613,60 @@ class MainWindow(QMainWindow):
             out.append((round(a, 1), round(b, 1), round(sc, 2)))
         return out
 
+    @staticmethod
+    def _jh_dance_find4(T, B, sens=1.0, min_len=40.0, speech=None):
+        """V1.3.90 B 每列：8 條動作量、整張在變幾成、PK(0/1)、下半部跟平常差多少 dv、整張差多少 dw.
+        跳舞＝不是 PK（前後 8 秒也不是）＋下半部明顯跟平常不一樣（站起來、全身入鏡）＋有在動；前後 15 秒一半以上都是這樣、連續 ≥ min_len 秒."""
+        n = len(T); K = 8; h = 4
+        PK = [bool(b[9]) for b in B]; DV = [float(b[10]) for b in B]; CF = [float(b[8]) for b in B]
+        M = [sum(b[:K]) / K for b in B]; LO = [sum(b[h:K]) / (K - h) for b in B]
+        pkn = [False] * n; j0 = 0                                                # PK 前後 8 秒也算 PK（切進切出那幾張）
+        pki = [i for i in range(n) if PK[i]]
+        if pki:
+            import bisect as _bs
+            PT = [T[i] for i in pki]
+            for i in range(n):
+                k = _bs.bisect_left(PT, T[i] - 8)
+                pkn[i] = k < len(PT) and PT[k] <= T[i] + 8
+        free = [i for i in range(n) if not pkn[i]]
+        if len(free) < 15: return []
+        pc = lambda v, q: sorted(v)[int(q * (len(v) - 1))]
+        dmed = pc([DV[i] for i in free], 0.5); thr = max(12.0, dmed * 2.2) / sens
+        bm = max(0.8, pc([M[i] for i in free], 0.3)); mthr = max(1.5, bm * 1.3) / sens
+        act = [not pkn[i] and DV[i] >= thr and M[i] >= mthr and CF[i] <= 0.6 for i in range(n)]
+        if sum(act) > 0.5 * len(free):                                          # 大半場都「不像平常」：平常的樣子抓不準 → 只留最不一樣的那兩成
+            thr = max(thr, pc([DV[i] for i in free], 0.8)); act = [not pkn[i] and DV[i] >= thr and M[i] >= mthr and CF[i] <= 0.6 for i in range(n)]
+        on = [False] * n; j0 = 0; j1 = 0; cnt = 0
+        for i in range(n):
+            while j1 < n and T[j1] <= T[i] + 15: cnt += act[j1]; j1 += 1
+            while T[j0] < T[i] - 15: cnt -= act[j0]; j0 += 1
+            on[i] = not pkn[i] and (j1 - j0) >= 4 and cnt / (j1 - j0) >= 0.5
+        segs = []
+        for i in range(n):
+            if not on[i]: continue
+            if segs and T[i] - segs[-1][1] <= 20 and not any(pkn[k] for k in range(segs[-1][2][-1], i)): segs[-1][1] = T[i]; segs[-1][2].append(i)
+            else: segs.append([T[i], T[i], [i]])
+        out = []
+        avg = 0.0
+        if speech:
+            tot = sum(len(str(x[2] or '')) for x in speech); avg = tot / max(60.0, T[-1] - T[0])
+        for a, b, ix in segs:
+            a = max(T[0], a - 4); b = b + 4
+            if b - a < min_len: continue
+            sc = sum(DV[i] for i in ix) / len(ix) / thr * min(1.5, sum(LO[i] for i in ix) / len(ix) / max(0.8, bm))
+            if speech and avg > 0:
+                r = sum(len(str(x[2] or '')) for x in speech if x[0] < b and x[1] > a) / max(1.0, b - a) / avg
+                if r > 1.3: sc *= 0.6
+                elif r < 0.5: sc *= 1.2
+            out.append((round(a, 1), round(b, 1), round(sc, 2)))
+        return out
+
     def _jh_feat(self, sid, u, rate=60):
         """這一場每張關鍵格的動作量（存 _DB_SSD\\jh\\feat\\場次.json，掃過就不用再掃）；還不能掃回 'wait'／沒有影片回 'none'."""
         fp = self._jh_d() / 'feat' / f'{int(sid)}.json'
         try:
             F0 = json.loads(fp.read_text(encoding='utf-8'))
-            if F0.get('b'): return F0                                           # V1.3.05 以前存了空的（一張都沒掃到）→ 重掃
+            if F0.get('b') and int(F0.get('v') or 0) >= 4: return F0            # V1.3.05 以前存了空的（一張都沒掃到）→ 重掃；V1.3.90 舊版（沒有 PK／坐站）→ 重掃
         except Exception: pass
         try: rng = self._hist_ranges(sid)
         except Exception: rng = []
@@ -13616,7 +13675,7 @@ class MainWindow(QMainWindow):
         if any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return 'wait'
         ff = self._experiment_ffmpeg()
         if not ff: return 'wait'
-        T = []; B = []; src = []
+        T = []; B = []; src = []; SV = []
         for ra, rb, nm, off in rng:
             why = self._jh_why_not()
             if why: return 'wait'
@@ -13625,14 +13684,37 @@ class MainWindow(QMainWindow):
             if R is None: return 'wait'
             for ft, *bb in R:
                 if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
-                    T.append(round(ra + ft - float(off), 2)); B.append(list(bb)); src.append(len(T))
+                    sv = bb.pop() if bb and isinstance(bb[-1], (bytes, bytearray)) else None
+                    T.append(round(ra + ft - float(off), 2)); B.append(list(bb)); src.append(len(T)); SV.append(sv)
+        try: self._jh_pose(B, SV)                                               # V1.3.90 每張跟「平常的樣子」差多少（坐著 → 站起來跳舞，下半身整個不一樣）
+        except Exception as ex: self._jh_log(f'@{u} #{sid} 算坐／站失敗：{ex}')
         if not T:                                                               # V1.3.05 一張都沒掃到：不要當成「看過、沒跳舞」，記下原因
             er_ = '；'.join(self.__dict__.get('_jh_ser') or []) or '沒有畫面'
             self._jh_log(f'@{u} #{sid} 看動作一張都沒掃到：{er_[:200]}'); return 'none'
-        F = {'v': 3, 'sid': int(sid), 'u': str(u), 't': T, 'b': B, 'rng': rng}
+        F = {'v': 4, 'sid': int(sid), 'u': str(u), 't': T, 'b': B, 'rng': rng}
         try: fp.parent.mkdir(parents=True, exist_ok=True); fp.write_text(json.dumps(F), encoding='utf-8')
         except Exception: pass
         return F
+
+    @staticmethod
+    def _jh_pose(B, SV):
+        """V1.3.90 使用者 12/09「站起來跳舞、比較偏全身，不是坐椅子的狀態」：這場不是 PK 的畫面取 400 張、每一點取中位數＝「平常的樣子」（通常是坐著）；
+        每張跟它比：下半部（身體那一塊）差多少 dv、整張差多少 dw → 接在 B 每一列後面 [.., pk, dv, dw]. SV＝18×32 灰階."""
+        n = len(B)
+        for i in range(n):
+            while len(B[i]) < 10: B[i].append(0)
+        ok = [i for i in range(n) if SV[i] and not B[i][9]]
+        if len(ok) < 20:
+            for b in B: b += [0.0, 0.0]
+            return
+        st = max(1, len(ok) // 400); S_ = [SV[i] for i in ok[::st]]; m = len(S_) // 2
+        base = bytes(sorted(x[k] for x in S_)[m] for k in range(576))
+        lo0 = 14 * 18
+        for i in range(n):
+            sv = SV[i]
+            if not sv: B[i] += [0.0, 0.0]; continue
+            d = [abs(sv[k] - base[k]) for k in range(576)]
+            B[i] += [round(sum(d[lo0:]) / (576 - lo0), 1), round(sum(d) / 576.0, 1)]
 
     def _jh_rhythm(self, ff, src, a, b):
         """V1.2.86 這一段動作有沒有節奏（跳舞＝跟著拍子一下一下動）：從段落中間取最多 90 秒、每秒 10 張、24×42 灰階相減 → 動作量的自我相關（0.3～1.2 秒一拍）. 0～1，算不出來 None."""
@@ -13653,7 +13735,7 @@ class MainWindow(QMainWindow):
 
     def _jh_do_dance(self, sid, u, t0, te):
         cfg = self._jh_cfg(); nl = len([1 for x in self.video_recorders]) if hasattr(self, 'video_recorders') else 0
-        F = self._jh_feat(sid, u, rate=(20 if nl >= 15 else 60 if nl > 3 else 120))   # V1.2.99 幾乎沒人在播（白天）就看快一點；硬碟忙照樣會停
+        F = self._jh_feat(sid, u, rate=(40 if nl >= 15 else 120 if nl > 3 else 240))   # V1.3.90 使用者 12/09「判斷太慢」：快一倍（只解關鍵格，CPU 很輕；硬碟忙、電腦忙照樣會停）   # V1.2.99 幾乎沒人在播（白天）就看快一點；硬碟忙照樣會停
         if F == 'wait': return ('wait', 0) if time.time() - te < 3 * 86400 else ('none', 0)
         if F == 'none' or not isinstance(F, dict): return ('none', 0)
         try: sp = (json.loads(_stt_sub_path(sid).read_text(encoding='utf-8')).get('segs') or [])
@@ -13722,6 +13804,16 @@ class MainWindow(QMainWindow):
                     CF_['dfix'] = 1
                 self._jh_save('done'); self._jh_save('cfg')
                 if rd_: self._jh_log(f'AD 以前看過沒找到的 {len(rd_)} 場重看一次')
+            if not CF_.get('dv4'):                                               # V1.3.90 使用者 12/09「跳舞的幾乎沒一個準」：舊算法剪的跳舞（沒按 👍 的）藏起來（檔案留著），AD 那幾場用新算法重看
+                I_ = self._jh_load('items', {}); D_ = self._jh_load('done', {}); rs = set()
+                with S['lk']:
+                    for x in I_.values():
+                        if x.get('k') == 'dance' and not x.get('hid') and int(x.get('fb') or 0) <= 0: x['hid'] = 4
+                    for k_, v_ in list(D_.items()):
+                        if v_.get('g') == 'AD': D_.pop(k_, None); rs.add(k_)
+                    CF_['dv4'] = 1
+                self._jh_save('items'); self._jh_save('done'); self._jh_save('cfg')
+                self._jh_log(f'跳舞改新算法（排除 PK、看是不是站起來）：舊的跳舞片段藏起來，AD {len(rs)} 場重看')
             try: self._jh_talk_round(S, t_end)                                   # V1.3.05 字幕裡有趣的話（S／A／AD／AS）
             except Exception as ex: self._jh_log(f'字幕片段失敗：{ex}')
             I0 = self._jh_load('items', {}); nsz = 0                             # V1.2.91 舊的補上檔案大小（首頁寫共佔多少）
@@ -27523,7 +27615,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     K_ = 8 if len(B_[0]) >= 9 else len(B_[0]); h_ = K_ // 2; LO_ = sorted(sum(b[h_:K_]) / (K_ - h_) for b in B_); UP_ = sorted(sum(b[:h_]) / h_ for b in B_)
                     EX_ = sorted(sum(1 for x in b[:K_] if x >= 2.0) for b in B_); CF_ = sorted(float(b[8]) if len(b) >= 9 else 0.0 for b in B_); pq = lambda v: [round(v[int(q * (len(v) - 1))], 2) for q in (0.1, 0.3, 0.5, 0.7, 0.9, 0.99)]
                     sid_ = int(F_.get('sid') or f.stem); its_ = [x for x in JI_.values() if int(x.get('sid') or 0) == sid_ and x.get('k') == 'dance']
-                    out_.append({'sid': sid_, 'u': F_.get('u', ''), 'g': self._jh_grades().get(F_.get('u', ''), ''), 'n': len(B_), 'dur': round((F_['t'][-1] - F_['t'][0]) if F_.get('t') else 0), 'lo': pq(LO_), 'up': pq(UP_), 'ex': pq(EX_), 'cf': pq(CF_),
+                    DV_ = sorted(float(b[10]) for b in B_ if len(b) >= 12 and not b[9]); PKr_ = round(sum(1 for b in B_ if len(b) >= 10 and b[9]) / len(B_), 3)   # V1.3.90 坐／站差多少、PK 佔幾成
+                    out_.append({'sid': sid_, 'u': F_.get('u', ''), 'g': self._jh_grades().get(F_.get('u', ''), ''), 'n': len(B_), 'v': F_.get('v'), 'dur': round((F_['t'][-1] - F_['t'][0]) if F_.get('t') else 0), 'lo': pq(LO_), 'up': pq(UP_), 'ex': pq(EX_), 'cf': pq(CF_), 'dv': pq(DV_) if DV_ else [], 'pk': PKr_,
                                  'segs': [[x.get('t'), x.get('d'), x.get('sc'), int(x.get('fb') or 0), int(x.get('hid') or 0)] for x in its_]})
                 except Exception as ex_: out_.append({'f': f.name, 'err': str(ex_)[:120]})   # V1.3.05 一個檔壞了不要整份不見
             if out_: files['jh_feat_summary.json'] = json.dumps(out_, ensure_ascii=False); n += len(out_)
