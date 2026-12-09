@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.90"
+APP_VERSION = "1.3.91"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -20675,6 +20675,152 @@ try { NLConnect | Out-Null; Unset
         return {'wall': round(wall), 'dc': round(dc), 'cpu': round(cpu_w, 1), 'cpu_name': name, 'tdp': tdp, 'gpu': round(gpu_w, 1), 'gpu_src': gsrc,
                 'disks': round(disks_w, 1), 'disk_list': dl, 'ram': round(ram_w, 1), 'base': base, 'psu_loss': round(wall - dc)}
 
+    # ---------- V1.3.91 📊 效能紀錄與背景工作：每分鐘一筆，存 LOG\\res\\res_日期.jsonl（留 8 天） ----------
+    def _res_acc(self):
+        """_perf_sample（畫面執行緒，每 2 秒）呼叫：只在記憶體加總；滿 1 分鐘開背景執行緒寫一行（不在畫面執行緒碰硬碟）."""
+        sm = getattr(self, 'sysmon', None); d = sm.data if sm else {}
+        A = self.__dict__.get('_res_a'); now = time.time()
+        if not A: A = self.__dict__['_res_a'] = {'t0': now, 'n': 0, 'cpu': [0.0, 0.0], 'ram': [0.0, 0.0], 'gpu': {}, 'gt': None, 'dk': {}, 'rx': 0.0, 'tx': 0.0}
+        A['n'] += 1
+        c = d.get('cpu')
+        if c is not None: A['cpu'][0] += float(c); A['cpu'][1] = max(A['cpu'][1], float(c))
+        r = d.get('ram')
+        if r is not None: A['ram'][0] += float(r); A['ram'][1] = max(A['ram'][1], float(r))
+        for i, g in enumerate(d.get('gpus') or []):
+            if g.get('use') is None: continue
+            x = A['gpu'].setdefault(i, [0.0, 0.0, 0, str(g.get('name') or '')[:40]]); x[0] += float(g['use']); x[1] = max(x[1], float(g['use'])); x[2] += 1
+            if g.get('temp') is not None: A['gt'] = max(float(A['gt'] or 0), float(g['temp']))
+        for k, v in (d.get('disk_busy') or {}).items():
+            try: x = A['dk'].setdefault(str(k), [0.0, 0.0, 0]); x[0] += float(v); x[1] = max(x[1], float(v)); x[2] += 1
+            except Exception: pass
+        A['rx'] += float(getattr(self, '_net_rx_rate', 0.0) or 0); A['tx'] += float(getattr(self, '_net_tx_rate', 0.0) or 0)
+        if now - A['t0'] < 60 or not A['n']: return
+        self.__dict__['_res_a'] = None; n = A['n']
+        row = {'t': round(A['t0']), 'cpu': [round(A['cpu'][0] / n, 1), round(A['cpu'][1], 1)], 'ram': round(A['ram'][0] / n, 1),
+               'gpu': [[round(x[0] / max(1, x[2]), 1), round(x[1], 1)] for _i, x in sorted(A['gpu'].items())], 'gn': [x[3] for _i, x in sorted(A['gpu'].items())],
+               'dk': {k: [round(x[0] / max(1, x[2])), round(x[1])] for k, x in A['dk'].items()}, 'rx': round(A['rx'] / n), 'tx': round(A['tx'] / n),
+               'rec': len(getattr(self, 'video_recorders', {}) or {}), 'aud': len(getattr(self, 'experiment_recorders', {}) or {})}
+        if A['gt'] is not None: row['gt'] = round(A['gt'])
+        threading.Thread(target=self._res_write, args=(row,), name='TikLiveRes', daemon=True).start()
+
+    def _res_jobs(self):
+        """V1.3.91 這一刻各個背景工作在做什麼（只讀記憶體裡的狀態）：在跑／排隊幾個／為什麼在等."""
+        J = {}
+        try:
+            S = self._jh_S(); why = ''
+            if not S.get('busy'):
+                try: why = self._jh_why_not() or ''
+                except Exception: why = ''
+            J['jh'] = {'run': 1 if S.get('busy') else 0, 'q': int(S.get('qn') or 0), 'cur': str(S.get('cur') or '')[:60], 'pz': str(S.get('pz') or '')[:40], 'msg': str(S.get('msg') or '')[:60], 'why': str(why)[:60]}
+        except Exception: pass
+        try:
+            st = _stt_state(); L2 = st.get('lanes2') or {}
+            J['stt'] = {'run': int(bool(L2.get('bg'))) + int(bool(L2.get('fg'))), 'q': len(st.get('bq2') or []) + len(st.get('mq2') or []) + len(st.get('queue') or []), 'over': int(st.get('bg_over') or 0),
+                        'on': 1 if self.cfg('stt.auto') else 0}
+        except Exception: pass
+        try:
+            h = self._hl_state()
+            J['hl'] = {'run': 1 if h.get('running') and h.get('cur') else 0, 'q': int(h.get('left') or 0), 'cur': str(h.get('cur') or '')[:40], 'why': '暫停中（設定）' if self.cfg('hl.pause') else str(h.get('wait') or '')[:60],
+                       'pause': 1 if self.cfg('hl.pause') else 0, 'on': 1 if self.cfg('hl.on') else 0}
+        except Exception: pass
+        try:
+            v = (self.__dict__.get('_qsum') or {}).get('v') or {}
+            J['conv'] = {'q': int(v.get('n') or 0), 'gb': round(float(v.get('gb') or 0), 1), 'cur': str(v.get('cur') or '')[:40]}
+        except Exception: pass
+        try: J['cg'] = int(self._cg2_level() or 0)
+        except Exception: pass
+        return J
+
+    def _res_write(self, row):
+        try:
+            row['jobs'] = self._res_jobs()
+            try:
+                mx = self._memx() or {}; me = int(mx.get('me') or 0)
+                if me: row['me'] = round(me / 1073741824, 2)
+            except Exception: pass
+            d = LOG_DIR / 'res'; d.mkdir(parents=True, exist_ok=True)
+            f = d / f"res_{datetime.fromtimestamp(row['t']).strftime('%Y%m%d')}.jsonl"
+            with open(f, 'a', encoding='utf-8') as fh: fh.write(json.dumps(row, ensure_ascii=False) + '\n')
+            if not self.__dict__.get('_res_pr') or time.time() - self.__dict__['_res_pr'] > 86400:
+                self.__dict__['_res_pr'] = time.time()
+                for x in d.glob('res_*.jsonl'):
+                    try:
+                        if time.time() - x.stat().st_mtime > 8 * 86400: x.unlink()
+                    except Exception: pass
+        except Exception: pass
+
+    def _res_rows(self, t0, t1):
+        """V1.3.91 讀 t0～t1 之間的每分鐘紀錄."""
+        out = []; d = LOG_DIR / 'res'
+        day = datetime.fromtimestamp(t0).date(); end = datetime.fromtimestamp(t1).date()
+        while day <= end:
+            f = d / f"res_{day.strftime('%Y%m%d')}.jsonl"
+            try:
+                for ln in f.read_text(encoding='utf-8').splitlines():
+                    try:
+                        r = json.loads(ln)
+                        if t0 <= float(r.get('t') or 0) <= t1: out.append(r)
+                    except Exception: pass
+            except Exception: pass
+            day += timedelta(days=1)
+        return out
+
+    def _res_verdict(self, R):
+        """V1.3.91 一段時間的每分鐘紀錄 → 結論（給 LOG 和網頁）：資源平均／尖峰、還剩多少、各背景工作跑了多久、等了多久、為什麼等、顯示卡夠不夠."""
+        if not R: return {'n': 0, 'lines': ['還沒有紀錄：從這一版開始每分鐘記一筆，過一兩個小時再看就有了']}
+        n = len(R); pc = lambda v, q: sorted(v)[int(q * (len(v) - 1))] if v else None
+        cpu = [r['cpu'][0] for r in R if r.get('cpu')]; ram = [r.get('ram') for r in R if r.get('ram') is not None]
+        g0 = [r['gpu'][0][0] for r in R if r.get('gpu')]; g0m = [r['gpu'][0][1] for r in R if r.get('gpu')]
+        gname = next((r.get('gn')[0] for r in reversed(R) if r.get('gn')), '')
+        dk = {}
+        for r in R:
+            for k, v in (r.get('dk') or {}).items(): dk.setdefault(k, []).append(v[0])
+        L = []; V = {'n': n, 'min': n}
+        if cpu: V['cpu'] = [round(sum(cpu) / len(cpu)), round(pc(cpu, 0.95))]; L.append(f"🧠 CPU：平均 {V['cpu'][0]}%、忙的時候（95%）{V['cpu'][1]}% → 平常還空 {100 - V['cpu'][0]}%")
+        if g0: V['gpu'] = [round(sum(g0) / len(g0)), round(pc(g0, 0.95)), round(max(g0m))]; L.append(f"🎮 顯示卡{('（' + gname + '）') if gname else ''}：平均 {V['gpu'][0]}%、忙的時候 {V['gpu'][1]}%、最高 {V['gpu'][2]}% → 平常還空 {100 - V['gpu'][0]}%")
+        if ram: V['ram'] = [round(sum(ram) / len(ram)), round(max(ram))]; L.append(f"💾 記憶體：平均 {V['ram'][0]}%、最高 {V['ram'][1]}%")
+        me = [r.get('me') for r in R if r.get('me')]
+        if me: L.append(f"📦 主程式記憶體：{me[0]:.1f} → {me[-1]:.1f} GB")
+        for k, v in sorted(dk.items()):
+            if v: L.append(f"💽 {k} 槽忙：平均 {round(sum(v) / len(v))}%、忙的時候 {round(pc(v, 0.95))}%")
+        def job(key, lab):
+            X = [(r.get('jobs') or {}).get(key) for r in R]; X = [x for x in X if x]
+            if not X: return None
+            run = sum(1 for x in X if x.get('run')); q = [int(x.get('q') or 0) for x in X]
+            W = Counter(str(x.get('why') or x.get('pz') or '').split('（')[0][:24] for x in X if not x.get('run') and int(x.get('q') or 0) > 0 and (x.get('why') or x.get('pz')))
+            idle = sum(1 for x in X if not x.get('run') and int(x.get('q') or 0) == 0)
+            wt = sum(1 for x in X if not x.get('run') and int(x.get('q') or 0) > 0)
+            s_ = f"{lab}：在跑 {run} 分鐘（{round(run * 100 / len(X))}%）、有事卻在等 {wt} 分鐘、沒事做 {idle} 分鐘；排隊 {q[0]} → {q[-1]}（最多 {max(q)}）"
+            if W: s_ += '；等的原因：' + '、'.join(f'{k} {v} 分' for k, v in W.most_common(3))
+            return s_, run, wt, q
+        J = {}
+        for key, lab in (('jh', '🎬 精華（跳舞／禮物／字幕片段）'), ('stt', '🎙 轉字幕'), ('hl', '✨ 精選分析（PK 時段從這裡來）'), ('conv', '🎞 轉檔')):
+            r_ = job(key, lab)
+            if r_: L.append(r_[0]); J[key] = r_[1:]
+        hp = [((r.get('jobs') or {}).get('hl') or {}).get('pause') for r in R]
+        if hp and hp[-1]: L.append('⏸ 精選分析現在是「暫停」（設定 hl.pause）：PK 時段不會更新 → 背景電台「跳過 PK」沒有資料。要的話到「工具 → 精選／審核 開關」打開')
+        # 顯示卡夠不夠
+        if g0:
+            busy_g = V['gpu'][1] >= 90; wait_any = any(v[1] > n * 0.2 for v in J.values())
+            if busy_g and wait_any: L.append('👉 顯示卡忙的時候常到 90% 以上、背景工作又常在等：顯示卡是瓶頸，換 3060（12 GB）會明顯變快')
+            elif V['gpu'][0] < 40 and wait_any: L.append('👉 顯示卡平常沒在忙（平均不到 40%），背景工作在等是因為上面寫的原因（電腦忙、硬碟忙、排程），不是顯示卡不夠；換 3060 幫助不大')
+            elif not wait_any: L.append('👉 背景工作幾乎沒有在等：現在的速度就是工作本身的量，1060 夠用')
+            else: L.append('👉 顯示卡有在用但還沒滿，先看上面「等的原因」')
+        V['lines'] = L
+        return V
+
+    def _res_api(self, h=24):
+        """GET res/hist：最近 h 小時每分鐘紀錄（最多 720 點，多了就合併）＋結論."""
+        h = max(1, min(192, int(h or 24))); t1 = time.time(); R = self._res_rows(t1 - h * 3600, t1)
+        V = self._res_verdict(R); st = max(1, len(R) // 720); P = []
+        for i in range(0, len(R), st):
+            G = R[i:i + st]; r = G[-1]
+            P.append({'t': G[0]['t'], 'cpu': max(x['cpu'][0] for x in G if x.get('cpu')) if any(x.get('cpu') for x in G) else None,
+                      'gpu': max((x['gpu'][0][0] for x in G if x.get('gpu')), default=None), 'ram': r.get('ram'),
+                      'dk': max((max(v[0] for v in (x.get('dk') or {}).values()) for x in G if x.get('dk')), default=None),
+                      'rec': r.get('rec'), 'j': {k: [int(bool((x.get('jobs') or {}).get(k, {}).get('run'))) for x in G][-1:] + [int(((r.get('jobs') or {}).get(k) or {}).get('q') or 0)] for k in ('jh', 'stt', 'hl', 'conv')}})
+        return {'ok': True, 'h': h, 'pts': P, 'v': V, 'now': self._res_jobs()}
+
     def _perf_sample(self):
         """Called every 2 s from _net_tick (UI thread, no disk access)."""
         try:                                                                    # V0.7.27 每 10 分鐘記一筆各槽容量（畫容量變化曲線）
@@ -20694,6 +20840,8 @@ try { NLConnect | Out-Null; Unset
                             'gpus': [None if g.get('use') is None else round(float(g.get('use')), 1) for g in (d.get('gpus') or [])]})   # V0.7.18 每張顯示卡各自一條
         except Exception:
             pass
+        try: self._res_acc()                                                    # V1.3.91 每分鐘一筆資源＋背景工作紀錄（存到 LOG\\res）
+        except Exception: pass
 
     @staticmethod
     def _merge_speeds():
@@ -27604,6 +27752,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: pass
             ev += self._logx_jsonl(f, t0, t1)
         files['events.jsonl'] = '\n'.join(ev); n += len(ev)
+        try:                                                                    # V1.3.91 每分鐘資源＋背景工作紀錄
+            RR_ = self._res_rows(t0, t1)
+            if RR_: files['res_minutes.jsonl'] = '\n'.join(json.dumps(r, ensure_ascii=False) for r in RR_); n += len(RR_)
+        except Exception: pass
         try:                                                                    # V1.2.82 🎬 精華：每一場的動作數字摘要（第 10／30／50／70／90／99 百分位、抓到的段落、👍👎）→ 給 Claude 調跳舞的門檻
             fd_ = self._jh_d() / 'feat'; JI_ = self._jh_load('items', {}); out_ = []
             for f in sorted(fd_.glob('*.json'), key=lambda q: -q.stat().st_mtime)[:120] if fd_.exists() else []:
@@ -27818,6 +27970,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
         不用一個一個檔案看。全部只讀 LOG 資料夾的檔，失敗的部分就略過."""
         from collections import Counter, defaultdict
         o = ['── 🩺 自動診斷（先看這裡）──']
+        try:                                                                    # V1.3.91 📊 資源與背景工作（每分鐘紀錄）
+            V_ = self._res_verdict(self._res_rows(t0, t1)); o.append(f"📊 資源與背景工作（每分鐘紀錄 {V_.get('n', 0)} 筆）：")
+            o += ['    ' + x for x in V_.get('lines') or []]
+        except Exception: pass
         TS = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?(.*)$')
         s0_ = datetime.fromtimestamp(t0).strftime('%Y-%m-%d %H:%M:%S'); s1_ = datetime.fromtimestamp(t1).strftime('%Y-%m-%d %H:%M:%S'); EC_ = {}
         def ents(name):
