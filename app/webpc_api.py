@@ -1071,7 +1071,7 @@ def route(win, sock, method, rest, q, body):
     # ---------- writes (web password when one is set)
     if not _pw_ok(win, sock, d): return True
     if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
-        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''))); return True
+        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''), {k: d.get(k) for k in ('who', 'fn', 'sid')})); return True
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
         J(win._hlp_cap_set(d.get('cap'))); return True
     if name == 'helper/cancel':
