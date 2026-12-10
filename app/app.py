@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.25"
+APP_VERSION = "1.4.26"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45371,6 +45371,13 @@ exit /b 1
         except Exception: kv_ = ''
         sig = _h.sha256(('|'.join(w) + '|' + kv_).encode('utf-8')).hexdigest()[:16]
         if self.__dict__.get('_kvm_sig') not in (None, sig): self._kvm_kill()
+        try:                                                                    # V1.4.26 滑鼠連線卡住 → 記到 LOG（含當時有沒有在傳檔）
+            st_ = self._kvm_state(); n_ = int(st_.get('stall') or 0); o_ = self.__dict__.get('_kvm_stall_seen')
+            if o_ is not None and n_ > o_:
+                up_ = bool((self.__dict__.get('_hlp_s') or {}).get('cur'))
+                self._wd_log(f"🖱 滑鼠連線卡住 {n_ - o_} 次（最久 {st_.get('gap_max')} 秒；延遲平均 {st_.get('rtt')} ms、最慢 {st_.get('rtt_max')} ms；走{'區網' if st_.get('via') == 'lan' else 'Tailscale'}；{'正在傳檔給幫手' if up_ else '沒在傳檔'}）")
+            self.__dict__['_kvm_stall_seen'] = n_
+        except Exception: pass
         if self._kvm_alive() and self.__dict__.get('_kvm_sig') == sig: return
         self._kvm_launch(w, sig)
 
@@ -45407,6 +45414,9 @@ exit /b 1
         return {'ok': True, 'cfg': k, 'role': (w[0] if w else ''), 'why': why or self.__dict__.get('_kvm_why') or '', 'alive': al,
                 'conn': bool(al and s.get('conn')), 'mode': s.get('mode') if al else '', 'peer': s.get('peer_name') or s.get('peer') or '', 'since': s.get('since'),
                 'sw': s.get('sw', 0), 'side': s.get('side') or k['side'], 'aud': s.get('aud', '') if al else '', 'aud_pk': s.get('aud_pk', 0) if al else 0,
+                'rtt': s.get('rtt') if al else None, 'rtt_max': s.get('rtt_max') if al else None, 'stall': s.get('stall', 0) if al else 0, 'gap_max': s.get('gap_max', 0) if al else 0,
+                'via': s.get('via', '') if al else '',
+                'via_hint': ('走 Tailscale（家裡區網連不上，可能是 3060 的防火牆擋了 TCP 24850；滑鼠會比較容易卡）' if al and s.get('conn') and s.get('via') == 'ts' and s.get('role') == 'connect' and self.__dict__.get('_kvm_lan') else ''),
                 'err': ('Windows 擋住了：這台前面是「系統管理員」權限的視窗（工作管理員、安裝程式…），滑鼠鍵盤送不進去；把那個視窗縮小或關掉就好'   # V1.4.24
                         if al and s.get('inj_fail') and time.time() - float(s.get('inj_ft') or 0) < 120 else (s.get('err', '') if al else ''))}
 

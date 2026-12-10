@@ -3098,6 +3098,8 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     <label class="hlpC"><input type="checkbox" data-kk="aud" ${kc.aud!==false?"checked":""}> 🔊 1060 的聲音送到 3060 的喇叭播（3060 自己的聲音照常，兩邊一起出來）</label>
     ${kv.role==="listen"?`<label class="hlpC">1060 聲音的大小：<select data-ki="aud_vol">${[100,80,60,40,20].map(v=>`<option value="${v}" ${Number(kc.aud_vol==null?100:kc.aud_vol)===v?"selected":""}>${v}%</option>`).join("")}</select></label>`:""}
     ${kc.aud!==false&&kv.aud?`<p><small>🔊 ${ew(kv.aud)}</small></p>`:""}
+    ${kv.conn?`<p><small>📶 ${kv.via==="lan"?"走家裡區網":kv.via==="ts"?"走 Tailscale":""}${kv.rtt!=null?` · 延遲 ${kv.rtt} ms（最慢 ${kv.rtt_max} ms）`:""} · 這次連上後卡住 ${kv.stall||0} 次${kv.stall?`（最久 ${kv.gap_max} 秒）`:""}</small></p>`:""}
+    ${kv.via_hint?`<p style="color:#f59e0b"><small>⚠ ${ew(kv.via_hint)}</small></p>`:""}
     <label class="hlpC">切過去後沒動多久自己回來：<select data-ki="idle">${[[60,"1 分鐘"],[180,"3 分鐘"],[300,"5 分鐘"],[600,"10 分鐘"],[0,"不要自己回來"]].map(o=>`<option value="${o[0]}" ${Number(kc.idle==null?180:kc.idle)===o[0]?"selected":""}>${o[1]}</option>`).join("")}</select></label>
     <div class="hlpBt"><button class="pill" data-a="ksave">💾 儲存滑鼠設定</button></div></div>
   <div class="resV"><p><b>喚醒要先在幫手那台設定一次：</b>BIOS 打開「Wake on LAN／PCI-E 喚醒」；裝置管理員 → 網路卡 → 內容 →「電源管理」勾「允許這個裝置喚醒電腦」「只允許 Magic Packet」、「進階」把 Wake on Magic Packet 開啟；控制台 → 電源選項 → 關閉「快速啟動」。要用網路線（Wi-Fi 大多叫不醒）。</p><p>之後：精華、精彩這些也能分給幫手（下一步再做）。</p></div></div>`;

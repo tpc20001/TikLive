@@ -18,7 +18,7 @@ TAG = 0x544C4D4B                                                               #
 
 # ---------------- 封包：4 bytes 長度 + 1 byte 種類 + 內容 ----------------
 IDLE_BACK = 180                                                                 # V1.4.22 切到對面後幾秒沒動滑鼠／鍵盤 → 自己回這台
-T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE, T_AUD = range(1, 12)
+T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE, T_AUD, T_CLIPI = range(1, 13)   # T_CLIPI：V1.4.26 剪貼簿圖片
 AUD_PORT = 24851                                                                # V1.4.25 🔊 聲音：UDP（丟幾包沒關係，不會越拖越慢；不跟滑鼠擠同一條）
 AMAG = b'TLA1'
 
@@ -334,6 +334,33 @@ class WinPlat:
             finally: self.k.GlobalUnlock(h)
         finally: self.u.CloseClipboard()
 
+    def clip_img_get(self):
+        """V1.4.26 剪貼簿裡的圖片（CF_DIB）；有文字就不拿圖（文字優先）."""
+        u = self.u; k = self.k
+        if u.IsClipboardFormatAvailable(13) or not u.IsClipboardFormatAvailable(8): return None
+        if not u.OpenClipboard(None): return None
+        try:
+            h = u.GetClipboardData(8)
+            if not h: return None
+            k.GlobalSize.argtypes = [self.c.c_void_p]; k.GlobalSize.restype = self.c.c_size_t
+            n = int(k.GlobalSize(h) or 0)
+            if n <= 40 or n > 64 * 1024 * 1024: return None
+            p = k.GlobalLock(h)
+            if not p: return None
+            try: return self.c.string_at(p, n)
+            finally: k.GlobalUnlock(h)
+        finally: u.CloseClipboard()
+
+    def clip_img_set(self, dib):
+        h = self.k.GlobalAlloc(0x0002, len(dib))
+        if not h: return
+        p = self.k.GlobalLock(h); self.c.memmove(p, dib, len(dib)); self.k.GlobalUnlock(h)
+        if not self.u.OpenClipboard(None): self.k.GlobalFree(h); return
+        try:
+            self.u.EmptyClipboard()
+            if not self.u.SetClipboardData(8, h): self.k.GlobalFree(h)
+        finally: self.u.CloseClipboard()
+
     def clip_set(self, s):
         data = (s + '\0').encode('utf-16-le')
         h = self.k.GlobalAlloc(0x0002, len(data))
@@ -439,7 +466,15 @@ class Core:
     def _clip_push(self):
         try: s = self.p.clip_get()
         except Exception: s = None
-        if s: self.send(pack(T_CLIP, s.encode('utf-8')[:2_000_000]))
+        if s: self.send(pack(T_CLIP, s.encode('utf-8')[:2_000_000])); return
+        try: im = self.p.clip_img_get()                                         # V1.4.26 沒有文字 → 看有沒有圖片（截圖）
+        except Exception: im = None
+        if im:
+            import zlib
+            hs = hashlib.sha1(im).digest()
+            if hs == getattr(self, '_img_last', None): return                   # 同一張剛送過／剛收到 → 不再送
+            z = zlib.compress(im, 6)
+            if len(z) <= 3_500_000: self._img_last = hs; self.send(pack(T_CLIPI, z))   # 太大（超過 3.5 MB 壓縮後）就不送，免得卡滑鼠
 
     def go_local(self, y_frac=None, tell=True):
         if self.mode != 'remote': return False
@@ -544,13 +579,17 @@ class Core:
         elif t == T_LEAVE:
             if self.mode == 'controlled':
                 self.release_all(); self.mode = 'local'
-                if self.clip:
-                    try: s = self.p.clip_get()
-                    except Exception: s = None
-                    if s: self.send(pack(T_CLIP, s.encode('utf-8')[:2_000_000]))
+                if self.clip: threading.Thread(target=self._clip_push, daemon=True).start()
         elif t == T_CLIP:
             if self.clip:
                 try: self.p.clip_set(b.decode('utf-8', 'replace'))
+                except Exception: pass
+        elif t == T_CLIPI:
+            if self.clip:
+                try:
+                    import zlib
+                    dz = zlib.decompressobj(); im = dz.decompress(b, 64 * 1024 * 1024)
+                    if im and not dz.unconsumed_tail: self._img_last = hashlib.sha1(im).digest(); self.p.clip_img_set(im)
                 except Exception: pass
 
     def release_all(self):
@@ -580,6 +619,7 @@ class Agent:
         self.q = queue.Queue(); self.core = Core(plat, self._enqueue)
         self.stop = threading.Event(); self.sk = None; self.peer = ''; self.peer_name = ''; self.err = ''; self.t_rx = 0; self.since = 0
         self.cfg_m = 0; self.lk = threading.Lock(); self.peer_ip = ''
+        self.rtts = []; self.stalls = 0; self.gap_max = 0.0; self.st_dirty = False   # V1.4.26 連線品質
         self.aud = (AudTx(self) if role == 'connect' else AudRx(self)) if isinstance(plat, WinPlat) or os.environ.get('TLM_KVM_AUD_TEST') else None   # V1.4.25 🔊
 
     def _enqueue(self, fr):
@@ -591,6 +631,8 @@ class Agent:
         st = {'pid': os.getpid(), 'role': self.role, 't': round(time.time(), 1), 'conn': c.connected, 'peer': self.peer, 'peer_name': self.peer_name, 'mode': c.mode,
               'side': c.side, 'edge': c.edge, 'clip': c.clip, 'sw': c.switches, 'since': self.since, 'err': self.err[:160], 'host': self.host,
               'aud': (self.aud.st if self.aud is not None and self.aud.on else ''), 'aud_pk': (self.aud.pk if self.aud is not None else 0),
+              'rtt': (round(sum(self.rtts) / len(self.rtts), 1) if self.rtts else None), 'rtt_max': (max(self.rtts) if self.rtts else None),
+              'stall': self.stalls, 'gap_max': self.gap_max, 'via': ('' if not self.peer_ip else 'ts' if self.peer_ip.startswith('100.') else 'lan'),
               'inj_fail': int(getattr(self.p, 'inj_fail', 0) or 0), 'inj_ft': round(float(getattr(self.p, 'inj_ft', 0) or 0))}
         try:
             p = os.path.join(self.ddir, 'kvm_state.json'); tp = p + '.tmp'
@@ -660,8 +702,15 @@ class Agent:
         self._aud_tell()
         try:
             while not self.stop.is_set():
-                t, b = read_frame(sk); self.t_rx = time.time()
-                if t == T_PING: continue
+                t, b = read_frame(sk); now_ = time.time(); gap_ = now_ - self.t_rx; self.t_rx = now_
+                if gap_ > 2.5:                                                  # V1.4.26 每秒有一次心跳 → 2.5 秒沒消息＝卡住一次
+                    self.stalls += 1; self.gap_max = max(self.gap_max, round(gap_, 1)); self.st_dirty = True
+                if t == T_PING:
+                    if b[:1] == b'q': self._enqueue(pack(T_PING, b'r' + b[1:9]))    # 對面量延遲：原樣回去
+                    elif b[:1] == b'r' and len(b) >= 9:
+                        try: self.rtts = (self.rtts + [round((now_ - struct.unpack('<d', b[1:9])[0]) * 1000, 1)])[-30:]
+                        except Exception: pass
+                    continue
                 if t == T_BYE: break
                 if t == T_AUD: self._aud_in(b); continue
                 c.on_frame(t, b)
@@ -797,7 +846,7 @@ class Agent:
         while not self.stop.is_set():
             time.sleep(0.5); k += 1; c = self.core
             if self.sk is not None:
-                self._enqueue(pack(T_PING)) if k % 2 == 0 else None
+                self._enqueue(pack(T_PING, b'q' + struct.pack('<d', time.time()))) if k % 2 == 0 else None   # V1.4.26 帶時間 → 量來回延遲（舊版收到也只是當心跳）
                 if time.time() - self.t_rx > 5.0:                       # V1.4.22 3 秒太敏感（傳檔時網路一塞就被彈回來）→ 5 秒
                     self.err = '對面 5 秒沒回應，切回這台'
                     try: self.sk.close()
