@@ -131,7 +131,7 @@ def _pw_ok(win, sock, d):
     if not win._web_pw_set(): return True
     peer = sock.peerAddress().toString(); fails = win.__dict__.setdefault('_web_fails', {}); n, t = fails.get(peer, (0, 0))
     if n >= 5 and time.time() - t < 300: _send(win, sock, {'ok': False, 'message': '錯太多次，請 5 分鐘後再試', 'pw': True}, '429 Too Many'); return False
-    if not win._web_pw_check(str(d.get('pw', ''))):
+    if not win._web_pw_check(str(d.get('pw', '') or (getattr(sock, '_hdr', {}) or {}).get('x-tlm-pw', ''))):   # V1.4.18 也接受標頭 X-TLM-PW
         fails[peer] = (n + 1, time.time()); _send(win, sock, {'ok': False, 'message': '需要網頁密碼（或密碼不對）', 'pw': True}, '401 Unauthorized'); return False
     fails.pop(peer, None); return True
 
@@ -1082,6 +1082,14 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_peer_in(d)); return True
     if name == 'helper/want':                                            # V1.4.03 幫手這邊勾「分擔」
         J(win._hlp_want_set(d)); return True
+    if name == 'helper/launch':                                          # V1.4.18 ComfyRemote：叫 3060 打開 ComfyRemote
+        _bg(win, sock, lambda: win._hlp_launch(d.get('app') or 'ComfyRemote')); return True
+    if name == 'helper/reboot':                                          # V1.4.18 ComfyRemote：叫 3060 重新開機（備案）
+        _bg(win, sock, lambda: win._hlp_reboot()); return True
+    if name == 'helper/launchme':                                        # V1.4.18 3060 這邊：照 launch.json 打開
+        J(win._hlp_launch_me(d.get('app'))); return True
+    if name == 'helper/rebootme':
+        J(win._hlp_reboot_me()); return True
     if name == 'helper/kvmset':                                          # V1.3.97 🖱 無邊界滑鼠開關／另一台在左還右
         J(win._kvm_set(d)); return True
     if name == 'helper/role':                                            # V1.3.96 這台設成幫手版（Light，不監控）／改回一般版

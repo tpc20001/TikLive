@@ -1,5 +1,14 @@
 [
  {
+  "version": "1.4.18",
+  "date": "2026-12-11",
+  "items": [
+   "🤝 ComfyRemote 交辦 03_open_cr：1060 新增 POST /api/pc/helper/launch {app:\"ComfyRemote\"} → 叫 3060 照它自己的 launch.json 打開（只開名單裡的 ComfyRemote；已經在跑就不開第二個）；POST /api/pc/helper/reboot → 叫 3060 重新開機（備案）。都是你按了按鈕才做",
+   "跨網域：login、helper/live、wake、reboot、launch、info 接受 Tailscale（*.ts.net）的 https 網頁呼叫（帶 cookie、Content-Type、X-TLM-PW；OPTIONS 回 204）；X-TLM-PW 標頭也算登入；跨網站登入的 cookie 改 SameSite=None; Secure",
+   "3060 幫手版每 5 分鐘看 ComfyRemote 的交辦單（AppHandshake\\handoff\\TikLive\\index.json），做好的（01_wake、02_buddy、03_open_cr）寫 .ack"
+  ]
+ },
+ {
   "version": "1.4.17",
   "date": "2026-12-11",
   "items": [

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.17"
+APP_VERSION = "1.4.18"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -19777,7 +19777,8 @@ try { NLConnect | Out-Null; Unset
         try: ss=json.loads(self.ui_settings.value('web_sessions','[]') or '[]')
         except Exception: ss=[]
         ss=(ss+[sid])[-20:]; self.ui_settings.setValue('web_sessions',json.dumps(ss)); self._ws_touch(sid,sock,new=True)
-        self._phone_send(sock,'200 OK','{"ok":true}','application/json; charset=utf-8',f'Set-Cookie: tlm_s={sid}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax\r\n')
+        sm_='None; Secure' if getattr(sock,'_cors',None) else 'Lax'           # V1.4.18 ComfyRemote（別的網址）登入：跨網站的 cookie 要 SameSite=None; Secure
+        self._phone_send(sock,'200 OK','{"ok":true}','application/json; charset=utf-8',f'Set-Cookie: tlm_s={sid}; Path=/; Max-Age=31536000; HttpOnly; SameSite={sm_}\r\n')
 
     def _web_login_page(self):
         return ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikLive・'+self.pc_role_name()+' 登入</title>'
@@ -19905,6 +19906,15 @@ try { NLConnect | Out-Null; Unset
     def _web_route(self, sock, method, path, body):
         from urllib.parse import urlsplit, parse_qs
         sp=urlsplit(path); parts=[x for x in sp.path.split('/') if x]; q={k:v[-1] for k,v in parse_qs(sp.query).items()}
+        try:                                                                    # V1.4.18 ComfyRemote（3060 上的網頁）叫 1060 喚醒／打開 ComfyRemote／重開 3060：只開這幾個、只給 Tailscale 網址
+            og_=str((getattr(sock,'_hdr',{}) or {}).get('origin','') or '')
+            if og_ and re.fullmatch(r'https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:\d{1,5})?', og_.lower()) and (parts[-1:] == ['login'] or '/'.join(parts[-4:]) in ('api/pc/helper/live', 'api/pc/helper/wake', 'api/pc/helper/reboot', 'api/pc/helper/launch', 'api/pc/helper/info')):
+                sock._cors=og_
+                if method=='OPTIONS':
+                    try: sock.write(f'HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {og_}\r\nAccess-Control-Allow-Credentials: true\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-TLM-PW\r\nAccess-Control-Max-Age: 600\r\nVary: Origin\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode('ascii')); sock.flush(); sock.disconnectFromHost()
+                    except Exception: pass
+                    return
+        except Exception: pass
         if len(parts)==1 and parts[0] in ('manifest.webmanifest','sw.js','icon-192.png','icon-512.png','apple-touch-icon.png'):
             self._web_pwa(sock,parts[0],q); return                # V0.5.32 phone app files (no secrets inside)
         base=None
@@ -19912,6 +19922,7 @@ try { NLConnect | Out-Null; Unset
         elif self._web_pw_set():                              # V0.5.29 fixed address + password login
             if parts==['login'] and method=='POST': self._web_login(sock,body); return
             if self._web_session_ok(sock): base=''
+            elif str((getattr(sock,'_hdr',{}) or {}).get('x-tlm-pw','') or '') and parts[:2]==['api','pc'] and self._web_pw_check(str(sock._hdr.get('x-tlm-pw'))): base=''   # V1.4.18 標頭帶密碼也算登入（ComfyRemote）
             else:
                 if parts and parts[0] in ('api','add','avatar','gav','media','aud','lv','snap','radio'): self._phone_send(sock,'401 Unauthorized','{"message":"請先登入"}','application/json; charset=utf-8')
                 else: self._phone_send(sock,'200 OK',self._web_login_page())
@@ -33926,6 +33937,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 body=z_
             else: body=gzip.compress(body,4 if len(body)>262144 else 6)   # V1.1.100 大的資料用快一點的壓縮（畫面執行緒少一半時間、只大約 3%）
             extra+='Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n'
+        if getattr(sock,'_cors',None): extra+=f'Access-Control-Allow-Origin: {sock._cors}\r\nAccess-Control-Allow-Credentials: true\r\nVary: Origin\r\n'   # V1.4.18
         cc='no-cache' if cache==-1 else (f'private, max-age={int(cache)}' if cache else 'no-store')
         head=f'HTTP/1.1 {code}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\nCache-Control: {cc}\r\n{extra}Connection: close\r\n\r\n'.encode('ascii')
         try: sock.write(head+body); sock.flush(); sock.disconnectFromHost()
@@ -44533,6 +44545,33 @@ exit /b 1
         p = D / f'{self.BUDDY_APP}.launch.json'; tp = D / f'{self.BUDDY_APP}.ltmp'
         tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
 
+    BUDDY_DONE = ('01_wake', '02_buddy', '03_open_cr')                        # V1.4.18 ComfyRemote 交辦給 TikLive、已經做好的
+
+    def _buddy_ack(self):
+        """%LOCALAPPDATA%\\AppHandshake\\handoff\\TikLive\\index.json 列的交辦單：做好的寫 <名稱>.ack {sha, state: done, ver}（sha 一樣就不重寫）."""
+        D = self._buddy_dir() / 'handoff' / 'TikLive'; ix = D / 'index.json'
+        if not ix.exists(): return
+        data = json.loads(ix.read_text(encoding='utf-8'))
+        items = []
+        def walk(o, key=''):
+            if isinstance(o, dict):
+                if 'sha' in o: items.append((str(o.get('id') or o.get('name') or o.get('file') or key), str(o.get('sha'))))
+                else:
+                    for k_, v_ in o.items(): walk(v_, str(k_))
+            elif isinstance(o, list):
+                for v_ in o: walk(v_, key)
+        walk(data)
+        for nm, sha in items:
+            stem = next((d for d in self.BUDDY_DONE if Path(nm).stem.startswith(d) or nm.startswith(d)), None)
+            if not stem or not sha: continue
+            af = D / f'{stem}.ack'
+            try:
+                if json.loads(af.read_text(encoding='utf-8')).get('sha') == sha: continue
+            except Exception: pass
+            tp = D / f'{stem}.ack.tmp'; tp.write_text(json.dumps({'sha': sha, 'state': 'done', 'ver': APP_VERSION}, ensure_ascii=False), encoding='utf-8'); os.replace(tp, af)
+            try: self._wd_log(f'🤝 ComfyRemote 交辦單 {stem}：寫了 ✅ 做好了')
+            except Exception: pass
+
     def _buddy_alive(self, pid):
         """查不到就當它還在（寧可不開也不要開兩個）；只有確定「沒有這個行程」或「已經結束」才回 False."""
         try:
@@ -44561,6 +44600,9 @@ exit /b 1
                     last = now
                     try: self._buddy_write(True)
                     except Exception: pass
+                    if k % 5 == 0:
+                        try: self._buddy_ack()                                  # V1.4.18 ComfyRemote 交辦單：做完的寫 .ack
+                        except Exception: pass
                     k += 1
                     if k % 2 == 0 and now - t0 > 180 and now - woke > 180:
                         try:
@@ -44617,6 +44659,64 @@ exit /b 1
             except Exception: pass
             try: self._wd_log('🤝 建議喚醒 3060：' + txt)
             except Exception: pass
+
+    # ----- V1.4.18 ComfyRemote 交辦：3060 開著、ComfyRemote 被關掉時，1060 叫 3060 打開它（或重開 3060）；只有使用者按了按鈕才做 -----
+    HLP_LAUNCH_OK = ('ComfyRemote',)
+
+    def _hlp_launch(self, app_):
+        """1060：轉給 3060."""
+        app_ = str(app_ or 'ComfyRemote')
+        if app_ not in self.HLP_LAUNCH_OK: return {'ok': False, 'message': f'只能打開：{"、".join(self.HLP_LAUNCH_OK)}'}
+        if not self._hlp_base(): return {'ok': False, 'message': '1060 還沒設定幫手電腦'}
+        try: r = self._hlp_http('helper/launchme', data={'app': app_}, timeout=20)
+        except Exception: return {'ok': False, 'message': '3060 沒回應（睡著了？先用喚醒）'}
+        try: self._wd_log(f'🤝 叫 3060 打開 {app_}：' + str(r.get('message') or ''))
+        except Exception: pass
+        return r
+
+    def _hlp_launch_me(self, app_):
+        """3060 幫手：照 ComfyRemote 自己寫的 launch.json 打開它（不開任意路徑）."""
+        app_ = str(app_ or '')
+        if app_ not in self.HLP_LAUNCH_OK: return {'ok': False, 'message': '這個程式不在可以打開的名單裡'}
+        if not self._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+        f = self._buddy_dir() / f'{app_}.launch.json'
+        try: d = json.loads(f.read_text(encoding='utf-8'))
+        except Exception: return {'ok': False, 'message': f'3060 上找不到 {app_} 的啟動資料（它要先開過一次）'}
+        if d.get('proto') != 'buddy/1' or str(d.get('app') or '') != app_: return {'ok': False, 'message': '啟動資料格式不對'}
+        if d.get('pid') and time.time() - float(d.get('t') or 0) < 180 and self._buddy_alive(d.get('pid')): return {'ok': True, 'message': f'{app_} 已經在跑了'}
+        if d.get('pid') and os.name == 'nt' and self._buddy_alive(d.get('pid')) and time.time() - float(d.get('t') or 0) < 600: return {'ok': True, 'message': f'{app_} 已經在跑了'}
+        exe = str(d.get('exe') or '')
+        if not exe or not Path(exe).is_file() or not exe.lower().endswith('.exe'): return {'ok': False, 'message': f'找不到 {app_} 的程式檔'}
+        args = [str(a) for a in (d.get('args') or []) if isinstance(a, (str, int, float))]; cwd = str(d.get('cwd') or '') or str(Path(exe).parent)
+        fl = 0x00000008 | 0x00000200
+        try:
+            try: subprocess.Popen([exe] + args, cwd=cwd, creationflags=fl | 0x01000000, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception: subprocess.Popen([exe] + args, cwd=cwd, creationflags=fl, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as ex: return {'ok': False, 'message': f'打不開：{ex}'}
+        self.__dict__.setdefault('_buddy_opened', {})[app_] = time.time()
+        try: self._wd_log(f'🤝 照 1060 的要求打開 {app_}')
+        except Exception: pass
+        return {'ok': True, 'message': f'叫 3060 打開 {app_} 了'}
+
+    def _hlp_reboot(self):
+        if not self._hlp_base(): return {'ok': False, 'message': '1060 還沒設定幫手電腦'}
+        try: r = self._hlp_http('helper/rebootme', data={}, timeout=20)
+        except Exception: return {'ok': False, 'message': '3060 沒回應（睡著了？先用喚醒）'}
+        try: self._wd_log('🤝 叫 3060 重新開機：' + str(r.get('message') or ''))
+        except Exception: pass
+        return r
+
+    def _hlp_reboot_me(self):
+        """3060 幫手：重新開機（只有幫手版、只有使用者按了按鈕才會走到這裡）."""
+        if not self._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+        if os.name != 'nt': return {'ok': False, 'message': '只有 Windows 能重開'}
+        try:
+            try: self._buddy_write(True)                                        # 重開後讓 ComfyRemote 知道 TikLive 要被打開
+            except Exception: pass
+            self._wd_log('🤝 照 1060 的要求：5 秒後重新開機')
+            subprocess.Popen(['shutdown', '/r', '/t', '5', '/f'], creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as ex: return {'ok': False, 'message': f'重開不了：{ex}'}
+        return {'ok': True, 'message': '叫 3060 重新開機了'}
 
     def _hlp_push_ffmpeg(self):
         """V1.4.12 3060 沒有 FFmpeg（安裝包裡沒有）→ 把這台的傳過去（約 100 MB，只傳一次）."""
