@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.16"
+APP_VERSION = "1.4.17"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44325,9 +44325,10 @@ exit /b 1
                 if _app_closing() or time.time() - t_ > 900: return False
                 time.sleep(2)
         try:
+            stg = self._hlp_stage(paths, sid, u)                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
-                pth = Path(str(pth)); size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
-                self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {pth.name}（{size / 1e9:.1f} GB）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
+                onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
+                self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
                     while off < size:
                         if not wait_free(drv): raise RuntimeError('電腦一直很忙，先不傳')
@@ -44338,9 +44339,9 @@ exit /b 1
                         off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
-                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': pth.name[:120], 'sid': sid}, timeout=30)
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
-                jobs.append((pth.name, jid)); tot += size
+                jobs.append((onm, jid)); tot += size
             self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
             left = dict(jobs); miss = 0; t1 = time.time()
             while left:
@@ -44372,6 +44373,41 @@ exit /b 1
             self._jh_log(f'@{u} #{sid} 🤝 幫手看動作沒成功（{ex}），這台自己看')
         finally:
             S['cur'] = ''; self._jh_S()['pz'] = ''
+            for v in (locals().get('stg') or {}).values():                     # 3060 收到、看完（或失敗）→ C 槽那份就刪；原本的檔一直都在 HDD
+                try: Path(v).unlink()
+                except Exception: pass
+        return out
+
+    def _hlp_stage_dir(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_stage'
+
+    def _hlp_stage(self, paths, sid, u):
+        """V1.4.17 使用者：「HDD → 1060 的 C 槽 → 3060 的 SSD」。HDD 上的檔先照共用限速複製到 C 槽中繼，再從 C 槽全速傳給 3060；
+        C 槽剩不到 100 GB、或中繼已經放了 40 GB 就不搬（直接從 HDD 傳）。回 {原路徑: C 槽那份}."""
+        out = {}
+        D = self._hlp_stage_dir()
+        try:
+            D.mkdir(parents=True, exist_ok=True)
+            for f in D.glob('*'):
+                try:
+                    if time.time() - f.stat().st_mtime > 86400: f.unlink()      # 一天以上沒用到的（程式中途關掉留下的）
+                except Exception: pass
+        except Exception: return out
+        with self.__dict__.setdefault('_hlp_stlk', threading.Lock()):          # 一次只從 HDD 搬一份（HDD 不要同時被兩邊讀）
+            for pth in paths:
+                p = Path(str(pth))
+                try:
+                    if not self._jh_hdd_drv(p): continue                        # 本來就在 SSD 上：不用搬
+                    sz = p.stat().st_size; used = sum(f.stat().st_size for f in D.glob('*') if f.is_file())
+                    if shutil.disk_usage(str(D)).free - sz < 100e9 or used + sz > 40e9: continue
+                    while self._jh_scan_pause(self._jh_hdd_drv(p)):             # HDD 忙（轉檔、搬檔）就先等
+                        if _app_closing(): return out
+                        time.sleep(5)
+                    dst = D / f'{sid}_{os.urandom(4).hex()}{p.suffix}'
+                    self.__dict__.setdefault('_hlp_s', {})['cur'] = f'#{sid} 從 HDD 搬到 C 槽中繼：{p.name}（{sz / 1e9:.1f} GB）'
+                    _thr_copy(p, dst); out[str(pth)] = str(dst)
+                except Exception as ex:
+                    try: self._jh_log(f'@{u} #{sid} 搬到 C 槽中繼沒成功（{ex}），直接從 HDD 傳')
+                    except Exception: pass
         return out
 
     # ----- V1.4.03 兩台同時做：這台照常一條線，幫手另外一條線從排隊的「另一頭」拿（使用者 12/10：1060 永遠有一個在做、中繼也有一個在排）-----
