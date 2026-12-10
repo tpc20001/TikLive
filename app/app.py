@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.20"
+APP_VERSION = "1.4.21"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44235,6 +44235,7 @@ exit /b 1
         b = self._hlp_base()
         if not b: raise RuntimeError('還沒設定幫手電腦的網址')
         h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
+        if h['X-Pw']: h['X-TLM-PW'] = h['X-Pw']                                 # V1.4.21 幫手設了網頁密碼、網址沒帶代碼時：讀資料（GET）也要帶密碼，不然 401
         if raw is not None: body = raw; h['Content-Type'] = 'application/octet-stream'
         elif data is not None: d = dict(data); d['pw'] = h['X-Pw']; body = json.dumps(d).encode('utf-8'); h['Content-Type'] = 'application/json'
         else: body = None
