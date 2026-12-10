@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.09"
+APP_VERSION = "1.4.10"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -20275,6 +20275,11 @@ try { NLConnect | Out-Null; Unset
         try: self.statusBar().showMessage(f'已更新至 V{APP_VERSION}（⚡ 輕量更新，畫面沒有重整）· 監控與錄音持續進行中')
         except Exception: pass
         try: self.upd_current.setText(f'目前版本：V{APP_VERSION}')
+        except Exception: pass
+        try: self.setWindowTitle(f"TikLive Monitor V{APP_VERSION}　·　{self.pc_role_name()}")   # V1.4.10 輕量更新也改標題列的版本號（之前只有重建視窗才改）
+        except Exception: pass
+        try:
+            if self._tray: self._tray.setToolTip(f"TikLive {'幫手版（3060）' if self._hlp_role() else 'Monitor'} V{APP_VERSION}")
         except Exception: pass
 
     def _upd_pyplan(self):
