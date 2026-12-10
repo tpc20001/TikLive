@@ -913,6 +913,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_info()); return True
     if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
         J(win._hlp_stat(str(q.get('id', '')))); return True
+    if name == 'helper/kvm' and method == 'GET':                         # V1.3.97 🖱 無邊界滑鼠狀態（只讀）
+        J(win._kvm_pub()); return True
     if name == 'helper/live' and method == 'GET':                        # V1.3.95 精簡畫面：幫手電腦現在在幹嘛（只讀）
         _bg(win, sock, win._hlp_live); return True
     if name == 'helper/cfg' and method == 'GET':                         # V1.3.94 這台的幫手設定（密碼不回傳）
@@ -1064,6 +1066,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_cancel(str(d.get('id', '')))); return True
     if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定
         J(win._hlp_cfg_set(d)); return True
+    if name == 'helper/kvmset':                                          # V1.3.97 🖱 無邊界滑鼠開關／另一台在左還右
+        J(win._kvm_set(d)); return True
     if name == 'helper/role':                                            # V1.3.96 這台設成幫手版（Light，不監控）／改回一般版
         J(win._hlp_role_set(bool(d.get('on')))); return True
     if name == 'helper/wake':                                            # V1.3.94 你按「喚醒」才送（程式不會自己叫醒）

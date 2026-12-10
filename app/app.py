@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.96"
+APP_VERSION = "1.3.97"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -26201,6 +26201,8 @@ try { NLConnect | Out-Null; Unset
         if self._hlp_role() and not self.__dict__.get('_hlp_dlg'):              # V1.3.96 幫手版：開精簡小視窗
             try: self._hlp_role_ui()
             except Exception: pass
+        try: self._kvm_tick()                                                   # V1.3.97 🖱 無邊界滑鼠：幫手上線就接好
+        except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
         except Exception: pass
         try: self._bg_takeover_tick()                                           # V1.2.55 熱更新留下的舊版常駐迴圈交給新版
@@ -44005,6 +44007,10 @@ exit /b 1
                 lines = [f"轉字幕元件：{'✔ ' + str(I.get('gpu')) + '、' + str(I.get('model')) if I.get('stt') else '✖ 還沒裝好（完整畫面 → 工具 → 語音轉字幕）'}"]
                 lines.append('現在：' + ('、'.join(f"{'🎙 轉字幕中' if x.get('st') == 'run' else '⏳ 等著'}（{x.get('min') or '?'} 分鐘的聲音）{x.get('pct', 0)}%" for x in J) if J else '沒事做（等 24 小時那台傳工作過來）'))
                 lines.append(f"這次開著以來幫忙轉完 {I.get('done6h', 0)} 場")
+                try:
+                    k = self._kvm_pub()
+                    lines.append('🖱 無邊界滑鼠：' + ((f"已接上 {k.get('peer')}" + ('（現在由那台的滑鼠控制這台）' if k.get('mode') == 'controlled' else '') + f"｜滑鼠推到{'左' if k.get('side') == 'left' else '右'}邊就過去、Ctrl+Alt+{'←' if k.get('side') == 'left' else '→'} 也可以") if k.get('conn') else ('等 24 小時那台連過來' if k.get('alive') else (k.get('why') or '沒開'))))
+                except Exception: pass
                 lb.setText('\n'.join(lines))
             except Exception as ex: lb.setText(f'讀不到狀態：{ex}')
         tm = QTimer(dlg); tm.timeout.connect(upd); tm.start(3000); upd()
@@ -44219,6 +44225,124 @@ exit /b 1
                 if p and p.poll() is None: p.kill()
             except Exception: pass
         return {'ok': True}
+    # ---------- V1.3.97 🖱 無邊界滑鼠：TikLive 自己的（不用微軟那套），幫手電腦一上線就自動接好 ----------
+    # 攔鍵盤滑鼠的是另一支小程式（TikLiveMonitor.exe --kvm）：它當掉 Windows 會把滑鼠還給這台；錄影主程式不碰鍵盤滑鼠。
+    KVM_PORT = 24850
+
+    def _kvm_cfg(self):
+        c = self._hlp_cfg()
+        return {'on': c.get('kvm', True) is not False, 'side': c.get('kvm_side') if c.get('kvm_side') in ('left', 'right') else 'right',
+                'edge': c.get('kvm_edge', True) is not False, 'clip': c.get('kvm_clip', True) is not False}
+
+    def _kvm_want(self):
+        """要跑哪一種：幫手版那台「聽」、24 小時那台「連過去」；回 (role, host, secret) 或 (None, 原因)."""
+        k = self._kvm_cfg()
+        if os.name != 'nt': return None, '只有 Windows 能用'
+        if not k['on']: return None, '關著'
+        if self._hlp_role():
+            rec = str(self.ui_settings.value('web_pw', '') or '')
+            if ':' not in rec: return None, '這台（幫手）要先設網頁密碼'
+            return ('listen', '', rec), ''
+        b = self._hlp_base()
+        if not b: return None, '還沒設定幫手電腦的網址'
+        pw = str(self._hlp_cfg().get('pw') or '')
+        if not pw: return None, '還沒填幫手電腦的網頁密碼'
+        from urllib.parse import urlparse
+        h = urlparse(b).hostname or ''
+        if not h: return None, '幫手電腦的網址看不懂'
+        return ('connect', h, pw), ''
+
+    def _kvm_state(self):
+        try: s = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'kvm_state.json').read_text(encoding='utf-8'))
+        except Exception: s = {}
+        return s if isinstance(s, dict) else {}
+
+    def _kvm_alive(self, s=None):
+        s = s if s is not None else self._kvm_state()
+        P = self.__dict__.get('_kvm_p')
+        if P is not None:
+            try: return P.poll() is None
+            except Exception: pass
+        return bool(s.get('pid')) and time.time() - float(s.get('t') or 0) < 10
+
+    def _kvm_write_cfg(self, role):
+        k = dict(self._kvm_cfg()); k['role'] = role or ''
+        if not role: k['on'] = False
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'kvm_cfg.json'; p.parent.mkdir(parents=True, exist_ok=True)
+            old = p.read_text(encoding='utf-8') if p.exists() else ''
+            new = json.dumps(k, ensure_ascii=False)
+            if old != new: tp = p.with_suffix('.tmp'); tp.write_text(new, encoding='utf-8'); os.replace(tp, p)
+        except Exception: pass
+
+    def _kvm_kill(self):
+        P = self.__dict__.pop('_kvm_p', None); pid = self._kvm_state().get('pid')
+        try:
+            if P is not None and P.poll() is None: P.kill()
+            elif pid and self.__dict__.get('_kvm_sig'): os.kill(int(pid), 9)
+        except Exception: pass
+        self.__dict__['_kvm_sig'] = None
+
+    def _kvm_tick(self):
+        """每分鐘（_anom_tick）：該跑沒跑 → 開；不該跑 → 關；設定換了 → 重開. 只看小檔，不連網路."""
+        w, why = self._kvm_want()
+        self.__dict__['_kvm_why'] = why
+        self._kvm_write_cfg(w[0] if w else '')
+        if not w:
+            if self.__dict__.get('_kvm_p') is not None or self.__dict__.get('_kvm_sig'): self._kvm_kill()
+            return
+        import hashlib as _h
+        sig = _h.sha256(('|'.join(w)).encode('utf-8')).hexdigest()[:16]
+        if self.__dict__.get('_kvm_sig') not in (None, sig): self._kvm_kill()
+        if self._kvm_alive() and self.__dict__.get('_kvm_sig') == sig: return
+        self._kvm_launch(w, sig)
+
+    def _kvm_launch(self, w, sig):
+        role, host, secret = w
+        ex = Path(sys.executable).resolve().parent
+        if any((ex / 'UPDATE').glob('*.zip')) or (ex / 'UPDATE' / 'shell_new').exists():
+            self.__dict__['_kvm_why'] = '有更新包等著套用，先不開（重開程式後就好）'; return     # 啟動器會先套用更新包：不能讓這支去碰
+        if getattr(sys, 'frozen', False): cmd = [sys.executable, '--kvm', role]
+        else: cmd = [sys.executable, str(Path(__file__).resolve()), '--kvm', role]
+        if role == 'connect': cmd.append(host)
+        cmd += ['--ppid', str(os.getpid())]
+        env = dict(os.environ); env['TLM_KVM_SECRET'] = secret
+        try:
+            P = subprocess.Popen(cmd, env=env, cwd=str(ex), creationflags=0x08000000, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        except Exception as e:
+            self.__dict__['_kvm_why'] = f'開不起來：{e}'[:120]; return
+        self.__dict__['_kvm_p'] = P; self.__dict__['_kvm_sig'] = sig; self.__dict__['_kvm_t0'] = time.time()
+        try: self._wd_log(f'🖱 無邊界滑鼠開了（{"等 24 小時那台連過來" if role == "listen" else "連到幫手 " + host}）')
+        except Exception: pass
+        def guard():                                                            # 它不動了（10 秒沒寫狀態）→ 直接關掉，滑鼠一定回到這台
+            time.sleep(15)
+            while P.poll() is None:
+                s = self._kvm_state()
+                if int(s.get('pid') or 0) == P.pid and time.time() - float(s.get('t') or 0) > 10:
+                    try: P.kill(); self._wd_log('🖱 無邊界滑鼠 10 秒沒反應，關掉（滑鼠回到這台；下一分鐘再開）')
+                    except Exception: pass
+                    break
+                time.sleep(3)
+        threading.Thread(target=guard, name='TikLiveKvmGuard', daemon=True).start()
+
+    def _kvm_pub(self):
+        s = self._kvm_state(); k = self._kvm_cfg(); w, why = self._kvm_want(); al = self._kvm_alive(s)
+        return {'ok': True, 'cfg': k, 'role': (w[0] if w else ''), 'why': why or self.__dict__.get('_kvm_why') or '', 'alive': al,
+                'conn': bool(al and s.get('conn')), 'mode': s.get('mode') if al else '', 'peer': s.get('peer_name') or s.get('peer') or '', 'since': s.get('since'),
+                'sw': s.get('sw', 0), 'err': s.get('err', '') if al else '', 'side': s.get('side') or k['side']}
+
+    def _kvm_set(self, d):
+        c = dict(self._hlp_cfg())
+        if 'on' in d: c['kvm'] = bool(d.get('on'))
+        if d.get('side') in ('left', 'right'): c['kvm_side'] = d.get('side')
+        if 'edge' in d: c['kvm_edge'] = bool(d.get('edge'))
+        if 'clip' in d: c['kvm_clip'] = bool(d.get('clip'))
+        try:
+            p = self._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(c, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+        except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
+        self.__dict__['_hlp_c'] = c
+        threading.Thread(target=lambda: (time.sleep(0.2), self._ui_call.emit(self._kvm_tick)), daemon=True).start()
+        return {'ok': True, 'message': '存好了（幾秒內生效）'}
 
     def _stt_catchup_block(self):
         """V1.3.92 使用者 12/10「轉字幕一直在等」：清倉模式（rec.catchup，預設開）會把背景轉字幕整個停掉，但 C／I 早就清空了還一直停著.
@@ -54002,7 +54126,17 @@ def _startup_wal_tidy(app):
     _startup_log(f'BOOT WAL tidy done {res}')
 
 
+def _kvm_entry():
+    """V1.3.97 TikLiveMonitor.exe --kvm …：只跑無邊界滑鼠小程式（不開視窗、不監控）."""
+    try: return _side_module('kvm_agent').run(sys.argv, str(Path(PACKAGE_ROOT) / '_DB_SSD'))
+    except Exception:
+        try: _startup_log('KVM failed ' + traceback.format_exc()[-600:])
+        except Exception: pass
+        return 1
+
+
 def main():
+    if '--kvm' in sys.argv: sys.exit(_kvm_entry())
     _startup_log('BOOT begin')
     try:
         _set_windows_app_user_model_id()

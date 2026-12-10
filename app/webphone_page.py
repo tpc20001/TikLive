@@ -2745,7 +2745,7 @@ function drawSetSearch(){const q=(S.setQ||"").trim().toLowerCase(),sb=$("#sbody"
     setTimeout(()=>{const el=document.querySelector(`#sbody [data-k="${CSS.escape(k)}"]`);const row=el&&(el.closest(".si,.pi,.prow")||el);if(row){row.scrollIntoView({block:"center"});row.classList.add("sflash");setTimeout(()=>row.classList.remove("sflash"),1800);}},350);};}
 /* ---------------- V0.6.95 工具（主頁分頁）：原本放在設定左邊的工作流 ---------------- */
 const TOOLS=[["緊急事件",[["emg","🚨","緊急處理","C／I 槽堆積、轉檔與搬檔進度、速度、模式、顯示卡"]]],["🧪 實驗工作區",[["exp","🧪","實驗工作區","新想法先放這裡：同一件事的幾種做法並排，A／B 對照自動比較"]]],["資料",[["gift","🎁","送禮者","誰送了多少、送禮排行、每位的紀錄"],["hrank","🏆","主播收禮排行","每位主播收了多少鑽石、裡面誰送最多（送禮者反過來看）"]]],["影片工具",[["fxh","🎬","精彩畫面","所有剪好的片段一頁看（禮物片段、剪輯成品、手機特效剪輯、禮物陣列、GIF…）：點一下就播、往上滑看下一支、⬇ 存到這台"],["vg","▦","檔案總管（影片快速瀏覽 v2）","每幾秒一張圖排滿畫面，選起來初剪；上面分頁也可以直接進"],["tkd","📥","TKDownloader","新增主播頁貼影片網址下載的短影片：篩選、播放、存到手機"],["igd","📸","IGDownloader","新增主播頁貼 IG 網址下載的照片／影片：篩選、看、存到手機"],["feat","⏯","精選／審核 開關","暫停省效能（功能保留），之後在這裡再打開"],["sp","✂","批量剪輯","選主播＋禮物，一次剪很多段"],["org","🗂","整理 MP4","依保存等級／已剪輯過的，一次刪 MP4"],["shp","📸","批量截 20 張","歷史場次先截好 20 張圖（不用等刪 MP4）"],["yt","▶","YouTube 上傳","自動上傳（不公開）、拿到網址後移到暫放"],["pfx","📲","手機錄特效","一支安卓手機接電腦：主播開播自動打開直播間、錄下有禮物特效的手機畫面（scrcpy）"],["gav","🎛","禮物陣列影片","手機特效的禮物排成陣列：5 張預覽挑、一起循環播、每格 ±0.1 秒對齊、選排法輸出 MP4"],["phr","📱","手機錄屏","從外接硬碟限速匯入手機錄的畫面，用聲音自動對上是哪一場，回放可以切換版本"],["cul","🌐","Chrome 上傳限速","看 K 槽忙不忙自動調 Chrome 的上傳速度"],["stt","🎙","語音轉字幕","下播後自動轉；進度、效能上限"]]],
-  ["電腦與連線",[["hlp","🤝","幫手電腦（喚醒＋分擔轉字幕）","家裡另一台電腦：你按「喚醒」叫醒它、讓它幫忙轉字幕（全速），這台慢慢做的就變快"],["res","📊","效能紀錄與背景工作","每分鐘記一筆：CPU、顯示卡、硬碟、記憶體，和精華／轉字幕／精選在跑還是在等、為什麼等；顯示卡夠不夠"],["bg","🖥","後台狀態","現在在跑什麼、排隊什麼，可以取消"],["stat","📈","開播統計","主播什麼時候開播、播多久"],["prof","🧭","主播特性","習慣、PK 比例、你標的等級、錄到幾成 → 建議"],["csv","📤","匯出場次表（Excel）","最近 7／30／90 天或一年的場次，或只匯出某位主播，CSV 直接用 Excel 開"],["dtl","📅","一天的時間軸","今天（或任一天）每位主播幾點播到幾點、錄到哪裡、漏了開頭沒有"],["ythold","🗑","YouTube 已上傳-刪除隔離區","傳好 YouTube 的原檔都在這：逐項抽查 YouTube／原檔，沒問題就一次全部刪"],["mig","💽","E → R 搬硬碟","把 E 槽整顆慢慢複製到 R 槽（斷電安全），最後一次切換"],["merge","⧉","合併重複場次","程式重開、斷電切成好幾段的同一場直播，合成一場（影片照時間接著播）"],["gsd","🎛","顯示卡供需","顯示卡每天閒多久、忙多久；字幕每天錄到的量轉不轉得完（要不要換顯示卡看這裡）"],["hp","🩺","一頁健檢","所有要處理／要留意的事一次看，加上記憶體、熱更新、備份、字幕搜尋庫等數字"],["host","👤","主播總覽","選一位主播：開播時段、下次可能開播、等級、禮物、筆記、最近場次"],["dhh","🩺","硬碟健康紀錄","每顆硬碟 30 天的溫度、讀寫錯誤趨勢；錯誤一直變多就該換了"],["hevc","🧪","HEVC 壓縮試算","拿一分鐘影片用顯示卡壓成 H.265，看能省多少空間、畫質比較（只試，不動原檔）"],["act","🕘","自動處理紀錄","程式自己做了什麼：刪除、YouTube、手機錄屏、自動分級、備份、重開"],["sbk","🗂","小檔備份","每天自動備份設定／分級／YouTube 排隊／手機錄屏紀錄，可以下載"],["chv","🆕","版本與更新","這次更新了什麼：可以搜尋、依版本收合，新的標 🆕"],["wkr","📰","每週報告","上週錄了多少、錄到幾成、最精彩的 5 段"],["cg","🚦","連線管控","排隊、被限制時自動放慢"],["conn","🩺","連線狀況","每位主播的連線情形"],["logx","📋","LOG 與問題","錯誤紀錄、異常、自動處理結果"],["rules","📖","規則說明","程式實際怎麼做：等級、刪除、YouTube、回放延遲、控溫…"]]],
+  ["電腦與連線",[["hlp","🤝","幫手電腦（喚醒＋轉字幕＋無邊界滑鼠）","家裡另一台電腦：你按「喚醒」叫醒它、讓它幫忙轉字幕（全速）；兩台共用一組滑鼠鍵盤，推到螢幕邊緣就過去"],["res","📊","效能紀錄與背景工作","每分鐘記一筆：CPU、顯示卡、硬碟、記憶體，和精華／轉字幕／精選在跑還是在等、為什麼等；顯示卡夠不夠"],["bg","🖥","後台狀態","現在在跑什麼、排隊什麼，可以取消"],["stat","📈","開播統計","主播什麼時候開播、播多久"],["prof","🧭","主播特性","習慣、PK 比例、你標的等級、錄到幾成 → 建議"],["csv","📤","匯出場次表（Excel）","最近 7／30／90 天或一年的場次，或只匯出某位主播，CSV 直接用 Excel 開"],["dtl","📅","一天的時間軸","今天（或任一天）每位主播幾點播到幾點、錄到哪裡、漏了開頭沒有"],["ythold","🗑","YouTube 已上傳-刪除隔離區","傳好 YouTube 的原檔都在這：逐項抽查 YouTube／原檔，沒問題就一次全部刪"],["mig","💽","E → R 搬硬碟","把 E 槽整顆慢慢複製到 R 槽（斷電安全），最後一次切換"],["merge","⧉","合併重複場次","程式重開、斷電切成好幾段的同一場直播，合成一場（影片照時間接著播）"],["gsd","🎛","顯示卡供需","顯示卡每天閒多久、忙多久；字幕每天錄到的量轉不轉得完（要不要換顯示卡看這裡）"],["hp","🩺","一頁健檢","所有要處理／要留意的事一次看，加上記憶體、熱更新、備份、字幕搜尋庫等數字"],["host","👤","主播總覽","選一位主播：開播時段、下次可能開播、等級、禮物、筆記、最近場次"],["dhh","🩺","硬碟健康紀錄","每顆硬碟 30 天的溫度、讀寫錯誤趨勢；錯誤一直變多就該換了"],["hevc","🧪","HEVC 壓縮試算","拿一分鐘影片用顯示卡壓成 H.265，看能省多少空間、畫質比較（只試，不動原檔）"],["act","🕘","自動處理紀錄","程式自己做了什麼：刪除、YouTube、手機錄屏、自動分級、備份、重開"],["sbk","🗂","小檔備份","每天自動備份設定／分級／YouTube 排隊／手機錄屏紀錄，可以下載"],["chv","🆕","版本與更新","這次更新了什麼：可以搜尋、依版本收合，新的標 🆕"],["wkr","📰","每週報告","上週錄了多少、錄到幾成、最精彩的 5 段"],["cg","🚦","連線管控","排隊、被限制時自動放慢"],["conn","🩺","連線狀況","每位主播的連線情形"],["logx","📋","LOG 與問題","錯誤紀錄、異常、自動處理結果"],["rules","📖","規則說明","程式實際怎麼做：等級、刪除、YouTube、回放延遲、控溫…"]]],
   ["主播與畫面",[["cats","🗂","主播分類","分類顏色、資料夾"],["gfx","🎁","送禮動畫","直播畫面上的送禮動畫"]]]];
 function toolName(k){if(k==="host")return "👤 主播總覽";if(k==="gifs")return "🎞 GIF 製作";for(const [,L] of TOOLS)for(const x of L)if(x[0]===k)return x[1]+" "+x[2];return "工具";}
 /* V0.7.42.026 智慧功能狀態：點一行跳到那一頁 */
@@ -2920,7 +2920,10 @@ const RULES=[
   {t:"場次合併（⧉ 合併重複場次）",d:RU_F([["第 1 段","#4dc9ff"],["第 2 段","#4dc9ff"],["第 3 段","#4dc9ff"],["⧉ 合併 → 1 場","#45d483"]])+"<ul><li>同一位主播、<b>TikTok 開播時間一樣（相差 "+RU_V('history.merge_tol','秒',60)+"內）</b>＝同一場直播，只是程式重開、斷電、斷線被切開。</li><li>合併後留言、禮物、送禮者、觀看人數都歸到同一場；<b>影片不重新輸出</b>，回放照時間一段接一段播，中間沒錄到的自動跳過。留下編號最大的那一場。</li><li>合併前自動備份資料庫；直播中的場次不會動（等它下播）。</li></ul>"},
   {t:"搬硬碟（E → R，已完成）",d:"<ul><li>先複製、每個檔讀回來比對一樣才算數 → 第一輪搬完自動切換（錄影不停）→ 舊硬碟上的逐一確認後刪 → 「搬硬碟完成」。</li><li>舊硬碟上剩的十幾 GB 是 Windows 自己的（回收筒、系統還原、檔案系統本身），格式化就清掉。</li></ul>"}]},
  {k:"dev",i:"📱",c:"#9aa5b3",t:"手機、平板、網頁版",s:[
-  {t:"差別",d:"<ul><li>手機版與平板版是同一個 App，右上角切換；除了回放（平板 4 格），其他畫面一樣。</li><li>網頁版（電腦瀏覽器）：右下角可以調滾輪倍數（×0.5～×8）、「滾輪 ∿」絲滑開關、介面大小。每個瀏覽器自己記。</li><li>會改東西的操作（更新、刪除、合併、設定）都要密碼；只看的不用。</li></ul>"}]}
+  {t:"差別",d:"<ul><li>手機版與平板版是同一個 App，右上角切換；除了回放（平板 4 格），其他畫面一樣。</li><li>網頁版（電腦瀏覽器）：右下角可以調滾輪倍數（×0.5～×8）、「滾輪 ∿」絲滑開關、介面大小。每個瀏覽器自己記。</li><li>會改東西的操作（更新、刪除、合併、設定）都要密碼；只看的不用。</li></ul>"}]},
+ {k:"hlp",i:"🤝",c:"#45d483",t:"幫手電腦（3060 幫手版）與無邊界滑鼠",s:[
+  {t:"喚醒與分擔",d:"<ul><li>只有你按「⏰ 喚醒」才叫醒幫手電腦，程式不會自己叫醒。</li><li>幫手醒著、轉字幕元件裝好 → 這台的轉字幕交給它；連不到或失敗 → 這台照舊自己轉，錄影不受影響。</li><li>幫手版：不監控主播、不加主播；24 小時那台在監控，設不成幫手版。</li></ul>"},
+  {t:"🖱 無邊界滑鼠",d:"<ul><li>幫手版一開、兩台設好網頁密碼 → 自動接上，不用按。只連區網和 Tailscale。</li><li>滑鼠推到螢幕邊緣（上下角落不算）就過去，推回來就回來；或 Ctrl+Alt+→ 過去、Ctrl+Alt+← 回來。切過去時剪貼簿文字一起帶過去。</li><li>攔滑鼠鍵盤的是另一支小程式（不在錄影主程式裡）。卡住時：手上這台按 Ctrl+Alt+← 一定回來；另一台 3 秒沒回應自動回來；Ctrl+Alt+Del 也會回來；小程式 10 秒沒反應主程式直接關掉它。</li><li>被控制的那台：連線一斷，還按著的鍵和滑鼠鍵全部放開。</li></ul>"}]}
 ];
 async function rulesMount(root){if(!root)return;
   const st=(()=>{try{return JSON.parse(localStorage.getItem("tlm_rules_open")||"{}")||{};}catch(e){return {};}})();
@@ -3069,6 +3072,7 @@ async function hpMount(root){root.innerHTML='<div class="sbkE">檢查中…</div
 /* V1.3.94 🤝 幫手電腦：設定、喚醒、測試；在幫手那台打開這頁，上面會顯示「這台的網址」給你抄 */
 async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   root.innerHTML='<div class="sbkE">讀取中…</div>';let j;try{j=await A("/api/pc/helper/cfg");}catch(e){j=null;}if(!root.isConnected)return;if(!j||!j.ok){root.innerHTML='<div class="sbkE">讀不到（主程式還沒更新到 V1.3.94？）</div>';return;}
+  let kv=null;try{kv=await A("/api/pc/helper/kvm");}catch(e){kv=null;}if(!root.isConnected)return;kv=kv||{};const kc=kv.cfg||{};
   const me=j.me||{},S=j.stat||{},ago=t=>t?Math.max(0,Math.round((Date.now()/1000-t)/60))+" 分鐘前":"—",myUrl=location.origin+(typeof B==="string"?B:"");
   root.innerHTML=`<div class="hlpW"><div class="dtlT"><b>🤝 幫手電腦</b></div>
   <div class="resV"><p>家裡另一台電腦（例如 3060）裝同一套 TikLive，平常讓它睡覺。你需要快一點的時候按 <b>⏰ 喚醒</b>，它醒來後這台的轉字幕會交給它全速做（錄音取出成 WAV、經區網傳過去，轉好傳回 SRT）。<b>程式不會自己叫醒它</b>；它沒醒、連不到或出錯，這台照舊自己慢慢轉，錄影完全不受影響。</p></div>
@@ -3083,11 +3087,21 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     <div class="hlpBt"><button class="pill" data-a="save">💾 儲存</button><button class="pill" data-a="wake">⏰ 喚醒幫手電腦</button><button class="pill" data-a="test">🔌 測試連線</button></div>
     <div class="hlpMsg"></div>
     <p class="hlpSt">幫手做完 ${S.done||0} 場（${Math.round((S.audio||0)/60)} 分鐘的聲音、花 ${Math.round((S.sec||0)/60)} 分鐘）· 失敗 ${S.fail||0} · 上次連到 ${ago(S.last_ok)} · 上次喚醒 ${ago(S.woke)}${S.cur?` · 現在：${ew(S.cur)}`:""}${S.last_err?`<br>上次的問題：${ew(S.last_err)}`:""}</p></div>
+  <div class="hlpBox"><b>🖱 無邊界滑鼠（兩台共用一組滑鼠鍵盤）</b>
+    <p>${!kv.ok?"讀不到（主程式還沒更新到 V1.3.97？）":kv.conn?`<b style="color:#45d483">✔ 已接上 ${ew(kv.peer)}</b>${kv.mode==="remote"?" · 現在在控制那台":kv.mode==="controlled"?" · 現在被那台控制":""}`:kv.alive?(kv.role==="listen"?"等 24 小時那台連過來…":"連幫手電腦中…")+(kv.err?`<br><small>${ew(kv.err)}</small>`:""):`沒在跑：${ew(kv.why||"—")}`}</p>
+    <p>幫手電腦一開（幫手版、設好網頁密碼），兩台會<b>自己接上</b>，不用按。滑鼠推到螢幕邊緣（上下角落不算）就跑到另一台，推回來就回來；也可以按 <b>Ctrl+Alt+→</b> 過去、<b>Ctrl+Alt+←</b> 回來（另一台在左邊就反過來）。切過去時剪貼簿的文字會一起帶過去。</p>
+    <p><small>卡住也不怕：手上這台按 Ctrl+Alt+← 一定回得來；另一台 3 秒沒回應自動回來；按 Ctrl+Alt+Del 再取消也會回來。攔滑鼠的是另一支小程式，它當掉滑鼠會自動還給這台，錄影不受影響。系統管理員權限的視窗（例如工作管理員）在被控制那台可能點不到。</small></p>
+    <label class="hlpC"><input type="checkbox" data-kk="on" ${kc.on!==false?"checked":""}> 開著（幫手上線就自動接上）</label>
+    <label class="hlpC"><input type="checkbox" data-kk="edge" ${kc.edge!==false?"checked":""}> 推到螢幕邊緣就切換（關掉＝只用快速鍵）</label>
+    <label class="hlpC"><input type="checkbox" data-kk="clip" ${kc.clip!==false?"checked":""}> 剪貼簿文字一起帶過去</label>
+    ${me.role==="helper"?"":`<p>幫手電腦放在這台的：<button class="pill${kc.side==="left"?" on":""}" data-a="kside" data-s="left">⬅ 左邊</button><button class="pill${kc.side!=="left"?" on":""}" data-a="kside" data-s="right">右邊 ➡</button></p>`}
+    <div class="hlpBt"><button class="pill" data-a="ksave">💾 儲存滑鼠設定</button></div></div>
   <div class="resV"><p><b>喚醒要先在幫手那台設定一次：</b>BIOS 打開「Wake on LAN／PCI-E 喚醒」；裝置管理員 → 網路卡 → 內容 →「電源管理」勾「允許這個裝置喚醒電腦」「只允許 Magic Packet」、「進階」把 Wake on Magic Packet 開啟；控制台 → 電源選項 → 關閉「快速啟動」。要用網路線（Wi-Fi 大多叫不醒）。</p><p>之後：精華、精彩這些也能分給幫手（下一步再做）。</p></div></div>`;
   const msg=t=>{const m=root.querySelector(".hlpMsg");if(m)m.innerHTML=t;};
   root.onclick=async e=>{const b=e.target.closest("[data-a]");if(!b)return;b.disabled=true;
     try{if(b.dataset.a==="save"){const d={};root.querySelectorAll("[data-k]").forEach(x=>{d[x.dataset.k]=x.type==="checkbox"?x.checked:x.value;});const r=await kPost("/api/pc/helper/cfgset",d);msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok)setTimeout(()=>hlpMount(root),700);}
       else if(b.dataset.a==="roleon"||b.dataset.a==="roleoff"){if(b.dataset.a==="roleon"&&!confirm("把這台設成幫手版？\n不會監控主播、不加主播，畫面只顯示它在幫忙做什麼。\n（24 小時錄影那台不要按這個）"))return;const r=await kPost("/api/pc/helper/role",{on:b.dataset.a==="roleon"});msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok){setTimeout(()=>hlpMount(root),600);if(b.dataset.a==="roleon")setTimeout(hlpSelfOpen,800);}}
+      else if(b.dataset.a==="ksave"||b.dataset.a==="kside"){const d={};root.querySelectorAll("[data-kk]").forEach(x=>{d[x.dataset.kk]=x.checked;});if(b.dataset.s)d.side=b.dataset.s;const r=await kPost("/api/pc/helper/kvmset",d);msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok)setTimeout(()=>hlpMount(root),2500);}
       else if(b.dataset.a==="self"){hlpSelfOpen();}
       else if(b.dataset.a==="wake"){const r=await kPost("/api/pc/helper/wake",{});msg((r&&r.ok?"⏰ ":"✖ ")+ew((r&&r.message)||""));}
       else if(b.dataset.a==="test"){msg("連線中…");const r=await kPost("/api/pc/helper/test",{});msg(ew((r&&r.message)||"沒有回應"));}}finally{b.disabled=false;}};}
@@ -3887,10 +3901,11 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
 /* V1.3.96 幫手版（這台就是幫手）：整頁只看自己在幫忙做什麼；「完整畫面」才看到原本的 */
 function hlpSelfOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   const close=()=>{clearTimeout(tm);o.remove();};
-  const draw=async()=>{let I;try{I=await (typeof api==="function"?api:J)("/api/pc/helper/info");}catch(e){I=null;}if(!o.isConnected)return;I=I||{};const jobs=I.jobs||[];
+  const draw=async()=>{let I;try{I=await (typeof api==="function"?api:J)("/api/pc/helper/info");}catch(e){I=null;}if(!o.isConnected)return;I=I||{};const jobs=I.jobs||[];let K;try{K=await (typeof api==="function"?api:J)("/api/pc/helper/kvm");}catch(e){K=null;}if(!o.isConnected)return;K=K||{};
     o.innerHTML=`<div class="hlvTop"><b>🤝 幫手版（這台不監控主播）</b><button data-v="x">完整畫面</button></div>
       <div class="hlvBig">${jobs.length?'<b style="color:#45d483">正在幫忙</b>':'<b style="opacity:.75">待命中</b>'}<small>${I.stt?`${ew(I.gpu)} · 顯示卡 ${(I.gpu_use||[]).map(x=>x+"%").join(" / ")||"—"} · 模型 ${ew(I.model)}`:"✖ 轉字幕元件還沒裝好：按「完整畫面」→ 工具 → 語音轉字幕"}</small></div>
       <div class="hlvCard"><b>現在</b>${jobs.length?jobs.map(x=>`<div class="hlvJob"><span>${x.st==="run"?"🎙 轉字幕中":"⏳ 等著"}${x.min?` · ${x.min} 分鐘的聲音`:""}</span><i style="width:${Math.max(2,x.pct||0)}%"></i><em>${x.pct||0}%</em></div>`).join(""):'<p style="opacity:.7">沒事做（等 24 小時那台傳工作過來）</p>'}<p>這次開著以來幫忙轉完 ${I.done6h||0} 場</p></div>
+      <div class="hlvCard"><b>🖱 無邊界滑鼠</b><p>${K.conn?`<b style="color:#45d483">✔ 已接上 ${ew(K.peer)}</b>${K.mode==="controlled"?" · 現在由那台的滑鼠控制":""}`:K.alive?"等 24 小時那台連過來…":ew(K.why||"沒開")}</p></div>
       <div class="hlvCard"><b>這台的網址</b><p>抄到 24 小時那台的「工具 → 🤝 幫手電腦」：<br><code>${ew(location.origin+(typeof B==="string"?B:""))}</code></p></div>
       <div class="hlvBt"><button data-v="off">改回一般版</button></div>`;
     tm=setTimeout(draw,4000);};
@@ -3901,12 +3916,14 @@ function hlpSelfOpen(){if(document.getElementById("hlpLive"))return;const o=docu
 function hlpLiveOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   const close=()=>{clearTimeout(tm);o.remove();};
   const draw=async()=>{let j;try{j=await (typeof api==="function"?api:J)("/api/pc/helper/live");}catch(e){j=null;}if(!o.isConnected)return;
+    let K;try{K=await (typeof api==="function"?api:J)("/api/pc/helper/kvm");}catch(e){K=null;}if(!o.isConnected)return;K=K||{};
     const I=(j&&j.info)||{},jobs=I.jobs||[],mm=s=>Math.round((s||0)/60);
     const st=!j||!j.ok?'<b style="color:#ff6577">讀不到</b>':!j.set?"還沒設定幫手電腦":j.awake?`<b style="color:#45d483">醒著</b>`:`<b style="opacity:.7">睡著／連不到</b>`;
     o.innerHTML=`<div class="hlvTop"><b>🤝 幫手電腦</b><button data-v="x">↩ 回原本的畫面</button></div>
       <div class="hlvBig">${st}${j&&j.awake?`<small>${ew(I.gpu)} · 顯示卡 ${(I.gpu_use||[]).map(x=>x+"%").join(" / ")||"—"} · 模型 ${ew(I.model)}</small>`:""}</div>
       ${j&&j.awake?`<div class="hlvCard"><b>它正在做</b>${jobs.length?jobs.map(x=>`<div class="hlvJob"><span>${x.st==="run"?"🎙 轉字幕中":"⏳ 等著"}${x.min?` · ${x.min} 分鐘的聲音`:""}</span><i style="width:${Math.max(2,x.pct||0)}%"></i><em>${x.pct||0}%</em></div>`).join(""):'<p style="opacity:.7">沒事做</p>'}</div>`:""}
       <div class="hlvCard"><b>這台交給它的</b><p>${j&&j.cur?"現在："+ew(j.cur):"現在沒有"}${j&&!j.on?"（「讓它分擔轉字幕」沒打勾）":""}</p><p>做完 ${(j&&j.done)||0} 場（${mm(j&&j.audio)} 分鐘的聲音、花 ${mm(j&&j.sec)} 分鐘）· 失敗 ${(j&&j.fail)||0}</p><p>這台轉字幕排隊 ${(j&&j.q)||0} 場${j&&j.back?` · 還有 ${j.back} 場等著補轉`:""}</p>${j&&j.last_err?`<p style="opacity:.7">上次的問題：${ew(j.last_err)}</p>`:""}</div>
+      <div class="hlvCard"><b>🖱 無邊界滑鼠</b><p>${K.conn?`<b style="color:#45d483">✔ 已接上 ${ew(K.peer)}</b>${K.mode==="remote"?" · 現在在控制幫手電腦":""}`:K.alive?"等幫手電腦上線，一上線就自動接好":ew(K.why||"沒開")}</p></div>
       <div class="hlvBt">${j&&j.set&&!j.awake?'<button data-v="wake">⏰ 喚醒</button>':""}<button data-v="set">⚙ 幫手設定</button></div>`;
     tm=setTimeout(draw,4000);};
   o.onclick=async e=>{const b=e.target.closest("[data-v]");if(!b)return;if(b.dataset.v==="x"){close();return;}
