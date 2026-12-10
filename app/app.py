@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.98"
+APP_VERSION = "1.3.99"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27902,7 +27902,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             now = time.time(); r = self._logx_build(now - float(hours) * 3600, now)
             f = self._logx_dir() / r['name']; raw = f.read_bytes()
             if len(raw) > 45 * 1024 * 1024: raise RuntimeError(f'LOG 太大（{len(raw) / 1e6:.0f} MB），先不傳')
-            pc = re.sub(r'[^0-9A-Za-z_\-]+', '_', {'24/7': 'main', '測試機': 'test'}.get(self.pc_role_name(), self.pc_role_name())) or 'pc'
+            pc = re.sub(r'[^0-9A-Za-z_\-]+', '_', {'24/7': 'main', '測試機': 'test', '3060 幫手': 'helper'}.get(self.pc_role_name(), self.pc_role_name())) or 'pc'
             stamp = datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M')
             st, j = self._logup_put(repo, f'logs/{pc}/{stamp}.zip', raw, f'LOG {pc} {stamp}（{why}，V{APP_VERSION}）', tk)
             if st not in (200, 201):
@@ -33234,6 +33234,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
         return 'main' if (PACKAGE_ROOT/'DATA_LOCATION.txt').exists() else 'test'     # 24/7 keeps its data on the 6TB drive
 
     def pc_role_name(self):
+        try:
+            if self._hlp_role(): return '3060 幫手'                             # V1.3.99 幫手版：不要顯示「測試機」（新裝的沒有 DATA_LOCATION.txt 才被當成測試機）
+        except Exception: pass
         return '24/7' if self.pc_role()=='main' else '測試機'
 
     def _web_manifest(self, base):
@@ -43977,7 +43980,9 @@ exit /b 1
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_role.json'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({'role': 'helper' if on else '', 't': round(time.time())}), encoding='utf-8')
         except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
-        self.__dict__['_hlp_rl_v'] = 'helper' if on else ''
+        self.__dict__['_hlp_rl_v'] = 'helper' if on else ''; self.__dict__.pop('_wph_c', None)
+        try: self._ui_call.emit(lambda: self.setWindowTitle(f"TikLive Monitor V{APP_VERSION}　·　{self.pc_role_name()}"))
+        except Exception: pass
         try: self._ui_call.emit(self._hlp_role_ui)
         except Exception: pass
         return {'ok': True, 'message': '這台改成🤝 幫手版：不監控、畫面精簡' if on else '這台改回一般版'}
