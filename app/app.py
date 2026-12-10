@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.26"
+APP_VERSION = "1.4.27"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44245,7 +44245,7 @@ exit /b 1
         with op.open(rq, timeout=timeout) as r: out = json.loads(r.read().decode('utf-8', 'replace') or '{}')
         if raw is not None and len(raw) > (1 << 20):                            # V1.4.22 滑鼠在 3060 那邊：傳檔放慢到 10 MB/s（大檔塞滿網路，滑鼠會卡、還會被彈回來）
             try:
-                if self._kvm_state().get('mode') == 'remote':
+                if self._kvm_state().get('mode') in ('remote', 'controlled'):  # V1.4.27 不管是哪台在控制哪台（你的鍵盤在 3060 → 1060 這邊是「被控制」）
                     w_ = len(raw) / 10e6 - (time.time() - t0_)
                     if w_ > 0: time.sleep(min(4.0, w_))
             except Exception: pass
@@ -44880,12 +44880,12 @@ exit /b 1
             jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
                   for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
             hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)), 'who': x.get('who', ''), 'fn': x.get('fn', ''),
-                     'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', '')}
+                     'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', ''), 'tk': 1 if (x.get('tk') or x.get('st') == 'taken') else 0}
                     for k, x in sorted(J.items(), key=lambda kv: -float(kv[1].get('end') or kv[1].get('t') or 0)) if x.get('st') not in ('run', 'wait')][:24]
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2)] for a, b, t in (self.__dict__.get('_hlp_rcv') or {}).values() if time.time() - t < 60],
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
@@ -44901,6 +44901,10 @@ exit /b 1
             rb_ = self.__dict__.setdefault('_hlp_rxb', [0, time.time()]); rb_[0] += len(body)   # V1.4.13 網路收了多少（儀表板）
             RC = self.__dict__.setdefault('_hlp_rcv', {})                       # V1.4.12 收檔進度（簡單畫面顯示「收檔中 x／y GB」）
             RC[jid] = (cur + len(body), int(size), time.time())
+            SP = self.__dict__.setdefault('_hlp_rcvsp', {}); o_ = SP.get(jid)     # V1.4.27 收檔速度（卡片寫「xx MB/s · 約 y 秒」）
+            if o_ and time.time() > o_[1]: v_ = len(body) / max(0.05, time.time() - o_[1]); SP[jid] = ((o_[0] * 0.7 + v_ * 0.3) if o_[0] else v_, time.time())
+            else: SP[jid] = (0.0, time.time())
+            for k in [k for k in SP if k not in RC]: SP.pop(k, None)
             for k in [k for k, v in RC.items() if time.time() - v[2] > 120 or v[0] >= v[1]]: RC.pop(k, None)
             return {'ok': True, 'got': cur + len(body)}
 
@@ -45124,28 +45128,29 @@ exit /b 1
 
     def _hlp_run(self, jid, wav):
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_rl', threading.Lock())
-        es = None
+        es = None; x['step'] = '排隊，等前一場轉完'                             # V1.4.27 卡片寫每一步
         try:
             with lk:                                                            # 一次辨識一個（第二個在旁邊等、順便收檔）
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
-                x['st'] = 'run'; x['t1'] = time.time()
+                x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '載入模型'
                 if os.name == 'nt':
                     try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 辨識中不要睡著
                     except Exception: es = None
                 c = self._stt_cfg(); model = _stt_model_path(c['model']); base = wav.with_suffix('')
                 gx = _stt_exe_cuda() if c.get('gpu') else None; exe = gx or _stt_exe()
+                x['dev'] = '顯示卡' if gx else 'CPU'; x['step'] = f"載入模型（用{x['dev']}）"
                 vad = _stt_vad_path(); extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])
                 cmd = lambda ex_: [str(exe), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gx else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex_ else [])
                 def wl(ln):
                     m = re.search(r'progress\s*=\s*(\d+)%', ln)
-                    if m: x['pct'] = int(m.group(1))
+                    if m: x['pct'] = int(m.group(1)); x['step'] = f"轉字幕中（用{x.get('dev', '')}）" + (' · 超過上限，放慢' if self._hlp_over() > 0 else '')
                 ctx = {'lane': 'fg', 'cancel': False}; x['ctx'] = ctx
                 threading.Thread(target=self._hlp_cap_guard, args=(ctx, x), name='TikLiveHlpCap', daemon=True).start()   # V1.4.13 超過你設的上限就讓它停一下
                 rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
                 srt = base.with_suffix('.srt')
                 if (rc != 0 or not srt.exists()) and not ctx.get('cancel'): rc = self._stt_run(cmd(False), wl, low=False, ctx=ctx)
                 if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = f'辨識失敗（代碼 {rc}）'; return
-                x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time()
+                x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '做完，等 1060 來拿字幕'
                 try: srt.unlink()
                 except Exception: pass
                 try: self._wd_log(f'🤝 幫別台轉字幕：{wav.stat().st_size / 32000 / 60:.0f} 分鐘的聲音，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
@@ -45222,7 +45227,7 @@ exit /b 1
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
         if x.get('st') == 'done':
             if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
-            else: o['srt'] = x.get('srt', '')
+            else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
 
     def _hlp_cancel(self, jid):
