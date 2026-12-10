@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.94"
+APP_VERSION = "1.3.95"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -43953,6 +43953,16 @@ exit /b 1
         self.__dict__['_hlp_c'] = c; self.__dict__.pop('_hlp_pc', None)
         return {'ok': True, 'message': '存好了'}
 
+    def _hlp_live(self):
+        """V1.3.95 精簡畫面：幫手電腦現在在幹嘛（這台去問它）＋這台交給它的進度."""
+        c = self._hlp_cfg(); S = self.__dict__.get('_hlp_s') or {}
+        if not self._hlp_base(): return {'ok': True, 'set': False}
+        r = self._hlp_ping(fresh=True)
+        try: st = _stt_state(); q = len(st.get('bq2') or []) + len(st.get('mq2') or []); back = int(st.get('back_n') or 0)
+        except Exception: q = back = 0
+        return {'ok': True, 'set': True, 'on': bool(c.get('stt')), 'awake': bool(r), 'info': r, 'cur': S.get('cur', ''), 'done': S.get('done', 0), 'fail': S.get('fail', 0), 'audio': S.get('audio', 0), 'sec': S.get('sec', 0),
+                'last_err': S.get('last_err', ''), 'woke': S.get('woke'), 'q': q, 'back': back}
+
     def _hlp_cfg_pub(self):
         c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
         return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')),
@@ -44063,7 +44073,11 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            return {'ok': True, 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': sum(1 for x in J.values() if x.get('st') in ('run', 'wait')), 'ver': APP_VERSION}
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t') or time.time())), 'min': x.get('min')} for x in sorted(J.values(), key=lambda v: float(v.get('t') or 0)) if x.get('st') in ('run', 'wait')]
+            dn = [x for x in J.values() if x.get('st') == 'done']
+            try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
+            except Exception: gu = []
+            return {'ok': True, 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44085,7 +44099,7 @@ exit /b 1
         wav = p.with_suffix('.wav'); os.replace(p, wav)
         J = self.__dict__.setdefault('_hlp_j', {})
         for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
-        J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False}
+        J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'min': round(wav.stat().st_size / 32000 / 60)}
         threading.Thread(target=self._hlp_run, args=(jid, wav), name='TikLiveHelperStt', daemon=True).start()
         return {'ok': True}
 

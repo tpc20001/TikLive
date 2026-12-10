@@ -2026,6 +2026,9 @@ nav button,nav button.tbg,nav button.tset{flex:1 0 auto;white-space:nowrap;overf
 .dtlR s{position:absolute;top:4px;height:14px;border-radius:4px;background:rgba(255,77,109,.35);overflow:hidden;cursor:pointer;box-shadow:inset 0 -3px 0 var(--lc,transparent)}.dtlR s.on{outline:1.5px solid #ff4d6d}.dtlR s b{position:absolute;right:0;top:0;bottom:0;margin-left:auto;display:block;left:auto}
 .dtlR s{display:flex}.dtlR s b{position:static;flex:none;background:transparent}.dtlR s::after{content:"";flex:1;background:#4dc9ff;opacity:.85}
 .dtlR em{position:absolute;top:0;bottom:0;width:2px;background:#ff4d6d;z-index:2}.dtlR .pd{border:1.5px dashed rgba(180,140,255,.85);background:rgba(180,140,255,.15)!important;box-shadow:none!important;cursor:default}.dtlP i{opacity:.65;font-style:italic}.dtlN .k3{display:inline-block;width:14px;height:8px;border:1.5px dashed rgba(180,140,255,.85);margin:0 3px;vertical-align:middle}   .dtlR .pd::after{display:none}   /* TK_V1.0.60 */
+#hlpLive{position:fixed;inset:0;z-index:9600;background:var(--bg,#0f1318);color:var(--text,#e6e9ee);overflow:auto;padding:56px 14px 14px;box-sizing:border-box}#hlpLive .hlvTop{display:flex;align-items:center;gap:10px;font-size:18px;margin-bottom:12px}#hlpLive .hlvTop button{margin-left:auto}#hlpLive button{border:1px solid var(--line2,#3a4350);background:var(--btn,#1c232c);color:inherit;border-radius:10px;padding:8px 14px;font-size:14px}
+#hlpLive .hlvBig{font-size:24px;margin:8px 0 14px;display:flex;flex-direction:column;gap:4px}#hlpLive .hlvBig small{font-size:13px;opacity:.75}#hlpLive .hlvCard{border:1px solid var(--line,rgba(150,160,175,.2));border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:13.5px}#hlpLive .hlvCard p{margin:4px 0}
+#hlpLive .hlvJob{position:relative;margin:8px 0;padding:6px 8px;border-radius:8px;background:rgba(150,160,175,.1);overflow:hidden;display:flex;justify-content:space-between}#hlpLive .hlvJob i{position:absolute;left:0;top:0;bottom:0;background:rgba(69,212,131,.25)}#hlpLive .hlvJob span,#hlpLive .hlvJob em{position:relative;font-style:normal}#hlpLive .hlvBt{display:flex;gap:8px}
 .hlpBox{border:1px solid var(--line,rgba(150,160,175,.2));border-radius:12px;padding:10px 12px;margin:10px 0;font-size:13px;line-height:1.6}.hlpBox label{display:block;margin:8px 0 0;font-size:12.5px;opacity:.9}.hlpBox .hlpI{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:8px 10px;border-radius:8px;border:1px solid var(--line2,#3a4350);background:var(--card,#151a21);color:inherit;font-size:14px}.hlpC input{width:auto;margin-right:6px}.hlpBt{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.hlpMsg{margin-top:8px;font-weight:700}.hlpSt{font-size:12px;opacity:.75}.hlpBox code{word-break:break-all;background:rgba(124,92,255,.15);padding:1px 5px;border-radius:5px}
 .resW{padding:2px}.resNowW{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:6px;margin:6px 0 10px}.resNow{border:1px solid var(--line,rgba(150,160,175,.2));border-radius:10px;padding:7px 9px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:13px}.resNow small{flex-basis:100%;font-size:11.5px;opacity:.8}
 .resSv{width:100%;height:290px;display:block;margin:4px 0 0 30px;width:calc(100% - 30px);overflow:visible}.resLg{font-size:11.5px;opacity:.8;margin:4px 0 10px;line-height:1.8}.resLg i{display:inline-block;width:12px;height:8px;border-radius:2px;margin:0 3px 0 8px;vertical-align:middle}.resV{font-size:13px;line-height:1.55;border-top:1px solid var(--line,rgba(150,160,175,.2));padding-top:8px}.resV p{margin:3px 0}
@@ -3875,7 +3878,24 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
   b.onclick=e=>{if(e.target.closest("[data-q]")){e.stopPropagation();if(typeof qsOpen==="function")qsOpen();return;}const x=e.target.closest("[data-t]");if(!x)return;e.stopPropagation();const w=document.getElementById("sysPop");   /* TK_V1.0.35 🔍 快速找 */
       /* 一次只開一個：按另一顆＝切換，再按同一顆＝關 */
     if(!w)sysPopOpen(x.dataset.t);else if(w.dataset.t===x.dataset.t)sysPopClose();else w._tab(x.dataset.t);};document.body.appendChild(b);
-  edbPoll();setInterval(()=>{if(!document.hidden)edbPoll();},8000);}
+  edbPoll();setInterval(()=>{if(!document.hidden)edbPoll();},8000);
+  (typeof api==="function"?api:J)("/api/pc/helper/cfg").then(j=>{if(!j||!j.ok||!j.url)return;const h=document.createElement("button");h.type="button";h.title="幫手電腦在做什麼（精簡畫面）";h.textContent="🤝 幫手";h.onclick=e=>{e.stopPropagation();hlpLiveOpen();};b.appendChild(h);}).catch(()=>{});}   /* V1.3.95 有設定幫手電腦才出現 */
+/* V1.3.95 🤝 幫手精簡畫面：整頁換成只看幫手電腦在做什麼（4 秒更新）；按「↩ 回原本的畫面」才回去 */
+function hlpLiveOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+  const close=()=>{clearTimeout(tm);o.remove();};
+  const draw=async()=>{let j;try{j=await (typeof api==="function"?api:J)("/api/pc/helper/live");}catch(e){j=null;}if(!o.isConnected)return;
+    const I=(j&&j.info)||{},jobs=I.jobs||[],mm=s=>Math.round((s||0)/60);
+    const st=!j||!j.ok?'<b style="color:#ff6577">讀不到</b>':!j.set?"還沒設定幫手電腦":j.awake?`<b style="color:#45d483">醒著</b>`:`<b style="opacity:.7">睡著／連不到</b>`;
+    o.innerHTML=`<div class="hlvTop"><b>🤝 幫手電腦</b><button data-v="x">↩ 回原本的畫面</button></div>
+      <div class="hlvBig">${st}${j&&j.awake?`<small>${ew(I.gpu)} · 顯示卡 ${(I.gpu_use||[]).map(x=>x+"%").join(" / ")||"—"} · 模型 ${ew(I.model)}</small>`:""}</div>
+      ${j&&j.awake?`<div class="hlvCard"><b>它正在做</b>${jobs.length?jobs.map(x=>`<div class="hlvJob"><span>${x.st==="run"?"🎙 轉字幕中":"⏳ 等著"}${x.min?` · ${x.min} 分鐘的聲音`:""}</span><i style="width:${Math.max(2,x.pct||0)}%"></i><em>${x.pct||0}%</em></div>`).join(""):'<p style="opacity:.7">沒事做</p>'}</div>`:""}
+      <div class="hlvCard"><b>這台交給它的</b><p>${j&&j.cur?"現在："+ew(j.cur):"現在沒有"}${j&&!j.on?"（「讓它分擔轉字幕」沒打勾）":""}</p><p>做完 ${(j&&j.done)||0} 場（${mm(j&&j.audio)} 分鐘的聲音、花 ${mm(j&&j.sec)} 分鐘）· 失敗 ${(j&&j.fail)||0}</p><p>這台轉字幕排隊 ${(j&&j.q)||0} 場${j&&j.back?` · 還有 ${j.back} 場等著補轉`:""}</p>${j&&j.last_err?`<p style="opacity:.7">上次的問題：${ew(j.last_err)}</p>`:""}</div>
+      <div class="hlvBt">${j&&j.set&&!j.awake?'<button data-v="wake">⏰ 喚醒</button>':""}<button data-v="set">⚙ 幫手設定</button></div>`;
+    tm=setTimeout(draw,4000);};
+  o.onclick=async e=>{const b=e.target.closest("[data-v]");if(!b)return;if(b.dataset.v==="x"){close();return;}
+    if(b.dataset.v==="wake"){const r=await kPost("/api/pc/helper/wake",{});toast((r&&r.message)||"");return;}
+    if(b.dataset.v==="set"){close();if(typeof PAGES!=="undefined"&&typeof go==="function"&&PAGES[64])go(64);else location.hash="#tool/hlp";}};
+  if(typeof vgBackPush==="function")vgBackPush(()=>close());draw();}
 /* V0.7.36 「✂ 轉檔」右上：新做好（含排隊中）的支數，點開歸零；右下：正在轉的工作數 */
 const EDB={d:null};
 function edbSeen(){try{return +localStorage.getItem("tlm_edb_seen");}catch(e){return NaN;}}

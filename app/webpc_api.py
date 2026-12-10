@@ -913,6 +913,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_info()); return True
     if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
         J(win._hlp_stat(str(q.get('id', '')))); return True
+    if name == 'helper/live' and method == 'GET':                        # V1.3.95 精簡畫面：幫手電腦現在在幹嘛（只讀）
+        _bg(win, sock, win._hlp_live); return True
     if name == 'helper/cfg' and method == 'GET':                         # V1.3.94 這台的幫手設定（密碼不回傳）
         _bg(win, sock, win._hlp_cfg_pub); return True
     if name == 'res/hist' and method == 'GET':                           # V1.3.91 📊 效能紀錄與背景工作（只讀）
