@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.24"
+APP_VERSION = "1.4.25"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45289,7 +45289,8 @@ exit /b 1
         c = self._hlp_cfg()
         return {'on': c.get('kvm', True) is not False, 'side': c.get('kvm_side') if c.get('kvm_side') in ('left', 'right') else 'right',
                 'edge': c.get('kvm_edge') is True, 'clip': c.get('kvm_clip', True) is not False,
-                'idle': int(c.get('kvm_idle', 180)) if str(c.get('kvm_idle', 180)).lstrip('-').isdigit() else 180}   # V1.4.24 幾秒沒動自己回來（0＝不要）      # 使用者 12/10：絕對不要推到邊緣 → 預設關、畫面不給開
+                'idle': int(c.get('kvm_idle', 180)) if str(c.get('kvm_idle', 180)).lstrip('-').isdigit() else 180,
+                'aud': c.get('kvm_aud', True) is not False, 'aud_vol': int(c.get('kvm_aud_vol', 100)) if str(c.get('kvm_aud_vol', 100)).isdigit() else 100}   # V1.4.25 🔊 1060 的聲音送 3060   # V1.4.24 幾秒沒動自己回來（0＝不要）      # 使用者 12/10：絕對不要推到邊緣 → 預設關、畫面不給開
 
     def _hlp_lan_ips(self):
         """V1.4.22 這台的區網 IP（192.168／10／172.16-31）：無邊界滑鼠先走區網直連，不跟 Tailscale 傳檔擠."""
@@ -45405,7 +45406,7 @@ exit /b 1
         s = self._kvm_state(); k = self._kvm_cfg(); w, why = self._kvm_want(); al = self._kvm_alive(s)
         return {'ok': True, 'cfg': k, 'role': (w[0] if w else ''), 'why': why or self.__dict__.get('_kvm_why') or '', 'alive': al,
                 'conn': bool(al and s.get('conn')), 'mode': s.get('mode') if al else '', 'peer': s.get('peer_name') or s.get('peer') or '', 'since': s.get('since'),
-                'sw': s.get('sw', 0), 'side': s.get('side') or k['side'],
+                'sw': s.get('sw', 0), 'side': s.get('side') or k['side'], 'aud': s.get('aud', '') if al else '', 'aud_pk': s.get('aud_pk', 0) if al else 0,
                 'err': ('Windows 擋住了：這台前面是「系統管理員」權限的視窗（工作管理員、安裝程式…），滑鼠鍵盤送不進去；把那個視窗縮小或關掉就好'   # V1.4.24
                         if al and s.get('inj_fail') and time.time() - float(s.get('inj_ft') or 0) < 120 else (s.get('err', '') if al else ''))}
 
@@ -45415,6 +45416,10 @@ exit /b 1
         if d.get('side') in ('left', 'right'): c['kvm_side'] = d.get('side')
         if 'edge' in d: c['kvm_edge'] = bool(d.get('edge'))
         if 'clip' in d: c['kvm_clip'] = bool(d.get('clip'))
+        if 'aud' in d: c['kvm_aud'] = bool(d.get('aud'))                       # V1.4.25 🔊
+        if 'aud_vol' in d:
+            try: c['kvm_aud_vol'] = max(0, min(100, int(d.get('aud_vol'))))
+            except Exception: pass
         if 'idle' in d:                                                         # V1.4.24 幾秒沒動自己回來（0＝不要）
             try: c['kvm_idle'] = max(0, min(3600, int(d.get('idle'))))
             except Exception: pass

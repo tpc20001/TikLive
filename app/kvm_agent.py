@@ -18,7 +18,168 @@ TAG = 0x544C4D4B                                                               #
 
 # ---------------- 封包：4 bytes 長度 + 1 byte 種類 + 內容 ----------------
 IDLE_BACK = 180                                                                 # V1.4.22 切到對面後幾秒沒動滑鼠／鍵盤 → 自己回這台
-T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE = range(1, 11)
+T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE, T_AUD = range(1, 12)
+AUD_PORT = 24851                                                                # V1.4.25 🔊 聲音：UDP（丟幾包沒關係，不會越拖越慢；不跟滑鼠擠同一條）
+AMAG = b'TLA1'
+
+
+# ---------------- V1.4.25 🔊 1060 正在播的聲音 → 3060 的喇叭（兩邊一起播） ----------------
+# 送的那台：Windows 內建 WASAPI loopback 錄「預設輸出裝置正在播的」，不用裝虛擬音效卡；沒聲音時 Windows 不給資料 → 不傳。
+# 播的那台：waveOut 播（經過 Windows 混音，跟這台自己的聲音疊在一起，不會蓋掉）；排隊超過約 0.2 秒就丟，延遲不累積。
+# 驗證：播的那台開 UDP 時產生一把隨機鑰匙，從已驗證的滑鼠連線告訴對面；只收對面 IP＋這把鑰匙的封包。
+def _guid(c, s_):
+    class GUID(c.Structure): _fields_ = [('a', c.c_ulong), ('b', c.c_ushort), ('c', c.c_ushort), ('d', c.c_ubyte * 8)]
+    g = GUID(); c.oledll.ole32.CLSIDFromString(c.c_wchar_p(s_), c.byref(g)); return g
+
+
+def _vt(c, obj, idx, *argtypes):
+    """COM 物件第 idx 個方法（回 HRESULT；失敗丟 OSError）."""
+    pp = c.cast(obj, c.POINTER(c.POINTER(c.c_void_p)))
+    fn = c.WINFUNCTYPE(c.c_long, c.c_void_p, *argtypes)(pp[0][idx])
+    def call(*a):
+        hr = fn(obj, *a)
+        if hr < 0: raise OSError('0x%08X' % (hr & 0xFFFFFFFF))
+        return hr
+    return call
+
+
+def _rel(c, obj):
+    try:
+        if obj: _vt(c, obj, 2)()
+    except Exception: pass
+
+
+class AudTx:
+    """送的那台：錄預設喇叭正在播的聲音，UDP 送出去."""
+    def __init__(self, agent):
+        self.a = agent; self.dst = None; self.tok = b''; self.st = ''; self.pk = 0; self.on = True
+
+    def run(self):
+        import ctypes as c
+        try: c.oledll.ole32.CoInitializeEx(None, 0)
+        except Exception: pass
+        us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); seq = 0
+        while not self.a.stop.is_set():
+            if not (self.on and self.dst and self.tok): time.sleep(0.5); continue
+            en = dev = ac = cc = None; pf = None
+            try:
+                en = c.c_void_p(); c.oledll.ole32.CoCreateInstance(c.byref(_guid(c, '{BCDE0395-E52F-467C-8E3D-C4579291692E}')), None, 0x17,
+                                                                     c.byref(_guid(c, '{A95664D2-9614-4F35-A746-DE8DB63617E6}')), c.byref(en))
+                dev = c.c_void_p()
+                try: _vt(c, en, 4, c.c_int, c.c_int, c.c_void_p)(0, 1, c.byref(dev))                       # 預設的「喇叭」（多媒體）
+                except OSError: raise OSError('這台沒有能用的聲音輸出（喇叭孔沒插東西時 Windows 會把它關掉；螢幕用 HDMI／DP 接的話可以選螢幕當輸出）')
+                ac = c.c_void_p(); _vt(c, dev, 3, c.c_void_p, c.c_ulong, c.c_void_p, c.c_void_p)(c.byref(_guid(c, '{1CB9AD4C-DBFA-4C32-B178-C2F568A703B2}')), 0x17, None, c.byref(ac))
+                pf = c.c_void_p(); _vt(c, ac, 8, c.c_void_p)(c.byref(pf))
+                wf = c.string_at(pf, 40)
+                tag, ch, rate, _avg, blk, bits = struct.unpack('<HHIIHH', wf[:16])
+                sub = wf[24:28] if tag == 0xFFFE else b''
+                flt = tag == 3 or (tag == 0xFFFE and sub[:2] == b'\x03\x00')
+                if not ((flt and bits == 32) or (not flt and bits == 16)): raise OSError(f'聲音格式不支援（{bits} 位元）')
+                _vt(c, ac, 3, c.c_int, c.c_ulong, c.c_longlong, c.c_longlong, c.c_void_p, c.c_void_p)(0, 0x00020000, 2000000, 0, pf, None)   # 共用模式＋loopback，緩衝 0.2 秒
+                cc = c.c_void_p(); _vt(c, ac, 14, c.c_void_p, c.c_void_p)(c.byref(_guid(c, '{C8ADBD64-E71E-48A0-A4DE-185C395CD317}')), c.byref(cc))
+                nxt = _vt(c, cc, 5, c.c_void_p); gb = _vt(c, cc, 3, c.c_void_p, c.c_void_p, c.c_void_p, c.c_void_p, c.c_void_p); rb = _vt(c, cc, 4, c.c_uint32)
+                _vt(c, ac, 10)()
+                self.st = f'錄這台的聲音中（{rate} Hz）'; tc = 'f' if flt else 'h'; bps = 4 if flt else 2
+                per = 1200 // (2 * bps); n = c.c_uint32(); pd = c.c_void_p(); fr = c.c_uint32(); fl = c.c_ulong()
+                from array import array
+                while not self.a.stop.is_set() and self.on and self.dst and self.tok:
+                    nxt(c.byref(n))
+                    if not n.value: time.sleep(0.005); continue
+                    while n.value:
+                        gb(c.byref(pd), c.byref(fr), c.byref(fl), None, None)
+                        k = fr.value; raw = b'' if (fl.value & 0x2) or not k else c.string_at(pd, k * blk)
+                        rb(k)
+                        if raw:
+                            if ch != 2:                                         # 5.1 之類 → 只取左右兩聲道
+                                a_ = array(tc, raw); o_ = array(tc, bytes(len(a_) // ch * 2 * bps))
+                                o_[0::2] = a_[0::ch]; o_[1::2] = a_[1::ch] if ch > 1 else a_[0::ch]; raw = o_.tobytes()
+                            d_, t_ = self.dst, self.tok
+                            for i in range(0, len(raw), per * 2 * bps):
+                                seq = (seq + 1) & 0xFFFFFFFF
+                                try: us.sendto(AMAG + t_ + struct.pack('<IIc', seq, rate, tc.encode()) + raw[i:i + per * 2 * bps], d_); self.pk += 1
+                                except Exception: pass
+                        nxt(c.byref(n))
+                _vt(c, ac, 11)()
+            except Exception as ex:
+                self.st = f'錄不到這台的聲音：{ex}'[:200]
+                for _ in range(20):
+                    if self.a.stop.is_set(): break
+                    time.sleep(0.25)
+            finally:
+                for o in (cc, ac, dev, en): _rel(c, o)
+                if pf:
+                    try: c.windll.ole32.CoTaskMemFree(pf)
+                    except Exception: pass
+
+
+class AudRx:
+    """播的那台：收 UDP，用 waveOut 播（Windows 混音，跟這台的聲音一起出來）."""
+    def __init__(self, agent):
+        self.a = agent; self.tok = os.urandom(8); self.peer = ''; self.st = '待命（對面沒在播聲音）'; self.on = True; self.vol = 100; self.pk = 0; self.t_last = 0.0
+
+    def run(self):
+        import ctypes as c
+        from ctypes import wintypes as W
+        wm = c.WinDLL('winmm')
+        class WH(c.Structure): _fields_ = [('lpData', c.c_void_p), ('len', W.DWORD), ('rec', W.DWORD), ('user', c.c_size_t), ('flags', W.DWORD), ('loops', W.DWORD), ('nxt', c.c_void_p), ('res', c.c_size_t)]
+        class WF(c.Structure): _fields_ = [('tag', W.WORD), ('ch', W.WORD), ('rate', W.DWORD), ('avg', W.DWORD), ('blk', W.WORD), ('bits', W.WORD), ('cb', W.WORD)]
+        wm.waveOutOpen.argtypes = [c.POINTER(c.c_void_p), c.c_uint, c.POINTER(WF), c.c_size_t, c.c_size_t, W.DWORD]
+        for f_ in ('waveOutPrepareHeader', 'waveOutUnprepareHeader', 'waveOutWrite'): getattr(wm, f_).argtypes = [c.c_void_p, c.POINTER(WH), c.c_uint]
+        wm.waveOutReset.argtypes = [c.c_void_p]; wm.waveOutClose.argtypes = [c.c_void_p]; wm.waveOutSetVolume.argtypes = [c.c_void_p, W.DWORD]
+        us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try: us.bind(('0.0.0.0', AUD_PORT))
+        except Exception as ex: self.st = f'開不了聲音的埠 {AUD_PORT}：{ex}'[:160]; return
+        us.settimeout(0.05)
+        hwo = None; fmt = None; H = []; B = []; pend = bytearray(); vol_set = -1; started = False
+        def close():
+            nonlocal hwo, H, B, started
+            if hwo:
+                try:
+                    wm.waveOutReset(hwo)
+                    for h in H:
+                        if h.flags & 0x2: wm.waveOutUnprepareHeader(hwo, c.byref(h), c.sizeof(WH))
+                    wm.waveOutClose(hwo)
+                except Exception: pass
+            hwo = None; H = []; B = []; started = False
+        try:
+            while not self.a.stop.is_set():
+                try: pkt, src = us.recvfrom(2048)
+                except socket.timeout: pkt = None
+                except Exception: pkt = None
+                if pkt and self.on and len(pkt) > 21 and pkt[:4] == AMAG and hmac.compare_digest(pkt[4:12], self.tok) and src[0] == self.peer:
+                    rate, tc = struct.unpack('<Ic', pkt[16:21]); data = pkt[21:]; self.pk += 1; self.t_last = time.time()
+                    if fmt != (rate, tc):
+                        close(); pend = bytearray(); fmt = (rate, tc)
+                        flt = tc == b'f'; bps = 4 if flt else 2
+                        wf = WF(3 if flt else 1, 2, rate, rate * 2 * bps, 2 * bps, 8 * bps, 0); h_ = c.c_void_p()
+                        r_ = wm.waveOutOpen(c.byref(h_), 0xFFFFFFFF, c.byref(wf), 0, 0, 0)
+                        if r_: self.st = f'這台的喇叭打不開（{r_}）'; fmt = None; time.sleep(1); continue
+                        hwo = h_; chunk = (rate // 50) * 2 * bps                 # 20 毫秒一塊
+                        B = [c.create_string_buffer(chunk) for _ in range(12)]; H = [WH(c.cast(b_, c.c_void_p), chunk, 0, 0, 0x1, 0, None, 0) for b_ in B]   # flags=DONE：一開始都是空的
+                        vol_set = -1; self.st = f'播 1060 的聲音中（{rate} Hz）'
+                    pend += data
+                if hwo:
+                    if vol_set != self.vol:
+                        v_ = int(max(0, min(100, self.vol)) * 0xFFFF / 100)
+                        try: wm.waveOutSetVolume(hwo, v_ | (v_ << 16))
+                        except Exception: pass
+                        vol_set = self.vol
+                    busy = sum(1 for h in H if not (h.flags & 0x1))
+                    if busy == 0: started = False
+                    if not started and len(pend) < 3 * H[0].len: continue      # 先存 60 毫秒再開始播（網路抖一下不會斷斷續續）
+                    started = True
+                    if len(pend) > 10 * H[0].len: del pend[:len(pend) - 4 * H[0].len]   # 排太多（網路塞了一下）→ 丟舊的，不讓延遲越拖越長
+                    for i, h in enumerate(H):
+                        if len(pend) < h.len: break
+                        if not (h.flags & 0x1): continue
+                        if h.flags & 0x2: wm.waveOutUnprepareHeader(hwo, c.byref(h), c.sizeof(WH))
+                        c.memmove(B[i], bytes(pend[:h.len]), h.len); del pend[:h.len]
+                        h.flags = 0; wm.waveOutPrepareHeader(hwo, c.byref(h), c.sizeof(WH)); wm.waveOutWrite(hwo, c.byref(h), c.sizeof(WH))
+                    if not self.on or (time.time() - self.t_last > 10 and busy == 0): close(); fmt = None; self.st = '待命（對面沒在播聲音）'
+        finally:
+            close()
+            try: us.close()
+            except Exception: pass
 
 
 def pack(t, payload=b''):
@@ -418,7 +579,8 @@ class Agent:
         self.ddir = ddir; self.ppid = ppid; self.name = name or socket.gethostname()
         self.q = queue.Queue(); self.core = Core(plat, self._enqueue)
         self.stop = threading.Event(); self.sk = None; self.peer = ''; self.peer_name = ''; self.err = ''; self.t_rx = 0; self.since = 0
-        self.cfg_m = 0; self.lk = threading.Lock()
+        self.cfg_m = 0; self.lk = threading.Lock(); self.peer_ip = ''
+        self.aud = (AudTx(self) if role == 'connect' else AudRx(self)) if isinstance(plat, WinPlat) or os.environ.get('TLM_KVM_AUD_TEST') else None   # V1.4.25 🔊
 
     def _enqueue(self, fr):
         if self.sk is not None: self.q.put(fr)
@@ -428,6 +590,7 @@ class Agent:
         c = self.core
         st = {'pid': os.getpid(), 'role': self.role, 't': round(time.time(), 1), 'conn': c.connected, 'peer': self.peer, 'peer_name': self.peer_name, 'mode': c.mode,
               'side': c.side, 'edge': c.edge, 'clip': c.clip, 'sw': c.switches, 'since': self.since, 'err': self.err[:160], 'host': self.host,
+              'aud': (self.aud.st if self.aud is not None and self.aud.on else ''), 'aud_pk': (self.aud.pk if self.aud is not None else 0),
               'inj_fail': int(getattr(self.p, 'inj_fail', 0) or 0), 'inj_ft': round(float(getattr(self.p, 'inj_ft', 0) or 0))}
         try:
             p = os.path.join(self.ddir, 'kvm_state.json'); tp = p + '.tmp'
@@ -449,6 +612,12 @@ class Agent:
         c.side = side; c.edge = bool(d.get('edge', False)); c.clip = bool(d.get('clip', True))
         try: c.idle_back = max(0, min(3600, int(d.get('idle', IDLE_BACK))))      # V1.4.24 幾秒沒動自己回來（0＝不要）
         except Exception: c.idle_back = IDLE_BACK
+        A = self.aud
+        if A is not None:                                                       # V1.4.25 🔊 開關、音量
+            on_ = d.get('aud', True) is not False; ch_ = A.on != on_; A.on = on_
+            try: A.vol = max(0, min(100, int(d.get('aud_vol', 100))))
+            except Exception: pass
+            if ch_ and self.sk is not None: self._aud_tell()
         return True
 
     # 握手
@@ -483,13 +652,18 @@ class Agent:
             q = self.q = queue.Queue(); self.sk = sk
         c.peer_vs = [int(v) for v in (d.get('vs') or [0, 0, 1920, 1080])[:4]]; c.connected = True
         self.peer = peer; self.peer_name = str(d.get('name', ''))[:60]; self.err = ''; self.since = round(time.time()); self.t_rx = time.time()
+        try: self.peer_ip = sk.getpeername()[0]
+        except Exception: self.peer_ip = ''
+        if isinstance(self.aud, AudRx): self.aud.peer = self.peer_ip
         self.write_state()
         tx = threading.Thread(target=self._tx, args=(sk, q), daemon=True); tx.start()
+        self._aud_tell()
         try:
             while not self.stop.is_set():
                 t, b = read_frame(sk); self.t_rx = time.time()
                 if t == T_PING: continue
                 if t == T_BYE: break
+                if t == T_AUD: self._aud_in(b); continue
                 c.on_frame(t, b)
         except Exception as ex:
             if not self.stop.is_set(): self.err = f'連線中斷：{ex}'[:160]
@@ -500,7 +674,62 @@ class Agent:
             try: sk.close()
             except Exception: pass
             q.put(None)
-            if mine: c.lost(); self.write_state()
+            if mine:
+                if isinstance(self.aud, AudTx): self.aud.dst = None
+                c.lost(); self.write_state()
+
+    def _aud_run(self):
+        """V1.4.25 聲音放在另一支小小程式裡跑（TikLiveMonitor.exe --kvm audtx|audrx）：它就算當掉，滑鼠照常."""
+        import subprocess
+        A = self.aud; P = None; key = None; boom = []; sp = os.path.join(self.ddir, 'kvm_aud.json')
+        def kill():
+            nonlocal P
+            if P is not None:
+                try: P.kill()
+                except Exception: pass
+            P = None
+        try:
+            while not self.stop.is_set():
+                time.sleep(1)
+                tx = isinstance(A, AudTx)
+                want = A.on and self.sk is not None and ((A.dst and A.tok) if tx else self.peer_ip)
+                k_ = ((A.dst, A.tok) if tx else (self.peer_ip, A.tok)) if want else None
+                if P is not None and (k_ != key or P.poll() is not None):
+                    if P.poll() is not None and k_ == key: boom.append(time.time()); A.st = '聲音小程式停了，重開中'
+                    kill()
+                if k_ and P is None:
+                    boom = [t for t in boom if time.time() - t < 3600]
+                    if len(boom) >= 5: A.st = '聲音小程式一小時當了 5 次，先不播（滑鼠照常）'; continue
+                    if getattr(sys, 'frozen', False): cmd = [sys.executable, '--kvm']
+                    else: cmd = [sys.executable, os.environ.get('TLM_KVM_APP') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'app.py'), '--kvm']
+                    cmd += (['audtx', '--dst', f'{A.dst[0]}:{A.dst[1]}'] if tx else ['audrx', '--peer', self.peer_ip]) + ['--ppid', str(os.getpid())]
+                    env = dict(os.environ); env['TLM_AUD_TOK'] = A.tok.hex()
+                    try:
+                        P = subprocess.Popen(cmd, env=env, cwd=os.path.dirname(sys.executable), creationflags=0x08000000 if os.name == 'nt' else 0,
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                        key = k_
+                    except Exception as ex: A.st = f'聲音小程式開不起來：{ex}'[:160]; boom.append(time.time())
+                if not k_: A.st = '' if not A.on else ('等對面連上' if self.sk is None else ('等 3060 說要收聲音' if tx else '等對面連上'))
+                elif P is not None:
+                    try:
+                        with open(sp, encoding='utf-8') as f: j_ = json.load(f)
+                        if time.time() - float(j_.get('t') or 0) < 5: A.st = str(j_.get('st', ''))[:200]; A.pk = int(j_.get('pk') or 0)
+                    except Exception: pass
+        finally: kill()
+
+    def _aud_tell(self):
+        """播的那台：告訴對面「送到哪、用哪把鑰匙、要不要」."""
+        A = self.aud
+        if isinstance(A, AudRx): self._enqueue(pack(T_AUD, json.dumps({'tok': A.tok.hex(), 'port': AUD_PORT, 'on': bool(A.on)}).encode()))
+
+    def _aud_in(self, b):
+        A = self.aud
+        if not isinstance(A, AudTx): return
+        try:
+            d = json.loads(b.decode())
+            if d.get('on') and self.peer_ip: A.tok = bytes.fromhex(str(d.get('tok', '')))[:8]; A.dst = (self.peer_ip, int(d.get('port') or AUD_PORT))
+            else: A.dst = None
+        except Exception: A.dst = None
 
     def _tx(self, sk, q):
         while True:
@@ -605,8 +834,54 @@ class Agent:
         except Exception: pass
         threading.Thread(target=self._net, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
+        if self.aud is not None: threading.Thread(target=self._aud_run, name='TikLiveKvmAud', daemon=True).start()
         self.p.hook_loop(self.core.on_mouse, self.core.on_key, self.stop)       # 主執行緒跑攔截（Windows 規定要有訊息迴圈）
         self.stop.set(); self.core.lost(); self.write_state()
+
+
+def aud_child(a, role, ddir, ppid):
+    """V1.4.25 聲音小程式：錄（audtx）或播（audrx）；滑鼠小程式不在了就自己結束；狀態寫 kvm_aud.json."""
+    tok = bytes.fromhex(os.environ.pop('TLM_AUD_TOK', '') or '00')[:8]
+    class _H: pass
+    h = _H(); h.stop = threading.Event()
+    if role == 'audtx':
+        o = AudTx(h); hp = a[a.index('--dst') + 1].rsplit(':', 1); o.dst = (hp[0], int(hp[1])); o.tok = tok
+    else:
+        o = AudRx(h); o.tok = tok; o.peer = a[a.index('--peer') + 1]
+    try:                                                                        # 聲音要準時：高優先、不讓 Windows 省電降速（量很小）
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(ctypes.windll.kernel32.GetCurrentProcess()), 0x00000080)
+        WinPlat.no_throttle(type('X', (), {'c': ctypes, 'k': ctypes.windll.kernel32})())
+    except Exception: pass
+    def watch():
+        sp = os.path.join(ddir, 'kvm_aud.json'); cp = os.path.join(ddir, 'kvm_cfg.json')
+        while not h.stop.is_set():
+            time.sleep(1)
+            try:
+                with open(cp, encoding='utf-8') as f: d = json.load(f)
+                o.on = d.get('aud', True) is not False; o.vol = max(0, min(100, int(d.get('aud_vol', 100))))
+            except Exception: pass
+            alive = True
+            if ppid and os.name == 'nt':
+                try:
+                    import ctypes
+                    k = ctypes.windll.kernel32; k.OpenProcess.restype = ctypes.c_void_p
+                    hp_ = k.OpenProcess(0x00100000, False, ppid)
+                    if not hp_: alive = False
+                    else:
+                        alive = k.WaitForSingleObject(ctypes.c_void_p(hp_), 0) != 0; k.CloseHandle(ctypes.c_void_p(hp_))
+                except Exception: pass
+            if not alive or not o.on: h.stop.set()
+            try:
+                tp = sp + '.tmp'
+                with open(tp, 'w', encoding='utf-8') as f: json.dump({'t': round(time.time(), 1), 'st': o.st, 'pk': o.pk, 'role': role}, f, ensure_ascii=False)
+                os.replace(tp, sp)
+            except Exception: pass
+    threading.Thread(target=watch, daemon=True).start()
+    try: o.run()
+    except Exception as ex: o.st = f'聲音停了：{ex}'[:160]; time.sleep(1.5)
+    h.stop.set()
+    return 0
 
 
 def run(argv, ddir):
@@ -621,6 +896,7 @@ def run(argv, ddir):
     if '--port' in a:
         try: port = int(a[a.index('--port') + 1])
         except Exception: pass
+    if role in ('audtx', 'audrx'): return aud_child(a, role, ddir, ppid)       # V1.4.25 🔊 聲音小程式
     secret = os.environ.pop('TLM_KVM_SECRET', '')
     if role not in ('listen', 'connect') or not secret: return 2
     os.makedirs(ddir, exist_ok=True)

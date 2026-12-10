@@ -3095,6 +3095,9 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     <p><small>卡住也不怕：手上這台再按一次 Alt＋1 一定回得來；另一台 5 秒沒回應自動回來；切過去後一段時間沒動也會自己回來；有人用 AnyDesk／遠端桌面操作這台也會先回來；按 Ctrl+Alt+Del 再取消也會回來。攔滑鼠的是另一支小程式，它當掉滑鼠會自動還給這台，錄影不受影響。系統管理員權限的視窗（例如工作管理員）在被控制那台可能點不到。</small></p>
     <label class="hlpC"><input type="checkbox" data-kk="on" ${kc.on!==false?"checked":""}> 開著（幫手上線就自動接上）</label>
     <label class="hlpC"><input type="checkbox" data-kk="clip" ${kc.clip!==false?"checked":""}> 剪貼簿文字一起帶過去</label>
+    <label class="hlpC"><input type="checkbox" data-kk="aud" ${kc.aud!==false?"checked":""}> 🔊 1060 的聲音送到 3060 的喇叭播（3060 自己的聲音照常，兩邊一起出來）</label>
+    ${kv.role==="listen"?`<label class="hlpC">1060 聲音的大小：<select data-ki="aud_vol">${[100,80,60,40,20].map(v=>`<option value="${v}" ${Number(kc.aud_vol==null?100:kc.aud_vol)===v?"selected":""}>${v}%</option>`).join("")}</select></label>`:""}
+    ${kc.aud!==false&&kv.aud?`<p><small>🔊 ${ew(kv.aud)}</small></p>`:""}
     <label class="hlpC">切過去後沒動多久自己回來：<select data-ki="idle">${[[60,"1 分鐘"],[180,"3 分鐘"],[300,"5 分鐘"],[600,"10 分鐘"],[0,"不要自己回來"]].map(o=>`<option value="${o[0]}" ${Number(kc.idle==null?180:kc.idle)===o[0]?"selected":""}>${o[1]}</option>`).join("")}</select></label>
     <div class="hlpBt"><button class="pill" data-a="ksave">💾 儲存滑鼠設定</button></div></div>
   <div class="resV"><p><b>喚醒要先在幫手那台設定一次：</b>BIOS 打開「Wake on LAN／PCI-E 喚醒」；裝置管理員 → 網路卡 → 內容 →「電源管理」勾「允許這個裝置喚醒電腦」「只允許 Magic Packet」、「進階」把 Wake on Magic Packet 開啟；控制台 → 電源選項 → 關閉「快速啟動」。要用網路線（Wi-Fi 大多叫不醒）。</p><p>之後：精華、精彩這些也能分給幫手（下一步再做）。</p></div></div>`;
