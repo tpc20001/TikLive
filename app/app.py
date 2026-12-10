@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.100"
+APP_VERSION = "1.3.101"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -3246,6 +3246,7 @@ class MainWindow(QMainWindow):
         self.sys_panel=SysPanel(); self.sys_panel.clicked.connect(lambda: self._nav_select_page(16)); side_lay.addWidget(self.sys_panel)   # V0.6.03
         self.net_btn=QPushButton('⬇ —\n本日 — MB'); self.net_btn.setObjectName('net_btn'); self.net_btn.setStyleSheet('QPushButton#net_btn{text-align:left;padding:5px 8px;}')
         self.net_btn.setToolTip('網路用量（整台電腦）：目前下載／上傳速度與本日下載量\n點一下查看本週、本月、本季等統計'); self.net_btn.clicked.connect(self.open_net_stats); side_lay.addWidget(self.net_btn)
+        hb_=QPushButton('🤝 幫手電腦'); hb_.setObjectName('net_btn'); hb_.setStyleSheet('QPushButton#net_btn{text-align:left;padding:4px 8px;}'); hb_.setToolTip('設成幫手版（3060）、喚醒、分擔轉字幕、無邊界滑鼠'); hb_.clicked.connect(lambda: self._hlp_qt_open()); side_lay.addWidget(hb_)   # V1.3.101 主程式也找得到
         self.q_btn=QPushButton('🎬 轉檔排隊：讀取中…'); self.q_btn.setObjectName('net_btn'); self.q_btn.setStyleSheet('QPushButton#net_btn{text-align:left;padding:4px 8px;}'); self.q_btn.setToolTip('排隊轉檔的數量、還要搬到 HDD 的 MP4 大小、全部處理完（轉檔＋搬檔）預估還要多久\n點一下看轉檔排隊'); self.q_btn.clicked.connect(lambda: self._nav_select_page(16)); side_lay.addWidget(self.q_btn)   # V0.6.38
         main_split.addWidget(side)
         content=QWidget(); content_lay=QVBoxLayout(content); content_lay.setContentsMargins(0,0,0,0); content_lay.setSpacing(0)
@@ -44028,6 +44029,29 @@ exit /b 1
         self.__dict__['_hlp_dlg'] = dlg; dlg.show()
         try: self.hide()
         except Exception: pass
+
+    def _hlp_qt_open(self):
+        """V1.3.101 主程式左下「🤝 幫手電腦」：設成幫手版／改回、打開網頁的完整設定（使用者 12/10：主程式找不到幫手電腦）."""
+        from PySide6.QtGui import QDesktopServices
+        hp = self._hlp_role(); n = len(getattr(self, 'engines', {}) or {})
+        try: k = self._kvm_pub()
+        except Exception: k = {}
+        txt = (('這台現在是 <b>🤝 幫手版</b>（不監控主播、畫面精簡）。' if hp else '這台現在是<b>一般版</b>（24 小時錄影那台就是這個）。') +
+               f"<br>🖱 無邊界滑鼠：{'已接上 ' + str(k.get('peer') or '') if k.get('conn') else (k.get('why') or ('等對方連線' if k.get('alive') else '沒在跑'))}" +
+               '<br><br>喚醒、分擔轉字幕、填對方網址和密碼：按「打開完整設定」（瀏覽器開這台的網頁版 → 工具 → 🤝 幫手電腦）。')
+        box = QMessageBox(self); box.setWindowTitle('🤝 幫手電腦'); box.setTextFormat(Qt.RichText); box.setText(txt)
+        b_role = box.addButton('改回一般版' if hp else '把這台設成 🤝 幫手版（3060 按這個）', QMessageBox.AcceptRole)
+        b_web = box.addButton('打開完整設定', QMessageBox.ActionRole); box.addButton('關閉', QMessageBox.RejectRole)
+        if not hp and n: b_role.setEnabled(False); b_role.setToolTip('這台正在監控主播：幫手版只給另一台、沒有監控的電腦用')
+        box.exec(); c = box.clickedButton()
+        if c is b_web:
+            try: QDesktopServices.openUrl(QUrl(self.phone_url() + '#tool/hlp'))
+            except Exception as ex: self.statusBar().showMessage(f'打不開瀏覽器：{ex}', 8000)
+        elif c is b_role:
+            if not hp and QMessageBox.question(self, '🤝 幫手版', '把這台設成幫手版？\n\n不會監控主播、不能加主播，畫面只顯示它在幫忙做什麼。\n（24 小時錄影那台不要按這個）') != QMessageBox.Yes: return
+            r = self._hlp_role_set(not hp)
+            self.statusBar().showMessage(str(r.get('message') or ''), 10000)
+            if not r.get('ok'): QMessageBox.warning(self, '🤝 幫手版', str(r.get('message') or '沒有成功'))
 
     def _hlp_add_block(self, *a):
         try: self.statusBar().showMessage('🤝 這台是幫手版，不加主播（主播請加在 24 小時錄影那台）', 8000)
