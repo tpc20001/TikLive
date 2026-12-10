@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.03"
+APP_VERSION = "1.4.04"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -25752,6 +25752,10 @@ try { NLConnect | Out-Null; Unset
             TD = self._rec_today(); n_ = int(TD['late'])
             add('today', '⏰', '今天漏開頭', f"今天開播 {TD['lives']} 場，晚 5 分以上 {n_} 場", 'ok' if not n_ else 'warn' if n_ <= 2 else 'bad')
         except Exception: pass
+        try:                                                                    # V1.4.04 排隊太多、3060 睡著 → 建議按喚醒
+            wh_ = self.__dict__.get('_hlp_whint')
+            if wh_: add('hlpw', '🤝', '可以叫醒 3060', wh_, 'warn')
+        except Exception: pass
         try:
             I = self._hl_info(); dday = datetime.fromtimestamp(now - 6 * 3600).strftime('%Y-%m-%d'); D = self._hl_day(dday)
             add('hl', '✨', '精選', (f"今天 {D.get('n', 0)} 段精彩" + (f"，{D['pend']} 場還沒分析" if D.get('pend') else '')) if I.get('on') else '自動分析已關閉', '' if I.get('on') else 'off')
@@ -44305,7 +44309,8 @@ exit /b 1
         def chk():
             try:
                 info = self._hlp_ping()
-                if not info: return
+                if not info: self._hlp_wake_hint(); return
+                self.__dict__['_hlp_whint'] = ''
                 if w_stt and info.get('stt') and not self.__dict__.get('_hlp_sl_run') and _stt_state().get('bq2'):
                     self.__dict__['_hlp_sl_run'] = True; threading.Thread(target=self._hlp_stt_lane, name='TikLiveHlpStt', daemon=True).start()
                 if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True):
@@ -44383,6 +44388,31 @@ exit /b 1
         elif str(I.get('gpu')) == 'CPU': out.append('　⚠ 現在用 CPU 轉字幕：到「語音轉字幕」裝顯示卡版')
         if L.get('awake'): out.append(L['awake'])
         return out, P
+
+    def _hlp_wake_hint(self):
+        """V1.4.04 幫手睡著、這台排隊越來越多 → 建議你按喚醒（程式不會自己叫醒）：智慧卡一行＋系統匣通知（4 小時最多一次）."""
+        c = self._hlp_cfg(); txt = ''
+        if c.get('mac') and (c.get('stt') or c.get('jh', True) is not False):
+            st = _stt_state(); sq = len(st.get('bq2') or []) + len(st.get('mq2') or [])
+            try: bk = int(st.get('back_n') or 0)
+            except Exception: bk = 0
+            try: jq = int(self._jh_S().get('qn') or 0)
+            except Exception: jq = 0
+            P = []
+            if c.get('stt') and (sq >= 20 or bk >= 100): P.append(f'轉字幕排隊 {sq} 場' + (f'（還有 {bk} 場等著補轉）' if bk else ''))
+            if c.get('jh', True) is not False and jq >= 10: P.append(f'精華還有 {jq} 場')
+            if P: txt = '、'.join(P) + '，這台趕不上；可以按「⏰ 喚醒」叫 3060 來幫忙'
+        self.__dict__['_hlp_whint'] = txt
+        if txt and time.time() - float(self.__dict__.get('_hlp_whint_t') or 0) > 4 * 3600:
+            self.__dict__['_hlp_whint_t'] = time.time()
+            def note():
+                try:
+                    if self._tray: self._tray.showMessage('🤝 可以叫醒 3060 幫忙', txt, QSystemTrayIcon.Information, 8000)
+                except Exception: pass
+            try: self._ui_call.emit(note)
+            except Exception: pass
+            try: self._wd_log('🤝 建議喚醒 3060：' + txt)
+            except Exception: pass
 
     def _hlp_stt_lane(self):
         """幫手的轉字幕線：從背景排隊的最後面拿（這台的線從最前面拿），一場一場交給幫手；幫手沒成功就放回排隊、這條線停."""

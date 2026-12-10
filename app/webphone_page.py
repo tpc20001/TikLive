@@ -2757,7 +2757,7 @@ async function todoBadge(){clearTimeout(window._todoT);window._todoT=setTimeout(
   {const b0=document.title.replace(/^\(\d+\) /,"");document.title=n?`(${n}) ${b0}`:b0;}
   el.hidden=!n;el.textContent=n;el.title=n?j.items.filter(x=>TODO_K.includes(x.k)&&(x.lv==="warn"||x.lv==="bad")).map(x=>x.t).join("、"):"";}
 setTimeout(todoBadge,9000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)setTimeout(todoBadge,1500);});
-function smtGo(k){if(k==="today"){location.hash="tool/dtl";return;}   /* TK_V1.0.50 今天漏開頭 → 時間軸 */
+function smtGo(k){if(k==="today"){location.hash="tool/dtl";return;}if(k==="hlpw"){location.hash="tool/hlp";return;}   /* V1.4.04 叫醒 3060 */   /* TK_V1.0.50 今天漏開頭 → 時間軸 */
 if(k==="mem"){S.scat="perf";location.hash="set";return;}if(k==="err"){S.scat="logx";location.hash="set";return;}if(k==="dhealth"){location.hash="tool/dhh";return;}if(k==="chv"){location.hash="tool/chv";return;}if(k==="pup"){if(typeof pupOpen==="function")pupOpen();return;}if(k==="nvexp"||k==="orphm"){window.LVS_KIND_NEXT=k==="nvexp"?"nv":"orph";location.hash="fx";return;}   /* TK_V1.0.09 */
   const H={pfx:"tool/pfx",dead:"tool/cg",nows:"tool/cg",smart:"tool/cg",review:"tool/cg",rescue:"tool/cg",today:"tool/cg",hl:"hl",reel:"hl",yt:"tool/yt",ytauth:"tool/yt",disk:"tool/org",guard:"bg"};if(H[k])location.hash=H[k];}
 function viewTools(){$("#clk").textContent="";
