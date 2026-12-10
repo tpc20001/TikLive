@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.19"
+APP_VERSION = "1.4.20"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13509,7 +13509,7 @@ class MainWindow(QMainWindow):
                         last = time.time()
                         if _app_closing(): p.kill(); return None
                         if helper:                                               # V1.4.03 幫手電腦幫別台看：不看這台的精華設定／忙不忙（這台本來就是拿來幫忙的），只看有沒有被取消
-                            if callable(helper) and helper(): p.kill(); return None
+                            if callable(helper) and helper(TS[-1] if TS else 0): p.kill(); return None   # V1.4.20 告訴幫手看到第幾秒（顯示進度）
                             continue
                         try: lv_ = int(self._cg2_level() or 0)
                         except Exception: lv_ = 0
@@ -44868,10 +44868,10 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'who': x.get('who', ''), 'fn': x.get('fn', '')}
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
                   for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
             hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)), 'who': x.get('who', ''), 'fn': x.get('fn', ''),
-                     'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', '')}
+                     'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', '')}
                     for k, x in sorted(J.items(), key=lambda kv: -float(kv[1].get('end') or kv[1].get('t') or 0)) if x.get('st') not in ('run', 'wait')][:24]
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
@@ -45155,6 +45155,9 @@ exit /b 1
         """幫手這邊：一次看一支（另一支在旁邊收檔），看完把動作數字留著等那邊來拿，影片馬上刪."""
         import base64
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
+        x['step'] = '抓第一張圖'
+        try: x['dur'] = float(ffmpeg_info(ff, mp4, timeout=30)[3] or 0)        # V1.4.20 影片多長（算看到幾 %）
+        except Exception: x['dur'] = 0
         try:                                                                    # V1.4.13 收到的影片先抓一張圖（排隊清單看得到是哪一場）
             td = self._hlp_jdir() / 'thumbs'; td.mkdir(parents=True, exist_ok=True); tj = td / f'{jid}.jpg'
             subprocess.run([ff, '-v', 'error', '-y', '-ss', '30', '-i', str(mp4), '-frames:v', '1', '-vf', 'scale=320:-2', str(tj)], timeout=30, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **self._experiment_no_window_kwargs())
@@ -45163,7 +45166,7 @@ exit /b 1
                 try: old.unlink()
                 except Exception: pass
         except Exception: pass
-        lk2 = self.__dict__.setdefault('_hlp_jl2', threading.Lock()); got = None
+        lk2 = self.__dict__.setdefault('_hlp_jl2', threading.Lock()); got = None; x['step'] = '排隊，等前一支看完'
         while got is None and not x.get('cancel'):                              # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
             if lk.acquire(False): got = lk; break
             try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(45.0, self._hlp_cap() * 0.5)
@@ -45175,14 +45178,14 @@ exit /b 1
         try:
             with got:
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
-                x['st'] = 'run'; x['t1'] = time.time()
+                x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '開始看動作'
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
                     except Exception: es = None
-                R = self._jh_scan_file(ff, mp4, 0, helper=lambda: (self._hlp_cap_wait(), bool(x.get('cancel')))[1])   # V1.4.13 超過你設的上限就慢下來
+                R = self._jh_scan_file(ff, mp4, 0, helper=lambda ts=0: (self._hlp_jh_prog(x, ts), self._hlp_cap_wait(), bool(x.get('cancel')))[2])   # V1.4.13 超過你設的上限就慢下來
                 if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
-                x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time()
+                x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
         except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
@@ -45195,12 +45198,21 @@ exit /b 1
                 try: es.SetThreadExecutionState(0x80000000)
                 except Exception: pass
 
+    def _hlp_jh_prog(self, x, ts):
+        """V1.4.20 看動作的進度：看到第幾秒／全長（使用者 12/11：「我看不到他現在在干嘛…收檔中了，做完他就直接寫做完」）."""
+        try:
+            d = float(x.get('dur') or 0); ts = float(ts or 0)
+            if d > 0 and ts > 0: x['pct'] = round(min(99.0, ts / d * 100), 1)
+            x['step'] = '看動作中' + (f'（看到 {int(ts // 60)} 分 {int(ts % 60)} 秒' + (f'／共 {int(d // 60)} 分）' if d > 0 else '）') if ts > 0 else '')
+            if self._hlp_over() > 0: x['step'] += ' · 超過上限，放慢'
+        except Exception: pass
+
     def _hlp_stat(self, jid):
         x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
         if x.get('st') == 'done':
-            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; x['st'] = 'taken'   # 拿走就清掉（很大）
+            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
             else: o['srt'] = x.get('srt', '')
         return o
 
