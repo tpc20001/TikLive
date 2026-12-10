@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.10"
+APP_VERSION = "1.4.11"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44046,11 +44046,11 @@ exit /b 1
             except Exception: pass
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, QCheckBox
         dlg = QDialog(None); dlg.setWindowTitle('🤝 TikLive 幫手版（3060）'); dlg.resize(520, 420)        # V1.4.03 簡單畫面：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾
-        v = QVBoxLayout(dlg); t = QLabel('🤝 這台是幫手電腦（不監控主播）'); t.setStyleSheet('font-size:18px;font-weight:700'); v.addWidget(t)
-        lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:14px;line-height:1.6'); v.addWidget(lb, 1)
+        v = QVBoxLayout(dlg); t = QLabel('🤝 這台是幫手電腦（不監控主播）'); t.setStyleSheet('font-size:20px;font-weight:700'); v.addWidget(t)
+        lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:16px;line-height:1.6'); v.addWidget(lb, 1)
         c1 = QCheckBox('3060 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox('3060 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
-        for cb in (c1, c2): cb.setStyleSheet('font-size:14px'); v.addWidget(cb)
-        msg = QLabel(''); msg.setStyleSheet('font-size:12px;opacity:.8'); msg.setWordWrap(True); msg.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(msg)
+        for cb in (c1, c2): cb.setStyleSheet('font-size:16px'); v.addWidget(cb)
+        msg = QLabel(''); msg.setStyleSheet('font-size:14px;opacity:.8'); msg.setWordWrap(True); msg.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(msg)
         hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b3 = QPushButton('📱 加到手機'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addWidget(b3); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
         def phone():                                                            # V1.4.07 手機網址（Tailscale，出門也連得到）複製起來 → 手機瀏覽器打開 → 加到主畫面
             try: u = self.tailscale_url() or self.phone_url()
@@ -44649,7 +44649,7 @@ exit /b 1
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
