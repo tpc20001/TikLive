@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.91"
+APP_VERSION = "1.3.92"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -20716,7 +20716,7 @@ try { NLConnect | Out-Null; Unset
         try:
             st = _stt_state(); L2 = st.get('lanes2') or {}
             J['stt'] = {'run': int(bool(L2.get('bg'))) + int(bool(L2.get('fg'))), 'q': len(st.get('bq2') or []) + len(st.get('mq2') or []) + len(st.get('queue') or []), 'over': int(st.get('bg_over') or 0),
-                        'on': 1 if self.cfg('stt.auto') else 0}
+                        'on': 1 if self.cfg('stt.auto') else 0, 'why': '清倉模式（C／I 還有東西要搬）' if self._stt_catchup_block() else ''}
         except Exception: pass
         try:
             h = self._hl_state()
@@ -43698,7 +43698,7 @@ exit /b 1
         (V0.6.97: up to stt.bg_max waiting in the low-power background lane; candidates that don't fit are counted so the lane speeds up). Only with the graphics-card build unless 「沒有顯示卡加速也自動轉」. Each session is tried once （_DB_SSD 的 stt_auto.json）."""
         if time.time() - getattr(loop, 'stt_auto_t', 0) < 300: return
         loop.stt_auto_t = time.time()
-        if self.cfg('rec.catchup'): return                                      # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕
+        if self._stt_catchup_block(): return                                    # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕；V1.3.92 C／I 已經清空就不擋
         try:                                                                    # V0.7.22 排隊有東西卻沒在跑（例如舊版本那場剛做完）：叫起來
             st0 = _stt_state(); self._stt_lanes()
             if (st0.get('bq2') or st0.get('mq2')) and not (st0.get('run2_bg') or st0.get('run2_fg')): self._stt_kick()
@@ -43913,6 +43913,16 @@ exit /b 1
         _stt_log('⏹ 取消' + ('目前在轉的' if not sid else f' #{sid:05d}') + ('，並清空排隊' if not sid else ''))
         return {'ok': True}
 
+    def _stt_catchup_block(self):
+        """V1.3.92 使用者 12/10「轉字幕一直在等」：清倉模式（rec.catchup，預設開）會把背景轉字幕整個停掉，但 C／I 早就清空了還一直停著.
+        改成：清倉模式開著、而且真的還有東西在等轉檔／搬到 E，才擋背景轉字幕."""
+        if not self.cfg('rec.catchup'): return False
+        try:
+            v = (self.__dict__.get('_qsum') or {}).get('v') or {}
+            if int(v.get('n') or 0) > 0 or float(v.get('gb') or 0) >= 1.0: return True
+            return False
+        except Exception: return True
+
     def _stt_kick(self):
         st = _stt_state(); self._stt_lanes()
         with st['lock']:
@@ -43938,7 +43948,9 @@ exit /b 1
     def _stt_worker(self, lane='bg'):
         st = _stt_state(); L = self._stt_lanes(); q = st['mq2'] if lane == 'fg' else st['bq2']
         try:
-            while q and not (lane != 'fg' and self.cfg('rec.catchup') and not q[0].get('s')):     # V0.7.42.049 清倉模式：背景轉字幕先暫停（排隊保留；你自己按的照轉）；TK_V0.9.38 S 級照轉
+            blk = False
+            while q:
+                if lane != 'fg' and not q[0].get('s') and self._stt_catchup_block(): blk = True; break     # V0.7.42.049 清倉模式：背景轉字幕先暫停（排隊保留；你自己按的照轉）；TK_V0.9.38 S 級照轉
                 job = q.pop(0); sid = int(job['sid'])
                 if sid in self._stt_busy(): continue
                 ctx = {'sid': sid, 'u': job.get('u', ''), 'name': job.get('name', ''), 'lane': lane, 'manual': lane == 'fg', 'stage': '準備', 'pct': 0.0, 't0': time.time(),
@@ -43976,7 +43988,7 @@ exit /b 1
         finally:
             st['run2_' + lane] = False
             if lane == 'fg': st['hold_bg'] = False
-            if st['mq2'] or st['bq2']:                                            # added in the last instant: start again
+            if (st['mq2'] or (st['bq2'] and not blk)):                          # added in the last instant: start again；V1.3.92 被清倉模式擋下來的不要馬上再叫（以前會一直開新執行緒、空轉）
                 try: self._ui_call.emit(self._stt_kick)
                 except Exception: pass
 
