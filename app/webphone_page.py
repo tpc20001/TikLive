@@ -2067,7 +2067,7 @@ nav button,nav button.tbg,nav button.tset{flex:1 0 auto;white-space:nowrap;overf
 
 </style></head><body>
 <header><div class="bar"><div class="logo"><i></i>TikLive Monitor<span class="pc pc-__PCROLE__">__PCNAME__</span></div><button id="inst" class="inst" hidden>📲 安裝 App</button><div class="rt"><div id="clk" class="clk"></div><a class="topc" href="__BASE__/pc" title="切換成和電腦版一樣的介面（適合在電腦的瀏覽器打開）" onclick="try{localStorage.setItem('tlm_view','pc')}catch(e){}">🖥 網頁版</a><button id="devb" class="topc devb" title="切換手機版／平板版（平板版：橫著看回放時，右邊分成 4 格）"></button><span class="ver" title="程式版本">V__APPVER__</span></div></div>
-<nav id="tabs"><button data-t="live">直播中<em id="nlive" hidden></em></button><button data-t="hist">歷史紀錄</button><button data-t="fx" class="tbg" title="影片快速瀏覽 v2：每幾秒一張圖排滿畫面，選起來初剪">檔案總管</button><button data-t="rv" class="tbg" title="主播清單（審核）：每位主播所有場次每 2 分鐘一張圖，快速決定 S／A／E／F；長按主播＝選單（不收集資料、暫停監控…）">🗂 主播清單</button><button data-t="hl" class="tbg" title="每天自動找出的精彩片段，點一段直接播">✨ 精選</button><button data-t="fxh" class="tbg" title="所有剪好的片段一頁看：點一下就播、往上滑看下一支、存到這台">🎬 精彩<em id="nfxh" hidden></em></button><button data-t="tools" class="tset tbg">工具<em id="ntodo" class="ntodo" hidden></em></button><button data-t="set" class="tset">設定</button></nav></header>
+<nav id="tabs"><button data-t="live">直播中<em id="nlive" hidden></em></button><button data-t="hist">歷史紀錄</button><button data-t="fx" class="tbg" title="影片快速瀏覽 v2：每幾秒一張圖排滿畫面，選起來初剪">檔案總管</button><button data-t="rv" class="tbg" title="主播清單（審核）：每位主播所有場次每 2 分鐘一張圖，快速決定 S／A／E／F；長按主播＝選單（不收集資料、暫停監控…）">🗂 主播清單</button><button data-t="fxh" class="tbg" title="所有剪好的片段一頁看：點一下就播、往上滑看下一支、存到這台">🎬 精彩<em id="nfxh" hidden></em></button><button data-t="tools" class="tset tbg">工具<em id="ntodo" class="ntodo" hidden></em></button><button data-t="set" class="tset">設定</button></nav></header>
 <main id="v"></main><div class="toast" id="toast"></div>
 <script>
 "use strict";
@@ -7441,7 +7441,7 @@ function pf2Pt(r){const p=r.pt;if(!p||!p.lv)return "";const hm=p.m!=null?String(
   if(p.lv==="ok")return `<div class="pf2Pt ok" title="最近 30 天 ${p.n} 次開播，有 ${p.k} 次在這個時間前後">🕘 大致固定：通常 ${hm} 前後（±${Math.round(p.sd)} 分）</div>`;
   return `<div class="pf2Pt loose">🎲 開播時間不固定 <small>（30 天 ${p.n} 次）</small></div>`;}
 /* V0.7.42.031 點「看他的精選」：精選頁切到這位最近 14 天 */
-function pf2GoHl(u){if(typeof HL!=="undefined"){HL.day="user:"+u;HL.f="";}if(typeof go==="function"&&typeof PAGES!=="undefined"&&PAGES[33]){go(33);return;}location.hash="hl";}
+function pf2GoHl(u){if(typeof fxhGo==="function"){fxhGo(u);return;}location.hash="#fxh/"+encodeURIComponent(u);}   /* V1.4.00 精選併進精彩：到這位主播的精彩頁 */
 /* V0.7.42.031 精彩類型偏好：分析好的場次裡，每一類出現在幾成的場次 */
 function pf2Tg(r,L){if(!r.hla)return "";const T=Object.entries(r.tg||{}).filter(([t,p])=>p>0).slice(0,6);
   return `<div class="pf2Tg"><small>精彩類型（${r.hla} 場${r.hl_l!=null?` · 平均每場 ${r.hl_l} 段`:""}）</small>${T.length?T.map(([t,p])=>`<span title="${pfE((L[t]||["",t])[1])}：${p}% 的場次有" style="background:linear-gradient(90deg,rgba(240,173,78,.32) ${p}%,transparent ${p}%)">${(L[t]||["",""])[0]} ${pfE((L[t]||["",t])[1])} ${p}%</span>`).join(""):"<em>還沒有特別的類型</em>"}<button class="pill" data-pa="hl" data-u="${pfE(r.u)}">✨ 看他的精選</button></div>`;}
@@ -7827,6 +7827,9 @@ function jhCss(){if(document.getElementById("jhCss"))return;const st=document.cr
 #jhV .bar button{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;border-radius:9px;padding:6px 11px;font-size:13.5px}
 #jhV .bar button.on{background:#2f7cf6;border-color:#2f7cf6}body.jhvOn #sysFab,body.jhvOn .upNote{display:none!important}
 .jhMo{display:block;width:100%;height:34px;border-radius:8px;margin:0 0 6px}
+.jhHl{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin:2px 0 10px}.jhHlB{border:1px solid rgba(140,150,165,.3);border-radius:12px;padding:8px 11px;background:rgba(140,150,165,.07);font-size:13px;line-height:1.5;min-width:0}.jhHlB>b{display:block;font-size:13.5px;margin-bottom:2px}.jhHlB small{opacity:.8;display:block}
+.jhHlP{display:block;height:6px;border-radius:3px;background:rgba(140,150,165,.25);margin-top:6px;overflow:hidden}.jhHlP u{display:block;height:100%;background:#45d483}.jhHlA{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}.jhHlB .pill{margin:3px 4px 0 0}
+.jhHlL{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px;margin-bottom:6px}.jhC .jhHn{color:#ffd27a}
 .jhOldBar{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}.jhOldStrip{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;margin-bottom:6px}.jhOldStrip .jhC{flex:0 0 78px}.jhOldStrip .jhC.on{border-color:#2f7cf6}
 `;document.head.appendChild(st);}
 function jhMount(root){jhCss();JH.root=root;{const e=document.getElementById("nfxh");if(e)e.hidden=true;}
@@ -7835,27 +7838,50 @@ function jhMount(root){jhCss();JH.root=root;{const e=document.getElementById("nf
   if(JH.u==="__old"){jhOld();return;}
   root.onclick=jhClick;jhDraw();jhLoad();}
 async function jhLoad(quiet){if(JH.busy)return;JH.busy=true;clearTimeout(JH.tm);
-  try{const [d,ud]=await Promise.all([jhGet("/api/pc/jh/home"),JH.u?jhGet("/api/pc/jh/user?u="+encodeURIComponent(JH.u)):Promise.resolve(null)]);if(d&&d.ok)JH.d=d;JH.ud=ud&&ud.ok?ud:null;}catch(e){}
+  try{const [d,ud]=await Promise.all([jhGet("/api/pc/jh/home"),JH.u?jhGet("/api/pc/jh/user?u="+encodeURIComponent(JH.u)):Promise.resolve(null),jhHlLoad()]);if(d&&d.ok)JH.d=d;JH.ud=ud&&ud.ok?ud:null;}catch(e){}
   JH.busy=false;if(JH.root&&JH.root.isConnected&&JH.u!=="__old"){jhDraw();JH.tm=setTimeout(()=>{if(JH.root&&JH.root.isConnected&&!document.getElementById("jhV")&&!document.hidden)jhLoad(true);},60000);}}
+/* V1.4.00 ✨ 精選併進 🎬 精彩（使用者 12/10：「精選跟精彩要合併，都用精彩的格式：分級 → 主播小卡 → 點進去才有各自的精選；精選的規則、重做進度做在精彩最上方，一區一區顯示」） */
+async function jhHlLoad(){try{const [d,i]=await Promise.all([jhGet("/api/pc/hl/day?d="+encodeURIComponent("dance:new")),jhGet("/api/pc/hl/info").catch(()=>null)]);JH.hl=d||null;JH.hli=i||null;}catch(e){}}
+function jhHlByU(){const m={};const D=JH.hl;if(!D||D.off)return m;for(const x of D.segs||[])(m[x.u]=m[x.u]||[]).push(x);return m;}
+function jhHlInfo(I){I=I||{};if(I.on===false)return "⏸ 自動分析已關閉（設定 → ✨ 精選與自動化）";
+  return `${I.cur?`🔄 重做中：#${String(I.cur.sid).padStart(5,"0")} ${jhE(I.cur.name||"")}（${jhE(I.cur.step||"")}）`:I.wait?jhE(I.wait):"背景分析待命"}${I.left?` · 還有 ${I.left} 場排隊`:""}${I.lowyield?" · ⚠ 別的工作要用，先讓出來":""}${I.low&&I.lim?`<br>🐢 最低優先：轉檔、轉字幕、搬檔先做；CPU 超過 ${I.lim[0]}%、顯示卡超過 ${I.lim[1]}%、硬碟超過 ${I.lim[2]}% 就先停${I.lowcut?`・已讓出 ${I.lowcut} 次`:""}`:""}`;}
+function jhHlPanel(){const D=JH.hl;
+  if(!D)return `<div class="jhHl"><div class="jhHlB"><b>✨ 精選・跳舞</b><small>讀取中…</small></div></div>`;
+  if(D.off)return `<div class="jhHl"><div class="jhHlB"><b>✨ 精選・跳舞</b><small>⏸ 精選暫停中（工具 → ⏯ 精選／審核 開關 可以打開）</small></div></div>`;
+  const P=D.prog||{},pct=P.mp4?Math.min(100,Math.round((P.done_mp4||0)/P.mp4*100)):0,S=D.segs||[],un=S.filter(x=>!x.seen).length,BU=D.block_u||[];
+  return `<div class="jhHl"><div class="jhHlB"><b>✨ 精選・跳舞的規則</b><small>每 2 秒判斷，抓完整的「站起來 → 坐下」（中間換歌不切斷），前後各多抓 2 分鐘，不含 PK；刪掉 MP4 或標 −2 的場次不顯示。點主播進去看他的精選。</small></div>
+<div class="jhHlB"><b>🔄 新規則重做進度</b><small><b>${P.done_mp4||0}</b> / ${P.mp4||0} 場（有 MP4 的）${P.done>P.done_mp4?` · 另外 ${P.done-P.done_mp4} 場已經沒有 MP4`:""} · 找到 <b>${D.n||0}</b> 段跳舞（${D.sess||0} 場、${(D.users||[]).length} 位）</small><i class="jhHlP"><u style="width:${pct}%"></u></i></div>
+<div class="jhHlB"><b>⚙ 背景分析</b><small>${jhHlInfo(JH.hli)}</small></div>
+${BU.length?`<div class="jhHlB"><b>🚫 不看的主播</b><small>按一下恢復</small>${BU.map(b=>`<button class="pill" data-jub="${jhE(b.u)}">${jhE(b.name)} ✕</button>`).join("")}</div>`:""}
+${S.length?`<div class="jhHlA"><button class="jhBtn on" data-ja="hlall">▶ 連續看全部精選（${un?"沒看過 "+un:S.length} 段）</button></div>`:""}</div>`;}
+function jhHlCards(L){return L.map((x,k)=>{const mid=Math.round((x.a+x.b)/2),cl=new Date(x.at*1000),dur=x.b-x.a;
+  return `<div class="hlC${x.seen?" hlSeenC":""}" data-jhl="${k}"><div class="hlIm"><img loading="lazy" alt="" src="${jhAB()}/api/pc/vg/thumb?sid=${x.sid}&t=${mid}&h=240&p=1&near=20" onerror="this.style.visibility='hidden'"><i>▶</i><em>${jhT(dur)}</em></div>
+<div class="hlTx"><b class="hlCode">${jhE(x.code||"")}</b><small>${cl.getMonth()+1}/${cl.getDate()} ${String(cl.getHours()).padStart(2,"0")}:${String(cl.getMinutes()).padStart(2,"0")} · 開播後 ${jhT(x.a)}～${jhT(x.b)} · 共 ${Math.max(1,Math.round(dur/60))} 分鐘</small><div class="hlTg"><span>🕺 跳舞</span>${x.yt&&!x.mp4?'<span class="hlYt">▶ YouTube</span>':""}${x.seen?'<span class="hlSeenB">✓ 已看</span>':""}</div></div></div>`;}).join("");}
 function jhAvHtml(u,name,live,nw){return `<span class="jhAv"><i>${jhE((String(name||u||"?").trim()||"?").slice(0,1))}</i><img loading="lazy" alt="" src="${jhAB()}/avatar/${encodeURIComponent(u)}" onerror="this.remove()">${live?"<s>LIVE</s>":""}${nw?`<b class="jhN">${nw>99?"99+":nw}</b>`:""}</span>`;}
 function jhStatus(d){if(!d)return "讀取中…";const c=d.cfg||{};let s=d.busy?`⏳ 正在做：${jhE(d.cur||"…")}${d.pz?` · ⏸ 先停一下（${jhE(d.pz)}）`:d.slow?" · 🐢 CPU 有點忙，慢慢看":""}`:(d.msg?`上一輪：${jhE(d.msg)}`:"等下一輪（5 分鐘一次）");
   return s+` · 已處理 ${d.done||0} 場、還有 ${d.qn||0} 場在排 · S 只剪 ≥${c.s_min||100} 鑽的禮物 · 看最近 ${c.days||3} 天${d.gb!=null?` · 精華共 ${d.gb} GB`:""}${d.free>=0&&d.free<(c.min_free||50)+20?` · <b style="color:#ffb454">影片庫只剩 ${d.free} GB（少於 ${c.min_free||50} GB 就先不剪）</b>`:""}${c.on===false?" · ⏸ 已暫停":""}`;}
 function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();const d=JH.d;
   let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span>${d&&d.new?`<button class="jhBtn on" data-ja="allnew">▶ 看全部新的（${d.new}）</button>`:""}<button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
-<div class="jhSt">${jhStatus(d)}</div>`;
+<div class="jhSt">${jhStatus(d)}</div>`+jhHlPanel();
   if(!d){R.innerHTML=h+"</div>";return;}
-  for(const g of d.groups||[]){const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
+  const HM=jhHlByU(),seenU={};
+  for(const g of d.groups||[]){(g.rows||[]).forEach(r=>{seenU[r.u]=1;});const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
     h+=`<div class="jhGH"><i style="background:${G[1]}">${G[0]}</i><span>${G[2]}</span><small>${(g.rows||[]).length} 位${nw?` · 新的 ${nw} 支`:""}</small></div>`;
-    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":r.nn&&g.g==="S"?`📵 ${r.nn} 場沒手機錄屏`:r.nn?`${r.nn} 場沒影片`:r.dz?`看過 ${r.dz} 場・沒找到`:"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
+    h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":r.nn&&g.g==="S"?`📵 ${r.nn} 場沒手機錄屏`:r.nn?`${r.nn} 場沒影片`:r.dz?`看過 ${r.dz} 場・沒找到`:"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}${HM[r.u]?`<span class="jhHn"> · ✨${HM[r.u].length}</span>`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
+  {const ex=Object.keys(HM).filter(u=>!seenU[u]);if(ex.length){ex.sort((a,b)=>HM[b].length-HM[a].length);
+    h+=`<div class="jhGH"><i style="background:#ffd27a">✨</i><span>其他等級、有精選跳舞的主播</span><small>${ex.length} 位</small></div><div class="jhGrid">${ex.map(u=>{const L=HM[u],nn=L.filter(x=>!x.seen).length;return `<button class="jhC${nn?" nw":""}" data-ju="${jhE(u)}">${jhAvHtml(u,L[0].name,false,nn)}<span class="jhNm">${jhE(L[0].name||u)}</span><small class="jhHn">✨ ${L.length} 段</small></button>`;}).join("")}</div>`;}}
   R.innerHTML=h+`<div class="jhSt" style="margin-top:14px">S：主播下播後，用手機錄屏那邊的影片，把 ${(d.cfg||{}).s_min||100} 鑽以上的禮物前後剪下來（12 秒內連著送的併成一段）。A／AD／AS：不看禮物，找「站起來、全身在動」的段落整段剪下來（至少 ${(d.cfg||{}).min_len||40} 秒，不限長度）。錄影優先：電腦忙、搬檔中、C 槽吃緊就先等。</div></div>`;}
 function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d.g:"";const G=JHG[g]||[g,"#888",""];
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
   let h=`<div class="jhW"><div class="jhUH"><button class="jhBtn" data-ja="back">← 全部主播</button>${jhAvHtml(u,name,false,0)}<b>${jhE(name)}</b>${g?`<i style="font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px;background:${G[1]}">${G[0]}</i>`:""}<span class="jhGrow"></span>
 ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播</button>`:""}${nw?`<button class="jhBtn" data-ja="seenall">✔ 全部標成看過（${nw}）</button>`:""}</div>`;
-  if(g&&g!=="S"&&d)h+=`<div class="jhSt">💃 找跳舞的靈敏度：<input type="range" min="0.5" max="2" step="0.1" value="${d.sens||1}" data-jr="sens" style="vertical-align:middle;width:140px"> <b class="jhSv">${(+(d.sens||1)).toFixed(1)}</b>（越大抓越多；從下一場開始用）</div>`;
+  if(JHG[g]&&g!=="S"&&d)h+=`<div class="jhSt">💃 找跳舞的靈敏度：<input type="range" min="0.5" max="2" step="0.1" value="${d.sens||1}" data-jr="sens" style="vertical-align:middle;width:140px"> <b class="jhSv">${(+(d.sens||1)).toFixed(1)}</b>（越大抓越多；從下一場開始用）</div>`;
   if(!d){R.innerHTML=h+`<div class="jhSt">讀取中…</div></div>`;return;}
   {const P=d.proc||{};h+=`<div class="jhSt">處理過 ${(P.done||0)+(P.none||0)} 場${P.none?`（${P.none} 場${g==="S"?"沒有手機錄屏":"沒有影片"}）`:""}${d.q?` · 還有 ${d.q} 場在排`:""}${P.err?` · ${P.err} 場失敗`:""}</div>`;}
-  if(!all.length)h+=`<div class="jhSt">還沒有精華。${g==="S"?"S 要有手機錄屏那邊的影片才會剪。":"下播、影片轉好以後會自動找跳舞的段落；沒有找到站起來跳舞的場次不會有片段。"}</div>`;
+  {const HS=jhHlByU()[u]||[];JH.hlL=HS;if(HS.length){const nn=HS.filter(x=>!x.seen).length;h+=`<div class="jhSs">✨ 精選・跳舞<small>${HS.length} 段${nn?` · 沒看過 ${nn}`:""}</small><button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-ja="hlu">▶ 連續看</button></div><div class="jhHlL">${jhHlCards(HS)}</div>`;}
+    if(all.length||HS.length)h+=`<div class="jhSs" style="margin-top:16px">🎬 精華片段<small>${all.length} 支</small></div>`;}
+  if(!all.length&&!JHG[g])h+=`<div class="jhSt">這位不是 S／A／AD／AS，不做精華片段（上面的精選照常有）。</div>`;
+  else if(!all.length)h+=`<div class="jhSt">還沒有精華。${g==="S"?"S 要有手機錄屏那邊的影片才會剪。":"下播、影片轉好以後會自動找跳舞的段落；沒有找到站起來跳舞的場次不會有片段。"}</div>`;
   let k=0;for(const s of d.sessions||[]){const t=s.t0?new Date(s.t0*1000):null;
     const ng=s.items.filter(x=>x.k==="gift").length,hasC=s.items.some(x=>x.k==="combo");
     h+=`<div class="jhSs">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")} 開播`:"#"+s.sid}<small>${s.items.length} 段 · #${s.sid}</small>${g==="S"&&ng>=2&&!hasC?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jc="${s.sid}">🎞 接成合集</button>`:""}${g&&g!=="S"?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jr2="${s.sid}" title="用存著的動作數字重新判斷（不用重掃）；舊的段落藏起來">🔄 用現在的靈敏度重找</button>`:""}</div>${g&&g!=="S"?`<canvas class="jhMo" data-ms="${s.sid}" title="這場的動作：灰＝下半部動多少、橘＝會被當成跳舞的段落、藍＝已經剪的"></canvas>`:""}<div class="jhCl">`;
@@ -7871,7 +7897,9 @@ function jhMoDraw(c,j,sid){const r=c.getBoundingClientRect(),dpr=window.devicePi
   const P=j.pts,t1=Math.max(60,P[P.length-1][0]+10),X=t=>t/t1*W;g.fillStyle="rgba(255,160,60,.35)";for(const s of j.segs||[])g.fillRect(X(s[0]),0,Math.max(2,X(s[1])-X(s[0])),H);
   for(const p of P){const v=Math.min(1,p[1]/12),e=Math.min(1,p[2]/(j.k||8));g.fillStyle=`rgba(${Math.round(120+135*e)},${Math.round(170-60*e)},200,.9)`;g.fillRect(X(p[0]),H-v*(H-4),Math.max(1,W/P.length),v*(H-4));}
   const ss=(JH.ud&&JH.ud.sessions||[]).find(x=>String(x.sid)===String(sid));g.fillStyle="#4dc9ff";for(const x of (ss&&ss.items)||[])if(x.k==="dance")g.fillRect(X(x.t),0,Math.max(2,X(x.t+x.d)-X(x.t)),3);}
-function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2]");if(!b)return;
+function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub]");if(!b)return;
+  if(b.dataset.jhl!=null){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,+b.dataset.jhl,(JH.hl||{}).lab);return;}   /* V1.4.00 精選段落：從這段開始連續看 */
+  if(b.dataset.jub){if(typeof hlBlockPost==="function")hlBlockPost("u",b.dataset.jub,false).then(j=>{if(typeof toast==="function")toast((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||""));jhLoad(true);});return;}
   if(b.dataset.ju){jhGoU(b.dataset.ju);return;}
   if(b.dataset.ji){jhOpen(+b.dataset.ji);return;}
   if(b.dataset.jc){jhPost("/api/pc/jh/combo",{sid:+b.dataset.jc}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);setTimeout(()=>jhLoad(true),8000);});return;}
@@ -7880,6 +7908,8 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   if(a==="back"){if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
   else if(a==="old"){if(jhPhone())location.hash="#fxh/__old";else{JH.u="__old";jhOld();}}
   else if(a==="playall"){jhOpen(0);}
+  else if(a==="hlall"){const L=(JH.hl&&JH.hl.segs)||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,0,JH.hl.lab);}
+  else if(a==="hlu"){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,0,(JH.hl||{}).lab);}
   else if(a==="allnew"){jhGet("/api/pc/jh/new").then(j=>{if(!j||!j.ok||!(j.items||[]).length)return;JH.L=j.items;jhOpen(0);}).catch(()=>{});}
   else if(a==="seenall"){const ids=JH.L.filter(x=>!x.seen).map(x=>x.id);JH.L.forEach(x=>x.seen=true);jhDraw();jhPost("/api/pc/jh/seen",{ids}).then(()=>jhLoad(true));}
   else if(a==="cfg")jhCfg();}
@@ -10362,7 +10392,7 @@ function route(){
   else if(a==="clips"){const hu=String(arg||"").replace(/^@/,"");V().innerHTML=(hu?`<div class="rvxH"><button class="back" onclick="location.hash='clips'">‹ 全部剪輯</button><b>📁 @${esc(hu)} 的剪輯影片</b></div>`:"")+'<div id="clpRoot"></div>';$("#clk").textContent="";if(typeof clpMount==="function")clpMount($("#clpRoot"),hu?{u:hu}:null);}   /* TK_V0.9.16 ✂ 初剪片段；TK_V1.0.95 clips/帳號＝只看這位 */   /* TK_V0.9.16 ✂ 初剪片段 */
   else if(a==="htb"){V().innerHTML='<div id="htbRoot"></div>';$("#clk").textContent="";htbMount($("#htbRoot"),arg);}   /* TK_V0.8.35 🖼 歷史縮圖 */
   else if(a==="fxh"){V().innerHTML='<div class="panel setp" id="fxhRoot" style="padding:10px"></div>';$("#clk").textContent="";jhMount($("#fxhRoot"));}   /* V1.2.71 🎬 精彩畫面 → V1.2.80 新版精華（#fxh/主播、#fxh/__old＝舊的） */
-  else if(a==="hl"){V().innerHTML='<div class="panel setp" id="hlRoot" style="padding:10px"></div>';$("#clk").textContent="";hlMount($("#hlRoot"));}   /* V0.7.42.002 ✨ 精選 */
+  else if(a==="hl"){location.replace("#fxh");return;}   /* V1.4.00 ✨ 精選併進 🎬 精彩 */   /* V0.7.42.002 ✨ 精選 */
   else if(a==="gift")viewGifters();else if(a==="hrank")viewHostRank();else if(a==="gifter")viewGifter(arg);
   else if(a==="rp"&&/^\d+$/.test(arg)){stopRP();viewRP(+arg,+(h[2]||0),h[3]||"");}else viewLive();}
 (()=>{try{const P=new URLSearchParams(location.search),t=[P.get("st"),P.get("sx"),P.get("su")].filter(Boolean).join("\n").trim();   /* TK_V0.8.80 分享進來的文字／網址 */

@@ -410,7 +410,7 @@ class VT{
 }
 /* ---------- state, polling, sidebar, nav ---------- */
 const S={page:(p=>p===6?0:p===28?29:p===26?31:p)(LS.get("page",0)),tab:null,hist:LS.get("hist",[]),tabMode:LS.get("tabMode","expanded"),pins:LS.get("pins",[]),st:null,mode:"dark",sbT:0,data:{}};
-const NAV=[["緊急事件","#ff4d6d",[[37,"緊急處理","🚨"]]],["總覽","#4dc9ff",[[0,"直播總覽","⌂"],[31,"檔案總管","▦"],[62,"精彩畫面","🎬"],[38,"主播清單","🗂"],[33,"精選","✨"],[30,"後台狀態","🖥"]]],["目前直播","#45d4b0",[[1,"即時聊天室","◌"],[2,"禮物","◈"],[4,"進入紀錄","↳"],[5,"按讚","♥"]]],
+const NAV=[["緊急事件","#ff4d6d",[[37,"緊急處理","🚨"]]],["總覽","#4dc9ff",[[0,"直播總覽","⌂"],[31,"檔案總管","▦"],[62,"精彩畫面","🎬"],[38,"主播清單","🗂"],[30,"後台狀態","🖥"]]],["目前直播","#45d4b0",[[1,"即時聊天室","◌"],[2,"禮物","◈"],[4,"進入紀錄","↳"],[5,"按讚","♥"]]],
   ["歷史資料","#b48cff",[[7,"歷史直播場次","▤"],[3,"送禮者","◇"],[8,"使用者","◎"]]],["影片工具","#f0ad4e",[[27,"批量剪輯","✂"],[29,"整理 MP4","🗂"],[32,"批量截 20 張","📸"],[34,"YouTube 上傳","▶"],[45,"手機錄屏","📱"],[40,"Chrome 上傳限速","🌐"],[25,"語音轉字幕","🎙"]]],
   ["電腦與檔案","#45d483",[[43,"精選／審核 開關","⏯"],[16,"電腦效能","▦"],[39,"🧪 實驗工作區","🧪"],[17,"開播統計","↗"],[35,"主播特性","🧭"],[36,"每週報告","📰"],[12,"錄音／錄影","◉"],[19,"FLV 待處理","▧"],[20,"影片庫重整","⊞"],[21,"清理工具","✧"],[22,"LOG 與問題","⇪"],[59,"規則說明","📖"],[60,"手機錄特效","📲"],[61,"禮物陣列影片","🎛"],[46,"自動處理紀錄","🕘"],[47,"小檔備份","🗂"],[48,"HEVC 壓縮試算","🧪"],[49,"硬碟健康紀錄","🩺"],[50,"主播總覽","👤"],[53,"一頁健檢","🩺"],[57,"E → R 搬硬碟","💽"],[58,"合併重複場次","⧉"],[55,"顯示卡供需","🎛"],[56,"YouTube 隔離區抽查","🗑"],[51,"一天的時間軸","📅"],[63,"效能紀錄與背景工作","📊"],[64,"幫手電腦","🤝"],[52,"匯出場次表","📤"],[15,"LIVE 時移（BETA）","◷"]]],
   ["設定","#9aa5b3",[[11,"設定","⚙"],[10,"主播清單","☷"],[18,"主播分類","◐"],[24,"連線管控／縮編","⛽"],[23,"送禮動畫","❋"],[9,"連線診斷","⌁"],[14,"線上更新","⟳"],[13,"升級資訊","✦"]]]];
@@ -1518,7 +1518,7 @@ PAGES[48]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding
 PAGES[47]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px;max-width:760px"><div id="sbkRoot"></div></div>`;sbkMount(pg.querySelector("#sbkRoot"));}};
 PAGES[45]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto"><div id="phrRoot"></div></div>`;phrMount(pg.querySelector("#phrRoot"));}};   /* TK_V0.9.78 手機錄屏 */
 PAGES[34]={render(pg){pg.innerHTML=`<div class="pg"><div id="ytRoot"></div></div>`;ytMount(pg.querySelector("#ytRoot"));}};   /* V0.7.42.005 YouTube 上傳 */
-PAGES[33]={render(pg){pg.innerHTML=`<div class="pg"><div id="hlRoot"></div></div>`;hlMount(pg.querySelector("#hlRoot"));}};   /* V0.7.42.002 ✨ 精選 */
+PAGES[33]={render(pg){pg.innerHTML=`<div class="pg" style="overflow:auto;padding:14px"><div id="fxhRoot"></div></div>`;jhMount(pg.querySelector("#fxhRoot"));}};   /* V0.7.42.002 ✨ 精選 → V1.4.00 併進 🎬 精彩（舊連結進來也是精彩） */
 PAGES[31]={render(pg,arg){if(typeof lvsMount==="function"){if(arg){try{const f=lvsF();f.q=String(arg);lvsFSet(f);}catch(e){}}setTimeout(()=>go(42),0);return;}   /* TK_V0.9.17 檔案總管＝連續分級（舊的清單頁不用了；從主播選單來＝搜尋這位） */
   try{if(arg){VG.q=arg;VG.qFrom=arg;}else if(VG.qFrom&&VG.q===VG.qFrom){VG.q="";VG.qFrom="";}}catch(e){}   /* TK_V0.8.34.010 從主播選單來＝只看這位 */
 pg.innerHTML=`<div class="pg fill"><div class="row"><h1 class="title">檔案總管</h1><span class="grow"></span><span class="sub">每幾秒一張圖排滿畫面，看一眼就知道這場值不值得留；點圖片選起來 → 初剪（免轉檔、永久保留）</span></div><div id="vgRoot" style="flex:1;min-height:0;margin-top:6px"></div></div>`;vgMount($("#vgRoot"));},
