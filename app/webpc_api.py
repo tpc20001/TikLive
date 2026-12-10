@@ -917,6 +917,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_light()); return True
     if name == 'helper/kvm' and method == 'GET':                         # V1.3.97 🖱 無邊界滑鼠狀態（只讀）
         J(win._kvm_pub()); return True
+    if name == 'helper/me' and method == 'GET':                          # V1.4.12 1060 自己的狀態（只讀）
+        J(win._hlp_me()); return True
     if name == 'helper/live' and method == 'GET':                        # V1.3.95 精簡畫面：幫手電腦現在在幹嘛（只讀）
         _bg(win, sock, win._hlp_live); return True
     if name == 'helper/cfg' and method == 'GET':                         # V1.3.94 這台的幫手設定（密碼不回傳）

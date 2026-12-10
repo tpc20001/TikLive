@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.11"
+APP_VERSION = "1.4.12"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -43749,16 +43749,20 @@ exit /b 1
         (V0.6.97: up to stt.bg_max waiting in the low-power background lane; candidates that don't fit are counted so the lane speeds up). Only with the graphics-card build unless 「沒有顯示卡加速也自動轉」. Each session is tried once （_DB_SSD 的 stt_auto.json）."""
         if time.time() - getattr(loop, 'stt_auto_t', 0) < 300: return
         loop.stt_auto_t = time.time()
-        if self._stt_catchup_block(): return                                    # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕；V1.3.92 C／I 已經清空就不擋
+        hl_ = False                                                             # V1.4.12 3060 醒著、有勾分擔轉字幕：排隊多放幾場給它拿（清倉模式也排，這台的線照樣擋著）
+        try:
+            P_ = self.__dict__.get('_hlp_pc'); hl_ = bool(self._hlp_cfg().get('stt') and P_ and P_[1] and P_[1].get('stt') and time.time() - P_[0] < 300)
+        except Exception: hl_ = False
+        if self._stt_catchup_block() and not hl_: return                        # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕；V1.3.92 C／I 已經清空就不擋
         try:                                                                    # V0.7.22 排隊有東西卻沒在跑（例如舊版本那場剛做完）：叫起來
             st0 = _stt_state(); self._stt_lanes()
-            if (st0.get('bq2') or st0.get('mq2')) and not (st0.get('run2_bg') or st0.get('run2_fg')): self._stt_kick()
+            if (st0.get('bq2') or st0.get('mq2')) and not (st0.get('run2_bg') or st0.get('run2_fg')) and not self._stt_catchup_block(): self._stt_kick()
         except Exception: pass
         if not self.cfg('stt.auto'): return
         info = self._stt_info()
         if not info.get('installed'): return
         if not info.get('use_gpu') and not self.cfg('stt.auto_cpu'): return
-        st = _stt_state(); self._stt_lanes(); room = self._stt_plan()['max'] - len(st['bq2']) - len(st.get('queue') or [])
+        st = _stt_state(); self._stt_lanes(); room = self._stt_plan()['max'] + (8 if hl_ else 0) - len(st['bq2']) - len(st.get('queue') or [])
         tp = Path(PACKAGE_ROOT) / '_DB_SSD' / 'stt_auto.json'
         try: tried = json.loads(tp.read_text(encoding='utf-8')) if tp.exists() else {}
         except Exception: tried = {}
@@ -44372,6 +44376,9 @@ exit /b 1
                 self.__dict__['_hlp_whint'] = ''
                 if w_stt and info.get('stt') and not self.__dict__.get('_hlp_sl_run') and _stt_state().get('bq2'):
                     self.__dict__['_hlp_sl_run'] = True; threading.Thread(target=self._hlp_stt_lane, name='TikLiveHlpStt', daemon=True).start()
+                if w_jh and not info.get('jh') and time.time() - float(self.__dict__.get('_hlp_ff_t') or 0) > 6 * 3600 and not self.__dict__.get('_hlp_ff_run'):
+                    self.__dict__['_hlp_ff_t'] = time.time(); self.__dict__['_hlp_ff_run'] = True
+                    threading.Thread(target=self._hlp_push_ffmpeg, name='TikLiveHlpFf', daemon=True).start()
                 if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True):
                     self.__dict__['_hlp_jl_run'] = True; threading.Thread(target=self._hlp_jh_lane, name='TikLiveHlpJh', daemon=True).start()
             except Exception: pass
@@ -44386,7 +44393,15 @@ exit /b 1
         except Exception: back = 0
         return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
                 'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
-                'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run'))}
+                'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
+                'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
+                'catchup': bool(self._stt_catchup_block()), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
+
+    def _hlp_me(self):
+        """V1.4.12 1060 自己的狀態（1060 的網頁按「🤝 幫手」看的兩欄畫面用）."""
+        try: k = self._kvm_pub()
+        except Exception: k = {}
+        return {'ok': True, 'me': self._hlp_peer_stat(), 'kvm': k}
 
     def _hlp_peer_loop(self):
         """1060 這邊：幫手醒著就每 15 秒送一次狀態；它回「使用者在幫手那邊改了分擔的勾」就照改（改完馬上開線）."""
@@ -44547,14 +44562,51 @@ exit /b 1
             try: self._wd_log('🤝 建議喚醒 3060：' + txt)
             except Exception: pass
 
+    def _hlp_push_ffmpeg(self):
+        """V1.4.12 3060 沒有 FFmpeg（安裝包裡沒有）→ 把這台的傳過去（約 100 MB，只傳一次）."""
+        S = self.__dict__.setdefault('_hlp_s', {})
+        try:
+            ff = self._experiment_ffmpeg()
+            if not ff or not Path(ff).is_file(): return
+            size = Path(ff).stat().st_size; jid = os.urandom(8).hex(); off = 0
+            with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(ff, 'rb') as fh:
+                while off < size:
+                    S['cur'] = f'把 FFmpeg 傳給 3060（{off / 1e6:.0f}／{size / 1e6:.0f} MB）'
+                    b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=120)
+                    if not r.get('ok'): raise RuntimeError(r.get('message') or '傳不過去')
+                    off = int(r.get('got') or (off + len(b))); fh.seek(off)
+            r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ffmpeg'}, timeout=60)
+            self._wd_log('🤝 把 FFmpeg 傳給 3060：' + str(r.get('message') or ('好了' if r.get('ok') else '沒成功')))
+            self.__dict__.pop('_hlp_pc', None)
+        except Exception as ex:
+            S['last_err'] = f'FFmpeg 傳不過去：{ex}'[:120]
+        finally:
+            S['cur'] = ''; self.__dict__['_hlp_ff_run'] = False
+
+    def _hlp_why(self):
+        """V1.4.12 3060 為什麼閒著（給簡單畫面看）."""
+        c = self._hlp_cfg(); P = self.__dict__.get('_hlp_pc'); info = P[1] if P and time.time() - P[0] < 120 else None; st = _stt_state()
+        if not c.get('stt'): ws = '沒勾「分擔轉字幕」'
+        elif self.__dict__.get('_hlp_sl_run'): ws = ''
+        elif not info: ws = '連不到 3060（睡著或網路不通）'
+        elif not info.get('stt'): ws = '3060 的轉字幕元件沒裝好'
+        elif not st.get('bq2'): ws = '轉字幕排隊是空的（下播的場次每 5 分鐘加進來）'
+        else: ws = '一分鐘內開始'
+        if c.get('jh', True) is False: wj = '沒勾「分擔精華看動作」'
+        elif self.__dict__.get('_hlp_jl_run'): wj = ''
+        elif not info: wj = '連不到 3060'
+        elif not info.get('jh'): wj = '3060 沒有 FFmpeg' + ('（正在從 1060 傳過去）' if self.__dict__.get('_hlp_ff_run') else '（會自動從 1060 傳過去）')
+        elif not self._jh_cfg().get('on', True): wj = '精華關著'
+        else: wj = self.__dict__.get('_hlp_jl_why') or '一分鐘內開始'
+        return ws, wj
+
     def _hlp_stt_lane(self):
         """幫手的轉字幕線：從背景排隊的最後面拿（這台的線從最前面拿），一場一場交給幫手；幫手沒成功就放回排隊、這條線停."""
         st = _stt_state(); L = self._stt_lanes(); nd = 0
         try:
             while not _app_closing():
                 info = self._hlp_ping()
-                if not self._hlp_cfg().get('stt') or not info or not info.get('stt'): break
-                if self._stt_catchup_block(): break
+                if not self._hlp_cfg().get('stt') or not info or not info.get('stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
                 q = st['bq2']; job = None
                 with st['lock']:
                     busy = self._stt_busy()
@@ -44621,7 +44673,8 @@ exit /b 1
                     break
                 if not pick:
                     if fly: time.sleep(10); continue
-                    break
+                    self.__dict__['_hlp_jl_why'] = '沒有要看的場次（精華只做 AD 級、還沒看過動作的）'; break
+                self.__dict__['_hlp_jl_why'] = ''
                 C = [c for c in C if c[0] != pick[0]]
                 t = threading.Thread(target=one, args=pick, name='TikLiveHlpJh1', daemon=True); t.start(); fly.append(t)
                 time.sleep(5)
@@ -44649,7 +44702,7 @@ exit /b 1
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2)] for a, b, t in (self.__dict__.get('_hlp_rcv') or {}).values() if time.time() - t < 60]}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44661,12 +44714,25 @@ exit /b 1
             if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
             if cur + len(body) > int(size) or int(size) > 64 << 30: return {'ok': False, 'message': '大小不對'}
             with open(p, 'ab') as f: f.write(body)
+            RC = self.__dict__.setdefault('_hlp_rcv', {})                       # V1.4.12 收檔進度（簡單畫面顯示「收檔中 x／y GB」）
+            RC[jid] = (cur + len(body), int(size), time.time())
+            for k in [k for k, v in RC.items() if time.time() - v[2] > 120 or v[0] >= v[1]]: RC.pop(k, None)
             return {'ok': True, 'got': cur + len(body)}
 
     def _hlp_start(self, jid, size, kind='stt'):
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
+        if kind == 'ffmpeg':                                                    # V1.4.12 1060 把自己的 FFmpeg 傳過來（這台沒有就看不了精華動作）
+            if self._experiment_ffmpeg(): p.unlink(); return {'ok': True, 'message': '這台已經有 FFmpeg'}
+            dst = Path(PACKAGE_ROOT) / 'ffmpeg.exe'
+            try: os.replace(p, dst)
+            except Exception as ex: return {'ok': False, 'message': f'放不進去：{ex}'}
+            self._ffmpeg_probed = False
+            ok = bool(self._experiment_ffmpeg())
+            try: self._wd_log('🤝 收到 1060 傳來的 FFmpeg：' + ('可以用了' if ok else '打不開'))
+            except Exception: pass
+            return {'ok': ok, 'message': 'FFmpeg 裝好了' if ok else 'FFmpeg 打不開'}
         if kind == 'jh':                                                        # V1.4.03 幫別台的精華看動作（影片傳過來，這裡全速看，回傳動作數字）
             ff = self._experiment_ffmpeg()
             if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
@@ -44876,7 +44942,9 @@ exit /b 1
             if self.__dict__.get('_kvm_p') is not None or self.__dict__.get('_kvm_sig'): self._kvm_kill()
             return
         import hashlib as _h
-        sig = _h.sha256(('|'.join(w)).encode('utf-8')).hexdigest()[:16]
+        try: kv_ = (self._app_code_dir() / 'kvm_agent.py').stat(); kv_ = f'{kv_.st_size}:{int(kv_.st_mtime)}'   # V1.4.12 小程式更新了也重開（換切換鍵）
+        except Exception: kv_ = ''
+        sig = _h.sha256(('|'.join(w) + '|' + kv_).encode('utf-8')).hexdigest()[:16]
         if self.__dict__.get('_kvm_sig') not in (None, sig): self._kvm_kill()
         if self._kvm_alive() and self.__dict__.get('_kvm_sig') == sig: return
         self._kvm_launch(w, sig)
@@ -44884,8 +44952,8 @@ exit /b 1
     def _kvm_launch(self, w, sig):
         role, host, secret = w
         ex = Path(sys.executable).resolve().parent
-        if any((ex / 'UPDATE').glob('*.zip')) or (ex / 'UPDATE' / 'shell_new').exists():
-            self.__dict__['_kvm_why'] = '有更新包等著套用，先不開（重開程式後就好）'; return     # 啟動器會先套用更新包：不能讓這支去碰
+        if (ex / 'UPDATE' / 'shell_new').exists():                              # V1.4.12 只有換 EXE 的時候才不開（更新包是同一版的檔，啟動器套用也沒差；之前因為這樣一直開不起來）
+            self.__dict__['_kvm_why'] = '正在換 EXE，先不開（重開程式後就好）'; return
         if getattr(sys, 'frozen', False): cmd = [sys.executable, '--kvm', role]
         else: cmd = [sys.executable, str(Path(__file__).resolve()), '--kvm', role]
         if role == 'connect': cmd.append(host)

@@ -4,7 +4,7 @@
 就算它當掉，Windows 也會自動把滑鼠還給這台，錄影主程式完全不受影響。
 
 - 幫手電腦（Light）這邊「聽」（listen），24 小時那台「連過去」（connect）；連上後兩台對等：哪一台的滑鼠推到邊緣／按快速鍵，就去控制另一台。
-- 使用者 12/10：「我绝对不要滑鼠移到边缘」→ 只用切換鍵：Alt+Shift+`（1 左邊那顆反引號），兩台同一組，按一下過去、再按一下回來.
+- 使用者 12/10：「我绝对不要滑鼠移到边缘」→ 只用切換鍵：Alt+`（1 左邊那顆反引號；V1.4.12 拿掉 Shift），兩台同一組，按一下過去、再按一下回來.
   回來的切換鍵在「手上這台」判斷，另一台沒回應也一定回得來。（螢幕邊緣的程式還在，預設關，畫面上不給開）
 - 另一台 3 秒沒回應、切到安全桌面（Ctrl+Alt+Del）→ 自動回來。被控制的那台：連線一斷就把還按著的鍵和滑鼠鍵全部放開。
 - 切過去時把這台剪貼簿的文字帶過去，回來時把那台的帶回來（只有文字，最多 2 MB）。
@@ -306,11 +306,11 @@ class Core:
         if up: self.down.discard(vk)
         else: self.down.add(vk)
         if up and vk in self.swallow: self.swallow.discard(vk); self.held_local.discard(vk); return True
-        if not up and vk == BACKTICK and self.down & ALT and self.down & SHIFT:          # Alt+Shift+`：切換（兩台同一組）
+        if not up and vk == BACKTICK and self.down & ALT and not self.down & CTRL:       # V1.4.12 使用者：Alt＋`（拿掉 Shift；按著 Shift 也照樣切）
             if self.mode == 'remote': self.swallow.add(vk); self.go_local(); return True
             if self.connected and self.peer_vs:
                 self.swallow.add(vk)
-                try: self.p.inj_key(DUMMY, 0, False, False); self.p.inj_key(DUMMY, 0, False, True)   # 這台放開 Alt+Shift 時不要切輸入法
+                try: self.p.inj_key(DUMMY, 0, False, False); self.p.inj_key(DUMMY, 0, False, True)   # 這台放開 Alt 時不要叫出選單、不要切輸入法
                 except Exception: pass
                 self.go_remote(); return True
         if self.mode != 'remote': return False
