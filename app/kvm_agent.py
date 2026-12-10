@@ -17,6 +17,7 @@ MAGIC = b'TLMK1'
 TAG = 0x544C4D4B                                                               # 自己送出的輸入事件做記號
 
 # ---------------- 封包：4 bytes 長度 + 1 byte 種類 + 內容 ----------------
+IDLE_BACK = 180                                                                 # V1.4.22 切到對面後幾秒沒動滑鼠／鍵盤 → 自己回這台
 T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE = range(1, 11)
 
 
@@ -234,7 +235,7 @@ class Core:
         self.btn_remote = set()
         self.rx = self.ry = 0; self.pin = (0, 0); self.n = 0
         self.inj_keys = {}; self.inj_btns = set()                               # 被控制時：替對面按著的鍵／滑鼠鍵
-        self.switches = 0; self.last_sw = 0
+        self.switches = 0; self.last_sw = 0; self.t_in = 0.0                   # V1.4.22 最後一次動滑鼠／按鍵（在對面時）
 
     # ---- 切換 ----
     def go_remote(self, y_frac=None):
@@ -246,7 +247,7 @@ class Core:
             self.ry = rvy + int(max(0.0, min(1.0, y_frac)) * (rvh - 1))
         px = vx + vw - 200 if self.side == 'right' else vx + 200
         self.p.set_cursor(px, vy + vh // 2); self.pin = self.p.cursor()
-        self.held_local = set(self.down); self.btn_remote = set(); self.mode = 'remote'; self.switches += 1; self.last_sw = time.time()
+        self.held_local = set(self.down); self.btn_remote = set(); self.mode = 'remote'; self.switches += 1; self.last_sw = time.time(); self.t_in = time.time()
         self.send(pack(T_ENTER, struct.pack('<ii', self.rx, self.ry)))
         if self.clip: threading.Thread(target=self._clip_push, daemon=True).start()   # 剪貼簿不在攔截執行緒讀（別的程式占著會等）
         return True
@@ -271,6 +272,7 @@ class Core:
     # ---- 這台的實體滑鼠 ----
     def on_mouse(self, msg, x, y, data, injected):
         if injected: return False
+        if self.mode == 'remote': self.t_in = time.time()
         if self.mode != 'remote':
             if msg == 0x200 and self.edge and self.connected and self.peer_vs and time.time() - self.last_sw > 0.4:
                 vx, vy, vw, vh = self.p.vscreen()
@@ -312,6 +314,7 @@ class Core:
     # ---- 這台的實體鍵盤 ----
     def on_key(self, msg, vk, scan, ext, up, injected):
         if injected: return False
+        if self.mode == 'remote': self.t_in = time.time()
         if up: self.down.discard(vk)
         else: self.down.add(vk)
         if up and vk in self.swallow: self.swallow.discard(vk); self.held_local.discard(vk); return True
@@ -542,6 +545,8 @@ class Agent:
                     try:
                         if self.p.secure_desktop(): c.go_local(tell=True)
                     except Exception: pass
+                    if c.mode == 'remote' and not c.btn_remote and time.time() - (c.t_in or time.time()) > IDLE_BACK:
+                        c.go_local(tell=True); self.err = f'在對面 {IDLE_BACK // 60} 分鐘沒動，滑鼠自己回來了'   # V1.4.22 使用者 12/11：3 分鐘沒動就回來
             if k % 4 == 0:
                 if not self.read_cfg() or not self.p.parent_alive(self.ppid): self.shutdown(); return
                 self.write_state()
