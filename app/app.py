@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.06"
+APP_VERSION = "1.4.07"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -33264,6 +33264,13 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _web_manifest(self, base):
         base=re.sub(r'[^A-Za-z0-9/]','',str(base or ''))[:40]
         th=THEME; nm=self.pc_role_name(); test=self.pc_role()=='test'
+        try: hp_=self._hlp_role()
+        except Exception: hp_=False
+        if hp_:                                                                 # V1.4.07 3060 幫手版加到手機主畫面：自己的名字、橘色 3、打開就是幫手的精簡畫面
+            return json.dumps({'name':'TikLive 幫手・3060','short_name':'3060 幫手','id':'/tiklive-helper','start_url':base+'/','scope':'/','display':'standalone','orientation':'any',
+                               'background_color':th['bg'],'theme_color':th.get('nav','#0a0e13'),
+                               'icons':[{'src':'/icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},{'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'any'},
+                                        {'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'maskable'}]},ensure_ascii=False)
         return json.dumps({'name':f'TikLive Monitor・{nm}','short_name':('TikLive 測試' if test else 'TikLive 24/7'),'id':('/tiklive-test' if test else '/tiklive-247'),'start_url':base+'/#live','scope':'/',
                            'display':'standalone','orientation':'any','background_color':th['bg'],'theme_color':th.get('nav','#0a0e13'),
                            'icons':[{'src':'/icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},
@@ -44038,8 +44045,16 @@ exit /b 1
         lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:14px;line-height:1.6'); v.addWidget(lb, 1)
         c1 = QCheckBox('3060 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox('3060 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
         for cb in (c1, c2): cb.setStyleSheet('font-size:14px'); v.addWidget(cb)
-        msg = QLabel(''); msg.setStyleSheet('font-size:12px;opacity:.8'); v.addWidget(msg)
-        hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
+        msg = QLabel(''); msg.setStyleSheet('font-size:12px;opacity:.8'); msg.setWordWrap(True); msg.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(msg)
+        hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b3 = QPushButton('📱 加到手機'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addWidget(b3); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
+        def phone():                                                            # V1.4.07 手機網址（Tailscale，出門也連得到）複製起來 → 手機瀏覽器打開 → 加到主畫面
+            try: u = self.tailscale_url() or self.phone_url()
+            except Exception: u = ''
+            if not u: msg.setText('找不到這台的網址（Tailscale 沒開？）'); return
+            try: QApplication.clipboard().setText(u)
+            except Exception: pass
+            msg.setText(f'已複製：{u}\n用 LINE 傳給自己 → 手機瀏覽器打開 → 選單「加到主畫面」，就會多一個「3060 幫手」（橘色 3）。' + ('' if u.startswith('http://100.') or u.startswith('https://') else '\n⚠ 這是家裡區網的網址，出門連不到；開 Tailscale 後再按一次就會換成 100 開頭的。'))
+        b3.clicked.connect(phone)
         def full():
             self.__dict__['_hlp_full'] = True
             try: dlg.hide(); self.showNormal(); self.raise_(); self.activateWindow()
