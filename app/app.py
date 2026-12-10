@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.97"
+APP_VERSION = "1.3.98"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -26203,6 +26203,8 @@ try { NLConnect | Out-Null; Unset
             except Exception: pass
         try: self._kvm_tick()                                                   # V1.3.97 🖱 無邊界滑鼠：幫手上線就接好
         except Exception: pass
+        try: self._hlp_awake_tick()                                             # V1.3.98 幫手版：忙的時候不讓它睡
+        except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
         except Exception: pass
         try: self._bg_takeover_tick()                                           # V1.2.55 熱更新留下的舊版常駐迴圈交給新版
@@ -44008,8 +44010,12 @@ exit /b 1
                 lines.append('現在：' + ('、'.join(f"{'🎙 轉字幕中' if x.get('st') == 'run' else '⏳ 等著'}（{x.get('min') or '?'} 分鐘的聲音）{x.get('pct', 0)}%" for x in J) if J else '沒事做（等 24 小時那台傳工作過來）'))
                 lines.append(f"這次開著以來幫忙轉完 {I.get('done6h', 0)} 場")
                 try:
+                    aw = self._hlp_awake_line()
+                    if aw: lines.append(aw)
+                except Exception: pass
+                try:
                     k = self._kvm_pub()
-                    lines.append('🖱 無邊界滑鼠：' + ((f"已接上 {k.get('peer')}" + ('（現在由那台的滑鼠控制這台）' if k.get('mode') == 'controlled' else '') + f"｜滑鼠推到{'左' if k.get('side') == 'left' else '右'}邊就過去、Ctrl+Alt+{'←' if k.get('side') == 'left' else '→'} 也可以") if k.get('conn') else ('等 24 小時那台連過來' if k.get('alive') else (k.get('why') or '沒開'))))
+                    lines.append('🖱 無邊界滑鼠：' + ((f"已接上 {k.get('peer')}" + ('（現在由那台的滑鼠控制這台）' if k.get('mode') == 'controlled' else '') + "｜Alt+Shift+` 切換") if k.get('conn') else ('等 24 小時那台連過來' if k.get('alive') else (k.get('why') or '沒開'))))
                 except Exception: pass
                 lb.setText('\n'.join(lines))
             except Exception as ex: lb.setText(f'讀不到狀態：{ex}')
@@ -44147,7 +44153,7 @@ exit /b 1
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44229,10 +44235,56 @@ exit /b 1
     # 攔鍵盤滑鼠的是另一支小程式（TikLiveMonitor.exe --kvm）：它當掉 Windows 會把滑鼠還給這台；錄影主程式不碰鍵盤滑鼠。
     KVM_PORT = 24850
 
+    # ----- V1.3.98 幫手版顧睡眠：在幫忙轉字幕、ComfyUI 在算圖 → 不讓它睡；都閒著 → 交給 Windows 的睡眠設定（例如 30 分鐘） -----
+    # 使用者 12/10：「我不想要它唤醒之后就一直唤醒…好了之后半小时没有操作，就休眠」；遠端送 ComfyUI 工作時沒人碰滑鼠，算到一半不能睡。
+    HLP_COMFY_PORTS = (8188, 8000)
+
+    def _hlp_awake_tick(self):
+        """每分鐘（_anom_tick，只有幫手版）：在背景查一次，忙就重設 Windows 的閒置計時（一次性，不是一直醒著）."""
+        if not self._hlp_role() or self.__dict__.get('_hlp_aw_run'): return
+        self.__dict__['_hlp_aw_run'] = True
+        def work():
+            why = []
+            try:
+                J = self.__dict__.get('_hlp_j') or {}
+                n = sum(1 for x in J.values() if x.get('st') in ('run', 'wait'))
+                if n: why.append(f'幫忙轉字幕 {n} 個')
+                q = self._hlp_comfy_q()
+                if q is not None and q > 0: why.append(f'ComfyUI 還有 {q} 個工作')
+                A = self.__dict__.setdefault('_hlp_aw', {'idle_since': time.time()})
+                A['comfy'] = q; A['t'] = time.time(); A['why'] = '、'.join(why)
+                if why:
+                    A['idle_since'] = time.time()
+                    if os.name == 'nt':
+                        try: ctypes.windll.kernel32.SetThreadExecutionState(0x00000001)      # ES_SYSTEM_REQUIRED：閒置計時從現在重算
+                        except Exception: pass
+            except Exception: pass
+            finally: self.__dict__['_hlp_aw_run'] = False
+        threading.Thread(target=work, name='TikLiveHlpAwake', daemon=True).start()
+
+    def _hlp_comfy_q(self):
+        """ComfyUI 排隊＋在跑幾個（本機 /queue）；沒開回 None."""
+        import urllib.request
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for port in self.HLP_COMFY_PORTS:
+            try:
+                with op.open(f'http://127.0.0.1:{port}/queue', timeout=2) as r: d = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+                if isinstance(d, dict) and ('queue_running' in d or 'queue_pending' in d):
+                    return len(d.get('queue_running') or []) + len(d.get('queue_pending') or [])
+            except Exception: continue
+        return None
+
+    def _hlp_awake_line(self):
+        A = self.__dict__.get('_hlp_aw') or {}
+        if not A.get('t'): return ''
+        if A.get('why'): return f"💤 不讓它睡：{A['why']}"
+        m = int((time.time() - float(A.get('idle_since') or time.time())) // 60)
+        return f"💤 閒著 {m} 分鐘：交給 Windows 的睡眠設定（建議 30 分鐘）" + ('' if A.get('comfy') is None else '｜ComfyUI 開著、沒在算')
+
     def _kvm_cfg(self):
         c = self._hlp_cfg()
         return {'on': c.get('kvm', True) is not False, 'side': c.get('kvm_side') if c.get('kvm_side') in ('left', 'right') else 'right',
-                'edge': c.get('kvm_edge', True) is not False, 'clip': c.get('kvm_clip', True) is not False}
+                'edge': c.get('kvm_edge') is True, 'clip': c.get('kvm_clip', True) is not False}      # 使用者 12/10：絕對不要推到邊緣 → 預設關、畫面不給開
 
     def _kvm_want(self):
         """要跑哪一種：幫手版那台「聽」、24 小時那台「連過去」；回 (role, host, secret) 或 (None, 原因)."""

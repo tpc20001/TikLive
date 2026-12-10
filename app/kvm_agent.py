@@ -4,8 +4,8 @@
 就算它當掉，Windows 也會自動把滑鼠還給這台，錄影主程式完全不受影響。
 
 - 幫手電腦（Light）這邊「聽」（listen），24 小時那台「連過去」（connect）；連上後兩台對等：哪一台的滑鼠推到邊緣／按快速鍵，就去控制另一台。
-- 滑鼠推到螢幕邊緣（避開上下角落）→ 過去；從另一台的對面邊緣推回來 → 回來。
-- Ctrl+Alt+→（另一台在右邊時）過去、Ctrl+Alt+← 回來；回來的快速鍵在「手上這台」判斷，另一台沒回應也一定回得來。
+- 使用者 12/10：「我绝对不要滑鼠移到边缘」→ 只用切換鍵：Alt+Shift+`（1 左邊那顆反引號），兩台同一組，按一下過去、再按一下回來.
+  回來的切換鍵在「手上這台」判斷，另一台沒回應也一定回得來。（螢幕邊緣的程式還在，預設關，畫面上不給開）
 - 另一台 3 秒沒回應、切到安全桌面（Ctrl+Alt+Del）→ 自動回來。被控制的那台：連線一斷就把還按著的鍵和滑鼠鍵全部放開。
 - 切過去時把這台剪貼簿的文字帶過去，回來時把那台的帶回來（只有文字，最多 2 MB）。
 - 只連區網（192.168／10／172.16-31／169.254）和 Tailscale（100.64-127），用幫手電腦的網頁密碼互相驗證（密碼本身不在網路上傳）。
@@ -210,13 +210,13 @@ class WinPlat:
 
 
 # ---------------- 核心邏輯（跟 Windows 分開，方便測） ----------------
-CTRL = {0x11, 0xA2, 0xA3}; ALT = {0x12, 0xA4, 0xA5}; LEFT, RIGHT = 0x25, 0x27
+CTRL = {0x11, 0xA2, 0xA3}; ALT = {0x12, 0xA4, 0xA5}; SHIFT = {0x10, 0xA0, 0xA1}; BACKTICK = 0xC0; DUMMY = 0xE8   # 0xE8：沒用到的鍵，用來打斷「Alt+Shift 切輸入法」和「Alt 叫出選單」
 
 
 class Core:
     def __init__(self, plat, send):
         self.p = plat; self.send = send                                         # send(frame bytes)：丟進送出排隊，不會卡
-        self.side = 'right'; self.edge = True; self.clip = True
+        self.side = 'right'; self.edge = False; self.clip = True
         self.mode = 'local'                                                     # local／remote（我在控制對面）／controlled（對面在控制我）
         self.peer_vs = None; self.connected = False
         self.down = set()                                                       # 這台實體還按著的鍵
@@ -305,12 +305,14 @@ class Core:
         if injected: return False
         if up: self.down.discard(vk)
         else: self.down.add(vk)
-        mods = bool(self.down & CTRL) and bool(self.down & ALT)
-        toward = RIGHT if self.side == 'right' else LEFT; away = LEFT if toward == RIGHT else RIGHT
         if up and vk in self.swallow: self.swallow.discard(vk); self.held_local.discard(vk); return True
-        if not up and mods and vk in (LEFT, RIGHT):
-            if self.mode != 'remote' and vk == toward and self.connected: self.swallow.add(vk); self.go_remote(); return True
-            if self.mode == 'remote' and vk == away: self.swallow.add(vk); self.go_local(); return True
+        if not up and vk == BACKTICK and self.down & ALT and self.down & SHIFT:          # Alt+Shift+`：切換（兩台同一組）
+            if self.mode == 'remote': self.swallow.add(vk); self.go_local(); return True
+            if self.connected and self.peer_vs:
+                self.swallow.add(vk)
+                try: self.p.inj_key(DUMMY, 0, False, False); self.p.inj_key(DUMMY, 0, False, True)   # 這台放開 Alt+Shift 時不要切輸入法
+                except Exception: pass
+                self.go_remote(); return True
         if self.mode != 'remote': return False
         if vk in self.held_local:                                               # 切過去前就按著的鍵：放開留在這台、連發吃掉
             if up: self.held_local.discard(vk); return False
@@ -350,6 +352,9 @@ class Core:
                 except Exception: pass
 
     def release_all(self):
+        if self.inj_keys:                                                       # 先按一下沒用的鍵：放開 Alt／Shift 時對面才不會切輸入法、跳選單
+            try: self.p.inj_key(DUMMY, 0, False, False); self.p.inj_key(DUMMY, 0, False, True)
+            except Exception: pass
         for vk, (sc, ext) in list(self.inj_keys.items()):
             try: self.p.inj_key(vk, sc, ext, True)
             except Exception: pass
@@ -399,7 +404,7 @@ class Agent:
         if not d.get('on', True) or (d.get('role') and d.get('role') != self.role): return False
         c = self.core; side = d.get('side') if d.get('side') in ('left', 'right') else 'right'
         if self.role == 'listen': side = self.__dict__.get('_peer_side_mine') or side    # 幫手這邊跟著對面設定的反方向
-        c.side = side; c.edge = bool(d.get('edge', True)); c.clip = bool(d.get('clip', True))
+        c.side = side; c.edge = bool(d.get('edge', False)); c.clip = bool(d.get('clip', True))
         return True
 
     # 握手
