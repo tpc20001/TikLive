@@ -78,5 +78,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v${{ steps.v.outputs.ver }}" out/TK_V*_Update.zip out/TK_Shell_L*.zip out/TikLive_Full_V*.zip out/update.json \
+          gh release create "v${{ steps.v.outputs.ver }}" out/TK_V*_Update.zip out/TK_Shell_L*.zip out/TikLive_Full_V*.zip out/TikLive_Light_V*.zip out/update.json \
             --repo "${{ steps.r.outputs.repo }}" --title "TikLive Monitor V${{ steps.v.outputs.ver }}" --notes-file out/notes.md --latest

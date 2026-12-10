@@ -75,7 +75,15 @@ def main():
             ico = ROOT / 'TikLiveMonitor.ico'
             if ico.exists(): zf.write(ico, 'TikLiveMonitor/TikLiveMonitor.ico')
             for n in ('UPDATE', 'LOG', 'Package'): zf.writestr(f'TikLiveMonitor/{n}/', '')
-        files.update(shell=sp, full=fp)
+        lp = out / f'TikLive_Light_V{ver}.zip'                                  # V1.4.08 幫手版（3060）：一樣的 EXE 和程式，只多一個「這台是幫手」的設定 → 第一次打開就是小視窗、不監控；更新跟一般版用同一個更新包
+        with zipfile.ZipFile(lp, 'w', zipfile.ZIP_DEFLATED) as zf:
+            zip_dir(zf, d, 'TikLiveLight/')
+            for f in app_files(): zf.write(f, 'TikLiveLight/app/' + f.name)
+            ico = ROOT / 'TikLiveMonitor.ico'
+            if ico.exists(): zf.write(ico, 'TikLiveLight/TikLiveMonitor.ico')
+            for n in ('UPDATE', 'LOG', 'Package'): zf.writestr(f'TikLiveLight/{n}/', '')
+            zf.writestr('TikLiveLight/_DB_SSD/helper_role.json', json.dumps({'role': 'helper'}))
+        files.update(shell=sp, full=fp, light=lp)
 
     try: C = json.loads((APP / 'CHANGELOG.json').read_text(encoding='utf-8'))
     except Exception: C = []
@@ -89,7 +97,7 @@ def main():
     md = [f'## TikLive Monitor V{ver}', '']
     md += [f'- {x}' for x in info['notes']] or ['- （這版沒有寫更新說明）']
     md += ['', '### 檔案', f'- `TK_V{ver}_Update.zip`：程式更新包（程式裡按「☁ 更新」會自己下載，熱更新、不中斷錄影）',
-           f'- `TK_Shell_L{L}.zip`：EXE 外殼（第 {L} 版啟動器），換 EXE 才用', f'- `TikLive_Full_V{ver}.zip`：第一次安裝用（不含 FFmpeg、資料）',
+           f'- `TK_Shell_L{L}.zip`：EXE 外殼（第 {L} 版啟動器），換 EXE 才用', f'- `TikLive_Full_V{ver}.zip`：第一次安裝用（不含 FFmpeg、資料）', f'- `TikLive_Light_V{ver}.zip`：🤝 幫手版（3060）第一次安裝用：打開就是小視窗、不監控；之後跟一般版用同一個更新包',
            '- `update.json`：給程式讀的版本資訊']
     (out / 'notes.md').write_text('\n'.join(md) + '\n', encoding='utf-8')
     print(json.dumps({k: v for k, v in info.items() if k != 'notes'}, ensure_ascii=False, indent=1))
