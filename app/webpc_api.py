@@ -917,6 +917,12 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_light()); return True
     if name == 'helper/kvm' and method == 'GET':                         # V1.3.97 🖱 無邊界滑鼠狀態（只讀）
         J(win._kvm_pub()); return True
+    if name == 'helper/thumb' and method == 'GET':                       # V1.4.13 收到的影片的第一張圖（只讀）
+        jid_ = str(q.get('id', ''))
+        if re.fullmatch(r'[0-9a-f]{8,32}', jid_):
+            f_ = win._hlp_jdir() / 'thumbs' / f'{jid_}.jpg'
+            if f_.exists(): win._phone_send(sock, '200 OK', f_.read_bytes(), 'image/jpeg', cache=3600); return True
+        win._phone_send(sock, '404 Not Found', b'', 'text/plain'); return True
     if name == 'helper/me' and method == 'GET':                          # V1.4.12 1060 自己的狀態（只讀）
         J(win._hlp_me()); return True
     if name == 'helper/live' and method == 'GET':                        # V1.3.95 精簡畫面：幫手電腦現在在幹嘛（只讀）
@@ -1065,7 +1071,9 @@ def route(win, sock, method, rest, q, body):
     # ---------- writes (web password when one is set)
     if not _pw_ok(win, sock, d): return True
     if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
-        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'))); return True
+        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''))); return True
+    if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
+        J(win._hlp_cap_set(d.get('cap'))); return True
     if name == 'helper/cancel':
         J(win._hlp_cancel(str(d.get('id', '')))); return True
     if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定

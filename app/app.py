@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.12"
+APP_VERSION = "1.4.13"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44001,6 +44001,9 @@ exit /b 1
         if d.get('clear_pw'): c.pop('pw', None)
         for k in ('stt', 'jh'):
             if k in d: c[k] = bool(d.get(k))
+        if 'pre' in d:
+            try: c['pre'] = max(1, min(6, int(d.get('pre'))))
+            except Exception: pass
         if c.get('mac') and not re.fullmatch(r'(?:[0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}', c['mac']): return {'ok': False, 'message': '網卡實體位址（MAC）格式不對，例如 1C-87-2C-AB-CD-EF'}
         try:
             p = self._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(c, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
@@ -44054,8 +44057,19 @@ exit /b 1
         lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:16px;line-height:1.6'); v.addWidget(lb, 1)
         c1 = QCheckBox('3060 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox('3060 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
         for cb in (c1, c2): cb.setStyleSheet('font-size:16px'); v.addWidget(cb)
+        from PySide6.QtWidgets import QSlider                                   # V1.4.13 TikLive 在這台最多用到幾 %（要玩遊戲就拉低）
+        cl = QLabel(''); cl.setStyleSheet('font-size:15px'); v.addWidget(cl)
+        cs = QSlider(Qt.Horizontal); cs.setRange(2, 10); cs.setPageStep(1); cs.setValue(max(2, min(10, self._hlp_cap() // 10))); v.addWidget(cs)
+        def cap_txt(val): cl.setText('TikLive 最多用到：' + ('不限制（全速）' if val >= 10 else f'{val * 10}%（超過就讓它停一下；要玩遊戲就拉低）'))
+        cap_txt(cs.value()); cs.valueChanged.connect(cap_txt); cs.sliderReleased.connect(lambda: msg.setText(str(self._hlp_cap_set(cs.value() * 10).get('message') or '')))
         msg = QLabel(''); msg.setStyleSheet('font-size:14px;opacity:.8'); msg.setWordWrap(True); msg.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(msg)
-        hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b3 = QPushButton('📱 加到手機'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addWidget(b3); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
+        hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b4 = QPushButton('📊 儀表板'); b3 = QPushButton('📱 加到手機'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addWidget(b4); hb.addWidget(b3); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
+        def dash():                                                             # V1.4.13 瀏覽器開這台的網頁（幫手版一打開就是兩欄狀態＋儀表板）
+            try:
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl(self.phone_url()))
+            except Exception as ex: msg.setText(f'打不開瀏覽器：{ex}')
+        b4.clicked.connect(dash)
         def phone():                                                            # V1.4.07 手機網址（Tailscale，出門也連得到）複製起來 → 手機瀏覽器打開 → 加到主畫面
             try: u = self.tailscale_url() or self.phone_url()
             except Exception: u = ''
@@ -44265,7 +44279,7 @@ exit /b 1
                     r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=120)
                     if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
                     off = int(r.get('got') or (off + len(b))); fh.seek(off); frac(0.08 + 0.1 * off / max(1, size))
-            r = self._hlp_http('helper/start', data={'id': jid, 'size': size}, timeout=20)
+            r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'label': f"#{ctx.get('sid', '')} {ctx.get('name') or ctx.get('u') or ''}"[:80]}, timeout=20)
             if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
             ctx['stage'] = f"幫手電腦辨識中（{info.get('gpu') or ''}）"; S['cur'] = f"#{ctx.get('sid')} 辨識中"; miss = 0
             while True:
@@ -44322,8 +44336,8 @@ exit /b 1
                         if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
                         off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
                         el = time.time() - tb
-                        if drv and sent / 40e6 > el: time.sleep(min(2.0, sent / 40e6 - el))   # 傳統硬碟上的檔最快 40 MB/s（不讓影片庫那顆一直 100%）；還在 C 槽 SSD 的檔不限速
-                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh'}, timeout=30)
+                        if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80]}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((pth.name, jid)); tot += size
             self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
@@ -44395,7 +44409,7 @@ exit /b 1
                 'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
                 'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
-                'catchup': bool(self._stt_catchup_block()), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
+                'catchup': bool(self._stt_catchup_block()), 'pre': max(1, min(6, int(c.get('pre') or 3))), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
 
     def _hlp_me(self):
         """V1.4.12 1060 自己的狀態（1060 的網頁按「🤝 幫手」看的兩欄畫面用）."""
@@ -44412,8 +44426,9 @@ exit /b 1
                     W = (r or {}).get('want') or {}
                     if W and float(W.get('t') or 0) > float(self.__dict__.get('_hlp_want_t') or 0):
                         self.__dict__['_hlp_want_t'] = float(W.get('t') or 0); d_ = {k: bool(W[k]) for k in ('stt', 'jh') if k in W}
+                        if 'pre' in W: d_['pre'] = W['pre']
                         if d_:
-                            self._hlp_cfg_set(d_); self._wd_log('🤝 在幫手電腦那邊改了分擔：' + '、'.join(f"{'轉字幕' if k == 'stt' else '精華看動作'}{'開' if v else '關'}" for k, v in d_.items()))
+                            self._hlp_cfg_set(d_); self._wd_log('🤝 在幫手電腦那邊改了分擔：' + '、'.join((f'預先傳 {v} 場' if k == 'pre' else f"{'轉字幕' if k == 'stt' else '精華看動作'}{'開' if v else '關'}") for k, v in d_.items()))
                             try: self._ui_call.emit(self._hlp_lane_tick)
                             except Exception: pass
                     time.sleep(15)
@@ -44431,10 +44446,14 @@ exit /b 1
         W = dict(self.__dict__.get('_hlp_want') or {})
         for k in ('stt', 'jh'):
             if k in d: W[k] = bool(d.get(k))
+        if 'pre' in d:
+            try: W['pre'] = max(1, min(6, int(d.get('pre'))))
+            except Exception: pass
         W['t'] = time.time(); self.__dict__['_hlp_want'] = W
         P = self.__dict__.get('_hlp_peer') or {}
         for k in ('stt', 'jh'):
             if k in d: P['h_' + k] = bool(d.get(k))
+        if 'pre' in W: P['pre'] = W['pre']
         ok = bool(P.get('rx')) and time.time() - float(P.get('rx') or 0) < 120
         return {'ok': True, 'message': '好了，15 秒內 1060 會照做' if ok else '記下了；1060 連過來時就會照做（現在還沒連上）'}
 
@@ -44658,7 +44677,7 @@ exit /b 1
                 info = self._hlp_ping()
                 if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
                 fly = [t for t in fly if t.is_alive()]
-                if len(fly) >= 2: time.sleep(5); continue
+                if len(fly) >= max(1, min(6, int(self._hlp_cfg().get('pre') or 3))): time.sleep(5); continue   # V1.4.13 預先傳幾場（3060 那邊可以調，預設 3）
                 if time.time() - tC > 300: C = list(reversed(self._jh_cands())); tC = time.time()
                 WT = S.get('wt') or {}; pick = None
                 for sid, u, g, t0, te in C:
@@ -44698,11 +44717,16 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb')} for x in sorted(J.values(), key=lambda v: float(v.get('t') or 0)) if x.get('st') in ('run', 'wait')]
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else ''}
+                  for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
+            hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)),
+                     'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', '')}
+                    for k, x in sorted(J.items(), key=lambda kv: -float(kv[1].get('end') or kv[1].get('t') or 0)) if x.get('st') not in ('run', 'wait')][:12]
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2)] for a, b, t in (self.__dict__.get('_hlp_rcv') or {}).values() if time.time() - t < 60]}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2)] for a, b, t in (self.__dict__.get('_hlp_rcv') or {}).values() if time.time() - t < 60],
+                    'hist': hist, 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44714,12 +44738,13 @@ exit /b 1
             if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
             if cur + len(body) > int(size) or int(size) > 64 << 30: return {'ok': False, 'message': '大小不對'}
             with open(p, 'ab') as f: f.write(body)
+            rb_ = self.__dict__.setdefault('_hlp_rxb', [0, time.time()]); rb_[0] += len(body)   # V1.4.13 網路收了多少（儀表板）
             RC = self.__dict__.setdefault('_hlp_rcv', {})                       # V1.4.12 收檔進度（簡單畫面顯示「收檔中 x／y GB」）
             RC[jid] = (cur + len(body), int(size), time.time())
             for k in [k for k, v in RC.items() if time.time() - v[2] > 120 or v[0] >= v[1]]: RC.pop(k, None)
             return {'ok': True, 'got': cur + len(body)}
 
-    def _hlp_start(self, jid, size, kind='stt'):
+    def _hlp_start(self, jid, size, kind='stt', label=''):
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
@@ -44739,16 +44764,202 @@ exit /b 1
             mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
             J = self.__dict__.setdefault('_hlp_j', {})
             for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
-            J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2)}
+            J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}
             threading.Thread(target=self._hlp_run_jh, args=(jid, mp4, ff), name='TikLiveHelperJh', daemon=True).start()
             return {'ok': True}
         if not self._hlp_info().get('stt'): return {'ok': False, 'message': '這台的語音轉字幕元件還沒裝好（到「語音轉字幕」頁安裝）'}
         wav = p.with_suffix('.wav'); os.replace(p, wav)
         J = self.__dict__.setdefault('_hlp_j', {})
         for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
-        J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'min': round(wav.stat().st_size / 32000 / 60)}
+        J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'min': round(wav.stat().st_size / 32000 / 60), 'label': str(label or '')[:80]}
         threading.Thread(target=self._hlp_run, args=(jid, wav), name='TikLiveHelperStt', daemon=True).start()
         return {'ok': True}
+
+    # ----- V1.4.13 幫手儀表板：TikLive（含它開的 whisper／FFmpeg）自己吃了多少 CPU、記憶體、顯示卡、硬碟、網路；上限拉桿 -----
+    def _hlp_cap(self):
+        try: return max(20, min(100, int(json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8')).get('cap') or 100)))
+        except Exception: return 100
+
+    def _hlp_cap_set(self, v):
+        try: v = max(20, min(100, int(v)))
+        except Exception: return {'ok': False, 'message': '數字不對'}
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({'cap': v}), encoding='utf-8')
+        except Exception as ex: return {'ok': False, 'message': f'存不了：{ex}'}
+        return {'ok': True, 'message': '不限制（全速）' if v >= 100 else f'TikLive 最多用到 {v}%（超過就讓它停一下）'}
+
+    def _hlp_pids(self):
+        """這個程式自己＋它開的子行程（whisper、FFmpeg…，兩層）."""
+        me = os.getpid(); out = {me}
+        if os.name != 'nt': return out
+        try:
+            k = ctypes.windll.kernel32
+            class PE(ctypes.Structure): _fields_ = [('dwSize', ctypes.c_ulong), ('cntUsage', ctypes.c_ulong), ('th32ProcessID', ctypes.c_ulong), ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', ctypes.c_ulong), ('cntThreads', ctypes.c_ulong), ('th32ParentProcessID', ctypes.c_ulong), ('pcPriClassBase', ctypes.c_long), ('dwFlags', ctypes.c_ulong), ('szExeFile', ctypes.c_wchar * 260)]
+            k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+            h = k.CreateToolhelp32Snapshot(2, 0); e = PE(); e.dwSize = ctypes.sizeof(PE); par = {}
+            try:
+                ok = k.Process32FirstW(ctypes.c_void_p(h), ctypes.byref(e))
+                while ok: par[e.th32ProcessID] = e.th32ParentProcessID; ok = k.Process32NextW(ctypes.c_void_p(h), ctypes.byref(e))
+            finally: k.CloseHandle(ctypes.c_void_p(h))
+            for _ in range(2):
+                for pid, pp in par.items():
+                    if pp in out and pid != pp: out.add(pid)
+        except Exception: pass
+        return out
+
+    def _hlp_usage(self):
+        """每 2 秒算一次（快取）：TikLive 自己用的 vs 整台的."""
+        U = self.__dict__.setdefault('_hlp_u', {}); now = time.time()
+        self.__dict__['_hlp_u_want'] = now                                      # 有人在看（或在限速）才去算顯示卡
+        if now - float(U.get('t') or 0) < 2 and U.get('d'): return U['d']
+        sm = (getattr(self, 'sysmon', None).data or {}) if getattr(self, 'sysmon', None) else {}
+        d = {'cpu_all': sm.get('cpu'), 'ram_all': sm.get('ram'), 'gpu_all': max([float(g.get('use') or 0) for g in (sm.get('gpus') or [])] or [0]) if sm.get('gpus') else None}
+        rc = self.__dict__.get('_hlp_rxb') or [0, now]
+        d['net'] = round((rc[0] - float(U.get('rx0') or rc[0])) / max(0.5, now - float(U.get('t') or now)) / 1e6, 1) if U.get('t') else 0.0; U['rx0'] = rc[0]
+        if os.name == 'nt':
+            try:
+                k = ctypes.windll.kernel32; ps = ctypes.windll.psapi
+                class IOC(ctypes.Structure): _fields_ = [(n, ctypes.c_ulonglong) for n in ('ro', 'wo', 'oo', 'rb', 'wb', 'ob')]
+                class PMC(ctypes.Structure): _fields_ = [('cb', ctypes.c_ulong), ('pf', ctypes.c_ulong)] + [(n, ctypes.c_size_t) for n in ('pws', 'ws', 'qppp', 'qpp', 'qpnp', 'qnp', 'pfu', 'ppfu')]
+                k.OpenProcess.restype = ctypes.c_void_p
+                cpu = 0; io = 0; ws = 0; pids = self._hlp_pids()
+                for pid in pids:
+                    h = k.OpenProcess(0x1000 | 0x0010, False, pid)
+                    if not h: continue
+                    try:
+                        a, b, c_, u_ = (ctypes.c_ulonglong() for _ in range(4))
+                        if k.GetProcessTimes(ctypes.c_void_p(h), ctypes.byref(a), ctypes.byref(b), ctypes.byref(c_), ctypes.byref(u_)): cpu += c_.value + u_.value
+                        o = IOC()
+                        if k.GetProcessIoCounters(ctypes.c_void_p(h), ctypes.byref(o)): io += o.rb + o.wb
+                        m = PMC(); m.cb = ctypes.sizeof(PMC)
+                        if ps.GetProcessMemoryInfo(ctypes.c_void_p(h), ctypes.byref(m), m.cb): ws += m.ws
+                    finally: k.CloseHandle(ctypes.c_void_p(h))
+                if U.get('t'):
+                    dt = max(0.5, now - float(U['t'])); ncpu = os.cpu_count() or 1
+                    d['cpu'] = round(max(0.0, (cpu - float(U.get('cpu0') or cpu)) / 1e7 / dt / ncpu * 100), 1)
+                    d['disk'] = round(max(0.0, (io - float(U.get('io0') or io)) / dt / 1e6), 1)
+                U['cpu0'] = cpu; U['io0'] = io
+                class MS(ctypes.Structure): _fields_ = [('l', ctypes.c_ulong), ('ld', ctypes.c_ulong), ('tp', ctypes.c_ulonglong), ('ap', ctypes.c_ulonglong), ('tf', ctypes.c_ulonglong), ('af', ctypes.c_ulonglong), ('tv', ctypes.c_ulonglong), ('av', ctypes.c_ulonglong), ('ae', ctypes.c_ulonglong)]
+                ms = MS(); ms.l = ctypes.sizeof(MS); k.GlobalMemoryStatusEx(ctypes.byref(ms))
+                d['ram'] = round(ws / max(1, ms.tp) * 100, 1); d['ram_gb'] = round(ws / 1e9, 1)
+                d['gpu'] = self._hlp_gpu_mine(pids)
+                try:
+                    dv = str(self._hlp_jdir().drive or '').upper(); d['drv'] = dv
+                    d['drv_busy'] = round(float((sm.get('disk_busy') or {}).get(dv) or 0))
+                except Exception: pass
+            except Exception as ex: d['err'] = str(ex)[:80]
+        U['t'] = now; U['d'] = d
+        return d
+
+    def _hlp_gpu_mine(self, pids):
+        """Windows 的效能計數器「GPU Engine」：每個行程、每種引擎的使用率（工作管理員也是看這個）；加總我們的行程、取最忙的引擎."""
+        try:
+            pe = (getattr(self, 'sysmon', None).data or {}).get('gpu_pe') if getattr(self, 'sysmon', None) else None
+            if pe is not None:                                                  # 電腦效能那邊本來就每 2 秒在讀，直接用
+                eng = {}
+                for (pid, et), v in pe.items():
+                    if pid in pids: eng[et] = eng.get(et, 0.0) + v
+                return round(min(100.0, max(eng.values() or [0.0])), 1)
+        except Exception: pass
+        G = self.__dict__.setdefault('_hlp_pdh', {})
+        try:
+            pdh = ctypes.WinDLL('pdh')
+            if not G.get('q') or time.time() - float(G.get('t0') or 0) > 60:      # 每分鐘重開（新開的 whisper 才數得到）
+                if G.get('q'):
+                    try: pdh.PdhCloseQuery(ctypes.c_void_p(G['q']))
+                    except Exception: pass
+                q = ctypes.c_void_p(); c = ctypes.c_void_p()
+                if pdh.PdhOpenQueryW(None, 0, ctypes.byref(q)) != 0: return None
+                if pdh.PdhAddEnglishCounterW(q, '\\GPU Engine(*)\\Utilization Percentage', 0, ctypes.byref(c)) != 0: pdh.PdhCloseQuery(q); return None
+                pdh.PdhCollectQueryData(q); G.update(q=q.value, c=c.value, t0=time.time()); return G.get('last')
+            q = ctypes.c_void_p(G['q']); c = ctypes.c_void_p(G['c'])
+            if pdh.PdhCollectQueryData(q) != 0: return G.get('last')
+            class FV(ctypes.Structure): _fields_ = [('st', ctypes.c_ulong), ('v', ctypes.c_double)]
+            class IT(ctypes.Structure): _fields_ = [('name', ctypes.c_wchar_p), ('fv', FV)]
+            sz = ctypes.c_ulong(0); n = ctypes.c_ulong(0)
+            pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(sz), ctypes.byref(n), None)
+            if not sz.value: return G.get('last')
+            buf = ctypes.create_string_buffer(sz.value)
+            if pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(sz), ctypes.byref(n), buf) != 0: return G.get('last')
+            arr = ctypes.cast(buf, ctypes.POINTER(IT)); eng = {}
+            for i in range(n.value):
+                nm = arr[i].name or ''; m = re.match(r'pid_(\d+)_.*engtype_(.+)$', nm)
+                if m and int(m.group(1)) in pids: eng[m.group(2)] = eng.get(m.group(2), 0.0) + float(arr[i].fv.v or 0)
+            G['last'] = round(min(100.0, max(eng.values() or [0.0])), 1)
+            return G['last']
+        except Exception: return G.get('last')
+
+    def _hlp_over(self):
+        """超過上限多少（0＝沒超過）：CPU、顯示卡看 TikLive 自己的."""
+        cap = self._hlp_cap()
+        if cap >= 100: return 0.0
+        u = self._hlp_usage(); m = max(float(u.get('cpu') or 0), float(u.get('gpu') or 0))
+        return max(0.0, m / cap - 1.0)
+
+    def _hlp_joblog(self, x):
+        """V1.4.13 幫手做完一件就記一行（_DB_SSD\\helper_log.jsonl，留 30 天）：之後可以看一小時／一天做了多少、卡在哪."""
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; p.parent.mkdir(parents=True, exist_ok=True)
+            e = {'t': round(time.time()), 'k': x.get('kind', 'stt'), 'st': x.get('st'), 'label': x.get('label', ''), 'gb': x.get('gb'), 'min': x.get('min'),
+                 'secs': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'wait': round(float(x.get('t1') or x.get('t') or 0) - float(x.get('t') or 0)), 'msg': str(x.get('msg') or '')[:120]}
+            with open(p, 'a', encoding='utf-8') as f: f.write(json.dumps(e, ensure_ascii=False) + '\n')
+            if p.stat().st_size > 3 << 20:
+                L = [l for l in p.read_text(encoding='utf-8').splitlines() if l.strip()]
+                keep = [l for l in L if time.time() - float((json.loads(l) or {}).get('t') or 0) < 30 * 86400][-20000:]
+                tp = p.with_suffix('.tmp'); tp.write_text('\n'.join(keep) + '\n', encoding='utf-8'); os.replace(tp, p)
+            self.__dict__.pop('_hlp_sum_c', None)
+        except Exception: pass
+
+    def _hlp_sum(self):
+        """一小時內、今天做了多少（30 秒快取）."""
+        c = self.__dict__.get('_hlp_sum_c')
+        if c and time.time() - c[0] < 30: return c[1]
+        o = {'h1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}, 'd1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}}
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; now = time.time()
+            t0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            for l in (p.read_text(encoding='utf-8').splitlines()[-5000:] if p.exists() else []):
+                try: e = json.loads(l)
+                except Exception: continue
+                t = float(e.get('t') or 0)
+                for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
+                    if not ok: continue
+                    D = o[key]
+                    if e.get('st') == 'err': D['err'] += 1; continue
+                    if e.get('k') == 'jh': D['jh'] += 1; D['gb'] = round(D['gb'] + float(e.get('gb') or 0), 2)
+                    else: D['stt'] += 1; D['min'] += int(e.get('min') or 0)
+        except Exception: pass
+        self.__dict__['_hlp_sum_c'] = (time.time(), o)
+        return o
+
+    def _hlp_cap_wait(self):
+        """看精華動作（FFmpeg）時每 2 秒問一次：超過上限就睡一下（FFmpeg 讀不到就自己停）."""
+        ov = self._hlp_over()
+        if ov > 0: time.sleep(min(3.0, 0.5 + ov * 2))
+
+    def _hlp_cap_guard(self, ctx, x):
+        """轉字幕（whisper）時：超過上限就暫停它一小段（跟背景轉字幕的節流一樣的做法）."""
+        if os.name != 'nt': return
+        try:
+            nt = ctypes.windll.ntdll; t0 = time.time(); lp = -1; lt = time.time()
+            while x.get('st') in ('run', 'wait') and time.time() - t0 < 6 * 3600:
+                p = ctx.get('proc')
+                if p is None: time.sleep(1); lt = time.time(); continue
+                if x.get('pct') != lp: lp = x.get('pct'); lt = time.time()
+                elif time.time() - lt > 900:                                    # V1.4.13 卡住：15 分鐘進度都沒動 → 取消（1060 那邊會改自己轉）
+                    x['msg'] = '卡住 15 分鐘沒進度，取消了（1060 會自己轉這場）'; ctx['cancel'] = True
+                    try: p.kill()
+                    except Exception: pass
+                    try: self._wd_log('🤝 ' + x['msg'] + f"：{x.get('label', '')}")
+                    except Exception: pass
+                    break
+                ov = self._hlp_over()
+                if ov > 0:
+                    h = ctypes.c_void_p(int(p._handle)); nt.NtSuspendProcess(h)
+                    try: time.sleep(min(0.9, 0.2 + ov))
+                    finally: nt.NtResumeProcess(h)
+                time.sleep(1)
+        except Exception: pass
 
     def _hlp_run(self, jid, wav):
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_rl', threading.Lock())
@@ -44756,7 +44967,7 @@ exit /b 1
         try:
             with lk:                                                            # 一次辨識一個（第二個在旁邊等、順便收檔）
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
-                x['st'] = 'run'
+                x['st'] = 'run'; x['t1'] = time.time()
                 if os.name == 'nt':
                     try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 辨識中不要睡著
                     except Exception: es = None
@@ -44768,17 +44979,20 @@ exit /b 1
                     m = re.search(r'progress\s*=\s*(\d+)%', ln)
                     if m: x['pct'] = int(m.group(1))
                 ctx = {'lane': 'fg', 'cancel': False}; x['ctx'] = ctx
+                threading.Thread(target=self._hlp_cap_guard, args=(ctx, x), name='TikLiveHlpCap', daemon=True).start()   # V1.4.13 超過你設的上限就讓它停一下
                 rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
                 srt = base.with_suffix('.srt')
                 if (rc != 0 or not srt.exists()) and not ctx.get('cancel'): rc = self._stt_run(cmd(False), wl, low=False, ctx=ctx)
                 if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = f'辨識失敗（代碼 {rc}）'; return
-                x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100
+                x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time()
                 try: srt.unlink()
                 except Exception: pass
                 try: self._wd_log(f'🤝 幫別台轉字幕：{wav.stat().st_size / 32000 / 60:.0f} 分鐘的聲音，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
         except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
         finally:
+            if x.get('st') == 'run': x['st'] = 'err'
+            x.setdefault('end', time.time()); self._hlp_joblog(x)
             try: wav.unlink()
             except Exception: pass
             if es is not None:
@@ -44789,21 +45003,40 @@ exit /b 1
         """幫手這邊：一次看一支（另一支在旁邊收檔），看完把動作數字留著等那邊來拿，影片馬上刪."""
         import base64
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
+        try:                                                                    # V1.4.13 收到的影片先抓一張圖（排隊清單看得到是哪一場）
+            td = self._hlp_jdir() / 'thumbs'; td.mkdir(parents=True, exist_ok=True); tj = td / f'{jid}.jpg'
+            subprocess.run([ff, '-v', 'error', '-y', '-ss', '30', '-i', str(mp4), '-frames:v', '1', '-vf', 'scale=320:-2', str(tj)], timeout=30, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **self._experiment_no_window_kwargs())
+            if tj.exists(): x['thumb'] = 1
+            for old in sorted(td.glob('*.jpg'), key=lambda q: q.stat().st_mtime)[:-40]:
+                try: old.unlink()
+                except Exception: pass
+        except Exception: pass
+        lk2 = self.__dict__.setdefault('_hlp_jl2', threading.Lock()); got = None
+        while got is None and not x.get('cancel'):                              # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
+            if lk.acquire(False): got = lk; break
+            try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(45.0, self._hlp_cap() * 0.5)
+            except Exception: spare = False
+            if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
+            time.sleep(2)
+        if got is None: got = threading.Lock(); got.acquire()
+        got.release()
         try:
-            with lk:
+            with got:
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
-                x['st'] = 'run'
+                x['st'] = 'run'; x['t1'] = time.time()
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
                     except Exception: es = None
-                R = self._jh_scan_file(ff, mp4, 0, helper=lambda: bool(x.get('cancel')))
+                R = self._jh_scan_file(ff, mp4, 0, helper=lambda: (self._hlp_cap_wait(), bool(x.get('cancel')))[1])   # V1.4.13 超過你設的上限就慢下來
                 if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
-                x['st'] = 'done'; x['pct'] = 100
+                x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time()
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
         except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
         finally:
+            if x.get('st') == 'run': x['st'] = 'err'
+            x.setdefault('end', time.time()); self._hlp_joblog(x)
             try: mp4.unlink()
             except Exception: pass
             if es is not None:
@@ -54473,10 +54706,13 @@ class SysMonitor:
     def _pdh_read(self):
         if not self._pdh: return
         if self._pdh.PdhCollectQueryData(self._pdh_q) != 0: return
-        eng = {}
+        eng = {}; pe = {}
         for name, v in self._pdh_array(self._gpu_c):
             m = re.search(r'luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+).*engtype_(\w+)', name)
             if m: key = (m.group(1).upper().replace('0X', '0x'), m.group(2)); eng[key] = eng.get(key, 0.0) + v
+            mp = re.match(r'pid_(\d+)_.*engtype_(\w+)', name)                    # V1.4.13 每個行程各用多少（幫手儀表板：TikLive 自己吃多少）
+            if mp: kp = (int(mp.group(1)), mp.group(2)); pe[kp] = pe.get(kp, 0.0) + v
+        self.data['gpu_pe'] = pe
         per = {}
         for (luid, _t), v in eng.items(): per[luid] = max(per.get(luid, 0.0), v)      # Task Manager: busiest engine
         if not self._adapters: self._adapters = self._adapter_names()

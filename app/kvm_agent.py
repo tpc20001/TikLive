@@ -4,7 +4,7 @@
 就算它當掉，Windows 也會自動把滑鼠還給這台，錄影主程式完全不受影響。
 
 - 幫手電腦（Light）這邊「聽」（listen），24 小時那台「連過去」（connect）；連上後兩台對等：哪一台的滑鼠推到邊緣／按快速鍵，就去控制另一台。
-- 使用者 12/10：「我绝对不要滑鼠移到边缘」→ 只用切換鍵：Alt+`（1 左邊那顆反引號；V1.4.12 拿掉 Shift），兩台同一組，按一下過去、再按一下回來.
+- 使用者 12/10：「我绝对不要滑鼠移到边缘」→ 只用切換鍵：V1.4.13 起 Alt+1（數字列的 1），兩台同一組，按一下過去、再按一下回來.
   回來的切換鍵在「手上這台」判斷，另一台沒回應也一定回得來。（螢幕邊緣的程式還在，預設關，畫面上不給開）
 - 另一台 3 秒沒回應、切到安全桌面（Ctrl+Alt+Del）→ 自動回來。被控制的那台：連線一斷就把還按著的鍵和滑鼠鍵全部放開。
 - 切過去時把這台剪貼簿的文字帶過去，回來時把那台的帶回來（只有文字，最多 2 MB）。
@@ -109,10 +109,11 @@ class WinPlat:
     def secure_desktop(self):
         """Ctrl+Alt+Del／鎖定畫面／系統管理員確認 → 輸入桌面不是 Default."""
         h = self.u.OpenInputDesktop(0, False, 0x0001)
-        if not h: return True
+        if not h: return bool(self.__dict__.get('_sd_ok'))                      # V1.4.13 打不開：之前打得開＝現在在安全桌面；從來打不開＝看不出來，當作不是（之前這裡一律回 True → 切過去 0.5 秒就被拉回來）
         try:
             buf = self.c.create_unicode_buffer(64); n = self.W.DWORD(0)
-            self.u.GetUserObjectInformationW(h, 2, buf, 128, self.c.byref(n))
+            if not self.u.GetUserObjectInformationW(h, 2, buf, 128, self.c.byref(n)): return False
+            self._sd_ok = True
             return buf.value.lower() != 'default'
         finally: self.u.CloseDesktop(h)
 
@@ -183,10 +184,18 @@ class WinPlat:
         self.tid = self.k.GetCurrentThreadId()
         self._hooks = [u.SetWindowsHookExW(14, self._procs[0], hm, 0), u.SetWindowsHookExW(13, self._procs[1], hm, 0)]
         msg = self.W.MSG()
+        try: u.SetTimer(None, 0, 120000, None)                                  # V1.4.13 每 2 分鐘重掛一次：後掛的先收到，別的軟體（Hub、PowerToys）就搶不到我們的切換鍵
+        except Exception: pass
         try:
             while not stop.is_set():
                 r = u.GetMessageW(c.byref(msg), None, 0, 0)
                 if r == 0 or r == -1: break
+                if msg.message == 0x0113 and self.__dict__.get('rehook_ok', lambda: True)():
+                    try:
+                        for h in self._hooks:
+                            if h: u.UnhookWindowsHookEx(h)
+                        self._hooks = [u.SetWindowsHookExW(14, self._procs[0], hm, 0), u.SetWindowsHookExW(13, self._procs[1], hm, 0)]
+                    except Exception: pass
         finally:
             for h in self._hooks:
                 if h: u.UnhookWindowsHookEx(h)
@@ -210,7 +219,7 @@ class WinPlat:
 
 
 # ---------------- 核心邏輯（跟 Windows 分開，方便測） ----------------
-CTRL = {0x11, 0xA2, 0xA3}; ALT = {0x12, 0xA4, 0xA5}; SHIFT = {0x10, 0xA0, 0xA1}; BACKTICK = 0xC0; DUMMY = 0xE8   # 0xE8：沒用到的鍵，用來打斷「Alt+Shift 切輸入法」和「Alt 叫出選單」
+CTRL = {0x11, 0xA2, 0xA3}; ALT = {0x12, 0xA4, 0xA5}; SHIFT = {0x10, 0xA0, 0xA1}; BACKTICK = 0x31; DUMMY = 0xE8   # V1.4.13 切換鍵改 Alt＋1（數字列的 1；Alt＋` 跟 Hub／其他軟體撞、Alt＋F1 是螢幕擷取）；0xE8＝沒用到的鍵，打斷「Alt 叫出選單／切輸入法」
 
 
 class Core:
@@ -306,7 +315,7 @@ class Core:
         if up: self.down.discard(vk)
         else: self.down.add(vk)
         if up and vk in self.swallow: self.swallow.discard(vk); self.held_local.discard(vk); return True
-        if not up and vk == BACKTICK and self.down & ALT and not self.down & CTRL:       # V1.4.12 使用者：Alt＋`（拿掉 Shift；按著 Shift 也照樣切）
+        if not up and vk == BACKTICK and self.down & ALT and not self.down & CTRL:       # Alt＋1 切換（按著 Shift 也照樣切）
             if self.mode == 'remote': self.swallow.add(vk); self.go_local(); return True
             if self.connected and self.peer_vs:
                 self.swallow.add(vk)
@@ -545,6 +554,8 @@ class Agent:
 
     def run(self):
         self.read_cfg(); self.write_state()
+        try: self.p.rehook_ok = lambda: self.core.mode == 'local' and not self.core.down   # 沒在切換、沒按著鍵的時候才重掛
+        except Exception: pass
         threading.Thread(target=self._net, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
         self.p.hook_loop(self.core.on_mouse, self.core.on_key, self.stop)       # 主執行緒跑攔截（Windows 規定要有訊息迴圈）
