@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.04"
+APP_VERSION = "1.4.05"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -26225,6 +26225,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
+        try: self._buddy_tick()                                                 # V1.4.05 幫手版跟 ComfyRemote 互相守護（buddy/1）
+        except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
         except Exception: pass
         try: self._bg_takeover_tick()                                           # V1.2.55 熱更新留下的舊版常駐迴圈交給新版
@@ -44389,6 +44391,79 @@ exit /b 1
         if L.get('awake'): out.append(L['awake'])
         return out, P
 
+    # ----- V1.4.05 跟 ComfyRemote 互相守護（buddy/1，%LOCALAPPDATA%\AppHandshake\*.launch.json）：同一台上誰沒在跑，另一個就把它打開 -----
+    BUDDY_APP = 'TikLive'
+
+    def _buddy_dir(self): return Path(os.environ.get('LOCALAPPDATA') or (Path.home() / 'AppData' / 'Local')) / 'AppHandshake'
+
+    def _buddy_write(self, keep=True):
+        if os.name != 'nt' or not getattr(sys, 'frozen', False): return
+        exe = Path(sys.executable).resolve()
+        d = {'proto': 'buddy/1', 'app': self.BUDDY_APP, 'exe': str(exe), 'args': [], 'cwd': str(exe.parent), 'pid': os.getpid(), 't': int(time.time()), 'keep': bool(keep)}
+        D = self._buddy_dir(); D.mkdir(parents=True, exist_ok=True)
+        p = D / f'{self.BUDDY_APP}.launch.json'; tp = D / f'{self.BUDDY_APP}.ltmp'
+        tp.write_text(json.dumps(d, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+
+    def _buddy_alive(self, pid):
+        """查不到就當它還在（寧可不開也不要開兩個）；只有確定「沒有這個行程」或「已經結束」才回 False."""
+        try:
+            pid = int(pid)
+            if pid <= 0: return True
+            k = ctypes.windll.kernel32; k.OpenProcess.restype = ctypes.c_void_p
+            h = k.OpenProcess(0x1000, False, pid)                               # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h: return ctypes.GetLastError() != 87                         # 87＝沒有這個行程；其他（沒權限…）當它還在
+            try:
+                c = ctypes.c_ulong(0)
+                if not k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(c)): return True
+                return c.value == 259                                           # STILL_ACTIVE
+            finally: k.CloseHandle(ctypes.c_void_p(h))
+        except Exception: return True
+
+    def _buddy_tick(self):
+        """只在幫手版（3060）開：背景一條線，每 60 秒寫心跳、每 2 分鐘看別人."""
+        if os.name != 'nt' or not getattr(sys, 'frozen', False) or self.__dict__.get('_buddy_run') or not self._hlp_role(): return
+        self.__dict__['_buddy_run'] = True
+        def loop():
+            t0 = time.time(); last = time.time(); woke = 0.0; k = 0; opened = self.__dict__.setdefault('_buddy_opened', {})
+            try:
+                while not _app_closing() and self._hlp_role():
+                    now = time.time()
+                    if now - last > 150: woke = now                             # 計時器一下子跳很久＝剛從睡眠醒來
+                    last = now
+                    try: self._buddy_write(True)
+                    except Exception: pass
+                    k += 1
+                    if k % 2 == 0 and now - t0 > 180 and now - woke > 180:
+                        try:
+                            for f in self._buddy_dir().glob('*.launch.json'):
+                                try: d = json.loads(f.read_text(encoding='utf-8'))
+                                except Exception: continue
+                                app_ = str(d.get('app') or '')
+                                if d.get('proto') != 'buddy/1' or not app_ or app_ == self.BUDDY_APP or d.get('keep') is not True: continue
+                                if now - float(d.get('t') or 0) < 180 or now - float(opened.get(app_) or 0) < 600: continue
+                                if self._buddy_alive(d.get('pid')): continue
+                                exe = str(d.get('exe') or '')
+                                if not exe or not Path(exe).is_file(): continue
+                                opened[app_] = now
+                                args = [str(a) for a in (d.get('args') or []) if isinstance(a, (str, int, float))]
+                                cwd = str(d.get('cwd') or '') or str(Path(exe).parent)
+                                fl = 0x00000008 | 0x00000200                    # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP：不綁在 TikLive 身上
+                                try: subprocess.Popen([exe] + args, cwd=cwd, creationflags=fl | 0x01000000, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                except Exception: subprocess.Popen([exe] + args, cwd=cwd, creationflags=fl, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                self._wd_log(f'🤝 互相守護：{app_} 沒在跑（{int((now - float(d.get("t") or 0)) // 60)} 分鐘沒心跳），幫它打開')
+                        except Exception as ex:
+                            try: self._wd_log(f'🤝 互相守護出錯：{ex}')
+                            except Exception: pass
+                    for _ in range(60):
+                        if _app_closing(): break
+                        time.sleep(1)
+            finally:
+                self.__dict__['_buddy_run'] = False
+                if not self._hlp_role():
+                    try: self._buddy_write(False)                               # 改回一般版：不要再被叫起來
+                    except Exception: pass
+        threading.Thread(target=loop, name='TikLiveBuddy', daemon=True).start()
+
     def _hlp_wake_hint(self):
         """V1.4.04 幫手睡著、這台排隊越來越多 → 建議你按喚醒（程式不會自己叫醒）：智慧卡一行＋系統匣通知（4 小時最多一次）."""
         c = self._hlp_cfg(); txt = ''
@@ -48314,6 +48389,8 @@ exit /b 1
 
     def exit_from_tray(self):
         self._really_exit=True; self._exit_t0=time.time()                       # TK_V0.9.49 關程式最多等 10 秒
+        try: self._buddy_write(False)                                           # V1.4.05 使用者自己關的：ComfyRemote 不要幫我打開
+        except Exception: pass
         if self.engines:
             self.stop_monitor()
             self._exit_after_stop=True

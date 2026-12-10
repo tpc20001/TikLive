@@ -1,5 +1,13 @@
 [
  {
+  "version": "1.4.05",
+  "date": "2026-12-10",
+  "items": [
+   "🤝 3060 幫手版跟 ComfyRemote 互相守護（buddy/1）：每 60 秒在 %LOCALAPPDATA%\\AppHandshake 寫 TikLive.launch.json；每 2 分鐘看 ComfyRemote 的，它超過 3 分鐘沒心跳、行程也不在、不是你自己關的 → 幫它打開（10 分鐘最多一次）",
+   "剛開程式、剛從睡眠醒來的 3 分鐘內不判斷；查不到行程就當它還在（寧可不開也不開兩個）；你從系統匣「停止監控並退出」＝寫 keep false，ComfyRemote 不會把 TikLive 叫起來；改回一般版也一樣"
+  ]
+ },
+ {
   "version": "1.4.04",
   "date": "2026-12-10",
   "items": [
