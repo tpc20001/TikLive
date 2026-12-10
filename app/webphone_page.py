@@ -3636,8 +3636,11 @@ function whoPop(){const M=((S.pf||{}).store||{}).media;if(!M||!M.who)return;cons
 document.addEventListener("click",e=>{if(e.target.closest("[data-who]"))whoPop();});
 /* V0.6.04 深度連線測試（和電腦版同一份結果） */
 const DPC={LIVE:"🟢 直播中",ROOM:"✔ 有直播間",OFFLINE:"✔ 沒開播",EXISTS:"✔ 帳號存在",NO_ROOM:"○ 沒直播間",NOT_FOUND:"✖ 找不到",LOGIN:"🔒 需登入",BLOCKED:"⛔ 被擋",WAF:"⛔ 防火牆",REGION:"🌐 地區",NET:"⚠ 網路",SIGN:"⚠ 簽章",ERR:"⚠ 錯誤",SKIP:"— 略過"};
-async function deepPost(path,data){let pw="";for(let i=0;i<2;i++){const r=await fetch(B+path,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({pw},data))});let j={};try{j=await r.json();}catch(e){}
-  if(r.status===401&&i===0){pw=prompt("請輸入網頁密碼")||"";if(!pw)return {};continue;}return j;}return {};}
+async function deepPost(path,data){   /* V1.4.15 記住打過的網頁密碼（之前每按一次都要重打）；密碼錯了才再問 */
+  const gk=()=>{try{return localStorage.getItem("tlm_pw")||sessionStorage.getItem("tlmpc_pw")||"";}catch(e){return "";}},sk=v=>{try{if(v)localStorage.setItem("tlm_pw",v);else localStorage.removeItem("tlm_pw");}catch(e){}};
+  let pw=gk(),asked=0;for(let i=0;i<4;i++){const r=await fetch(B+path,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({pw},data))});let j={};try{j=await r.json();}catch(e){}
+  if(r.status===401&&asked<2){if(pw)sk("");pw=prompt(pw?"網頁密碼不對，請再輸入一次":"請輸入網頁密碼（這支手機會記住）")||"";asked++;if(!pw)return {};continue;}
+  if(r.status!==401&&pw&&asked)sk(pw);return j;}return {};}
 function deepPop(){const ov=document.createElement("div");ov.className="calov";let sel=null,tm=0;
   ov.innerHTML=`<div class="cal cpk" style="max-height:90vh;width:min(680px,100vw)"><div class="calhd"><b>🔬 深度連線測試</b><button class="pill calx">✕</button></div>
 <div style="font-size:12px;opacity:.8;margin:2px 0 8px">對久未開播和 0 場的主播，一位一位用 15 種方式試連線（不影響監控）。點一位看細節。</div>
