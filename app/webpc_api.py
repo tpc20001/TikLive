@@ -913,6 +913,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_info()); return True
     if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
         J(win._hlp_stat(str(q.get('id', '')))); return True
+    if name == 'helper/light' and method == 'GET':                       # V1.4.03 幫手版簡單畫面（只讀）
+        J(win._hlp_light()); return True
     if name == 'helper/kvm' and method == 'GET':                         # V1.3.97 🖱 無邊界滑鼠狀態（只讀）
         J(win._kvm_pub()); return True
     if name == 'helper/live' and method == 'GET':                        # V1.3.95 精簡畫面：幫手電腦現在在幹嘛（只讀）
@@ -1061,11 +1063,15 @@ def route(win, sock, method, rest, q, body):
     # ---------- writes (web password when one is set)
     if not _pw_ok(win, sock, d): return True
     if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
-        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0))); return True
+        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'))); return True
     if name == 'helper/cancel':
         J(win._hlp_cancel(str(d.get('id', '')))); return True
     if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定
         J(win._hlp_cfg_set(d)); return True
+    if name == 'helper/peer':                                            # V1.4.03 1060 送狀態過來（要密碼）
+        J(win._hlp_peer_in(d)); return True
+    if name == 'helper/want':                                            # V1.4.03 幫手這邊勾「分擔」
+        J(win._hlp_want_set(d)); return True
     if name == 'helper/kvmset':                                          # V1.3.97 🖱 無邊界滑鼠開關／另一台在左還右
         J(win._kvm_set(d)); return True
     if name == 'helper/role':                                            # V1.3.96 這台設成幫手版（Light，不監控）／改回一般版

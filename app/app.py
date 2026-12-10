@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.101"
+APP_VERSION = "1.4.03"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13462,7 +13462,7 @@ class MainWindow(QMainWindow):
                              'dia': sum(int(x.get('dia') or 0) for x in L), 'gn': f'{len(L)} 段合集', 'n': len(L), 'parts': [x['id'] for x in L]})
 
     # ---------- A／AD／AS：跳舞段落 ----------
-    def _jh_scan_file(self, ff, path, rate):
+    def _jh_scan_file(self, ff, path, rate, helper=False):
         """一個 MP4 → [(檔內秒數, 8 條由上到下的動作量)]（只解關鍵格、36×64 灰階、跟上一張相減）；中途要停回 None."""
         cmd0 = [ff, '-hide_banner', '-nostdin', '-v', 'info', '-skip_frame', 'nokey', '-threads', '1']
         tail0 = ['-i', str(path), '-map', '0:v:0', '-an', '-sn', '-vf', 'scale=36:64:flags=area,format=gray,split[s][d];[d]tblend=all_mode=difference[dd];[s][dd]vstack,showinfo']   # V1.3.90 上半張＝畫面本身（看 PK 黑邊、坐／站）、下半張＝跟上一張相減（動作量）
@@ -13508,6 +13508,9 @@ class MainWindow(QMainWindow):
                     if time.time() - last > 2:
                         last = time.time()
                         if _app_closing(): p.kill(); return None
+                        if helper:                                               # V1.4.03 幫手電腦幫別台看：不看這台的精華設定／忙不忙（這台本來就是拿來幫忙的），只看有沒有被取消
+                            if callable(helper) and helper(): p.kill(); return None
+                            continue
                         try: lv_ = int(self._cg2_level() or 0)
                         except Exception: lv_ = 0
                         if lv_ >= 2: p.kill(); return None
@@ -13662,7 +13665,7 @@ class MainWindow(QMainWindow):
             out.append((round(a, 1), round(b, 1), round(sc, 2)))
         return out
 
-    def _jh_feat(self, sid, u, rate=60):
+    def _jh_feat(self, sid, u, rate=60, remote=False):
         """這一場每張關鍵格的動作量（存 _DB_SSD\\jh\\feat\\場次.json，掃過就不用再掃）；還不能掃回 'wait'／沒有影片回 'none'."""
         fp = self._jh_d() / 'feat' / f'{int(sid)}.json'
         try:
@@ -13677,11 +13680,18 @@ class MainWindow(QMainWindow):
         ff = self._experiment_ffmpeg()
         if not ff: return 'wait'
         T = []; B = []; src = []; SV = []
+        RM = {}
+        if remote:                                                              # V1.4.03 🤝 幫手那條線：全部交給幫手看；有一支沒成功就整場放回去（這台的線之後自己看）
+            try: RM = self._hlp_remote_jh([files[nm] for _a, _b, nm, _o in rng], sid, u) or {}
+            except Exception as ex: self._jh_log(f'@{u} #{sid} 幫手看動作出錯：{ex}'); RM = {}
+            if any(nm not in RM for _a, _b, nm, _o in rng): return 'wait'
         for ra, rb, nm, off in rng:
-            why = self._jh_why_not()
-            if why: return 'wait'
-            self._jh_S()['cur'] = f'@{u} 💃 看動作 {nm}'
-            R = self._jh_scan_file(ff, files[nm], rate)
+            R = RM.get(nm)
+            if R is None:
+                why = self._jh_why_not()
+                if why: return 'wait'
+                self._jh_S()['cur'] = f'@{u} 💃 看動作 {nm}'
+                R = self._jh_scan_file(ff, files[nm], rate)
             if R is None: return 'wait'
             for ft, *bb in R:
                 if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
@@ -13830,6 +13840,9 @@ class MainWindow(QMainWindow):
             WT = S.setdefault('wt', {})                                          # V1.2.87 還不能做的（影片還在轉、手機錄屏還沒進來）30 分鐘後再看
             for sid, u, g, t0, te in C:
                 if time.time() < float(WT.get(sid) or 0): continue
+                with S['lk']:                                                   # V1.4.03 幫手那條線正在看的場次：這條線先跳過（它看完，下一輪這裡只剩剪片）
+                    if sid in (S.get('hclaim') or ()): continue
+                    S['lsid'] = sid
                 why = self._jh_why_not()
                 if why: S['msg'] = f'先等：{why}'; return
                 if time.time() > t_end: S['msg'] = '這一輪做到這裡，5 分鐘後繼續'; return
@@ -13847,7 +13860,7 @@ class MainWindow(QMainWindow):
                 if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物' if g == 'S' else '💃 跳舞'} {n} 段")
             S['msg'] = '這一輪做完了'
         finally:
-            S['busy'] = False; S['cur'] = ''
+            S['busy'] = False; S['cur'] = ''; S['lsid'] = None
 
     # ---------- V1.2.81 回饋、看動作曲線、用新靈敏度重找、合集 ----------
     def _jh_fb(self, id_, v):
@@ -26205,6 +26218,8 @@ try { NLConnect | Out-Null; Unset
         try: self._kvm_tick()                                                   # V1.3.97 🖱 無邊界滑鼠：幫手上線就接好
         except Exception: pass
         try: self._hlp_awake_tick()                                             # V1.3.98 幫手版：忙的時候不讓它睡
+        except Exception: pass
+        try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
         except Exception: pass
@@ -43570,7 +43585,7 @@ exit /b 1
 
     def _stt_info(self, since=0):
         st = _stt_state(); c = self._stt_cfg(); exe = _stt_exe(); L = self._stt_lanes()
-        lanes = [dict(self._stt_pub(L[k]), how=self._stt_lane_text(L[k])) for k in ('fg', 'bg') if L.get(k)]
+        lanes = [dict(self._stt_pub(L[k]), how=self._stt_lane_text(L[k])) for k in ('fg', 'bg', 'hlp') if L.get(k)]
         if st.get('running') and st.get('cur'): lanes.append(dict(st['cur'], lane='old', how='舊版本留下來的工作'))
         for c_ in (st.get('lanes') or {}).values():                            # V0.7.22 熱更新前的舊執行緒正在做的那場
             if c_: lanes.append(dict(self._stt_pub(c_), how='⚡ 更新前開始的：改成全速做完'))
@@ -43587,6 +43602,7 @@ exit /b 1
         """V0.6.97 一句話說明這一場現在怎麼轉（三個介面共用）。"""
         if not c: return ''
         if c.get('lane') == 'fg': return '⚡ 手動：全速'
+        if c.get('lane') == 'hlp': return '🤝 交給幫手電腦全速轉（這台同時轉另一場）'
         if c.get('boost'): return '⚡ 手動按過：改成全速'
         if c.get('paused'): return '⏸ 先暫停，讓手動的那場先轉（轉完自動繼續）'
         T = self._stt_plan()['target_h'] * 3600; left = max(0, int(c.get('t0', time.time()) + T - time.time()))
@@ -43953,11 +43969,11 @@ exit /b 1
 
     def _hlp_cfg_set(self, d):
         c = dict(self._hlp_cfg())
-        for k in ('url', 'mac', 'bcast'):
+        for k in ('url', 'mac', 'bcast', 'stage'):
             if k in d: c[k] = str(d.get(k) or '').strip()[:300]
         if str(d.get('hpw') or '') != '': c['pw'] = str(d.get('hpw'))[:200]      # 幫手那台的網頁密碼（欄位叫 hpw：pw 是這台自己的網頁密碼）
         if d.get('clear_pw'): c.pop('pw', None)
-        for k in ('stt',):
+        for k in ('stt', 'jh'):
             if k in d: c[k] = bool(d.get(k))
         if c.get('mac') and not re.fullmatch(r'(?:[0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}', c['mac']): return {'ok': False, 'message': '網卡實體位址（MAC）格式不對，例如 1C-87-2C-AB-CD-EF'}
         try:
@@ -43992,42 +44008,81 @@ exit /b 1
         """主執行緒：幫手版 → 開一個小視窗只顯示「幫手在做什麼」，大視窗藏起來；按「完整畫面」才打開原本的."""
         dlg = self.__dict__.get('_hlp_dlg')
         if not self._hlp_role():
+            try: self._hlp_icon(False); QApplication.instance().setQuitOnLastWindowClosed(True)
+            except Exception: pass
             if dlg is not None:
                 try: dlg.close()
                 except Exception: pass
                 self.__dict__['_hlp_dlg'] = None
             return
+        try: QApplication.instance().setQuitOnLastWindowClosed(False)           # V1.4.03 小視窗關掉＝縮到系統匣，程式繼續在背景幫忙
+        except Exception: pass
+        try: self._hlp_icon(True)
+        except Exception: pass
         if dlg is not None:
-            try: dlg.show(); dlg.raise_(); return
+            try: dlg.show(); dlg.raise_(); dlg.activateWindow(); return
             except Exception: pass
-        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout
-        dlg = QDialog(None); dlg.setWindowTitle('🤝 TikLive 幫手版'); dlg.resize(460, 300)
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, QCheckBox
+        dlg = QDialog(None); dlg.setWindowTitle('🤝 TikLive 幫手版（3060）'); dlg.resize(520, 420)        # V1.4.03 簡單畫面：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾
         v = QVBoxLayout(dlg); t = QLabel('🤝 這台是幫手電腦（不監控主播）'); t.setStyleSheet('font-size:18px;font-weight:700'); v.addWidget(t)
-        lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:14px;line-height:1.5'); v.addWidget(lb, 1)
+        lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:14px;line-height:1.6'); v.addWidget(lb, 1)
+        c1 = QCheckBox('3060 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox('3060 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
+        for cb in (c1, c2): cb.setStyleSheet('font-size:14px'); v.addWidget(cb)
+        msg = QLabel(''); msg.setStyleSheet('font-size:12px;opacity:.8'); v.addWidget(msg)
         hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
         def full():
-            try: self.showNormal(); self.raise_(); self.activateWindow()
+            self.__dict__['_hlp_full'] = True
+            try: dlg.hide(); self.showNormal(); self.raise_(); self.activateWindow()
             except Exception: pass
         b1.clicked.connect(full); b2.clicked.connect(lambda: self._hlp_role_set(False))
+        try: dlg.setWindowIcon(self.windowIcon())
+        except Exception: pass
+        def _fin(*_a):
+            try:
+                if self._tray and not self.__dict__.get('_hlp_tip'): self.__dict__['_hlp_tip'] = True; self._tray.showMessage('TikLive 幫手版', '還在背景幫忙。點右下角系統匣的圖示就能再打開。', QSystemTrayIcon.Information, 3500)
+            except Exception: pass
+        dlg.finished.connect(_fin)
+        busy = {'x': False}
+        def tog(k, on):
+            if busy['x']: return
+            r = self._hlp_want_set({k: bool(on)}); msg.setText(str(r.get('message') or ''))
+        c1.toggled.connect(lambda on: tog('stt', on)); c2.toggled.connect(lambda on: tog('jh', on))
         def upd():
             try:
-                I = self._hlp_info(); J = I.get('jobs') or []
-                lines = [f"轉字幕元件：{'✔ ' + str(I.get('gpu')) + '、' + str(I.get('model')) if I.get('stt') else '✖ 還沒裝好（完整畫面 → 工具 → 語音轉字幕）'}"]
-                lines.append('現在：' + ('、'.join(f"{'🎙 轉字幕中' if x.get('st') == 'run' else '⏳ 等著'}（{x.get('min') or '?'} 分鐘的聲音）{x.get('pct', 0)}%" for x in J) if J else '沒事做（等 24 小時那台傳工作過來）'))
-                lines.append(f"這次開著以來幫忙轉完 {I.get('done6h', 0)} 場")
+                lines, P = self._hlp_light_lines(); lb.setText('\n'.join(lines))
+                busy['x'] = True
                 try:
-                    aw = self._hlp_awake_line()
-                    if aw: lines.append(aw)
-                except Exception: pass
-                try:
-                    k = self._kvm_pub()
-                    lines.append('🖱 無邊界滑鼠：' + ((f"已接上 {k.get('peer')}" + ('（現在由那台的滑鼠控制這台）' if k.get('mode') == 'controlled' else '') + "｜Alt+Shift+` 切換") if k.get('conn') else ('等 24 小時那台連過來' if k.get('alive') else (k.get('why') or '沒開'))))
-                except Exception: pass
-                lb.setText('\n'.join(lines))
+                    for cb, k in ((c1, 'h_stt'), (c2, 'h_jh')):
+                        cb.setEnabled(bool(P.get('rx')))
+                        if k in P and cb.isChecked() != bool(P.get(k)): cb.setChecked(bool(P.get(k)))
+                finally: busy['x'] = False
             except Exception as ex: lb.setText(f'讀不到狀態：{ex}')
         tm = QTimer(dlg); tm.timeout.connect(upd); tm.start(3000); upd()
         self.__dict__['_hlp_dlg'] = dlg; dlg.show()
         try: self.hide()
+        except Exception: pass
+
+    def _hlp_icon(self, on):
+        """V1.4.03 幫手版的圖示改藍色（綠色的地方換成藍色），一眼分得出哪台；改回一般版就換回來."""
+        from PySide6.QtGui import QImage
+        orig = self.__dict__.get('_hlp_ico0')
+        if orig is None: orig = self.__dict__['_hlp_ico0'] = QIcon(self.windowIcon())
+        if not on: ic = orig
+        else:
+            ic = self.__dict__.get('_hlp_icoB')
+            if ic is None:
+                sz = max([q.width() for q in orig.availableSizes()] or [256]); im = orig.pixmap(min(256, sz), min(256, sz)).toImage().convertToFormat(QImage.Format_ARGB32)
+                for y in range(im.height()):
+                    for x in range(im.width()):
+                        c = im.pixelColor(x, y)
+                        if c.alpha() and c.green() > c.red() + 20 and c.green() > c.blue() + 10:
+                            g, b = c.green(), c.blue(); c.setGreen(min(255, int(b * 0.9 + 60))); c.setBlue(g); c.setRed(int(c.red() * 0.6)); im.setPixelColor(x, y, c)
+                ic = self.__dict__['_hlp_icoB'] = QIcon(QPixmap.fromImage(im))
+        self.setWindowIcon(ic)
+        try: QApplication.instance().setWindowIcon(ic)
+        except Exception: pass
+        try:
+            if self._tray: self._tray.setIcon(ic); self._tray.setToolTip(f"TikLive {'幫手版（3060）' if on else 'Monitor'} V{APP_VERSION}")
         except Exception: pass
 
     def _hlp_qt_open(self):
@@ -44070,8 +44125,8 @@ exit /b 1
 
     def _hlp_cfg_pub(self):
         c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
-        return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')),
-                'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio')}, 'me': self._hlp_info()}
+        return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
+                'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio', 'jh_done', 'jh_fail', 'jh_gb')}, 'me': self._hlp_info()}
 
     def _hlp_base(self):
         u = str(self._hlp_cfg().get('url') or '').strip()
@@ -44136,7 +44191,7 @@ exit /b 1
         S = self.__dict__.setdefault('_hlp_s', {}); jid = os.urandom(8).hex(); size = Path(wav).stat().st_size; t0 = time.time()
         try:
             ctx['stage'] = f"傳給幫手電腦（{info.get('gpu') or '顯示卡'}）"; S['cur'] = f"#{ctx.get('sid')} 傳檔中"; off = 0; CH = 16 << 20
-            with open(wav, 'rb') as fh:
+            with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(wav, 'rb') as fh:
                 while off < size:
                     if ctx.get('cancel'): return False
                     b = fh.read(CH)
@@ -44170,19 +44225,268 @@ exit /b 1
             _stt_log(f'🤝 幫手電腦沒成功（{ex}），改在這台轉'); return False
         finally: S['cur'] = ''
 
+    def _hlp_remote_jh(self, paths, sid, u):
+        """V1.4.03 精華看動作交給幫手：一支一支傳過去，傳完馬上叫它看（它看這支時這邊傳下一支），全部收回動作數字.
+        回 {檔名: 掃描結果}；沒開、幫手沒醒、出錯的那支就不在裡面（呼叫的人這台自己看）。讀硬碟照精華的規矩：電腦忙／那顆硬碟忙就先停."""
+        import base64
+        c = self._hlp_cfg()
+        if c.get('jh', True) is False or not self._hlp_base(): return {}
+        info = self._hlp_ping()
+        if not info or not info.get('jh'): return {}
+        S = self.__dict__.setdefault('_hlp_s', {}); out = {}; jobs = []; CH = 16 << 20; t0 = time.time(); tot = 0
+        def wait_free(drv):
+            t_ = time.time()
+            while True:
+                w_ = self._jh_scan_pause(drv)
+                if not w_: return True
+                self._jh_S()['pz'] = w_
+                if _app_closing() or time.time() - t_ > 900: return False
+                time.sleep(2)
+        try:
+            for i, pth in enumerate(paths):
+                pth = Path(str(pth)); size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
+                self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {pth.name}（{size / 1e9:.1f} GB）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
+                with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
+                    while off < size:
+                        if not wait_free(drv): raise RuntimeError('電腦一直很忙，先不傳')
+                        self._jh_S()['pz'] = ''
+                        b = fh.read(CH)
+                        r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                        if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
+                        off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
+                        el = time.time() - tb
+                        if drv and sent / 40e6 > el: time.sleep(min(2.0, sent / 40e6 - el))   # 傳統硬碟上的檔最快 40 MB/s（不讓影片庫那顆一直 100%）；還在 C 槽 SSD 的檔不限速
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh'}, timeout=30)
+                if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+                jobs.append((pth.name, jid)); tot += size
+            self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
+            left = dict(jobs); miss = 0; t1 = time.time()
+            while left:
+                if _app_closing(): break
+                time.sleep(5)
+                for nm, jid in list(left.items()):
+                    try: r = self._hlp_http(f'helper/stt?id={jid}', timeout=60); miss = 0
+                    except Exception:
+                        miss += 1
+                        if miss >= 12: raise RuntimeError('幫手電腦 1 分鐘沒回應（睡著或斷線）')
+                        continue
+                    st = r.get('st')
+                    if st in ('run', 'wait'):
+                        if time.time() - t1 > 3 * 3600: raise RuntimeError('幫手看太久（3 小時）')
+                        continue
+                    left.pop(nm, None)
+                    if st == 'done' and isinstance(r.get('res'), list):
+                        out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
+                    else: S['last_err'] = str(r.get('message') or st)[:120]
+            if out:
+                S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
+                self._jh_log(f'@{u} #{sid} 🤝 幫手看完動作 {len(out)}/{len(paths)} 支（{tot / 1e9:.1f} GB，{(time.time() - t0) / 60:.1f} 分鐘）')
+        except Exception as ex:
+            S['jh_fail'] = int(S.get('jh_fail') or 0) + 1; S['last_err'] = str(ex)[:120]; self.__dict__.pop('_hlp_pc', None)
+            for nm, jid in jobs:
+                if nm not in out:
+                    try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
+                    except Exception: pass
+            self._jh_log(f'@{u} #{sid} 🤝 幫手看動作沒成功（{ex}），這台自己看')
+        finally:
+            S['cur'] = ''; self._jh_S()['pz'] = ''
+        return out
+
+    # ----- V1.4.03 兩台同時做：這台照常一條線，幫手另外一條線從排隊的「另一頭」拿（使用者 12/10：1060 永遠有一個在做、中繼也有一個在排）-----
+    def _hlp_lane_tick(self):
+        """_anom_tick 每分鐘（主執行緒）：開背景看一下幫手醒著沒，醒著就開幫手的轉字幕線／精華線（已經在跑就不管）."""
+        if self.__dict__.get('_hlp_lane_chk') or self._hlp_role() or not self._hlp_base(): return
+        if not self.__dict__.get('_hlp_peer_run'):
+            self.__dict__['_hlp_peer_run'] = True; threading.Thread(target=self._hlp_peer_loop, name='TikLiveHlpPeer', daemon=True).start()
+        c = self._hlp_cfg(); w_stt = bool(c.get('stt')); w_jh = c.get('jh', True) is not False
+        if not (w_stt or w_jh): return
+        if (not w_stt or self.__dict__.get('_hlp_sl_run')) and (not w_jh or self.__dict__.get('_hlp_jl_run')): return
+        self.__dict__['_hlp_lane_chk'] = True
+        def chk():
+            try:
+                info = self._hlp_ping()
+                if not info: return
+                if w_stt and info.get('stt') and not self.__dict__.get('_hlp_sl_run') and _stt_state().get('bq2'):
+                    self.__dict__['_hlp_sl_run'] = True; threading.Thread(target=self._hlp_stt_lane, name='TikLiveHlpStt', daemon=True).start()
+                if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True):
+                    self.__dict__['_hlp_jl_run'] = True; threading.Thread(target=self._hlp_jh_lane, name='TikLiveHlpJh', daemon=True).start()
+            except Exception: pass
+            finally: self.__dict__['_hlp_lane_chk'] = False
+        threading.Thread(target=chk, name='TikLiveHlpChk', daemon=True).start()
+
+    # ----- V1.4.03 幫手版的簡單畫面要看「1060 在做什麼」：1060 每 15 秒把自己的狀態送給幫手；幫手那邊勾「分擔」→ 1060 下次送狀態時拿回去照做 -----
+    def _hlp_peer_stat(self):
+        st = _stt_state(); L = self._stt_lanes(); c = self._hlp_cfg(); S = self._jh_S()
+        ln = [{'k': k, 'sid': x.get('sid'), 'name': x.get('name') or x.get('u') or '', 'pct': x.get('pct', 0), 'stage': x.get('stage', '')} for k in ('fg', 'bg', 'hlp') for x in [L.get(k)] if x]
+        try: back = int(st.get('back_n') or 0)
+        except Exception: back = 0
+        return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
+                'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
+                'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run'))}
+
+    def _hlp_peer_loop(self):
+        """1060 這邊：幫手醒著就每 15 秒送一次狀態；它回「使用者在幫手那邊改了分擔的勾」就照改（改完馬上開線）."""
+        try:
+            while not _app_closing() and self._hlp_base() and not self._hlp_role():
+                try:
+                    r = self._hlp_http('helper/peer', data={'st': self._hlp_peer_stat()}, timeout=6)
+                    W = (r or {}).get('want') or {}
+                    if W and float(W.get('t') or 0) > float(self.__dict__.get('_hlp_want_t') or 0):
+                        self.__dict__['_hlp_want_t'] = float(W.get('t') or 0); d_ = {k: bool(W[k]) for k in ('stt', 'jh') if k in W}
+                        if d_:
+                            self._hlp_cfg_set(d_); self._wd_log('🤝 在幫手電腦那邊改了分擔：' + '、'.join(f"{'轉字幕' if k == 'stt' else '精華看動作'}{'開' if v else '關'}" for k, v in d_.items()))
+                            try: self._ui_call.emit(self._hlp_lane_tick)
+                            except Exception: pass
+                    time.sleep(15)
+                except Exception: time.sleep(60)
+        finally: self.__dict__['_hlp_peer_run'] = False
+
+    def _hlp_peer_in(self, d):
+        """幫手這邊：收 1060 的狀態，回使用者在這邊勾的分擔."""
+        st = d.get('st') if isinstance(d.get('st'), dict) else {}
+        self.__dict__['_hlp_peer'] = dict(st, rx=time.time())
+        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}}
+
+    def _hlp_want_set(self, d):
+        """幫手這邊：勾／取消「分擔轉字幕」「分擔精華看動作」→ 1060 下次送狀態（15 秒內）時照做."""
+        W = dict(self.__dict__.get('_hlp_want') or {})
+        for k in ('stt', 'jh'):
+            if k in d: W[k] = bool(d.get(k))
+        W['t'] = time.time(); self.__dict__['_hlp_want'] = W
+        P = self.__dict__.get('_hlp_peer') or {}
+        for k in ('stt', 'jh'):
+            if k in d: P['h_' + k] = bool(d.get(k))
+        ok = bool(P.get('rx')) and time.time() - float(P.get('rx') or 0) < 120
+        return {'ok': True, 'message': '好了，15 秒內 1060 會照做' if ok else '記下了；1060 連過來時就會照做（現在還沒連上）'}
+
+    def _hlp_light(self):
+        """幫手版簡單畫面要的全部：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾."""
+        P = dict(self.__dict__.get('_hlp_peer') or {}); I = self._hlp_info()
+        P['ago'] = round(time.time() - float(P['rx'])) if P.get('rx') else None
+        return {'ok': True, 'peer': P, 'me': I, 'awake': self._hlp_awake_line()}
+
+    def _hlp_light_lines(self):
+        """Qt 小視窗用：幾行字."""
+        L = self._hlp_light(); P = L['peer']; I = L['me']; out = []
+        if not P.get('rx'): out.append('🖥 1060：還沒連過來（1060 要在「🤝 幫手電腦」填這台的網址和密碼）')
+        else:
+            ag = P.get('ago') or 0
+            out.append(f"🖥 1060（{P.get('name') or '24 小時那台'}）" + ('' if ag < 60 else f'　⚠ {ag // 60} 分鐘沒消息'))
+            S_ = P.get('stt') or []
+            for x in S_: out.append(f"　🎙 {'幫手線' if x.get('k') == 'hlp' else '手動' if x.get('k') == 'fg' else '背景'}轉字幕：#{x.get('sid')} {x.get('name') or ''} {x.get('pct', 0)}%")
+            if not S_: out.append('　🎙 轉字幕：沒在轉')
+            out.append(f"　⏳ 轉字幕排隊 {P.get('stt_q', 0)} 場" + (f"（還有 {P.get('stt_back')} 場等著補轉）" if P.get('stt_back') else ''))
+            out.append(f"　💃 精華：{P.get('jh_cur') or ('沒在做' if P.get('jh_on', True) else '已暫停')}" + (f"（先停：{P.get('jh_pz')}）" if P.get('jh_pz') else '') + f"・還有 {P.get('jh_q', 0)} 場")
+        J = I.get('jobs') or []
+        out.append('💻 3060（這台）：' + ('、'.join((f"{'💃 看精華動作' if x.get('st') == 'run' else '⏳ 等著看動作'}（{x.get('gb') or '?'} GB）" if x.get('k') == 'jh' else f"{'🎙 轉字幕' if x.get('st') == 'run' else '⏳ 等著轉字幕'}（{x.get('min') or '?'} 分鐘）{x.get('pct', 0)}%") for x in J) if J else '閒著'))
+        if not I.get('stt'): out.append('　✖ 轉字幕元件還沒裝好（完整畫面 → 語音轉字幕）')
+        elif str(I.get('gpu')) == 'CPU': out.append('　⚠ 現在用 CPU 轉字幕：到「語音轉字幕」裝顯示卡版')
+        if L.get('awake'): out.append(L['awake'])
+        return out, P
+
+    def _hlp_stt_lane(self):
+        """幫手的轉字幕線：從背景排隊的最後面拿（這台的線從最前面拿），一場一場交給幫手；幫手沒成功就放回排隊、這條線停."""
+        st = _stt_state(); L = self._stt_lanes(); nd = 0
+        try:
+            while not _app_closing():
+                info = self._hlp_ping()
+                if not self._hlp_cfg().get('stt') or not info or not info.get('stt'): break
+                if self._stt_catchup_block(): break
+                q = st['bq2']; job = None
+                with st['lock']:
+                    busy = self._stt_busy()
+                    try: nc = {str(x).lower() for x in (self._nc() or ())}
+                    except Exception: nc = set()
+                    for k in range(len(q) - 1, -1, -1):
+                        j_ = q[k]
+                        if int(j_['sid']) in busy or (not j_.get('s') and str(j_.get('u') or '').lower() in nc): continue
+                        job = q.pop(k); break
+                if not job: break
+                sid = int(job['sid'])
+                ctx = {'sid': sid, 'u': job.get('u', ''), 'name': job.get('name', ''), 'lane': 'hlp', 'remote_only': True, 'manual': False, 'stage': '準備', 'pct': 0.0, 't0': time.time(),
+                       'eta': None, 'file': '', 'nfile': 0, 'ifile': 0, 'cancel': False, 'proc': None, 'duty': 1.0, 'paused': False, 'boost': False, 'run_s': 0.0, 'wp': 0.0, 'audio_s': 0.0}
+                L['hlp'] = ctx
+                try:
+                    n = self._stt_job(sid, ctx); nd += 1
+                    st['hist'].append({'sid': sid, 'name': job.get('name', ''), 'ok': True, 'n': n, 'secs': int(time.time() - ctx['t0']), 't': time.time(), 'lane': 'hlp'})
+                except Exception as ex:
+                    if ctx.get('remote_fail'):
+                        with st['lock']: q.append(job)
+                        _stt_log(f'🤝 #{sid:05d} 幫手沒成功，放回排隊；幫手那條線先停'); break
+                    _stt_log(f'✖ #{sid:05d}（幫手線）沒有完成：{ex}')
+                    st['hist'].append({'sid': sid, 'name': job.get('name', ''), 'ok': False, 'msg': str(ex)[:160], 't': time.time(), 'lane': 'hlp'})
+                finally:
+                    L['hlp'] = None
+                    for old in (Path(PACKAGE_ROOT) / '_DB_SSD' / 'stt_tmp').glob(f'{sid}_*'):
+                        try: old.unlink()
+                        except Exception: pass
+        finally:
+            L['hlp'] = None; self.__dict__['_hlp_sl_run'] = False
+            if nd:
+                try: self._wd_log(f'🤝 幫手的轉字幕線停了：這次幫忙轉完 {nd} 場')
+                except Exception: pass
+
+    def _hlp_jh_lane(self):
+        """幫手的精華線：從還沒看動作的 AD 場次「另一頭」拿，最多 2 場同時（一場在傳、一場在幫手那邊看）；看完的動作數字存起來，
+        這台的精華線輪到那場時直接用（不用再看），只剩剪片（照抄、很快，存回原本的影片庫）."""
+        S = self._jh_S(); CL = S.setdefault('hclaim', set()); fly = []; C = []; tC = 0.0; nd = [0]
+        def one(sid, u):
+            try:
+                F = self._jh_feat(sid, u, remote=True)
+                if isinstance(F, dict): nd[0] += 1
+                else: S.setdefault('hbad', set()).add(sid)                      # 這次沒成功（還沒轉好、幫手出錯）：這條線這輪不再拿它，交給這台的線
+            except Exception as ex: self._jh_log(f'@{u} #{sid} 幫手線出錯：{ex}')
+            finally:
+                with S['lk']: CL.discard(sid)
+        try:
+            while not _app_closing():
+                info = self._hlp_ping()
+                if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
+                fly = [t for t in fly if t.is_alive()]
+                if len(fly) >= 2: time.sleep(5); continue
+                if time.time() - tC > 300: C = list(reversed(self._jh_cands())); tC = time.time()
+                WT = S.get('wt') or {}; pick = None
+                for sid, u, g, t0, te in C:
+                    if g != 'AD' or time.time() < float(WT.get(sid) or 0): continue
+                    try:
+                        F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
+                        if F0.get('b') and int(F0.get('v') or 0) >= 4: continue
+                    except Exception: pass
+                    with S['lk']:
+                        if sid in CL or sid == S.get('lsid') or sid in S.get('hbad', set()): continue
+                        CL.add(sid); pick = (sid, u)
+                    break
+                if not pick:
+                    if fly: time.sleep(10); continue
+                    break
+                C = [c for c in C if c[0] != pick[0]]
+                t = threading.Thread(target=one, args=pick, name='TikLiveHlpJh1', daemon=True); t.start(); fly.append(t)
+                time.sleep(5)
+            for t in fly: t.join(timeout=4 * 3600)
+        finally:
+            self.__dict__['_hlp_jl_run'] = False; S['hbad'] = set()
+            if nd[0]: self._jh_log(f'🤝 幫手的精華線停了：這次幫忙看完 {nd[0]} 場的動作')
+
     # ----- 幫手那一邊（另一台電腦上的 TikLive 收工作）-----
-    def _hlp_jdir(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_jobs'
+    def _hlp_jdir(self):
+        """幫手收檔的地方：有設「暫存資料夾」（例如另外裝的過渡硬碟）而且在 → 用它；不然 C 槽程式資料夾."""
+        st = str(self._hlp_cfg().get('stage') or '').strip()
+        if st:
+            try:
+                if Path(st).exists(): return Path(st) / 'TikLive_helper_jobs'
+            except Exception: pass
+        return Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_jobs'
 
     def _hlp_info(self):
         try:
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t') or time.time())), 'min': x.get('min')} for x in sorted(J.values(), key=lambda v: float(v.get('t') or 0)) if x.get('st') in ('run', 'wait')]
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb')} for x in sorted(J.values(), key=lambda v: float(v.get('t') or 0)) if x.get('st') in ('run', 'wait')]
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'awake_line': self._hlp_awake_line() if self._hlp_role() else ''}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44192,14 +44496,23 @@ exit /b 1
         with lk:
             cur = p.stat().st_size if p.exists() else 0
             if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
-            if cur + len(body) > int(size) or int(size) > 8 << 30: return {'ok': False, 'message': '大小不對'}
+            if cur + len(body) > int(size) or int(size) > 64 << 30: return {'ok': False, 'message': '大小不對'}
             with open(p, 'ab') as f: f.write(body)
             return {'ok': True, 'got': cur + len(body)}
 
-    def _hlp_start(self, jid, size):
+    def _hlp_start(self, jid, size, kind='stt'):
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
+        if kind == 'jh':                                                        # V1.4.03 幫別台的精華看動作（影片傳過來，這裡全速看，回傳動作數字）
+            ff = self._experiment_ffmpeg()
+            if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
+            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            J = self.__dict__.setdefault('_hlp_j', {})
+            for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
+            J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2)}
+            threading.Thread(target=self._hlp_run_jh, args=(jid, mp4, ff), name='TikLiveHelperJh', daemon=True).start()
+            return {'ok': True}
         if not self._hlp_info().get('stt'): return {'ok': False, 'message': '這台的語音轉字幕元件還沒裝好（到「語音轉字幕」頁安裝）'}
         wav = p.with_suffix('.wav'); os.replace(p, wav)
         J = self.__dict__.setdefault('_hlp_j', {})
@@ -44243,11 +44556,38 @@ exit /b 1
                 try: es.SetThreadExecutionState(0x80000000)
                 except Exception: pass
 
+    def _hlp_run_jh(self, jid, mp4, ff):
+        """幫手這邊：一次看一支（另一支在旁邊收檔），看完把動作數字留著等那邊來拿，影片馬上刪."""
+        import base64
+        J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
+        try:
+            with lk:
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                x['st'] = 'run'
+                if os.name == 'nt':
+                    try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
+                    except Exception: es = None
+                R = self._jh_scan_file(ff, mp4, 0, helper=lambda: bool(x.get('cancel')))
+                if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
+                x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
+                x['st'] = 'done'; x['pct'] = 100
+                try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
+                except Exception: pass
+        except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+        finally:
+            try: mp4.unlink()
+            except Exception: pass
+            if es is not None:
+                try: es.SetThreadExecutionState(0x80000000)
+                except Exception: pass
+
     def _hlp_stat(self, jid):
         x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
-        if x.get('st') == 'done': o['srt'] = x.get('srt', '')
+        if x.get('st') == 'done':
+            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; x['st'] = 'taken'   # 拿走就清掉（很大）
+            else: o['srt'] = x.get('srt', '')
         return o
 
     def _hlp_cancel(self, jid):
@@ -44612,8 +44952,11 @@ exit /b 1
                 ln = ln.strip()
                 if ln and not ln.startswith('ggml_') or any(x in ln for x in ('error', 'failed', 'ERROR')): _stt_log(ln)
             remote_ok = False                                                   # V1.3.94 🤝 有設定幫手電腦：先交給它（全速、這台的顯示卡不用動）；不行再在這台轉
-            try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, lambda p_: frac(p_))
-            except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
+            if cur.get('lane') == 'hlp' or not self._stt_lanes().get('hlp'):   # V1.4.03 幫手那條線在跑 → 這台的線自己轉（兩台同時做）
+                try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, lambda p_: frac(p_))
+                except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
+            if cur.get('remote_only') and not remote_ok:
+                cur['remote_fail'] = True; raise RuntimeError('幫手電腦沒成功，這場放回排隊（這台照常轉）')
             rc = 0
             if not remote_ok:
                 gx = _stt_exe_cuda() if (c.get('gpu') and not st.get('cuda_bad')) else None
@@ -46491,6 +46834,9 @@ exit /b 1
         except Exception: self._ui_error('change_page '+str(i))
 
     def auto_start_monitor(self):
+        try:
+            if self._hlp_role(): self._hlp_role_ui(); return                     # V1.4.03 幫手版：一打開就是小視窗（不監控）
+        except Exception: pass
         if self._external_merge_request():                    # V0.5.35 another computer's data waiting: merge first
             QTimer.singleShot(300,lambda: self._external_merge_run(then_start=True)); return
         rs_ = Path(PACKAGE_ROOT) / '_DB_SSD' / 'resume_after_update.json'; force_ = False   # V1.1.13 換 EXE 重開：不管設定，一定恢復監控
@@ -47928,6 +48274,9 @@ exit /b 1
         except Exception: pass
 
     def show_from_tray(self):
+        try:
+            if self._hlp_role() and not self.__dict__.get('_hlp_full'): self._hlp_role_ui(); return   # V1.4.03 幫手版：系統匣點開＝小視窗
+        except Exception: pass
         self.show(); self.raise_(); self.activateWindow()
 
     def on_tray_activated(self,reason):
@@ -47946,6 +48295,10 @@ exit /b 1
             # hot update: the new window owns the engines/recorders now - touch nothing
             try: self.close_live_beta()
             except Exception: pass
+            try:                                                                # V1.4.03 舊視窗的幫手小視窗一起關（新視窗會自己開）
+                d_ = self.__dict__.get('_hlp_dlg')
+                if d_ is not None: d_.close(); d_.deleteLater(); self.__dict__['_hlp_dlg'] = None
+            except Exception: pass
             try: self.sysmon._stop=True
             except Exception: pass
             try: self._phone_srv and self._phone_srv.close()
@@ -47953,6 +48306,12 @@ exit /b 1
             try: self._net_save()
             except Exception: pass
             event.accept(); return
+        try: hp_ = self._hlp_role()
+        except Exception: hp_ = False
+        if not self._really_exit and hp_:                                       # V1.4.03 幫手版：關掉完整畫面＝回小視窗，程式留在背景（不結束）
+            self.hide(); self.__dict__['_hlp_full'] = False
+            QTimer.singleShot(0, self._hlp_role_ui); event.ignore(); return
+        if hp_: QTimer.singleShot(0, QApplication.quit)
         if not self._really_exit and self.engines:
             self.hide()
             if self._tray:
