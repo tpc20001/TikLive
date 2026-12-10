@@ -1064,6 +1064,8 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_cancel(str(d.get('id', '')))); return True
     if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定
         J(win._hlp_cfg_set(d)); return True
+    if name == 'helper/role':                                            # V1.3.96 這台設成幫手版（Light，不監控）／改回一般版
+        J(win._hlp_role_set(bool(d.get('on')))); return True
     if name == 'helper/wake':                                            # V1.3.94 你按「喚醒」才送（程式不會自己叫醒）
         _bg(win, sock, win._hlp_wake); return True
     if name == 'helper/test':

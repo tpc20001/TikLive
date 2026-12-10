@@ -3073,6 +3073,7 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
   root.innerHTML=`<div class="hlpW"><div class="dtlT"><b>🤝 幫手電腦</b></div>
   <div class="resV"><p>家裡另一台電腦（例如 3060）裝同一套 TikLive，平常讓它睡覺。你需要快一點的時候按 <b>⏰ 喚醒</b>，它醒來後這台的轉字幕會交給它全速做（錄音取出成 WAV、經區網傳過去，轉好傳回 SRT）。<b>程式不會自己叫醒它</b>；它沒醒、連不到或出錯，這台照舊自己慢慢轉，錄影完全不受影響。</p></div>
   <div class="hlpBox"><b>① 幫手那一台</b><p>在幫手電腦上打開這一頁，把下面這行網址抄起來（Tailscale 或區網的網址都可以），再到它的「語音轉字幕」頁把元件裝好、設好網頁密碼。</p><p>這一台的網址：<code>${ew(myUrl)}</code> · 這台能轉字幕：${me.stt?`✔（${ew(me.gpu)}、${ew(me.model)}）`:"✖ 還沒裝好"}${me.busy?` · 正在幫忙 ${me.busy} 個`:""}</p></div>
+  <div class="hlpBox"><b>🔀 這台的角色</b><p>${me.role==="helper"?"這台現在是 <b>🤝 幫手版</b>：不監控主播、畫面精簡。":"這台現在是一般版（24 小時錄影那台就是這個）。"}</p><div class="hlpBt">${me.role==="helper"?'<button class="pill" data-a="roleoff">改回一般版</button><button class="pill" data-a="self">看幫手畫面</button>':'<button class="pill" data-a="roleon">把這台設成 🤝 幫手版（3060 那台按這個）</button>'}</div></div>
   <div class="hlpBox"><b>② 這一台（24 小時錄影的）</b>
     <label>幫手電腦的網址<input class="hlpI" data-k="url" placeholder="例如 http://192.168.1.20:8765/xxxx" value="${ew(j.url)}"></label>
     <label>幫手電腦的網頁密碼${j.has_pw?"（已設定，空白＝不改）":""}<input class="hlpI" data-k="hpw" type="password" placeholder="${j.has_pw?"••••（不改就留空）":"幫手那台的網頁密碼"}"></label>
@@ -3086,6 +3087,8 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
   const msg=t=>{const m=root.querySelector(".hlpMsg");if(m)m.innerHTML=t;};
   root.onclick=async e=>{const b=e.target.closest("[data-a]");if(!b)return;b.disabled=true;
     try{if(b.dataset.a==="save"){const d={};root.querySelectorAll("[data-k]").forEach(x=>{d[x.dataset.k]=x.type==="checkbox"?x.checked:x.value;});const r=await kPost("/api/pc/helper/cfgset",d);msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok)setTimeout(()=>hlpMount(root),700);}
+      else if(b.dataset.a==="roleon"||b.dataset.a==="roleoff"){if(b.dataset.a==="roleon"&&!confirm("把這台設成幫手版？\n不會監控主播、不加主播，畫面只顯示它在幫忙做什麼。\n（24 小時錄影那台不要按這個）"))return;const r=await kPost("/api/pc/helper/role",{on:b.dataset.a==="roleon"});msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok){setTimeout(()=>hlpMount(root),600);if(b.dataset.a==="roleon")setTimeout(hlpSelfOpen,800);}}
+      else if(b.dataset.a==="self"){hlpSelfOpen();}
       else if(b.dataset.a==="wake"){const r=await kPost("/api/pc/helper/wake",{});msg((r&&r.ok?"⏰ ":"✖ ")+ew((r&&r.message)||""));}
       else if(b.dataset.a==="test"){msg("連線中…");const r=await kPost("/api/pc/helper/test",{});msg(ew((r&&r.message)||"沒有回應"));}}finally{b.disabled=false;}};}
 async function resMount(root,h){h=h||24;root.innerHTML=`<div class="resW"><div class="dtlT"><b>📊 效能紀錄與背景工作</b>${[6,24,72,168].map(x=>`<button class="pill${x===h?" on":""}" data-rh="${x}">${x<48?x+" 小時":x/24+" 天"}</button>`).join("")}<button class="pill" data-rh="${h}">🔄</button></div><div class="sbkE">讀取中…</div></div>`;
@@ -3879,7 +3882,21 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
       /* 一次只開一個：按另一顆＝切換，再按同一顆＝關 */
     if(!w)sysPopOpen(x.dataset.t);else if(w.dataset.t===x.dataset.t)sysPopClose();else w._tab(x.dataset.t);};document.body.appendChild(b);
   edbPoll();setInterval(()=>{if(!document.hidden)edbPoll();},8000);
+  (typeof api==="function"?api:J)("/api/pc/helper/info").then(j=>{if(j&&j.role==="helper")hlpSelfOpen();}).catch(()=>{});   /* V1.3.96 幫手版：一打開就是精簡畫面 */
   (typeof api==="function"?api:J)("/api/pc/helper/cfg").then(j=>{if(!j||!j.ok||!j.url)return;const h=document.createElement("button");h.type="button";h.title="幫手電腦在做什麼（精簡畫面）";h.textContent="🤝 幫手";h.onclick=e=>{e.stopPropagation();hlpLiveOpen();};b.appendChild(h);}).catch(()=>{});}   /* V1.3.95 有設定幫手電腦才出現 */
+/* V1.3.96 幫手版（這台就是幫手）：整頁只看自己在幫忙做什麼；「完整畫面」才看到原本的 */
+function hlpSelfOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+  const close=()=>{clearTimeout(tm);o.remove();};
+  const draw=async()=>{let I;try{I=await (typeof api==="function"?api:J)("/api/pc/helper/info");}catch(e){I=null;}if(!o.isConnected)return;I=I||{};const jobs=I.jobs||[];
+    o.innerHTML=`<div class="hlvTop"><b>🤝 幫手版（這台不監控主播）</b><button data-v="x">完整畫面</button></div>
+      <div class="hlvBig">${jobs.length?'<b style="color:#45d483">正在幫忙</b>':'<b style="opacity:.75">待命中</b>'}<small>${I.stt?`${ew(I.gpu)} · 顯示卡 ${(I.gpu_use||[]).map(x=>x+"%").join(" / ")||"—"} · 模型 ${ew(I.model)}`:"✖ 轉字幕元件還沒裝好：按「完整畫面」→ 工具 → 語音轉字幕"}</small></div>
+      <div class="hlvCard"><b>現在</b>${jobs.length?jobs.map(x=>`<div class="hlvJob"><span>${x.st==="run"?"🎙 轉字幕中":"⏳ 等著"}${x.min?` · ${x.min} 分鐘的聲音`:""}</span><i style="width:${Math.max(2,x.pct||0)}%"></i><em>${x.pct||0}%</em></div>`).join(""):'<p style="opacity:.7">沒事做（等 24 小時那台傳工作過來）</p>'}<p>這次開著以來幫忙轉完 ${I.done6h||0} 場</p></div>
+      <div class="hlvCard"><b>這台的網址</b><p>抄到 24 小時那台的「工具 → 🤝 幫手電腦」：<br><code>${ew(location.origin+(typeof B==="string"?B:""))}</code></p></div>
+      <div class="hlvBt"><button data-v="off">改回一般版</button></div>`;
+    tm=setTimeout(draw,4000);};
+  o.onclick=async e=>{const b=e.target.closest("[data-v]");if(!b)return;if(b.dataset.v==="x"){close();return;}
+    if(b.dataset.v==="off"&&confirm("這台改回一般版（可以監控主播）？")){const r=await kPost("/api/pc/helper/role",{on:false});toast((r&&r.message)||"");if(r&&r.ok)close();}};
+  draw();}
 /* V1.3.95 🤝 幫手精簡畫面：整頁換成只看幫手電腦在做什麼（4 秒更新）；按「↩ 回原本的畫面」才回去 */
 function hlpLiveOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   const close=()=>{clearTimeout(tm);o.remove();};

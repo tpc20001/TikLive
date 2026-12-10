@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.95"
+APP_VERSION = "1.3.96"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -26198,6 +26198,9 @@ try { NLConnect | Out-Null; Unset
                 'restart_min': self.cfg('health.restart_min'), 'cg': self._cg_info()}
 
     def _anom_tick(self):
+        if self._hlp_role() and not self.__dict__.get('_hlp_dlg'):              # V1.3.96 幫手版：開精簡小視窗
+            try: self._hlp_role_ui()
+            except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
         except Exception: pass
         try: self._bg_takeover_tick()                                           # V1.2.55 熱更新留下的舊版常駐迴圈交給新版
@@ -34369,6 +34372,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
             except Exception: pass
 
     def add_streamers_from_text(self, text, source='', hold=None, unp=False):
+        if self._hlp_role():                                                    # V1.3.96 幫手版不加主播
+            self._hlp_add_block(); return {'added': [], 'renamed': [], 'same': [], 'lookup': [], 'message': '🤝 這台是幫手版，不加主播（主播請加在 24 小時錄影那台）'}
         """Shared by the paste box and the phone page: returns {'added','renamed','same','lookup','message'}.
         TK_V0.8.34.042 hold：這些帳號先不加（以前加過，等使用者確認）."""
         entries=parse_streamer_paste(text)
@@ -43953,6 +43958,65 @@ exit /b 1
         self.__dict__['_hlp_c'] = c; self.__dict__.pop('_hlp_pc', None)
         return {'ok': True, 'message': '存好了'}
 
+    # ----- V1.3.96 幫手版（Light）：這台只當幫手，不監控、不連 TikTok，畫面精簡 -----
+    def _hlp_role(self):
+        r = self.__dict__.get('_hlp_rl_v')
+        if r is None:
+            try: r = str(json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_role.json').read_text(encoding='utf-8')).get('role') or '')
+            except Exception: r = ''
+            self.__dict__['_hlp_rl_v'] = r
+        return r == 'helper'
+
+    def _hlp_role_set(self, on):
+        on = bool(on)
+        if on and len(getattr(self, 'engines', {}) or {}) > 0: return {'ok': False, 'message': '這台正在監控主播：幫手版只給「另一台、沒有監控」的電腦用（不然會分不清是哪台在錄）'}
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_role.json'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({'role': 'helper' if on else '', 't': round(time.time())}), encoding='utf-8')
+        except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
+        self.__dict__['_hlp_rl_v'] = 'helper' if on else ''
+        try: self._ui_call.emit(self._hlp_role_ui)
+        except Exception: pass
+        return {'ok': True, 'message': '這台改成🤝 幫手版：不監控、畫面精簡' if on else '這台改回一般版'}
+
+    def _hlp_role_ui(self):
+        """主執行緒：幫手版 → 開一個小視窗只顯示「幫手在做什麼」，大視窗藏起來；按「完整畫面」才打開原本的."""
+        dlg = self.__dict__.get('_hlp_dlg')
+        if not self._hlp_role():
+            if dlg is not None:
+                try: dlg.close()
+                except Exception: pass
+                self.__dict__['_hlp_dlg'] = None
+            return
+        if dlg is not None:
+            try: dlg.show(); dlg.raise_(); return
+            except Exception: pass
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout
+        dlg = QDialog(None); dlg.setWindowTitle('🤝 TikLive 幫手版'); dlg.resize(460, 300)
+        v = QVBoxLayout(dlg); t = QLabel('🤝 這台是幫手電腦（不監控主播）'); t.setStyleSheet('font-size:18px;font-weight:700'); v.addWidget(t)
+        lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:14px;line-height:1.5'); v.addWidget(lb, 1)
+        hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
+        def full():
+            try: self.showNormal(); self.raise_(); self.activateWindow()
+            except Exception: pass
+        b1.clicked.connect(full); b2.clicked.connect(lambda: self._hlp_role_set(False))
+        def upd():
+            try:
+                I = self._hlp_info(); J = I.get('jobs') or []
+                lines = [f"轉字幕元件：{'✔ ' + str(I.get('gpu')) + '、' + str(I.get('model')) if I.get('stt') else '✖ 還沒裝好（完整畫面 → 工具 → 語音轉字幕）'}"]
+                lines.append('現在：' + ('、'.join(f"{'🎙 轉字幕中' if x.get('st') == 'run' else '⏳ 等著'}（{x.get('min') or '?'} 分鐘的聲音）{x.get('pct', 0)}%" for x in J) if J else '沒事做（等 24 小時那台傳工作過來）'))
+                lines.append(f"這次開著以來幫忙轉完 {I.get('done6h', 0)} 場")
+                lb.setText('\n'.join(lines))
+            except Exception as ex: lb.setText(f'讀不到狀態：{ex}')
+        tm = QTimer(dlg); tm.timeout.connect(upd); tm.start(3000); upd()
+        self.__dict__['_hlp_dlg'] = dlg; dlg.show()
+        try: self.hide()
+        except Exception: pass
+
+    def _hlp_add_block(self, *a):
+        try: self.statusBar().showMessage('🤝 這台是幫手版，不加主播（主播請加在 24 小時錄影那台）', 8000)
+        except Exception: pass
+        return None
+
     def _hlp_live(self):
         """V1.3.95 精簡畫面：幫手電腦現在在幹嘛（這台去問它）＋這台交給它的進度."""
         c = self._hlp_cfg(); S = self.__dict__.get('_hlp_s') or {}
@@ -44077,7 +44141,7 @@ exit /b 1
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION}
+            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -46252,6 +46316,10 @@ exit /b 1
         self._startup_queue=[]
 
     def start_monitor(self, auto=False):
+        if self._hlp_role():                                                    # V1.3.96 幫手版不監控
+            try: self.statusBar().showMessage('🤝 這台是幫手版：不監控主播（要監控先在幫手設定改回一般版）', 8000)
+            except Exception: pass
+            return
         users=[self.stream_list.item(i).data(Qt.UserRole) for i in range(self.stream_list.count())]
         if not users:
             QMessageBox.information(self,'沒有主播','請先新增至少一位主播。'); return
