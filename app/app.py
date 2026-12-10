@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.21"
+APP_VERSION = "1.4.22"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44241,7 +44241,15 @@ exit /b 1
         else: body = None
         rq = urllib.request.Request(b + '/api/pc/' + path, data=body, headers=h, method='POST' if body is not None else 'GET')
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))                   # 區網直連，不走代理
-        with op.open(rq, timeout=timeout) as r: return json.loads(r.read().decode('utf-8', 'replace') or '{}')
+        t0_ = time.time()
+        with op.open(rq, timeout=timeout) as r: out = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+        if raw is not None and len(raw) > (1 << 20):                            # V1.4.22 滑鼠在 3060 那邊：傳檔放慢到 10 MB/s（大檔塞滿網路，滑鼠會卡、還會被彈回來）
+            try:
+                if self._kvm_state().get('mode') == 'remote':
+                    w_ = len(raw) / 10e6 - (time.time() - t0_)
+                    if w_ > 0: time.sleep(min(4.0, w_))
+            except Exception: pass
+        return out
 
     def _hlp_ping(self, fresh=False):
         """幫手電腦在不在、能不能轉字幕（30 秒快取）. 回 info dict 或 None."""
@@ -44878,7 +44886,7 @@ exit /b 1
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
             return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2)] for a, b, t in (self.__dict__.get('_hlp_rcv') or {}).values() if time.time() - t < 60],
-                    'hist': hist, 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
+                    'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -45282,6 +45290,18 @@ exit /b 1
         return {'on': c.get('kvm', True) is not False, 'side': c.get('kvm_side') if c.get('kvm_side') in ('left', 'right') else 'right',
                 'edge': c.get('kvm_edge') is True, 'clip': c.get('kvm_clip', True) is not False}      # 使用者 12/10：絕對不要推到邊緣 → 預設關、畫面不給開
 
+    def _hlp_lan_ips(self):
+        """V1.4.22 這台的區網 IP（192.168／10／172.16-31）：無邊界滑鼠先走區網直連，不跟 Tailscale 傳檔擠."""
+        import socket as _sk, ipaddress as _ip
+        o = []
+        try:
+            for a in _sk.gethostbyname_ex(_sk.gethostname())[2]:
+                try: ia = _ip.ip_address(a)
+                except Exception: continue
+                if ia.is_private and not ia.is_loopback and not ia.is_link_local and ia not in _ip.ip_network('100.64.0.0/10') and a not in o: o.append(a)
+        except Exception: pass
+        return o[:3]
+
     def _kvm_want(self):
         """要跑哪一種：幫手版那台「聽」、24 小時那台「連過去」；回 (role, host, secret) 或 (None, 原因)."""
         k = self._kvm_cfg()
@@ -45298,7 +45318,12 @@ exit /b 1
         from urllib.parse import urlparse
         h = urlparse(b).hostname or ''
         if not h: return None, '幫手電腦的網址看不懂'
-        return ('connect', h, pw), ''
+        try:                                                                    # V1.4.22 先試區網 IP（記住上次知道的，不會一下有一下沒有害小程式重開）
+            ln = [str(a) for a in ((self.__dict__.get('_hlp_pc') or (0, {}))[1] or {}).get('lan') or [] if re.match(r'^[0-9.]+$', str(a))][:3]
+            if ln: self.__dict__['_kvm_lan'] = ln
+        except Exception: pass
+        ln = self.__dict__.get('_kvm_lan') or []
+        return ('connect', ','.join([a for a in ln if a != h] + [h]), pw), ''
 
     def _kvm_state(self):
         try: s = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'kvm_state.json').read_text(encoding='utf-8'))

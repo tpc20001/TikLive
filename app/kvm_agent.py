@@ -513,9 +513,13 @@ class Agent:
             while not self.stop.is_set():
                 if self.sk is None:
                     try:
-                        sk = socket.create_connection((self.host, self.port), timeout=3)
+                        HS = [x for x in self.host.split(',') if x] or [self.host]; sk = None; hu = HS[-1]
+                        for i_, hh in enumerate(HS):                            # V1.4.22 先試區網 IP（直連，不跟 Tailscale 傳大檔擠），連不上才走 Tailscale
+                            try: sk = socket.create_connection((hh, self.port), timeout=1.5 if i_ < len(HS) - 1 else 3); hu = hh; break
+                            except Exception:
+                                if i_ == len(HS) - 1: raise
                         sk.settimeout(5); d = self._hs_connect(sk); wait = 3
-                        self._session(sk, d, self.host)
+                        self._session(sk, d, hu)
                     except PermissionError as ex: self.err = str(ex); wait = 60
                     except Exception as ex: self.err = '幫手電腦沒開或沒開幫手版' if isinstance(ex, (ConnectionRefusedError, socket.timeout, TimeoutError, OSError)) else str(ex)[:160]; wait = min(30, wait + 3)
                     self.write_state()
@@ -524,14 +528,14 @@ class Agent:
                     time.sleep(0.25)
 
     def _watch(self):
-        """每 0.5 秒：對面 3 秒沒消息 → 回來；安全桌面 → 回來；主程式不在了／設定關掉 → 整支結束."""
+        """每 0.5 秒：對面 5 秒沒消息 → 回來；安全桌面 → 回來；主程式不在了／設定關掉 → 整支結束."""
         k = 0
         while not self.stop.is_set():
             time.sleep(0.5); k += 1; c = self.core
             if self.sk is not None:
                 self._enqueue(pack(T_PING)) if k % 2 == 0 else None
-                if time.time() - self.t_rx > 3.0:
-                    self.err = '對面 3 秒沒回應，切回這台'
+                if time.time() - self.t_rx > 5.0:                       # V1.4.22 3 秒太敏感（傳檔時網路一塞就被彈回來）→ 5 秒
+                    self.err = '對面 5 秒沒回應，切回這台'
                     try: self.sk.close()
                     except Exception: pass
                 if c.mode == 'remote':
