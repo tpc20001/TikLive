@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.93"
+APP_VERSION = "1.3.94"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -43924,6 +43924,224 @@ exit /b 1
         _stt_log('⏹ 取消' + ('目前在轉的' if not sid else f' #{sid:05d}') + ('，並清空排隊' if not sid else ''))
         return {'ok': True}
 
+    # ---------- V1.3.94 🤝 幫手電腦：喚醒（網路喚醒封包）＋分擔轉字幕 ----------
+    # 這台（24/7 錄影）把錄音取出成 16 kHz WAV → 分塊傳給幫手電腦（同一套 TikLive、轉字幕元件裝好）→ 幫手全速辨識 → 回傳 SRT。
+    # 幫手連不到、失敗 → 照舊在這台慢慢轉，錄影永遠不受影響。
+    def _hlp_path(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper.json'
+
+    def _hlp_cfg(self):
+        c = self.__dict__.get('_hlp_c')
+        if c is None:
+            try: c = json.loads(self._hlp_path().read_text(encoding='utf-8'))
+            except Exception: c = {}
+            if not isinstance(c, dict): c = {}
+            self.__dict__['_hlp_c'] = c
+        return c
+
+    def _hlp_cfg_set(self, d):
+        c = dict(self._hlp_cfg())
+        for k in ('url', 'mac', 'bcast'):
+            if k in d: c[k] = str(d.get(k) or '').strip()[:300]
+        if str(d.get('hpw') or '') != '': c['pw'] = str(d.get('hpw'))[:200]      # 幫手那台的網頁密碼（欄位叫 hpw：pw 是這台自己的網頁密碼）
+        if d.get('clear_pw'): c.pop('pw', None)
+        for k in ('stt',):
+            if k in d: c[k] = bool(d.get(k))
+        if c.get('mac') and not re.fullmatch(r'(?:[0-9A-Fa-f]{2}[:\-]?){5}[0-9A-Fa-f]{2}', c['mac']): return {'ok': False, 'message': '網卡實體位址（MAC）格式不對，例如 1C-87-2C-AB-CD-EF'}
+        try:
+            p = self._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(c, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+        except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
+        self.__dict__['_hlp_c'] = c; self.__dict__.pop('_hlp_pc', None)
+        return {'ok': True, 'message': '存好了'}
+
+    def _hlp_cfg_pub(self):
+        c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
+        return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')),
+                'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio')}, 'me': self._hlp_info()}
+
+    def _hlp_base(self):
+        u = str(self._hlp_cfg().get('url') or '').strip()
+        if not u: return ''
+        if not re.match(r'https?://', u): u = 'http://' + u
+        u = u.split('#')[0].split('?')[0].rstrip('/')
+        for suf in ('/pc', '/api/pc', '/api'):
+            if u.endswith(suf): u = u[:-len(suf)]
+        return u
+
+    def _hlp_http(self, path, data=None, raw=None, timeout=20):
+        import urllib.request
+        b = self._hlp_base()
+        if not b: raise RuntimeError('還沒設定幫手電腦的網址')
+        h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
+        if raw is not None: body = raw; h['Content-Type'] = 'application/octet-stream'
+        elif data is not None: d = dict(data); d['pw'] = h['X-Pw']; body = json.dumps(d).encode('utf-8'); h['Content-Type'] = 'application/json'
+        else: body = None
+        rq = urllib.request.Request(b + '/api/pc/' + path, data=body, headers=h, method='POST' if body is not None else 'GET')
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))                   # 區網直連，不走代理
+        with op.open(rq, timeout=timeout) as r: return json.loads(r.read().decode('utf-8', 'replace') or '{}')
+
+    def _hlp_ping(self, fresh=False):
+        """幫手電腦在不在、能不能轉字幕（30 秒快取）. 回 info dict 或 None."""
+        c = self.__dict__.get('_hlp_pc')
+        if c and not fresh and time.time() - c[0] < 30: return c[1]
+        try: r = self._hlp_http('helper/info', timeout=5)
+        except Exception as ex: r = None; self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(ex)[:120]
+        if r is not None and not r.get('ok'): self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(r.get('message') or '')[:120]; r = None
+        self.__dict__['_hlp_pc'] = (time.time(), r)
+        if r: self.__dict__.setdefault('_hlp_s', {})['last_ok'] = round(time.time())
+        return r
+
+    def _hlp_wake(self):
+        """送網路喚醒封包（magic packet：6 個 FF＋MAC 重複 16 次，UDP 9 和 7 埠廣播）."""
+        import socket as _sk
+        mac = re.sub(r'[^0-9A-Fa-f]', '', str(self._hlp_cfg().get('mac') or ''))
+        if len(mac) != 12: return {'ok': False, 'message': '還沒填幫手電腦的網卡實體位址（MAC）'}
+        pkt = b'\xff' * 6 + bytes.fromhex(mac) * 16; sent = 0
+        for bc in [x for x in (str(self._hlp_cfg().get('bcast') or '').strip(), '255.255.255.255') if x]:
+            for port in (9, 7):
+                try:
+                    s = _sk.socket(_sk.AF_INET, _sk.SOCK_DGRAM); s.setsockopt(_sk.SOL_SOCKET, _sk.SO_BROADCAST, 1); s.sendto(pkt, (bc, port)); s.close(); sent += 1
+                except Exception: pass
+        S = self.__dict__.setdefault('_hlp_s', {}); S['woke'] = round(time.time()); self.__dict__.pop('_hlp_pc', None)
+        try: self._wd_log(f'🤝 送出喚醒封包給幫手電腦（{sent} 個）')
+        except Exception: pass
+        return {'ok': sent > 0, 'message': f'喚醒封包送出去了（{sent} 個），電腦開起來大約要 30 秒～2 分鐘' if sent else '送不出去'}
+
+    def _hlp_ready(self, ctx=None):
+        """要用幫手時：開著「讓幫手分擔轉字幕」、幫手電腦醒著、轉字幕元件裝好 → 回 info；否則 None（這台自己轉）.
+        使用者 12/10：一定由我按「喚醒」才叫醒，程式不會自己叫醒（1060 自己跑得動，3060 只是我需要快的時候來支援）."""
+        c = self._hlp_cfg()
+        if not c.get('stt') or not self._hlp_base(): return None
+        r = self._hlp_ping()
+        return r if r and r.get('stt') else None
+
+    def _hlp_remote_stt(self, wav, srt, ctx, frac):
+        """把 WAV 傳給幫手電腦辨識，成功就把 SRT 寫到 srt 回 True；任何一步失敗回 False（呼叫的人自己在這台轉）."""
+        info = self._hlp_ready(ctx)
+        if not info: return False
+        S = self.__dict__.setdefault('_hlp_s', {}); jid = os.urandom(8).hex(); size = Path(wav).stat().st_size; t0 = time.time()
+        try:
+            ctx['stage'] = f"傳給幫手電腦（{info.get('gpu') or '顯示卡'}）"; S['cur'] = f"#{ctx.get('sid')} 傳檔中"; off = 0; CH = 16 << 20
+            with open(wav, 'rb') as fh:
+                while off < size:
+                    if ctx.get('cancel'): return False
+                    b = fh.read(CH)
+                    r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=120)
+                    if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
+                    off = int(r.get('got') or (off + len(b))); fh.seek(off); frac(0.08 + 0.1 * off / max(1, size))
+            r = self._hlp_http('helper/start', data={'id': jid, 'size': size}, timeout=20)
+            if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+            ctx['stage'] = f"幫手電腦辨識中（{info.get('gpu') or ''}）"; S['cur'] = f"#{ctx.get('sid')} 辨識中"; miss = 0
+            while True:
+                if ctx.get('cancel'):
+                    try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
+                    except Exception: pass
+                    return False
+                time.sleep(4)
+                try: r = self._hlp_http(f'helper/stt?id={jid}', timeout=15); miss = 0
+                except Exception:
+                    miss += 1
+                    if miss >= 15: raise RuntimeError('幫手電腦 1 分鐘沒回應（睡著或斷線）')
+                    continue
+                st = r.get('st')
+                if st == 'run' or st == 'wait': frac(0.18 + 0.8 * float(r.get('pct') or 0) / 100.0); continue
+                if st == 'done' and r.get('srt') is not None:
+                    Path(srt).write_text(str(r['srt']), encoding='utf-8')
+                    S['done'] = int(S.get('done') or 0) + 1; S['sec'] = round(float(S.get('sec') or 0) + time.time() - t0); S['audio'] = round(float(S.get('audio') or 0) + size / 32000.0); S['last'] = round(time.time())
+                    _stt_log(f"🤝 幫手電腦辨識完成：{size / 32000 / 60:.0f} 分鐘的聲音，花 {(time.time() - t0) / 60:.1f} 分鐘（{info.get('gpu') or ''}）")
+                    return True
+                raise RuntimeError(r.get('message') or f'幫手回報 {st}')
+        except Exception as ex:
+            S['fail'] = int(S.get('fail') or 0) + 1; S['last_err'] = str(ex)[:120]; self.__dict__.pop('_hlp_pc', None)
+            _stt_log(f'🤝 幫手電腦沒成功（{ex}），改在這台轉'); return False
+        finally: S['cur'] = ''
+
+    # ----- 幫手那一邊（另一台電腦上的 TikLive 收工作）-----
+    def _hlp_jdir(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_jobs'
+
+    def _hlp_info(self):
+        try:
+            c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
+            ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
+            J = self.__dict__.get('_hlp_j') or {}
+            return {'ok': True, 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': sum(1 for x in J.values() if x.get('st') in ('run', 'wait')), 'ver': APP_VERSION}
+        except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
+
+    def _hlp_up(self, jid, off, size, body):
+        if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
+        d = self._hlp_jdir(); d.mkdir(parents=True, exist_ok=True); p = d / f'{jid}.part'
+        lk = self.__dict__.setdefault('_hlp_wl', threading.Lock())
+        with lk:
+            cur = p.stat().st_size if p.exists() else 0
+            if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
+            if cur + len(body) > int(size) or int(size) > 8 << 30: return {'ok': False, 'message': '大小不對'}
+            with open(p, 'ab') as f: f.write(body)
+            return {'ok': True, 'got': cur + len(body)}
+
+    def _hlp_start(self, jid, size):
+        if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
+        p = self._hlp_jdir() / f'{jid}.part'
+        if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
+        if not self._hlp_info().get('stt'): return {'ok': False, 'message': '這台的語音轉字幕元件還沒裝好（到「語音轉字幕」頁安裝）'}
+        wav = p.with_suffix('.wav'); os.replace(p, wav)
+        J = self.__dict__.setdefault('_hlp_j', {})
+        for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
+        J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False}
+        threading.Thread(target=self._hlp_run, args=(jid, wav), name='TikLiveHelperStt', daemon=True).start()
+        return {'ok': True}
+
+    def _hlp_run(self, jid, wav):
+        J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_rl', threading.Lock())
+        es = None
+        try:
+            with lk:                                                            # 一次辨識一個（第二個在旁邊等、順便收檔）
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                x['st'] = 'run'
+                if os.name == 'nt':
+                    try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 辨識中不要睡著
+                    except Exception: es = None
+                c = self._stt_cfg(); model = _stt_model_path(c['model']); base = wav.with_suffix('')
+                gx = _stt_exe_cuda() if c.get('gpu') else None; exe = gx or _stt_exe()
+                vad = _stt_vad_path(); extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])
+                cmd = lambda ex_: [str(exe), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gx else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex_ else [])
+                def wl(ln):
+                    m = re.search(r'progress\s*=\s*(\d+)%', ln)
+                    if m: x['pct'] = int(m.group(1))
+                ctx = {'lane': 'fg', 'cancel': False}; x['ctx'] = ctx
+                rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
+                srt = base.with_suffix('.srt')
+                if (rc != 0 or not srt.exists()) and not ctx.get('cancel'): rc = self._stt_run(cmd(False), wl, low=False, ctx=ctx)
+                if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = f'辨識失敗（代碼 {rc}）'; return
+                x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100
+                try: srt.unlink()
+                except Exception: pass
+                try: self._wd_log(f'🤝 幫別台轉字幕：{wav.stat().st_size / 32000 / 60:.0f} 分鐘的聲音，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
+                except Exception: pass
+        except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+        finally:
+            try: wav.unlink()
+            except Exception: pass
+            if es is not None:
+                try: es.SetThreadExecutionState(0x80000000)
+                except Exception: pass
+
+    def _hlp_stat(self, jid):
+        x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
+        if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
+        o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
+        if x.get('st') == 'done': o['srt'] = x.get('srt', '')
+        return o
+
+    def _hlp_cancel(self, jid):
+        x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
+        if x:
+            x['cancel'] = True
+            c = x.get('ctx') or {}; c['cancel'] = True
+            p = c.get('proc')
+            try:
+                if p and p.poll() is None: p.kill()
+            except Exception: pass
+        return {'ok': True}
+
     def _stt_catchup_block(self):
         """V1.3.92 使用者 12/10「轉字幕一直在等」：清倉模式（rec.catchup，預設開）會把背景轉字幕整個停掉，但 C／I 早就清空了還一直停著.
         改成：清倉模式開著、而且真的還有東西在等轉檔／搬到 E，才擋背景轉字幕."""
@@ -44110,36 +44328,41 @@ exit /b 1
                 if m: _stt_log(f'[{m.group(1)[:8]}] ' + (_s2tw(m.group(3).strip()) if c['trad'] else m.group(3).strip())); return
                 ln = ln.strip()
                 if ln and not ln.startswith('ggml_') or any(x in ln for x in ('error', 'failed', 'ERROR')): _stt_log(ln)
-            gx = _stt_exe_cuda() if (c.get('gpu') and not st.get('cuda_bad')) else None
-            vad = _stt_vad_path()
-            if not vad.exists() and not st.get('vad_fail'):                    # V0.6.80 聲音偵測（約 1 MB）：只辨識有人講話的地方，少很多「一直重複同一句」
-                try:
-                    if not _stt_download(_STT_VAD_URL, vad, {}, '聲音偵測模型'): st['vad_fail'] = time.time()
-                    else: _stt_log('✔ 聲音偵測模型就緒（只辨識有人講話的地方）')
-                except Exception: st['vad_fail'] = time.time()
-            extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])   # -mc 0：不拿前面的句子當提示（避免一直重複）
-            def wcmd(x, gpu, ex=True): return [str(x), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gpu else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex else [])
-            def run_any(x, gpu):
-                r_ = self._stt_run(wcmd(x, gpu), wl, low=not gpu, ctx=cur)
-                if r_ != 0 or not base.with_suffix('.srt').exists():
-                    _stt_log(f'這個辨識程式不支援新的防重複參數（代碼 {r_}），改用一般參數再試一次')
-                    r_ = self._stt_run(wcmd(x, gpu, False), wl, low=not gpu, ctx=cur)
-                return r_
-            if gx is not None:
-                _stt_log(f'用顯示卡辨識（{self._stt_gpu_name() or "NVIDIA"}）'); cur['gpu'] = True
-                rc = run_any(gx, True)
-                lz = self._stt_lanes()
-                if (rc != 0 or not base.with_suffix('.srt').exists()) and cur.get('lane') == 'fg' and lz.get('bg') and not st.get('hold_bg') and not cur.get('cancel'):
-                    st['hold_bg'] = True; _stt_log('顯示卡同時跑兩場失敗（可能記憶體不夠），背景那場先暫停，這場再試一次')     # V0.6.97
+            remote_ok = False                                                   # V1.3.94 🤝 有設定幫手電腦：先交給它（全速、這台的顯示卡不用動）；不行再在這台轉
+            try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, lambda p_: frac(p_))
+            except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
+            rc = 0
+            if not remote_ok:
+                gx = _stt_exe_cuda() if (c.get('gpu') and not st.get('cuda_bad')) else None
+                vad = _stt_vad_path()
+                if not vad.exists() and not st.get('vad_fail'):                    # V0.6.80 聲音偵測（約 1 MB）：只辨識有人講話的地方，少很多「一直重複同一句」
+                    try:
+                        if not _stt_download(_STT_VAD_URL, vad, {}, '聲音偵測模型'): st['vad_fail'] = time.time()
+                        else: _stt_log('✔ 聲音偵測模型就緒（只辨識有人講話的地方）')
+                    except Exception: st['vad_fail'] = time.time()
+                extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])   # -mc 0：不拿前面的句子當提示（避免一直重複）
+                def wcmd(x, gpu, ex=True): return [str(x), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gpu else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex else [])
+                def run_any(x, gpu):
+                    r_ = self._stt_run(wcmd(x, gpu), wl, low=not gpu, ctx=cur)
+                    if r_ != 0 or not base.with_suffix('.srt').exists():
+                        _stt_log(f'這個辨識程式不支援新的防重複參數（代碼 {r_}），改用一般參數再試一次')
+                        r_ = self._stt_run(wcmd(x, gpu, False), wl, low=not gpu, ctx=cur)
+                    return r_
+                if gx is not None:
+                    _stt_log(f'用顯示卡辨識（{self._stt_gpu_name() or "NVIDIA"}）'); cur['gpu'] = True
                     rc = run_any(gx, True)
-                if rc != 0 or not base.with_suffix('.srt').exists():
-                    st['cuda_bad'] = f'顯示卡版失敗（代碼 {rc}），這次開程式期間先改用 CPU；常見原因是顯示卡驅動程式太舊，更新 NVIDIA 驅動後重開程式'
-                    _stt_log('✖ ' + st['cuda_bad']); cur['gpu'] = False
-                    try: self._wd_log('語音轉字幕：' + st['cuda_bad'])
-                    except Exception: pass
-                    rc = run_any(exe, False)
-            else:
-                cur['gpu'] = False; rc = run_any(exe, False)
+                    lz = self._stt_lanes()
+                    if (rc != 0 or not base.with_suffix('.srt').exists()) and cur.get('lane') == 'fg' and lz.get('bg') and not st.get('hold_bg') and not cur.get('cancel'):
+                        st['hold_bg'] = True; _stt_log('顯示卡同時跑兩場失敗（可能記憶體不夠），背景那場先暫停，這場再試一次')     # V0.6.97
+                        rc = run_any(gx, True)
+                    if rc != 0 or not base.with_suffix('.srt').exists():
+                        st['cuda_bad'] = f'顯示卡版失敗（代碼 {rc}），這次開程式期間先改用 CPU；常見原因是顯示卡驅動程式太舊，更新 NVIDIA 驅動後重開程式'
+                        _stt_log('✖ ' + st['cuda_bad']); cur['gpu'] = False
+                        try: self._wd_log('語音轉字幕：' + st['cuda_bad'])
+                        except Exception: pass
+                        rc = run_any(exe, False)
+                else:
+                    cur['gpu'] = False; rc = run_any(exe, False)
             srt = base.with_suffix('.srt')
             if rc != 0 or not srt.exists(): raise RuntimeError(f'語音辨識失敗（代碼 {rc}）')
             for a, b, tx in _stt_trim_silence(wav, _stt_dedupe(_stt_parse_srt(srt.read_text(encoding='utf-8', errors='replace')))):     # V0.6.88 結束時間對到真的停止說話

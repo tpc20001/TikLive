@@ -909,6 +909,12 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
+    if name == 'helper/info' and method == 'GET':                        # V1.3.94 🤝 幫手電腦：我能不能轉字幕（只讀）
+        J(win._hlp_info()); return True
+    if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
+        J(win._hlp_stat(str(q.get('id', '')))); return True
+    if name == 'helper/cfg' and method == 'GET':                         # V1.3.94 這台的幫手設定（密碼不回傳）
+        _bg(win, sock, win._hlp_cfg_pub); return True
     if name == 'res/hist' and method == 'GET':                           # V1.3.91 📊 效能紀錄與背景工作（只讀）
         h_ = q.get('h', 24); _bg(win, sock, lambda: win._res_api(int(h_ or 24) if str(h_ or '').isdigit() else 24)); return True
     if name == 'rad/pk' and method == 'GET':                             # V1.3.86 背景電台：每場的 PK 時段（只讀）
@@ -1037,6 +1043,11 @@ def route(win, sock, method, rest, q, body):
     if name == 'pup/guess' and method == 'GET':                          # TK_V1.0.08 上傳前猜是哪一場（只讀）
         lm_ = q.get('lm', '0'); du_ = q.get('dur', '0'); u_ = q.get('u', ''); _bg(win, sock, lambda: win._pup_guess(lm_, du_, u_)); return True
     if method != 'POST': return False
+    if name == 'helper/up':                                              # V1.3.94 🤝 幫手：收一塊 WAV（原始資料；密碼在 X-Pw）
+        hdr = getattr(sock, '_hdr', {}) or {}
+        if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
+        id_ = str(q.get('id') or ''); off_ = int(q.get('off') or 0); sz_ = int(q.get('size') or 0); b_ = body
+        _bg(win, sock, lambda: win._hlp_up(id_, off_, sz_, b_)); return True
     if name == 'pup/chunk':                                              # TK_V0.9.94 分塊上傳（原始資料；密碼在 X-Pw）
         hdr = getattr(sock, '_hdr', {}) or {}
         if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
@@ -1045,6 +1056,16 @@ def route(win, sock, method, rest, q, body):
     d = _body(body)
     # ---------- writes (web password when one is set)
     if not _pw_ok(win, sock, d): return True
+    if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
+        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0))); return True
+    if name == 'helper/cancel':
+        J(win._hlp_cancel(str(d.get('id', '')))); return True
+    if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定
+        J(win._hlp_cfg_set(d)); return True
+    if name == 'helper/wake':                                            # V1.3.94 你按「喚醒」才送（程式不會自己叫醒）
+        _bg(win, sock, win._hlp_wake); return True
+    if name == 'helper/test':
+        _bg(win, sock, lambda: (lambda r: {'ok': bool(r), 'info': r, 'message': (f"✔ 連到了：{r.get('gpu')}、模型 {r.get('model')}" + ('' if r.get('stt') else '（但那台的語音轉字幕元件還沒裝好）')) if r else '✖ 連不到：' + str((win.__dict__.get('_hlp_s') or {}).get('last_err') or '睡著了、網址或密碼不對')})(win._hlp_ping(fresh=True))); return True
     if name == 'pup/plan':
         fl_ = [x for x in (d.get('files') or []) if isinstance(x, dict)][:300]; _bg(win, sock, lambda: win._pup_plan(fl_)); return True
     if name == 'pup/start':
