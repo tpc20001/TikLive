@@ -107,6 +107,10 @@ class WinPlat:
 
     def set_cursor(self, x, y): self.u.SetCursorPos(int(x), int(y))
 
+    def remote_session(self):
+        """V1.4.24 這台正被 Windows 遠端桌面連著（SM_REMOTESESSION）."""
+        return bool(self.u.GetSystemMetrics(0x1000))
+
     def secure_desktop(self):
         """Ctrl+Alt+Del／鎖定畫面／系統管理員確認 → 輸入桌面不是 Default."""
         h = self.u.OpenInputDesktop(0, False, 0x0001)
@@ -120,7 +124,24 @@ class WinPlat:
 
     # 送出輸入
     def _send(self, inp):
-        self.u.SendInput(1, self.c.byref(inp), self.c.sizeof(self.INPUT))
+        n = self.u.SendInput(1, self.c.byref(inp), self.c.sizeof(self.INPUT))
+        if not n: self.inj_fail = getattr(self, 'inj_fail', 0) + 1; self.inj_ft = time.time()   # V1.4.24 被 Windows 擋（例如前面是系統管理員視窗）→ 記下來
+        return n
+
+    def no_throttle(self, thread=False):
+        """V1.4.24 叫 Windows 別幫我省電降速（主程式縮小時，Windows 11 可能把整組降速 → 切不過去）."""
+        c = self.c; k = self.k; ok = 0
+        class PT(c.Structure): _fields_ = [('Version', c.c_ulong), ('ControlMask', c.c_ulong), ('StateMask', c.c_ulong)]
+        try:
+            if thread:
+                k.GetCurrentThread.restype = c.c_void_p; k.SetThreadInformation.argtypes = [c.c_void_p, c.c_int, c.c_void_p, c.c_ulong]
+                x = PT(1, 0x1, 0); ok += bool(k.SetThreadInformation(k.GetCurrentThread(), 3, c.byref(x), c.sizeof(x)))     # ThreadPowerThrottling：不要降速
+                k.SetThreadPriority.argtypes = [c.c_void_p, c.c_int]; ok += bool(k.SetThreadPriority(k.GetCurrentThread(), 2))   # HIGHEST
+            else:
+                k.GetCurrentProcess.restype = c.c_void_p; k.SetProcessInformation.argtypes = [c.c_void_p, c.c_int, c.c_void_p, c.c_ulong]
+                x = PT(1, 0x1 | 0x4, 0); ok += bool(k.SetProcessInformation(k.GetCurrentProcess(), 4, c.byref(x), c.sizeof(x)))  # ProcessPowerThrottling：不降速、不放慢計時器
+        except Exception: pass
+        return ok
 
     def inj_move(self, x, y):
         vx, vy, vw, vh = self.vscreen()
@@ -181,6 +202,8 @@ class WinPlat:
                 except Exception: pass
             return u.CallNextHookEx(None, code, wp, lp)
         self._procs = [self.HOOKPROC(mp), self.HOOKPROC(kp)]
+        try: self.no_throttle(thread=True)                                       # V1.4.24 攔截這條最重要：不降速、最高優先
+        except Exception: pass
         hm = self.k.GetModuleHandleW(None)
         self.tid = self.k.GetCurrentThreadId()
         self._hooks = [u.SetWindowsHookExW(14, self._procs[0], hm, 0), u.SetWindowsHookExW(13, self._procs[1], hm, 0)]
@@ -271,7 +294,10 @@ class Core:
 
     # ---- 這台的實體滑鼠 ----
     def on_mouse(self, msg, x, y, data, injected):
-        if injected: return False
+        if injected:
+            if self.mode == 'remote' and msg != 0x200 and time.time() - self.last_sw > 0.5:   # V1.4.24 AnyDesk／遠端桌面在這台按滑鼠 → 控制權還給這台
+                self.go_local(tell=True); self.why_back = '有遠端軟體（AnyDesk 等）在操作這台，滑鼠先回來'
+            return False
         if self.mode == 'remote': self.t_in = time.time()
         if self.mode != 'remote':
             if msg == 0x200 and self.edge and self.connected and self.peer_vs and time.time() - self.last_sw > 0.4:
@@ -313,7 +339,10 @@ class Core:
 
     # ---- 這台的實體鍵盤 ----
     def on_key(self, msg, vk, scan, ext, up, injected):
-        if injected: return False
+        if injected:
+            if self.mode == 'remote' and not up and vk != DUMMY and time.time() - self.last_sw > 0.5:   # V1.4.24 遠端軟體在這台打字 → 還給這台
+                self.go_local(tell=True); self.why_back = '有遠端軟體（AnyDesk 等）在操作這台，滑鼠先回來'
+            return False
         if self.mode == 'remote': self.t_in = time.time()
         if up: self.down.discard(vk)
         else: self.down.add(vk)
@@ -398,7 +427,8 @@ class Agent:
     def write_state(self):
         c = self.core
         st = {'pid': os.getpid(), 'role': self.role, 't': round(time.time(), 1), 'conn': c.connected, 'peer': self.peer, 'peer_name': self.peer_name, 'mode': c.mode,
-              'side': c.side, 'edge': c.edge, 'clip': c.clip, 'sw': c.switches, 'since': self.since, 'err': self.err[:160], 'host': self.host}
+              'side': c.side, 'edge': c.edge, 'clip': c.clip, 'sw': c.switches, 'since': self.since, 'err': self.err[:160], 'host': self.host,
+              'inj_fail': int(getattr(self.p, 'inj_fail', 0) or 0), 'inj_ft': round(float(getattr(self.p, 'inj_ft', 0) or 0))}
         try:
             p = os.path.join(self.ddir, 'kvm_state.json'); tp = p + '.tmp'
             with open(tp, 'w', encoding='utf-8') as f: json.dump(st, f, ensure_ascii=False)
@@ -417,6 +447,8 @@ class Agent:
         c = self.core; side = d.get('side') if d.get('side') in ('left', 'right') else 'right'
         if self.role == 'listen': side = self.__dict__.get('_peer_side_mine') or side    # 幫手這邊跟著對面設定的反方向
         c.side = side; c.edge = bool(d.get('edge', False)); c.clip = bool(d.get('clip', True))
+        try: c.idle_back = max(0, min(3600, int(d.get('idle', IDLE_BACK))))      # V1.4.24 幾秒沒動自己回來（0＝不要）
+        except Exception: c.idle_back = IDLE_BACK
         return True
 
     # 握手
@@ -545,8 +577,14 @@ class Agent:
                     try:
                         if self.p.secure_desktop(): c.go_local(tell=True)
                     except Exception: pass
-                    if c.mode == 'remote' and not c.btn_remote and time.time() - (c.t_in or time.time()) > IDLE_BACK:
-                        c.go_local(tell=True); self.err = f'在對面 {IDLE_BACK // 60} 分鐘沒動，滑鼠自己回來了'   # V1.4.22 使用者 12/11：3 分鐘沒動就回來
+                    try:
+                        if self.p.remote_session(): c.go_local(tell=True); c.why_back = '這台正被遠端桌面連著，滑鼠先回來'   # V1.4.24
+                    except Exception: pass
+                    ib = int(getattr(c, 'idle_back', IDLE_BACK) or 0)
+                    if ib > 0 and c.mode == 'remote' and not c.btn_remote and time.time() - (c.t_in or time.time()) > ib:
+                        c.go_local(tell=True); c.why_back = f'在對面 {max(1, ib // 60)} 分鐘沒動，滑鼠自己回來了'   # V1.4.22 使用者 12/11：3 分鐘沒動就回來（V1.4.24 可以調）
+                wb = getattr(c, 'why_back', '')
+                if wb: self.err = wb; c.why_back = ''; self.write_state()
             if k % 4 == 0:
                 if not self.read_cfg() or not self.p.parent_alive(self.ppid): self.shutdown(); return
                 self.write_state()
@@ -591,6 +629,8 @@ def run(argv, ddir):
     try:                                                                        # 高優先：滑鼠才順（它幾乎不吃 CPU）
         plat.k.GetCurrentProcess.restype = plat.c.c_void_p; plat.k.SetPriorityClass.argtypes = [plat.c.c_void_p, plat.W.DWORD]
         plat.k.SetPriorityClass(plat.k.GetCurrentProcess(), 0x00000080)
+    except Exception: pass
+    try: plat.no_throttle()                                                     # V1.4.24 主程式縮小也不被 Windows 省電降速
     except Exception: pass
     Agent(plat, role, host, port, secret, ddir, ppid).run()
     return 0
