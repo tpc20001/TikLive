@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.07"
+APP_VERSION = "1.4.08"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -54753,7 +54753,11 @@ def main():
             _startup_log('BOOT second launch -> existing window activated, exiting'); return
         _startup_wal_tidy(app)
         win=MainWindow(); app._tlm_window=win; _startup_log('BOOT MainWindow OK')
-        win.show(); _startup_log('BOOT window shown')
+        try: hp_=bool(win._hlp_role())
+        except Exception: hp_=False
+        if hp_:                                                                 # V1.4.08 幫手版：大視窗不出現，直接開小視窗
+            QTimer.singleShot(0, win._hlp_role_ui); _startup_log('BOOT helper -> small window')
+        else: win.show(); _startup_log('BOOT window shown')
         sys.exit(app.exec())
     except Exception:
         _startup_log('BOOT FAILED')
