@@ -3068,7 +3068,7 @@ async function resMount(root,h){h=h||24;root.innerHTML=`<div class="resW"><div c
   if(!j||!j.ok){W.querySelector(".sbkE").textContent="讀不到（主程式忙或還沒更新到 V1.3.91）";return;}
   const P=j.pts||[],V=j.v||{},N=j.now||{};const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   const nowL=[["jh","🎬 精華"],["stt","🎙 轉字幕"],["hl","✨ 精選分析（PK）"],["conv","🎞 轉檔"]].map(([k,l])=>{const x=N[k]||{};const st=x.run?'<b style="color:#45d483">在跑</b>':(x.q||0)>0?'<b style="color:#f0ad4e">在等</b>':'<span style="opacity:.6">沒事做</span>';
-    return `<div class="resNow"><span>${l}</span>${st}<small>排隊 ${x.q||0}${x.cur?" · "+ew(x.cur):""}${!x.run&&(x.why||x.pz)?" · 等：<b>"+ew(x.why||x.pz)+"</b>":""}</small></div>`;}).join("");
+    return `<div class="resNow"><span>${l}</span>${st}<small>排隊 ${x.q||0}${x.back?` · 還有 <b>${x.back}</b> 場等著補轉`:""}${x.cur?" · "+ew(x.cur):""}${!x.run&&(x.why||x.pz)?" · 等：<b>"+ew(x.why||x.pz)+"</b>":""}</small></div>`;}).join("");
   let chart="";if(P.length>1){const w=1000,hh=180,t0=P[0].t,t1=P[P.length-1].t,X=t=>((t-t0)/Math.max(1,t1-t0)*w).toFixed(1),Y=v=>(hh-(Math.max(0,Math.min(100,v))/100*hh)).toFixed(1);
     const line=(k,c)=>`<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${P.filter(p=>p[k]!=null).map(p=>X(p.t)+","+Y(p[k])).join(" ")}"/>`;
     const ticks=[];for(let i=0;i<=6;i++){const t=t0+(t1-t0)*i/6,d=new Date(t*1000);ticks.push(`<text x="${(i/6*w).toFixed(0)}" y="${hh+14}" font-size="11" fill="currentColor" opacity=".55" text-anchor="${i===0?"start":i===6?"end":"middle"}">${(d.getMonth()+1)}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}</text>`);}

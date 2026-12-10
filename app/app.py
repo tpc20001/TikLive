@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.3.92"
+APP_VERSION = "1.3.93"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -20716,7 +20716,7 @@ try { NLConnect | Out-Null; Unset
         try:
             st = _stt_state(); L2 = st.get('lanes2') or {}
             J['stt'] = {'run': int(bool(L2.get('bg'))) + int(bool(L2.get('fg'))), 'q': len(st.get('bq2') or []) + len(st.get('mq2') or []) + len(st.get('queue') or []), 'over': int(st.get('bg_over') or 0),
-                        'on': 1 if self.cfg('stt.auto') else 0, 'why': '清倉模式（C／I 還有東西要搬）' if self._stt_catchup_block() else ''}
+                        'on': 1 if self.cfg('stt.auto') else 0, 'back': int(st.get('back_n') or 0), 'why': '清倉模式（C／I 還有東西要搬）' if self._stt_catchup_block() else ''}
         except Exception: pass
         try:
             h = self._hl_state()
@@ -43716,19 +43716,30 @@ exit /b 1
         except Exception: conv = set()
         q = {int(x['sid']) for x in self._stt_queued()} | self._stt_busy()
         now = time.time(); add = []; over = 0
-        for sid, en in self._web_db('SELECT id,ended_at FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 300'):
+        bd_ = max(7, int(self.cfg('stt.back_days') or 36500)); back_n = 0         # V1.3.93 使用者 12/10：不限天數，全部歷史（錄音還在的）都補                       # V1.3.93 使用者 12/10：清倉模式擋了很久，漏掉的舊場次（錄音還在）也補轉：60 天內、新的先
+        try: nc_ = {str(x).lower() for x in (self._nc() or ())}                 # V1.3.93 你設定「不收集資料」（只錄影片）的主播：不用轉字幕
+        except Exception: nc_ = set()
+        for sid, en, un_ in self._web_db('SELECT id,ended_at,username FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 30000'):
             sid = int(sid)
-            if sid in have or sid in busy or sid in q or str(sid) in tried: continue
+            if sid in have or sid in busy or sid in q or str(sid) in tried or str(un_ or '').lower() in nc_: continue
             try: te = datetime.fromisoformat(str(en)).timestamp()
             except Exception: continue
-            if not (300 <= now - te <= 7 * 86400): continue                      # V0.6.97 排隊滿了也不會漏掉：7 天內的都會輪到
+            if now - te > bd_ * 86400: break
+            if now - te < 300: continue
+            if len(add) >= room: over += 1 if now - te <= 7 * 86400 else 0; back_n += 1; continue   # 排隊滿了：只數（補轉的舊場次不算，不會逼背景加快），不去看檔案
             try: src = self._stt_sources(sid)
-            except Exception: continue                                         # 錄音還沒整理好：下一輪再看
+            except Exception:                                                  # 錄音還沒整理好：下一輪再看；兩天以上還沒有＝錄音沒了，記下來不再看
+                if now - te > 2 * 86400: tried[str(sid)] = round(now); add_t = True
+                continue
             if sid in conv and not any(k == 'audio' for _p, _s, k in src): continue
-            if len(add) >= room: over += 1; continue
+            if len(add) >= room: over += 1 if now - te <= 7 * 86400 else 0; back_n += 1; continue
             add.append(sid)
-        st['bg_over'] = over
-        if not add: return
+        st['bg_over'] = over; st['back_n'] = back_n                              # V1.3.93 還有幾場等著補轉（沒字幕、還沒試過；錄音在不在輪到才看）
+        if not add:
+            if locals().get('add_t'):
+                try: tp.parent.mkdir(parents=True, exist_ok=True); tmp = tp.with_suffix('.tmp'); tmp.write_text(json.dumps(tried), encoding='utf-8'); os.replace(tmp, tp)
+                except Exception: pass
+            return
         for sid in add: tried[str(sid)] = round(now)
         if len(tried) > 3000: tried = dict(sorted(tried.items(), key=lambda kv: kv[1])[-2000:])
         try: tp.parent.mkdir(parents=True, exist_ok=True); tmp = tp.with_suffix('.tmp'); tmp.write_text(json.dumps(tried), encoding='utf-8'); os.replace(tmp, tp)
@@ -43953,6 +43964,10 @@ exit /b 1
                 if lane != 'fg' and not q[0].get('s') and self._stt_catchup_block(): blk = True; break     # V0.7.42.049 清倉模式：背景轉字幕先暫停（排隊保留；你自己按的照轉）；TK_V0.9.38 S 級照轉
                 job = q.pop(0); sid = int(job['sid'])
                 if sid in self._stt_busy(): continue
+                if lane == 'bg' and not job.get('s'):                            # V1.3.93 排隊時還沒設「不收集資料」、後來才設的：背景就跳過（你自己按的照轉）
+                    try:
+                        if str(job.get('u') or '').lower() in {str(x).lower() for x in (self._nc() or ())}: continue
+                    except Exception: pass
                 ctx = {'sid': sid, 'u': job.get('u', ''), 'name': job.get('name', ''), 'lane': lane, 'manual': lane == 'fg', 'stage': '準備', 'pct': 0.0, 't0': time.time(),
                        'eta': None, 'file': '', 'nfile': 0, 'ifile': 0, 'cancel': False, 'proc': None, 'duty': 1.0, 'paused': False, 'boost': False, 'run_s': 0.0, 'wp': 0.0, 'audio_s': 0.0}
                 if lane == 'bg':
