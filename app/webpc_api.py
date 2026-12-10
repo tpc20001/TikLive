@@ -1097,7 +1097,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/wake':                                            # V1.3.94 你按「喚醒」才送（程式不會自己叫醒）
         _bg(win, sock, win._hlp_wake); return True
     if name == 'helper/test':
-        _bg(win, sock, lambda: (lambda r: {'ok': bool(r), 'info': r, 'message': (f"✔ 連到了：{r.get('gpu')}、模型 {r.get('model')}" + ('' if r.get('stt') else '（但那台的語音轉字幕元件還沒裝好）')) if r else '✖ 連不到：' + str((win.__dict__.get('_hlp_s') or {}).get('last_err') or '睡著了、網址或密碼不對')})(win._hlp_ping(fresh=True))); return True
+        _bg(win, sock, lambda: (lambda r: {'ok': bool(r), 'info': r, 'message': (f"✔ 連到了：{r.get('gpu')}、模型 {r.get('model')}" + ('' if r.get('stt') else '（但那台的語音轉字幕元件還沒裝好）') + (('\n⚠ ' + str((win.__dict__.get('_hlp_s') or {}).get('warn'))) if (win.__dict__.get('_hlp_s') or {}).get('warn') else '')) if r else '✖ 連不到：' + str((win.__dict__.get('_hlp_s') or {}).get('last_err') or '睡著了、網址或密碼不對')})(win._hlp_ping(fresh=True))); return True
     if name == 'pup/plan':
         fl_ = [x for x in (d.get('files') or []) if isinstance(x, dict)][:300]; _bg(win, sock, lambda: win._pup_plan(fl_)); return True
     if name == 'pup/start':

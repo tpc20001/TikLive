@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.27"
+APP_VERSION = "1.4.28"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44214,12 +44214,12 @@ exit /b 1
         try: st = _stt_state(); q = len(st.get('bq2') or []) + len(st.get('mq2') or []); back = int(st.get('back_n') or 0)
         except Exception: q = back = 0
         return {'ok': True, 'set': True, 'on': bool(c.get('stt')), 'awake': bool(r), 'info': r, 'cur': S.get('cur', ''), 'done': S.get('done', 0), 'fail': S.get('fail', 0), 'audio': S.get('audio', 0), 'sec': S.get('sec', 0),
-                'last_err': S.get('last_err', ''), 'woke': S.get('woke'), 'q': q, 'back': back}
+                'last_err': S.get('last_err', ''), 'warn': S.get('warn', ''), 'woke': S.get('woke'), 'q': q, 'back': back}
 
     def _hlp_cfg_pub(self):
         c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
         return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
-                'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio', 'jh_done', 'jh_fail', 'jh_gb')}, 'me': self._hlp_info()}
+                'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio', 'jh_done', 'jh_fail', 'jh_gb', 'warn')}, 'me': self._hlp_info()}
 
     def _hlp_base(self):
         u = str(self._hlp_cfg().get('url') or '').strip()
@@ -44251,12 +44251,32 @@ exit /b 1
             except Exception: pass
         return out
 
+    def _hlp_err_text(self, ex):
+        """V1.4.28 連幫手的錯誤翻成看得懂的話（401 → 密碼不對…）."""
+        t = str(ex)
+        if '401' in t: return '幫手電腦的網頁密碼不對（3060 改過密碼？在這裡重新填一次）'
+        if '403' in t: return '幫手電腦不讓連（網址後面的代碼不對？重新複製 3060 的外網網址）'
+        if '404' in t: return '網址不對（重新複製 3060 的外網網址）'
+        if 'timed out' in t or 'timeout' in t.lower(): return '等太久沒回應（3060 睡著或關機？）'
+        if 'refused' in t.lower() or '10061' in t: return '3060 沒開 TikLive 幫手版'
+        if 'getaddrinfo' in t or 'Name or service' in t or '11001' in t: return '找不到 3060（Tailscale 沒開？）'
+        return t[:120]
+
     def _hlp_ping(self, fresh=False):
         """幫手電腦在不在、能不能轉字幕（30 秒快取）. 回 info dict 或 None."""
         c = self.__dict__.get('_hlp_pc')
         if c and not fresh and time.time() - c[0] < 30: return c[1]
+        t0_ = time.time()
         try: r = self._hlp_http('helper/info', timeout=5)
-        except Exception as ex: r = None; self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(ex)[:120]
+        except Exception as ex: r = None; self.__dict__.setdefault('_hlp_s', {})['last_err'] = self._hlp_err_text(ex)
+        try:                                                                    # V1.4.28 兩台版本不一樣／時間差太多 → 提醒
+            S_ = self.__dict__.setdefault('_hlp_s', {}); w_ = []
+            if r and r.get('ver') and str(r.get('ver')) != APP_VERSION: w_.append(f"3060 是 V{r.get('ver')}、這台是 V{APP_VERSION}（等它自己更新，或在 3060 按「☁ 更新」）")
+            if r and r.get('now'):
+                sk_ = float(r['now']) - (t0_ + time.time()) / 2
+                if abs(sk_) > 60: w_.append(f"兩台電腦的時間差 {abs(sk_) / 60:.0f} 分鐘（Windows 設定 → 時間與語言 → 立即同步）")
+            if r is not None: S_['warn'] = '；'.join(w_)
+        except Exception: pass
         if r is not None and not r.get('ok'): self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(r.get('message') or '')[:120]; r = None
         self.__dict__['_hlp_pc'] = (time.time(), r)
         if r: self.__dict__.setdefault('_hlp_s', {})['last_ok'] = round(time.time())
@@ -44885,7 +44905,7 @@ exit /b 1
             dn = [x for x in J.values() if x.get('st') == 'done']
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
+            return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 

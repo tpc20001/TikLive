@@ -3088,7 +3088,7 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     <label>幫手收檔的暫存資料夾（幫手那台用；空白＝它的 C 槽程式資料夾）<input class="hlpI" data-k="stage" placeholder="例如 D:\TikLive暫存（之後裝的過渡硬碟）" value="${ew(j.stage||"")}"></label>
     <div class="hlpBt"><button class="pill" data-a="save">💾 儲存</button><button class="pill" data-a="wake">⏰ 喚醒幫手電腦</button><button class="pill" data-a="test">🔌 測試連線</button></div>
     <div class="hlpMsg"></div>
-    <p class="hlpSt">精華看動作：幫手看完 ${S.jh_done||0} 支（${S.jh_gb||0} GB）· 沒成功 ${S.jh_fail||0} 次</p><p class="hlpSt">幫手做完 ${S.done||0} 場（${Math.round((S.audio||0)/60)} 分鐘的聲音、花 ${Math.round((S.sec||0)/60)} 分鐘）· 失敗 ${S.fail||0} · 上次連到 ${ago(S.last_ok)} · 上次喚醒 ${ago(S.woke)}${S.cur?` · 現在：${ew(S.cur)}`:""}${S.last_err?`<br>上次的問題：${ew(S.last_err)}`:""}</p></div>
+    <p class="hlpSt">精華看動作：幫手看完 ${S.jh_done||0} 支（${S.jh_gb||0} GB）· 沒成功 ${S.jh_fail||0} 次</p><p class="hlpSt">幫手做完 ${S.done||0} 場（${Math.round((S.audio||0)/60)} 分鐘的聲音、花 ${Math.round((S.sec||0)/60)} 分鐘）· 失敗 ${S.fail||0} · 上次連到 ${ago(S.last_ok)} · 上次喚醒 ${ago(S.woke)}${S.cur?` · 現在：${ew(S.cur)}`:""}${S.last_err?`<br>上次的問題：${ew(S.last_err)}`:""}${S.warn?`<br><span style="color:#f59e0b">⚠ ${ew(S.warn)}</span>`:""}</p></div>
   <div class="hlpBox"><b>🖱 無邊界滑鼠（兩台共用一組滑鼠鍵盤）</b>
     <p>${!kv.ok?"讀不到（主程式還沒更新到 V1.3.97？）":kv.conn?`<b style="color:#45d483">✔ 已接上 ${ew(kv.peer)}</b>${kv.mode==="remote"?" · 現在在控制那台":kv.mode==="controlled"?" · 現在被那台控制":""}`:kv.alive?(kv.role==="listen"?"等 24 小時那台連過來…":"連幫手電腦中…")+(kv.err?`<br><small>${ew(kv.err)}</small>`:""):`沒在跑：${ew(kv.why||"—")}`}</p>
     <p>幫手電腦一開（幫手版、設好網頁密碼），兩台會<b>自己接上</b>，不用按。按 <b>Alt＋1</b>（上面那排數字的 1）就切到另一台，再按一次切回來；兩台都是這組鍵。切過去時剪貼簿的文字會一起帶過去。</p>
