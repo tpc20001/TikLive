@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.1'
+VER = '1.0.2'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -252,6 +252,23 @@ def motion(prev, cur):
     return float(np.median(d) * 0.6 + np.max(d) * 0.2 + dc * 0.2)
 
 
+def limb_motion(prev, cur):
+    """V1.0.2 手腳「相對身體」動了多少（扣掉整個人一起晃：坐辦公椅左右轉、鏡頭晃都不算）：
+    以肩膀＋髖的中心當原點，看手腕、手肘、膝蓋、腳踝；回 (手腳, 身體中心) 兩個數字（身高當單位）."""
+    if prev is None or cur is None or prev.get('kp') is None or cur.get('kp') is None: return None, None
+    a, b = prev['kp'], cur['kp']
+    def ctr(k):
+        q = [i for i in (L_SH, R_SH, L_HIP, R_HIP) if k[i, 2] > 0.3]
+        return (float(np.mean(k[q, 0])), float(np.mean(k[q, 1]))) if len(q) >= 2 else None
+    ca, cb = ctr(a), ctr(b)
+    if ca is None or cb is None: return None, None
+    ok = (a[:, 2] > 0.3) & (b[:, 2] > 0.3)
+    idx = [i for i in (L_WR, R_WR, L_EL, R_EL, L_KN, R_KN, L_AN, R_AN) if ok[i]]
+    if len(idx) < 2: return None, None
+    d = np.hypot((a[idx, 0] - ca[0]) - (b[idx, 0] - cb[0]), (a[idx, 1] - ca[1]) - (b[idx, 1] - cb[1]))
+    return float(np.median(d)), float(math.hypot(ca[0] - cb[0] + prev['c'][0] - cur['c'][0], ca[1] - cb[1] + prev['c'][1] - cur['c'][1]))
+
+
 def merge_win(W, gap=5.0):
     W = sorted(W); o = []
     for a, b in W:
@@ -385,15 +402,16 @@ def scan(a):
         out['aw'] = aw; W = merge_win(W + aw)
     DN = []; tot = sum(b - a_ for a_, b in W) or 1; done = 0.0
     for wa, wb in W:
-        T, MV, ST, NP = [], [], [], []; prev = None
+        T, MV, ST, NP, ML, MT = [], [], [], [], [], []; prev = None
         din = ['-ss', f'{wa:.2f}'] + hw
         if url: din = ['-reconnect', '1', '-reconnect_streamed', '1'] + din
         for k, img in enumerate(ff_frames(a.ff, a.src, din + ['-t', f'{wb - wa:.2f}'], f'fps={a.dense}', ctl)):
             t = k / a.dense
-            pf = pose_feat(M, img); mv = motion(prev, pf); prev = pf if pf.get('kp') is not None else prev
+            pf = pose_feat(M, img); mv = motion(prev, pf); ml, mt = limb_motion(prev, pf); prev = pf if pf.get('kp') is not None else prev
             T.append(round(wa + t, 2)); MV.append(None if mv is None else round(mv, 4)); ST.append(pf['st']); NP.append(pf['np'])
+            ML.append(None if ml is None else round(ml, 4)); MT.append(None if mt is None else round(mt, 4))
             ctl.say('看段落動作', min(99, (done + t) / tot * 100))
-        DN.append({'a': wa, 'b': wb, 't': T, 'mv': MV, 'st': ST, 'np': NP}); done += wb - wa
+        DN.append({'a': wa, 'b': wb, 't': T, 'mv': MV, 'st': ST, 'np': NP, 'ml': ML, 'mt': MT}); done += wb - wa
     out['dn'] = DN
     # 3) 聲音
     if not a.no_audio:
