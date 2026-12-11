@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.30"
+APP_VERSION = "1.4.31"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45174,7 +45174,8 @@ exit /b 1
         """一小時內、今天做了多少（30 秒快取）."""
         c = self.__dict__.get('_hlp_sum_c')
         if c and time.time() - c[0] < 30: return c[1]
-        o = {'h1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}, 'd1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}}
+        o = {'h1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}, 'd1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0},
+             'hr': [[0, 0] for _ in range(24)], 'hr0': datetime.now().hour}           # V1.4.31 最近 24 小時每小時 [轉字幕, 精華]（最後一格＝這個小時）
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; now = time.time()
             t0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -45182,6 +45183,8 @@ exit /b 1
                 try: e = json.loads(l)
                 except Exception: continue
                 t = float(e.get('t') or 0)
+                hb = int((datetime.now().replace(minute=0, second=0, microsecond=0).timestamp() + 3600 - t) // 3600)
+                if 0 <= hb < 24 and e.get('st') != 'err': o['hr'][23 - hb][1 if e.get('k') == 'jh' else 0] += 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
                     if not ok: continue
                     D = o[key]
