@@ -480,6 +480,8 @@ class Core:
     def go_local(self, y_frac=None, tell=True):
         if self.mode != 'remote': return False
         self.mode = 'local'; self.held_local = set(); self.last_sw = time.time()
+        try: (getattr(self, 'osd', None) or (lambda t: None))('滑鼠鍵盤回到這台')      # V1.4.33 螢幕中間閃一下
+        except Exception: pass
         if tell:
             try: self.send(pack(T_LEAVE))
             except Exception: pass
@@ -576,6 +578,8 @@ class Core:
         elif t == T_ENTER:
             if self.mode == 'remote': self.go_local(tell=False)
             self.mode = 'controlled'; x, y = struct.unpack('<ii', b[:8])
+            try: (getattr(self, 'osd', None) or (lambda t: None))('滑鼠鍵盤現在在這台')   # V1.4.33
+            except Exception: pass
             self.p.inj_move(x, y)
         elif t == T_LEAVE:
             if self.mode == 'controlled':
@@ -768,6 +772,35 @@ class Agent:
                     except Exception: pass
         finally: kill()
 
+    def _osd_write(self, txt):
+        try:
+            p = os.path.join(self.ddir, 'kvm_osd.json'); tp = p + '.tmp'
+            with open(tp, 'w', encoding='utf-8') as f: json.dump({'t': time.time(), 'txt': txt}, f, ensure_ascii=False)
+            os.replace(tp, p)
+        except Exception: pass
+
+    def _osd_run(self):
+        """V1.4.33 切換時螢幕中間閃一下字：放在另一支小程式（--kvm osd），它當掉不影響滑鼠；一小時當 5 次就不開."""
+        import subprocess
+        P = None; boom = []
+        try:
+            while not self.stop.is_set():
+                if P is None or P.poll() is not None:
+                    if P is not None: boom.append(time.time())
+                    boom = [t for t in boom if time.time() - t < 3600]
+                    if len(boom) >= 5: time.sleep(30); continue
+                    if getattr(sys, 'frozen', False): cmd = [sys.executable, '--kvm']
+                    else: cmd = [sys.executable, os.environ.get('TLM_KVM_APP') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'app.py'), '--kvm']
+                    try:
+                        P = subprocess.Popen(cmd + ['osd', '--ppid', str(os.getpid())], cwd=os.path.dirname(sys.executable), creationflags=0x08000000 if os.name == 'nt' else 0,
+                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+                    except Exception: P = None; boom.append(time.time())
+                time.sleep(5)
+        finally:
+            try:
+                if P is not None: P.kill()
+            except Exception: pass
+
     def _aud_tell(self):
         """播的那台：告訴對面「送到哪、用哪把鑰匙、要不要」."""
         A = self.aud
@@ -886,8 +919,72 @@ class Agent:
         threading.Thread(target=self._net, daemon=True).start()
         threading.Thread(target=self._watch, daemon=True).start()
         if self.aud is not None: threading.Thread(target=self._aud_run, name='TikLiveKvmAud', daemon=True).start()
+        if isinstance(self.p, WinPlat):                                         # V1.4.33 切換提示字
+            self.core.osd = self._osd_write; threading.Thread(target=self._osd_run, name='TikLiveKvmOsd', daemon=True).start()
         self.p.hook_loop(self.core.on_mouse, self.core.on_key, self.stop)       # 主執行緒跑攔截（Windows 規定要有訊息迴圈）
         self.stop.set(); self.core.lost(); self.write_state()
+
+
+def osd_child(ddir, ppid):
+    """V1.4.33 螢幕中間閃一下「滑鼠鍵盤在這台」：置頂、半透明、滑鼠點得穿、不搶焦點；1.2 秒後消失."""
+    import ctypes as c
+    from ctypes import wintypes as W
+    u = c.WinDLL('user32', use_last_error=True); g = c.WinDLL('gdi32'); k = c.WinDLL('kernel32')
+    LRESULT = c.c_ssize_t
+    WNDPROC = c.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+    u.DefWindowProcW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]; u.DefWindowProcW.restype = LRESULT
+    class WC(c.Structure): _fields_ = [('style', W.UINT), ('proc', WNDPROC), ('ce', c.c_int), ('we', c.c_int), ('inst', W.HINSTANCE), ('icon', W.HICON), ('cur', W.HANDLE), ('bg', W.HBRUSH), ('menu', W.LPCWSTR), ('cls', W.LPCWSTR)]
+    class PS(c.Structure): _fields_ = [('hdc', W.HDC), ('erase', W.BOOL), ('rc', W.RECT), ('r', W.BOOL), ('ri', W.BOOL), ('rgb', c.c_byte * 32)]
+    st = {'txt': ''}
+    V = c.c_void_p
+    k.GetModuleHandleW.restype = V; k.GetModuleHandleW.argtypes = [W.LPCWSTR]
+    g.CreateFontW.restype = V; g.CreateSolidBrush.restype = V; g.CreateSolidBrush.argtypes = [W.DWORD]
+    g.SelectObject.restype = V; g.SelectObject.argtypes = [V, V]; g.DeleteObject.argtypes = [V]
+    g.SetBkMode.argtypes = [V, c.c_int]; g.SetTextColor.argtypes = [V, W.DWORD]
+    u.BeginPaint.restype = V; u.BeginPaint.argtypes = [W.HWND, c.c_void_p]; u.EndPaint.argtypes = [W.HWND, c.c_void_p]
+    u.GetClientRect.argtypes = [W.HWND, c.c_void_p]; u.FillRect.argtypes = [V, c.c_void_p, V]
+    u.DrawTextW.argtypes = [V, W.LPCWSTR, c.c_int, c.c_void_p, W.UINT]
+    u.ShowWindow.argtypes = [W.HWND, c.c_int]; u.SetWindowPos.argtypes = [W.HWND, W.HWND, c.c_int, c.c_int, c.c_int, c.c_int, W.UINT]
+    u.InvalidateRect.argtypes = [W.HWND, c.c_void_p, W.BOOL]; u.SetLayeredWindowAttributes.argtypes = [W.HWND, W.DWORD, c.c_ubyte, W.DWORD]
+    u.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, c.c_int, c.c_int, c.c_int, c.c_int, W.HWND, W.HMENU, V, V]
+    u.PeekMessageW.argtypes = [c.c_void_p, W.HWND, W.UINT, W.UINT, W.UINT]; u.TranslateMessage.argtypes = [c.c_void_p]; u.DispatchMessageW.argtypes = [c.c_void_p]
+    u.RegisterClassW.argtypes = [c.c_void_p]
+    font = g.CreateFontW(-34, 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, 'Microsoft JhengHei UI')
+    def proc(h, m, wp, lp):
+        if m == 0x000F:                                                         # WM_PAINT
+            ps = PS(); dc = u.BeginPaint(h, c.byref(ps)); rc = W.RECT(); u.GetClientRect(h, c.byref(rc))
+            br = g.CreateSolidBrush(0x00302018); u.FillRect(dc, c.byref(rc), br); g.DeleteObject(br)
+            g.SetBkMode(dc, 1); g.SetTextColor(dc, 0x00FFFFFF); old = g.SelectObject(dc, font)
+            u.DrawTextW(dc, st['txt'], -1, c.byref(rc), 0x1 | 0x4 | 0x20)       # 置中、單行
+            g.SelectObject(dc, old); u.EndPaint(h, c.byref(ps)); return 0
+        return u.DefWindowProcW(h, m, wp, lp)
+    wp_ = WNDPROC(proc); hi = k.GetModuleHandleW(None)
+    wc = WC(0, wp_, 0, 0, W.HINSTANCE(hi), None, None, None, None, 'TikLiveKvmOsd')
+    if not u.RegisterClassW(c.byref(wc)): return 3
+    u.CreateWindowExW.restype = W.HWND
+    sw, sh = u.GetSystemMetrics(0), u.GetSystemMetrics(1); w, h = 460, 86
+    hw = u.CreateWindowExW(0x8 | 0x80 | 0x80000 | 0x20 | 0x08000000, 'TikLiveKvmOsd', 'TikLive', 0x80000000, (sw - w) // 2, (sh - h) // 2, w, h, None, None, hi, None)
+    if not hw: return 4
+    u.SetLayeredWindowAttributes(hw, 0, 225, 2)
+    p = os.path.join(ddir, 'kvm_osd.json'); last = time.time(); hide_at = 0.0; msg = W.MSG(); n = 0
+    while True:
+        while u.PeekMessageW(c.byref(msg), None, 0, 0, 1): u.TranslateMessage(c.byref(msg)); u.DispatchMessageW(c.byref(msg))
+        try:
+            with open(p, encoding='utf-8') as f: d = json.load(f)
+            if float(d.get('t') or 0) > last:
+                last = float(d['t'])
+                if time.time() - last < 2:
+                    st['txt'] = str(d.get('txt') or '')[:40]; u.ShowWindow(hw, 4); u.SetWindowPos(hw, W.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40)
+                    u.InvalidateRect(hw, None, True); hide_at = time.time() + 1.2
+        except Exception: pass
+        if hide_at and time.time() > hide_at: u.ShowWindow(hw, 0); hide_at = 0.0
+        n += 1
+        if n % 40 == 0 and ppid:                                                # 滑鼠小程式不在了就結束
+            k.OpenProcess.restype = c.c_void_p; hp = k.OpenProcess(0x00100000, False, ppid)
+            if not hp: return 0
+            alive = k.WaitForSingleObject(c.c_void_p(hp), 0) != 0; k.CloseHandle(c.c_void_p(hp))
+            if not alive: return 0
+        time.sleep(0.05)
 
 
 def aud_child(a, role, ddir, ppid):
@@ -948,6 +1045,7 @@ def run(argv, ddir):
         try: port = int(a[a.index('--port') + 1])
         except Exception: pass
     if role in ('audtx', 'audrx'): return aud_child(a, role, ddir, ppid)       # V1.4.25 🔊 聲音小程式
+    if role == 'osd': return osd_child(ddir, ppid)                              # V1.4.33 切換提示字
     secret = os.environ.pop('TLM_KVM_SECRET', '')
     if role not in ('listen', 'connect') or not secret: return 2
     os.makedirs(ddir, exist_ok=True)
