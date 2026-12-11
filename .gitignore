@@ -4,3 +4,7 @@ dist/
 build/__pycache__/
 out/
 *.spec
+tools/ai/models/
+tools/ai/_tmp/
+tools/ai/_t/
+work/

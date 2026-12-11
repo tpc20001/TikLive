@@ -1,0 +1,420 @@
+"""TikLive AI 判斷元件（tlm_ai.exe）：在 3060 本機用顯示卡看影片，幫「精華找跳舞」打分數。完全本地、不連任何雲端 AI。
+
+使用者 12/11：「用本地端的 CLIP…3060 效能這麼高…有沒有更全面的配套…現在偵測動作雖然只要 18 秒，可是就是不準」
+「要做完整、做詳細、做仔細，我會小規模先測試」
+
+模型（都放在元件資料夾 models\\，ONNX，用 onnxruntime-directml 跑：任何 DX12 顯示卡都行，不用裝 CUDA）：
+  person.onnx   YOLOX-tiny 找人（OpenMMLab RTMPose 專案的 ONNX，Apache-2.0）
+  pose.onnx     RTMPose-s 17 個關節點（同上）
+  clip.onnx     CLIP ViT-B/32 影像（Xenova 轉的 ONNX）；prompts.json＝打包時先算好的文字向量（跳舞／坐著聊天／分割畫面…）
+聲音：自己用 numpy 算音量和節拍（不用模型）。
+
+用法（TikLive 幫手版會叫；也可以手動跑來測）：
+  tlm_ai.exe scan --ff ffmpeg.exe --src 影片路徑或網址 --out 結果.json [--win 30-90,400-520] [--ctl ctl.json] [--prog prog.json]
+  tlm_ai.exe info                        → 印出元件版本、用的是顯示卡還是 CPU
+  tlm_ai.exe selftest --ff ffmpeg.exe    → 自己做一支測試影片跑一遍
+結果 JSON（v=1）：
+  kf：整支影片每個關鍵格（約每 2 秒）的 t、np（幾個人）、st（主角站著 0～1）、h（主角身高佔畫面比例）、clip 各類分數、e10（每 10 秒平均的 CLIP 向量，fp16 base64，給 TikLive 學你的 👍👎）
+  dn：--win 指定的段落每秒 4 張的姿勢：t、mv（手腳動多少，用身高當單位）、st、np
+  au：每秒 rms（音量）、bt（節拍有多明顯 0～1）、mu（像不像音樂 0～1）
+"""
+import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
+
+VER = '1.0.0'
+HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
+MD = os.path.join(HERE, 'models')
+NOWIN = 0x08000000 if os.name == 'nt' else 0
+FW, FH = 288, 512                                                               # 抽出來的畫面大小（直的 9:16；橫的影片會補黑邊）
+
+import numpy as np
+
+
+# ---------------- 小工具 ----------------
+def jdump(p, o):
+    if not p: return
+    tp = p + '.tmp'
+    with open(tp, 'w', encoding='utf-8') as f: json.dump(o, f, ensure_ascii=False)
+    os.replace(tp, p)
+
+
+class Ctl:
+    """TikLive 寫 ctl.json 叫它暫停／取消（3060 玩遊戲、超過上限、ComfyUI 在跑時）；也寫進度給 TikLive 看."""
+    def __init__(self, ctl, prog):
+        self.ctl = ctl; self.prog = prog; self.t = 0; self.cancel = False; self.stage = ''; self.pct = 0.0
+
+    def check(self):
+        if not self.ctl or time.time() - self.t < 1.0: return
+        self.t = time.time()
+        while True:
+            try:
+                with open(self.ctl, encoding='utf-8') as f: d = json.load(f)
+            except Exception: d = {}
+            if d.get('cancel'): self.cancel = True; raise SystemExit(5)
+            if not d.get('pause'): return
+            self.say(self.stage, self.pct, '暫停中（3060 在忙別的）'); time.sleep(2)
+
+    def say(self, stage, pct, msg=''):
+        self.stage = stage; self.pct = pct
+        try: jdump(self.prog, {'t': round(time.time(), 1), 'stage': stage, 'pct': round(pct, 1), 'msg': msg})
+        except Exception: pass
+
+
+def ff_dur(ff, src):
+    try:
+        r = subprocess.run([ff, '-hide_banner', '-i', src], capture_output=True, text=True, errors='replace', timeout=60, creationflags=NOWIN)
+        m = re.search(r'Duration:\s*(\d+):(\d+):([\d.]+)', r.stderr)
+        if m: return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    except Exception: pass
+    return 0.0
+
+
+def ff_keytimes(ff, src):
+    """關鍵格的時間（秒）：用「照抄、不解碼」讀一遍封包（很快），封包沒有 F=0x0 的就是關鍵格.
+    （本來用 showinfo 拿時間，但 FFmpeg 的 log 會晚到、跟畫面對不起來 → 改這樣.）"""
+    r = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-i', src, '-map', '0:v:0', '-c', 'copy', '-f', 'framecrc', '-'],
+                       capture_output=True, text=True, errors='replace', timeout=3600, creationflags=NOWIN)
+    tb = 1 / 90000.0; T = []
+    for ln in r.stdout.splitlines():
+        m = re.match(r'#tb 0:\s*(\d+)/(\d+)', ln)
+        if m: tb = int(m.group(1)) / int(m.group(2)); continue
+        if ln.startswith('#') or not ln.strip(): continue
+        f = [x.strip() for x in ln.split(',')]
+        if len(f) >= 6 and not any(x.startswith('F=0x0') for x in f[6:]):
+            try: T.append(int(f[1]) * tb)
+            except Exception: pass
+    return sorted(T)
+
+
+def ff_frames(ff, src, args_in, vf, ctl=None):
+    """FFmpeg 解碼 → 一張一張 RGB 陣列（FH×FW×3）；時間由呼叫的人自己算（關鍵格用 ff_keytimes，其他用 fps）."""
+    sc = f'scale={FW}:{FH}:force_original_aspect_ratio=decrease,pad={FW}:{FH}:(ow-iw)/2:(oh-ih)/2'
+    cmd = [ff, '-hide_banner', '-nostats', '-loglevel', 'error'] + args_in + ['-i', src, '-an', '-sn', '-vf', f'{vf},{sc}', '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    n = FW * FH * 3
+    try:
+        while True:
+            b = p.stdout.read(n)
+            if not b or len(b) < n: break
+            if ctl: ctl.check()
+            yield np.frombuffer(b, np.uint8).reshape(FH, FW, 3)
+    finally:
+        try: p.kill()
+        except Exception: pass
+
+
+# ---------------- 模型 ----------------
+class Models:
+    def __init__(self, cpu=False):
+        import onnxruntime as ort
+        self.ort = ort
+        av = ort.get_available_providers()
+        pv = (['DmlExecutionProvider'] if 'DmlExecutionProvider' in av and not cpu else []) + (['CUDAExecutionProvider'] if 'CUDAExecutionProvider' in av and not cpu else []) + ['CPUExecutionProvider']
+        so = ort.SessionOptions(); so.log_severity_level = 3
+        def S(name):
+            p = os.path.join(MD, name)
+            if not os.path.exists(p): return None
+            try: return ort.InferenceSession(p, so, providers=pv)
+            except Exception:
+                return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
+        self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx')
+        self.dev = 'GPU' if pv[0] != 'CPUExecutionProvider' else 'CPU'
+        try:
+            used = (self.clip or self.det).get_providers()[0]
+            self.dev = 'CPU' if used == 'CPUExecutionProvider' else ('GPU(' + used.replace('ExecutionProvider', '') + ')')
+        except Exception: pass
+        self.P = None
+        try:
+            with open(os.path.join(MD, 'prompts.json'), encoding='utf-8') as f: self.P = json.load(f)
+            self.PK = [k for k in self.P['keys']]
+            self.PE = np.asarray(self.P['emb'], np.float32)                     # 每一類的平均文字向量（已正規化）
+        except Exception: self.P = None
+        if self.clip is not None:
+            ci = self.clip.get_inputs()[0]; self.clip_in = ci.name; self.clip_f16 = 'float16' in ci.type
+            outs = [o.name for o in self.clip.get_outputs()]
+            self.clip_out = 'image_embeds' if 'image_embeds' in outs else outs[0]
+        if self.det is not None:
+            di = self.det.get_inputs()[0]; self.det_in = di.name; self.det_f16 = 'float16' in di.type
+            sh = di.shape; self.det_hw = (int(sh[2]) if isinstance(sh[2], int) else 416, int(sh[3]) if isinstance(sh[3], int) else 416)
+        if self.pose is not None:
+            pi = self.pose.get_inputs()[0]; self.pose_in = pi.name; self.pose_f16 = 'float16' in pi.type
+            sh = pi.shape; self.pose_hw = (int(sh[2]) if isinstance(sh[2], int) else 256, int(sh[3]) if isinstance(sh[3], int) else 192)
+
+    # --- 找人（YOLOX，mmdeploy end2end：輸出 dets [x1,y1,x2,y2,分數]、labels）---
+    def persons(self, img):
+        if self.det is None: return []
+        H, W = self.det_hw; h, w = img.shape[:2]; r = min(H / h, W / w)
+        nh, nw = int(round(h * r)), int(round(w * r))
+        x = np.full((H, W, 3), 114, np.uint8)
+        x[:nh, :nw] = _resize(img, nw, nh)
+        x = x[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float16 if self.det_f16 else np.float32)   # BGR、不正規化（YOLOX 的做法）
+        out = self.det.run(None, {self.det_in: x})
+        dets = np.asarray(out[0])[0]; labels = np.asarray(out[1])[0] if len(out) > 1 else np.zeros(len(dets))
+        R = []
+        for d, l in zip(dets, labels):
+            if int(l) != 0 or float(d[4]) < 0.35: continue
+            x1, y1, x2, y2 = [float(v) / r for v in d[:4]]
+            x1 = max(0.0, x1); y1 = max(0.0, y1); x2 = min(float(w), x2); y2 = min(float(h), y2)
+            if (x2 - x1) * (y2 - y1) < 0.01 * w * h: continue                   # 太小的（背景裡的人、海報）不算
+            R.append((x1, y1, x2, y2, float(d[4])))
+        R.sort(key=lambda b: -(b[2] - b[0]) * (b[3] - b[1]) * b[4])
+        return R[:4]
+
+    # --- 關節點（RTMPose，SimCC）---
+    def keypoints(self, img, box):
+        if self.pose is None: return None
+        H, W = self.pose_hw
+        x1, y1, x2, y2 = box[:4]; cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+        bw, bh = (x2 - x1) * 1.25, (y2 - y1) * 1.25
+        if bw / bh > W / H: bh = bw * H / W
+        else: bw = bh * W / H
+        sx, sy = bw / W, bh / H                                                 # 輸入一格＝原圖幾格
+        xs = (np.arange(W) + 0.5) * sx + cx - bw / 2; ys = (np.arange(H) + 0.5) * sy + cy - bh / 2
+        xi = np.clip(xs.astype(np.int32), 0, img.shape[1] - 1); yi = np.clip(ys.astype(np.int32), 0, img.shape[0] - 1)
+        crop = img[yi][:, xi].astype(np.float32)
+        oob = ((xs < 0) | (xs >= img.shape[1]))[None, :] | ((ys < 0) | (ys >= img.shape[0]))[:, None]
+        crop[oob] = 0
+        crop = (crop - np.array([123.675, 116.28, 103.53], np.float32)) / np.array([58.395, 57.12, 57.375], np.float32)
+        x = crop.transpose(2, 0, 1)[None].astype(np.float16 if self.pose_f16 else np.float32)
+        out = self.pose.run(None, {self.pose_in: x})
+        sxc, syc = np.asarray(out[0], np.float32)[0], np.asarray(out[1], np.float32)[0]   # (K, W*2)、(K, H*2)
+        kx = sxc.argmax(1) / (sxc.shape[1] / W); ky = syc.argmax(1) / (syc.shape[1] / H)
+        sc = np.minimum(sxc.max(1), syc.max(1))
+        px = kx * sx + cx - bw / 2; py = ky * sy + cy - bh / 2
+        return np.stack([px, py, sc], 1)                                       # 17×3（原圖座標）
+
+    # --- CLIP ---
+    def clip_emb(self, imgs):
+        if self.clip is None or not imgs: return None
+        X = np.stack([_clip_prep(i) for i in imgs]).astype(np.float16 if self.clip_f16 else np.float32)
+        e = np.asarray(self.clip.run([self.clip_out], {self.clip_in: X})[0], np.float32)
+        return e / np.maximum(1e-6, np.linalg.norm(e, axis=1, keepdims=True))
+
+    def clip_scores(self, E):
+        if E is None or self.P is None: return None
+        lg = 100.0 * E @ self.PE.T
+        lg -= lg.max(1, keepdims=True); p = np.exp(lg); return p / p.sum(1, keepdims=True)
+
+
+def _resize(img, nw, nh):
+    h, w = img.shape[:2]
+    yi = np.clip(((np.arange(nh) + 0.5) * h / nh).astype(np.int32), 0, h - 1); xi = np.clip(((np.arange(nw) + 0.5) * w / nw).astype(np.int32), 0, w - 1)
+    return img[yi][:, xi]
+
+
+def _clip_prep(img):
+    """CLIP：補成正方形（直的畫面不要切掉頭腳）→ 224 → 正規化."""
+    h, w = img.shape[:2]; s = max(h, w)
+    sq = np.zeros((s, s, 3), np.uint8); sq[(s - h) // 2:(s - h) // 2 + h, (s - w) // 2:(s - w) // 2 + w] = img
+    x = _resize(sq, 224, 224).astype(np.float32) / 255.0
+    x = (x - np.array([0.48145466, 0.4578275, 0.40821073], np.float32)) / np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
+    return x.transpose(2, 0, 1)
+
+
+# ---------------- 姿勢 → 數字 ----------------
+L_SH, R_SH, L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN, L_WR, R_WR, L_EL, R_EL = 5, 6, 11, 12, 13, 14, 15, 16, 9, 10, 7, 8
+
+
+def pose_feat(M, img):
+    """一張畫面：幾個人、主角（最大的）站著的程度、主角高度比例、關節點（給算動作用，用主角身高正規化）."""
+    B = M.persons(img)
+    o = {'np': len(B), 'st': 0.0, 'h': 0.0, 'kp': None}
+    if not B: return o
+    b = B[0]; H = img.shape[0]
+    o['h'] = round((b[3] - b[1]) / H, 3)
+    kp = M.keypoints(img, b)
+    if kp is None: return o
+    v = kp[:, 2] > 0.3
+    # 站著：看得到膝蓋或腳踝、而且髖到膝的垂直距離夠長（坐著時大腿是橫的）
+    st = 0.0
+    if v[L_HIP] or v[R_HIP]:
+        hip_y = np.mean([kp[i, 1] for i in (L_HIP, R_HIP) if v[i]])
+        sh_y = np.mean([kp[i, 1] for i in (L_SH, R_SH) if v[i]]) if (v[L_SH] or v[R_SH]) else hip_y - (b[3] - b[1]) * 0.3
+        torso = max(1.0, hip_y - sh_y)
+        kn = [kp[i, 1] for i in (L_KN, R_KN) if v[i]]
+        if kn: st = float(np.clip((np.mean(kn) - hip_y) / torso / 0.8, 0, 1))  # 大腿直的≈軀幹長的 0.8～1 倍；坐著接近 0
+        elif any(v[i] for i in (L_AN, R_AN)): st = 0.8
+    o['st'] = round(st, 2)
+    hh = max(1.0, b[3] - b[1])
+    o['kp'] = np.stack([(kp[:, 0] - (b[0] + b[2]) / 2) / hh, (kp[:, 1] - (b[1] + b[3]) / 2) / hh, kp[:, 2]], 1)   # 以主角中心、身高當單位
+    o['c'] = ((b[0] + b[2]) / 2 / hh, (b[1] + b[3]) / 2 / hh)
+    return o
+
+
+def motion(prev, cur):
+    """兩張之間手腳和身體動了多少（身高當單位）：手腕、手肘、膝蓋、腳踝、髖加上整個人位移."""
+    if prev is None or cur is None or prev.get('kp') is None or cur.get('kp') is None: return None
+    a, b = prev['kp'], cur['kp']
+    ok = (a[:, 2] > 0.3) & (b[:, 2] > 0.3)
+    idx = [i for i in (L_WR, R_WR, L_EL, R_EL, L_KN, R_KN, L_AN, R_AN, L_HIP, R_HIP, L_SH, R_SH) if ok[i]]
+    if len(idx) < 4: return None
+    d = np.hypot(a[idx, 0] - b[idx, 0], a[idx, 1] - b[idx, 1])
+    dc = math.hypot(prev['c'][0] - cur['c'][0], prev['c'][1] - cur['c'][1])
+    return float(np.median(d) * 0.6 + np.max(d) * 0.2 + dc * 0.2)
+
+
+# ---------------- 聲音：音量、節拍、像不像音樂 ----------------
+def audio_feat(ff, src, dur, ctl):
+    SR = 11025; HOP = 256; WIN = 1024
+    cmd = [ff, '-hide_banner', '-nostats', '-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', str(SR), '-f', 's16le', 'pipe:1']
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    rms = []; flux = []; flat = []; prev = None; buf = np.zeros(0, np.float32); hann = np.hanning(WIN).astype(np.float32)
+    try:
+        while True:
+            b = p.stdout.read(SR * 2 * 10)
+            if not b: break
+            x = np.frombuffer(b[:len(b) // 2 * 2], np.int16).astype(np.float32) / 32768.0
+            buf = np.concatenate([buf, x])
+            n = (len(buf) - WIN) // HOP + 1
+            if n <= 0: continue
+            idx = np.arange(WIN)[None, :] + HOP * np.arange(n)[:, None]
+            fr = buf[idx] * hann
+            S = np.abs(np.fft.rfft(fr, axis=1)).astype(np.float32)
+            lS = np.log1p(S * 10)
+            for k in range(n):
+                f_ = 0.0 if prev is None else float(np.maximum(0, lS[k] - prev).sum())
+                prev = lS[k]; flux.append(f_)
+            rms.extend(np.sqrt((fr ** 2).mean(1)).tolist())
+            g = np.exp(np.log(S[:, 4:200] + 1e-6).mean(1)) / (S[:, 4:200].mean(1) + 1e-6)   # 頻譜平坦度（說話、雜音高；音樂低）
+            flat.extend(g.tolist())
+            buf = buf[n * HOP:]
+            if ctl:
+                ctl.check(); ctl.say('聽聲音', min(99, len(rms) * HOP / SR / max(1, dur) * 100))
+    finally:
+        try: p.kill()
+        except Exception: pass
+    fps = SR / HOP; N = int(len(rms) / fps)
+    R = np.asarray(rms, np.float32); F = np.asarray(flux, np.float32); G = np.asarray(flat, np.float32)
+    o_rms = []; o_bt = []; o_mu = []
+    for s in range(N):
+        a, b = int(s * fps), int((s + 1) * fps)
+        o_rms.append(round(float(R[a:b].mean()) if b > a else 0.0, 4))
+        # 節拍：前後 4 秒的起音曲線，自我相關在 0.3～1.0 秒（60～200 BPM）有沒有明顯的峰
+        a2, b2 = max(0, int((s - 4) * fps)), min(len(F), int((s + 4) * fps))
+        e = F[a2:b2] - F[a2:b2].mean() if b2 - a2 > fps * 3 else None
+        bt = 0.0
+        if e is not None and e.std() > 1e-6:
+            ac = np.correlate(e, e, 'full')[len(e) - 1:]; ac = ac / (ac[0] + 1e-9)
+            lo, hi = int(0.3 * fps), int(1.0 * fps)
+            if hi < len(ac): bt = float(max(0.0, ac[lo:hi].max()))
+        o_bt.append(round(bt, 3))
+        o_mu.append(round(float(np.clip(1.0 - G[a:b].mean() * 3, 0, 1)) if b > a else 0.0, 3))
+    return {'rms': o_rms, 'bt': o_bt, 'mu': o_mu}
+
+
+# ---------------- 主流程 ----------------
+def scan(a):
+    ctl = Ctl(a.ctl, a.prog); t0 = time.time()
+    ctl.say('準備', 0)
+    M = Models(cpu=a.cpu)
+    dur = ff_dur(a.ff, a.src) or float(a.dur or 0)
+    out = {'v': 1, 'ver': VER, 'dev': M.dev, 'dur': round(dur, 1), 'src': os.path.basename(a.src) if not re.match(r'https?://', a.src) else 'url'}
+    # 1) 整支的關鍵格：找人、站著、CLIP（本機檔：只解關鍵格；網址：整支解、每 kf_step 秒一張，360P 很輕）
+    url = bool(re.match(r'https?://', a.src))
+    hw = [] if a.cpu else ['-hwaccel', 'auto']
+    if url:
+        kin = ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '10'] + hw; kvf = f'fps=1/{a.kf_step}'; KTS = None
+    else:
+        ctl.say('找關鍵格', 0); KTS = ff_keytimes(a.ff, a.src)
+        kin = ['-skip_frame', 'nokey'] + hw; kvf = 'null'
+    KT, KN, KS, KH, EB = [], [], [], [], []; batch = []
+    def flush():
+        if not batch: return
+        E = M.clip_emb(batch)
+        if E is not None: EB.extend(E)
+        batch.clear()
+    last = -99.0
+    for i, img in enumerate(ff_frames(a.ff, a.src, kin, kvf, ctl)):
+        if KTS is None: t = i * a.kf_step + a.kf_step / 2
+        elif i < len(KTS): t = KTS[i]
+        else: break
+        if t - last < a.kf_step * 0.8: continue                                 # 關鍵格太密（有的 1 秒一個）就跳過一些
+        last = t
+        pf = pose_feat(M, img)
+        KT.append(round(t, 2)); KN.append(pf['np']); KS.append(pf['st']); KH.append(pf['h'])
+        batch.append(img)
+        if len(batch) >= 16: flush()
+        ctl.say('看關鍵畫面', min(99, t / max(1, dur) * 100))
+    flush()
+    kf = {'t': KT, 'np': KN, 'st': KS, 'h': KH}
+    if EB:
+        E = np.asarray(EB, np.float32); P = M.clip_scores(E)
+        if P is not None:
+            kf['clip'] = {k: [round(float(v), 3) for v in P[:, i]] for i, k in enumerate(M.PK)}
+        # 每 10 秒平均一個向量（給 TikLive 學 👍👎）
+        bk = {}
+        for t, e in zip(KT, E): bk.setdefault(int(t // 10), []).append(e)
+        ks = sorted(bk); EM = np.stack([np.mean(bk[k], 0) for k in ks]); EM /= np.maximum(1e-6, np.linalg.norm(EM, axis=1, keepdims=True))
+        kf['e10'] = {'k': ks, 'd': base64.b64encode(EM.astype(np.float16).tobytes()).decode()}
+    out['kf'] = kf
+    # 2) 指定的段落：每秒 4 張看手腳動作
+    W = []
+    for s in (a.win or '').split(','):
+        m = re.match(r'^\s*([\d.]+)-([\d.]+)\s*$', s)
+        if m and float(m.group(2)) > float(m.group(1)): W.append((float(m.group(1)), float(m.group(2))))
+    DN = []; tot = sum(b - a_ for a_, b in W) or 1; done = 0.0
+    for wa, wb in W:
+        T, MV, ST, NP = [], [], [], []; prev = None
+        din = ['-ss', f'{wa:.2f}'] + hw
+        if url: din = ['-reconnect', '1', '-reconnect_streamed', '1'] + din
+        for k, img in enumerate(ff_frames(a.ff, a.src, din + ['-t', f'{wb - wa:.2f}'], f'fps={a.dense}', ctl)):
+            t = k / a.dense
+            pf = pose_feat(M, img); mv = motion(prev, pf); prev = pf if pf.get('kp') is not None else prev
+            T.append(round(wa + t, 2)); MV.append(None if mv is None else round(mv, 4)); ST.append(pf['st']); NP.append(pf['np'])
+            ctl.say('看段落動作', min(99, (done + t) / tot * 100))
+        DN.append({'a': wa, 'b': wb, 't': T, 'mv': MV, 'st': ST, 'np': NP}); done += wb - wa
+    out['dn'] = DN
+    # 3) 聲音
+    if not a.no_audio:
+        try: out['au'] = audio_feat(a.ff, a.src, dur, ctl)
+        except Exception as ex: out['au_err'] = str(ex)[:200]
+    out['secs'] = round(time.time() - t0, 1)
+    jdump(a.out, out); ctl.say('做完', 100)
+    return 0
+
+
+def info(a):
+    import onnxruntime as ort
+    o = {'ver': VER, 'ort': ort.__version__, 'providers': ort.get_available_providers(),
+         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json')}}
+    try: o['dev'] = Models(cpu=a.cpu).dev
+    except Exception as ex: o['err'] = str(ex)[:300]
+    print(json.dumps(o, ensure_ascii=False)); return 0
+
+
+def selftest(a):
+    """做一支 20 秒的測試影片（有聲音）跑一遍，確定整條流程通."""
+    import tempfile
+    d = tempfile.mkdtemp(); v = os.path.join(d, 't.mp4'); o = os.path.join(d, 'o.json')
+    subprocess.run([a.ff, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=20',
+                    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', v],
+                   check=True, creationflags=NOWIN)
+    ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0)
+    scan(ns)
+    with open(o, encoding='utf-8') as f: r = json.load(f)
+    ok = len(r['kf']['t']) >= 5 and len(r['dn']) == 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15
+    print(json.dumps({'ok': ok, 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'au': len(r.get('au', {}).get('rms', [])),
+                      'clip': list((r['kf'].get('clip') or {}).keys()), 'secs': r.get('secs')}, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='tlm_ai')
+    sp = ap.add_subparsers(dest='cmd')
+    s = sp.add_parser('scan'); s.add_argument('--ff', required=True); s.add_argument('--src', required=True); s.add_argument('--out', required=True)
+    s.add_argument('--win', default=''); s.add_argument('--ctl', default=''); s.add_argument('--prog', default='')
+    s.add_argument('--kf-step', dest='kf_step', type=float, default=2.0); s.add_argument('--dense', type=float, default=4.0)
+    s.add_argument('--cpu', action='store_true'); s.add_argument('--no-audio', dest='no_audio', action='store_true'); s.add_argument('--dur', type=float, default=0)
+    i = sp.add_parser('info'); i.add_argument('--cpu', action='store_true')
+    t = sp.add_parser('selftest'); t.add_argument('--ff', required=True); t.add_argument('--cpu', action='store_true')
+    a = ap.parse_args(argv)
+    if a.cmd == 'scan': return scan(a)
+    if a.cmd == 'info': return info(a)
+    if a.cmd == 'selftest': return selftest(a)
+    ap.print_help(); return 2
+
+
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except SystemExit: raise
+    except Exception as ex:
+        print(json.dumps({'ok': False, 'err': f'{type(ex).__name__}: {ex}'}, ensure_ascii=False)); sys.exit(1)

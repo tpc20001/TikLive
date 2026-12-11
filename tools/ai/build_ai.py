@@ -1,0 +1,126 @@
+"""雲端打包 TikLive AI 判斷元件（.github/workflows/ai.yml 叫）：
+1) 下載模型（找人 YOLOX-tiny、姿勢 RTMPose-s：OpenMMLab，Apache-2.0；CLIP ViT-B/32：Xenova 轉的 ONNX）
+2) 用 CLIP 文字模型先把「跳舞／坐著聊天／分割畫面…」算成向量 → models/prompts.json（執行時不用文字模型）
+3) PyInstaller 打包 tlm_ai.exe（onnxruntime-directml：任何 DX12 顯示卡，不用裝 CUDA）
+4) 自我測試：合成影片跑一遍；拿一張有人的照片確認「找人」真的找得到
+5) 壓成 out/TikLive_AI_V<版本>.zip
+
+python tools/ai/build_ai.py models   → 下載模型、算文字向量
+python tools/ai/build_ai.py test DIST FFMPEG → 測打包好的 exe
+python tools/ai/build_ai.py zip DIST → 壓縮
+"""
+import io, json, os, re, shutil, subprocess, sys, urllib.request, zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MD = HERE / 'models'
+OMM = 'https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/'
+URLS = {
+    'person': OMM + 'yolox_tiny_8xb8-300e_humanart-6f3252f9.zip',
+    'pose': OMM + 'rtmpose-s_simcc-body7_pt-body7_420e-256x192-acd4a1ef_20230504.zip',
+    'clip': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_fp16.onnx',
+    'clip_text': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx',
+    'tok': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json',
+}
+# 每一類用好幾句話，平均起來比較穩（CLIP 的老招）
+PROMPTS = {
+    'dance': ['a photo of a person dancing', 'a woman dancing energetically in front of the camera', 'a livestreamer dancing to music',
+              'a person doing a dance routine', 'a girl dancing in her room', 'a person moving their whole body to the beat'],
+    'sit': ['a photo of a person sitting and talking to the camera', 'a woman sitting in a chair chatting on a livestream',
+            'a person sitting at a desk', 'a close-up of a face talking to the camera', 'a livestreamer sitting and smiling'],
+    'stand': ['a photo of a person standing still and talking', 'a woman standing in front of the camera without moving', 'a person standing and posing'],
+    'pk': ['a split screen with two people', 'two video streams side by side', 'a screen divided into two halves with different people', 'a video call with two participants'],
+    'empty': ['an empty room', 'a black screen', 'a screen with only text', 'a blurry image with no people'],
+}
+
+
+def get(url, dst=None):
+    print('下載', url, flush=True)
+    rq = urllib.request.Request(url, headers={'User-Agent': 'TikLive-build'})
+    with urllib.request.urlopen(rq, timeout=600) as r: b = r.read()
+    if dst: Path(dst).write_bytes(b)
+    return b
+
+
+def onnx_from_zip(b, dst):
+    z = zipfile.ZipFile(io.BytesIO(b))
+    n = [x for x in z.namelist() if x.endswith('end2end.onnx')] or [x for x in z.namelist() if x.endswith('.onnx')]
+    if not n: raise SystemExit('zip 裡沒有 onnx：' + ','.join(z.namelist()))
+    Path(dst).write_bytes(z.read(n[0])); print('  →', dst, Path(dst).stat().st_size)
+    for x in z.namelist():
+        if x.endswith('pipeline.json') or x.endswith('detail.json') or x.endswith('deploy.json'):
+            print('  ', x, z.read(x).decode('utf-8', 'replace')[:1500])
+
+
+def models():
+    import numpy as np, onnxruntime as ort
+    from tokenizers import Tokenizer
+    MD.mkdir(exist_ok=True)
+    onnx_from_zip(get(URLS['person']), MD / 'person.onnx')
+    onnx_from_zip(get(URLS['pose']), MD / 'pose.onnx')
+    get(URLS['clip'], MD / 'clip.onnx')
+    tmp = HERE / '_tmp'; tmp.mkdir(exist_ok=True)
+    get(URLS['clip_text'], tmp / 'text.onnx'); get(URLS['tok'], tmp / 'tokenizer.json')
+    for n in ('person', 'pose', 'clip'):
+        s = ort.InferenceSession(str(MD / f'{n}.onnx'), providers=['CPUExecutionProvider'])
+        print(n, [(i.name, i.type, i.shape) for i in s.get_inputs()], [(o.name, o.type, o.shape) for o in s.get_outputs()])
+    tk = Tokenizer.from_file(str(tmp / 'tokenizer.json'))
+    ts = ort.InferenceSession(str(tmp / 'text.onnx'), providers=['CPUExecutionProvider'])
+    ins = [i.name for i in ts.get_inputs()]; outs = [o.name for o in ts.get_outputs()]
+    print('text', ins, outs)
+    keys = list(PROMPTS); M = []
+    for k in keys:
+        E = []
+        for t in PROMPTS[k]:
+            ids = tk.encode(t).ids[:77]
+            feed = {}
+            if 'input_ids' in ins: feed['input_ids'] = np.array([ids + [0] * (77 - len(ids))], np.int64) if 'attention_mask' in ins else np.array([ids], np.int64)
+            if 'attention_mask' in ins: feed['attention_mask'] = np.array([[1] * len(ids) + [0] * (77 - len(ids))], np.int64)
+            e = np.asarray(ts.run(['text_embeds' if 'text_embeds' in outs else outs[0]], feed)[0], np.float32)[0]
+            E.append(e / np.linalg.norm(e))
+        m = np.mean(E, 0); M.append((m / np.linalg.norm(m)).tolist())
+    (MD / 'prompts.json').write_text(json.dumps({'keys': keys, 'emb': M, 'prompts': PROMPTS}), encoding='utf-8')
+    shutil.rmtree(tmp, ignore_errors=True)
+    print('prompts OK', keys)
+
+
+def test(dist, ff):
+    exe = str(Path(dist) / ('tlm_ai.exe' if os.name == 'nt' else 'tlm_ai'))
+    print(subprocess.run([exe, 'info', '--cpu'], capture_output=True, text=True, errors='replace').stdout)
+    print(subprocess.run([exe, 'info'], capture_output=True, text=True, errors='replace').stdout)
+    r = subprocess.run([exe, 'selftest', '--ff', ff, '--cpu'], capture_output=True, text=True, errors='replace'); print(r.stdout, r.stderr[-2000:])
+    if r.returncode != 0: raise SystemExit('selftest 沒過')
+    # 有人的照片（公開的測試圖）→ 做成 10 秒影片 → 一定要找到人、要有關節點
+    d = HERE / '_t'; d.mkdir(exist_ok=True)
+    try: get('https://ultralytics.com/images/bus.jpg', d / 'p.jpg')
+    except Exception as ex: print('測試照片抓不到，跳過找人測試：', ex); return
+    subprocess.run([ff, '-y', '-hide_banner', '-loglevel', 'error', '-loop', '1', '-i', str(d / 'p.jpg'), '-f', 'lavfi', '-i', 'anullsrc', '-t', '10', '-g', '30',
+                    '-vf', 'scale=720:-2,pad=720:1280:(ow-iw)/2:(oh-ih)/2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', str(d / 'p.mp4')], check=True)
+    o = d / 'o.json'
+    r = subprocess.run([exe, 'scan', '--ff', ff, '--src', str(d / 'p.mp4'), '--out', str(o), '--win', '2-5', '--cpu'], capture_output=True, text=True, errors='replace')
+    print(r.stdout, r.stderr[-2000:])
+    j = json.loads(o.read_text(encoding='utf-8'))
+    print('找人', j['kf']['np'], '站著', j['kf']['st'], '高度', j['kf']['h'], 'clip', {k: v[:2] for k, v in (j['kf'].get('clip') or {}).items()})
+    print('段落', j['dn'][0]['np'][:6], j['dn'][0]['mv'][:6])
+    if max(j['kf']['np']) < 2: raise SystemExit('照片裡有好幾個人，卻找不到 → 找人的前處理有問題')
+    if max(j['kf']['st']) <= 0: raise SystemExit('照片裡的人站著，卻判斷不是站著 → 關節點有問題')
+
+
+def mkzip(dist):
+    ver = re.search(r"^VER = '([^']+)'", (HERE / 'tlm_ai.py').read_text(encoding='utf-8'), re.M).group(1)
+    out = HERE.parent.parent / 'out'; out.mkdir(exist_ok=True)
+    zp = out / f'TikLive_AI_V{ver}.zip'
+    with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
+        for f in Path(dist).rglob('*'):
+            if f.is_file(): z.write(f, 'tlm_ai/' + str(f.relative_to(dist)).replace('\\', '/'))
+    print(zp, zp.stat().st_size)
+    (out / 'ai_ver.txt').write_text(ver, encoding='utf-8')
+
+
+if __name__ == '__main__':
+    c = sys.argv[1] if len(sys.argv) > 1 else ''
+    if c == 'models': models()
+    elif c == 'test': test(sys.argv[2], sys.argv[3])
+    elif c == 'zip': mkzip(sys.argv[2])
+    elif c == 'ver': print(re.search(r"^VER = '([^']+)'", (HERE / 'tlm_ai.py').read_text(encoding='utf-8'), re.M).group(1))
+    else: print(__doc__)

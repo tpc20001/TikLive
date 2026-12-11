@@ -1,0 +1,59 @@
+# TikLive AI 判斷元件（tlm_ai.exe）：改了 tools/ai/ 就在 Windows 雲端電腦上下載模型、打包、自我測試、放到 Releases（標籤 ai-v<版本>，不設成 latest，不影響程式更新）
+# 要發新版：改 tools/ai/tlm_ai.py 的 VER。同一版發過就只測不重發。
+name: Build TikLive AI
+on:
+  push:
+    branches: [main]
+    paths: ['tools/ai/**', '.github/workflows/ai.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  ai:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: 讀版本
+        id: v
+        shell: bash
+        run: echo "ver=$(python tools/ai/build_ai.py ver)" >> $GITHUB_OUTPUT
+      - name: 這版發過了嗎
+        id: e
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "ai-v${{ steps.v.outputs.ver }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then echo "exists=1" >> $GITHUB_OUTPUT; else echo "exists=0" >> $GITHUB_OUTPUT; fi
+      - name: 裝工具
+        run: |
+          python -m pip install --disable-pip-version-check -q --upgrade pip
+          python -m pip install --disable-pip-version-check -q "onnxruntime-directml>=1.17" "numpy<2.3" tokenizers pyinstaller imageio-ffmpeg
+      - name: 下載模型、算文字向量
+        run: python tools/ai/build_ai.py models
+      - name: 打包 tlm_ai.exe
+        run: >
+          python -m PyInstaller --noconfirm --clean --onedir --console --name tlm_ai
+          --distpath work/aidist --workpath work/aibuild --specpath work
+          --collect-all onnxruntime --exclude-module tkinter tools/ai/tlm_ai.py
+      - name: 放模型
+        shell: bash
+        run: mkdir -p work/aidist/tlm_ai/models && cp tools/ai/models/* work/aidist/tlm_ai/models/
+      - name: 自我測試
+        shell: bash
+        run: python tools/ai/build_ai.py test work/aidist/tlm_ai "$(python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
+      - name: 壓縮
+        run: python tools/ai/build_ai.py zip work/aidist/tlm_ai
+      - uses: actions/upload-artifact@v4
+        with: { name: 'TikLive-AI-V${{ steps.v.outputs.ver }}', path: out/ }
+      - name: 放到 Releases
+        if: github.ref == 'refs/heads/main' && steps.e.outputs.exists == '0'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "ai-v${{ steps.v.outputs.ver }}" out/TikLive_AI_V*.zip --repo "${{ github.repository }}" \
+            --title "TikLive AI 判斷元件 V${{ steps.v.outputs.ver }}" --notes "3060 幫手版用的本地 AI（找人、姿勢、CLIP、聲音節拍）。程式裡按「安裝 AI 判斷元件」會自己下載，不用手動。" --latest=false
