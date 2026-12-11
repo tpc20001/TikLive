@@ -17,6 +17,7 @@ MAGIC = b'TLMK1'
 TAG = 0x544C4D4B                                                               # 自己送出的輸入事件做記號
 
 # ---------------- 封包：4 bytes 長度 + 1 byte 種類 + 內容 ----------------
+HK_OK = (0x31, 0x32, 0x33, 0xC0)                                                # Alt＋1／Alt＋2／Alt＋3／Alt＋`
 IDLE_BACK = 180                                                                 # V1.4.22 切到對面後幾秒沒動滑鼠／鍵盤 → 自己回這台
 T_HELLO, T_MOVE, T_BTN, T_WHEEL, T_KEY, T_ENTER, T_LEAVE, T_CLIP, T_PING, T_BYE, T_AUD, T_CLIPI = range(1, 13)   # T_CLIPI：V1.4.26 剪貼簿圖片
 AUD_PORT = 24851                                                                # V1.4.25 🔊 聲音：UDP（丟幾包沒關係，不會越拖越慢；不跟滑鼠擠同一條）
@@ -543,7 +544,7 @@ class Core:
         if up: self.down.discard(vk)
         else: self.down.add(vk)
         if up and vk in self.swallow: self.swallow.discard(vk); self.held_local.discard(vk); return True
-        if not up and vk == BACKTICK and self.down & ALT and not self.down & CTRL:       # Alt＋1 切換（按著 Shift 也照樣切）
+        if not up and vk == getattr(self, 'hk', BACKTICK) and self.down & ALT and not self.down & CTRL:   # V1.4.32 可以改（Alt＋1／2／3／`）       # Alt＋1 切換（按著 Shift 也照樣切）
             if self.mode == 'remote': self.swallow.add(vk); self.go_local(); return True
             if self.connected and self.peer_vs:
                 self.swallow.add(vk)
@@ -652,6 +653,7 @@ class Agent:
         c = self.core; side = d.get('side') if d.get('side') in ('left', 'right') else 'right'
         if self.role == 'listen': side = self.__dict__.get('_peer_side_mine') or side    # 幫手這邊跟著對面設定的反方向
         c.side = side; c.edge = bool(d.get('edge', False)); c.clip = bool(d.get('clip', True))
+        c.hk = int(d.get('hk') or BACKTICK) if int(d.get('hk') or BACKTICK) in HK_OK else BACKTICK   # V1.4.32 切換鍵
         try: c.idle_back = max(0, min(3600, int(d.get('idle', IDLE_BACK))))      # V1.4.24 幾秒沒動自己回來（0＝不要）
         except Exception: c.idle_back = IDLE_BACK
         A = self.aud

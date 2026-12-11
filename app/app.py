@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.31"
+APP_VERSION = "1.4.32"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44981,7 +44981,7 @@ exit /b 1
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
             return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
-                    'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'sum': self._hlp_sum()}
+                    'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -44992,6 +44992,10 @@ exit /b 1
             cur = p.stat().st_size if p.exists() else 0
             if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
             if cur + len(body) > int(size) or int(size) > 64 << 30: return {'ok': False, 'message': '大小不對'}
+            if cur == 0:                                                        # V1.4.32 暫存硬碟剩不到 50 GB（收完這支之後）→ 先不收，1060 自己做
+                try:
+                    if shutil.disk_usage(str(d)).free - int(size) < 50 * 1024 ** 3: return {'ok': False, 'message': f'3060 的暫存硬碟（{d.drive or d}）剩不到 50 GB，先不收'}
+                except Exception: pass
             with open(p, 'ab') as f: f.write(body)
             rb_ = self.__dict__.setdefault('_hlp_rxb', [0, time.time()]); rb_[0] += len(body)   # V1.4.13 網路收了多少（儀表板）
             RC = self.__dict__.setdefault('_hlp_rcv', {})                       # V1.4.12 收檔進度（簡單畫面顯示「收檔中 x／y GB」）
@@ -45044,7 +45048,10 @@ exit /b 1
         try: v = max(20, min(100, int(v)))
         except Exception: return {'ok': False, 'message': '數字不對'}
         try:
-            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json'; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({'cap': v}), encoding='utf-8')
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json'; p.parent.mkdir(parents=True, exist_ok=True)
+            try: d0 = json.loads(p.read_text(encoding='utf-8'))                  # V1.4.32 留著其他設定（玩遊戲時的上限）
+            except Exception: d0 = {}
+            d0['cap'] = v; p.write_text(json.dumps(d0), encoding='utf-8')
         except Exception as ex: return {'ok': False, 'message': f'存不了：{ex}'}
         return {'ok': True, 'message': '不限制（全速）' if v >= 100 else f'TikLive 最多用到 {v}%（超過就讓它停一下）'}
 
@@ -45149,9 +45156,46 @@ exit /b 1
             return G['last']
         except Exception: return G.get('last')
 
+    def _hlp_game(self):
+        """V1.4.32 3060 有全螢幕遊戲／全螢幕程式在前面（Windows 的「請勿打擾」判斷：QUNS_BUSY／D3D 全螢幕／簡報）；10 秒快取."""
+        c = self.__dict__.get('_hlp_game_c')
+        if c and time.time() - c[0] < 10: return c[1]
+        g = False
+        if os.name == 'nt':
+            try:
+                import ctypes; v = ctypes.c_int(0)
+                if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(v)) == 0: g = v.value in (2, 3, 4)
+            except Exception: g = False
+        self.__dict__['_hlp_game_c'] = (time.time(), g); return g
+
+    def _hlp_gtemp(self):
+        """V1.4.32 顯示卡溫度（nvidia-smi；1 分鐘快取；讀不到＝None）."""
+        c = self.__dict__.get('_hlp_gt_c')
+        if c and time.time() - c[0] < 60: return c[1]
+        t = None
+        try:
+            ex = shutil.which('nvidia-smi') or (r'C:\Windows\System32\nvidia-smi.exe' if os.name == 'nt' else None)
+            if ex and Path(ex).exists():
+                o = subprocess.run([ex, '--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5,
+                                   creationflags=0x08000000 if os.name == 'nt' else 0)
+                t = max(int(x.strip()) for x in o.stdout.splitlines() if x.strip().isdigit())
+        except Exception: t = None
+        self.__dict__['_hlp_gt_c'] = (time.time(), t); return t
+
+    def _hlp_cap_eff(self):
+        """V1.4.32 現在真的用的上限：你設的、玩遊戲時的上限（預設 40%）、顯示卡 83°C 以上（50%）取最小；回 (上限, 原因)."""
+        cap = self._hlp_cap(); why = ''
+        try: d = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8'))
+        except Exception: d = {}
+        gc = max(10, min(100, int(d.get('game', 40)))) if str(d.get('game', 40)).isdigit() else 40
+        if gc < 100 and self._hlp_game() and gc < cap: cap = gc; why = f'有全螢幕遊戲／程式，先降到 {gc}%'
+        t = self._hlp_gtemp()
+        if t is not None and t >= 83 and cap > 50: cap = 50; why = f'顯示卡 {t}°C 太熱，先降到 50%'
+        return cap, why
+
     def _hlp_over(self):
         """超過上限多少（0＝沒超過）：CPU、顯示卡看 TikLive 自己的."""
-        cap = self._hlp_cap()
+        cap = self._hlp_cap_eff()[0]
         if cap >= 100: return 0.0
         u = self._hlp_usage(); m = max(float(u.get('cpu') or 0), float(u.get('gpu') or 0))
         return max(0.0, m / cap - 1.0)
@@ -45396,6 +45440,7 @@ exit /b 1
         return {'on': c.get('kvm', True) is not False, 'side': c.get('kvm_side') if c.get('kvm_side') in ('left', 'right') else 'right',
                 'edge': c.get('kvm_edge') is True, 'clip': c.get('kvm_clip', True) is not False,
                 'idle': int(c.get('kvm_idle', 180)) if str(c.get('kvm_idle', 180)).lstrip('-').isdigit() else 180,
+                'hk': int(c.get('kvm_hk') or 0x31) if str(c.get('kvm_hk') or 0x31).isdigit() else 0x31,   # V1.4.32 切換鍵
                 'aud': c.get('kvm_aud', True) is not False, 'aud_vol': int(c.get('kvm_aud_vol', 100)) if str(c.get('kvm_aud_vol', 100)).isdigit() else 100}   # V1.4.25 🔊 1060 的聲音送 3060   # V1.4.24 幾秒沒動自己回來（0＝不要）      # 使用者 12/10：絕對不要推到邊緣 → 預設關、畫面不給開
 
     def _hlp_lan_ips(self):
@@ -45532,6 +45577,10 @@ exit /b 1
         if d.get('side') in ('left', 'right'): c['kvm_side'] = d.get('side')
         if 'edge' in d: c['kvm_edge'] = bool(d.get('edge'))
         if 'clip' in d: c['kvm_clip'] = bool(d.get('clip'))
+        if 'hk' in d:                                                           # V1.4.32 切換鍵
+            try:
+                if int(d.get('hk')) in (0x31, 0x32, 0x33, 0xC0): c['kvm_hk'] = int(d.get('hk'))
+            except Exception: pass
         if 'aud' in d: c['kvm_aud'] = bool(d.get('aud'))                       # V1.4.25 🔊
         if 'aud_vol' in d:
             try: c['kvm_aud_vol'] = max(0, min(100, int(d.get('aud_vol'))))
