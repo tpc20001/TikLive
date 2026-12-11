@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.37"
+APP_VERSION = "1.4.38"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14093,7 +14093,7 @@ class MainWindow(QMainWindow):
         except Exception: na = 0
         return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5),
                 'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
-                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
+                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
 
     # ----- 舊場次補跑（電腦裡還有 MP4 的；YouTube 上的見 _hlp_ai_yt）-----
     def _hlp_ai_cands(self, local=True):
@@ -14297,6 +14297,40 @@ class MainWindow(QMainWindow):
                 return {'ok': bool(r.get('ok')), 'message': '3060：' + str(r.get('message') or '')}
             return dict(self._hlp_http('cloud', timeout=15), ok=True)
         except Exception as ex: return {'ok': False, 'message': '連不到 3060：' + self._hlp_err_text(ex)}
+
+    def _jh_ai_test(self, n=3):
+        """V1.4.38 🧪 使用者 12/11：「3060 先讀三支 YouTube 影片…以最近的場次…測試而已」：挑最近有 YouTube 網址的 n 場（不管等級、不管這台還有沒有 MP4），
+        交給 3060 的 AI 看 → 找到的段落做成「▶ YouTube 跳舞」片段. 背景跑，進度在精華設定的 AI 區塊."""
+        S = self.__dict__.setdefault('_hlp_s', {})
+        if S.get('ai_test'): return {'ok': False, 'message': '試跑已經在跑了'}
+        info = self._hlp_ping(fresh=True)
+        if not info: return {'ok': False, 'message': '3060 沒醒（先按 ⏰ 喚醒）'}
+        if not (info.get('ai') or {}).get('ok'): return {'ok': False, 'message': '3060 還沒裝好 AI 判斷元件（在 3060 的幫手畫面按「⬇ 安裝」）'}
+        y, dn = self._ytdlp_paths()
+        if not (y and dn): return {'ok': False, 'message': '這台（1060）還沒裝 yt-dlp：「YouTube 上傳」頁按「安裝剪輯工具」'}
+        L = sorted(self._yt_linkmap().keys(), reverse=True)[:max(1, min(10, int(n or 3)))]
+        if not L: return {'ok': False, 'message': '還沒有上傳好的 YouTube 場次'}
+        S['ai_test'] = True
+        def run():
+            got = []
+            try:
+                for sid in L:
+                    try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
+                    except Exception: u = ''
+                    try: self._jh_ai_p(sid).unlink()                            # 試跑：重看
+                    except Exception: pass
+                    ok = self._hlp_ai_yt(sid, u)
+                    if ok is None: self._jh_log('🧪 AI 試跑：3060 沒回應，先停'); break
+                    k_ = self._jh_ai_yt_items(sid, u) if ok else 0
+                    got.append(f'@{u} #{sid}：{k_} 段')
+                    if ok: self._jh_ai_apply(sid, rescore=True)
+            except Exception as ex: self._jh_log(f'🧪 AI 試跑失敗：{ex}')
+            finally:
+                S['ai_test'] = False; S['ai_cur'] = ''
+                self._jh_log('🧪 AI 試跑 YouTube 做完：' + ('；'.join(got) or '沒有結果'))
+                S['ai_test_res'] = '；'.join(got) or '沒有結果'
+        threading.Thread(target=run, name='TikLiveAiTest', daemon=True).start()
+        return {'ok': True, 'message': f'開始試跑：最近 {len(L)} 場 YouTube 交給 3060 的 AI 看（一場大概幾分鐘～十幾分鐘；精華設定的 AI 區塊看進度）'}
 
     def _hlp_ai_lane_start(self, info):
         if self.__dict__.get('_hlp_al_run') or not (info or {}).get('ai', {}).get('ok'): return
