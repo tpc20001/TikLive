@@ -4077,7 +4077,8 @@ setTimeout(()=>{try{sysFabInit();}catch(e){}},0);
 /* TK_V0.9.45 下載資料夾有新的更新包：右上角浮動按鈕「⬆ 有新版」→ 按了到「更新包」直接檢查（還要按確定才更新） */
 function cuFabInit(){const chk=async()=>{if(document.hidden||document.getElementById("updFab"))return;let I=null;try{I=await J("/api/pc/cloud");}catch(e){}let b=document.getElementById("cuFab");
     const c=I&&I.chk;let skip="";try{skip=localStorage.getItem("tlm_cufab_skip")||"";}catch(e){}
-    if(!c||!c.newer||c.skipped||I.busy||skip===I.ver+"/"+I.new_launcher){if(b)b.remove();return;}
+    const vn=v=>String(v||"").replace(/^V/i,"").split(".").map(x=>parseInt(x,10)||0),vge=(x,y)=>{const A=vn(x),B=vn(y);for(let i=0;i<Math.max(A.length,B.length);i++){if((A[i]||0)!==(B[i]||0))return (A[i]||0)>(B[i]||0);}return true;};
+    if(!c||!c.newer||c.skipped||I.busy||skip===I.ver+"/"+I.new_launcher||(I.cur&&I.ver&&vge(I.cur,I.ver))){if(b)b.remove();return;}   /* V1.4.46 已經更新到同一版（檢查結果是更新前的）就不要再跳 */
     if(!b){b=document.createElement("div");b.id="cuFab";b.className="cuFab";document.body.appendChild(b);}
     b.innerHTML=`<button type="button" class="ufGo">☁ 有新版 V${esc(I.ver)}<small>${c.need_shell?"要換 EXE（會重開）":"熱更新、不中斷錄影"} · 按一下看</small></button><button type="button" class="ufX" title="這版先不要提醒">✕</button>`;
     b.querySelector(".ufX").onclick=()=>{try{localStorage.setItem("tlm_cufab_skip",I.ver+"/"+I.new_launcher);}catch(e){}b.remove();};

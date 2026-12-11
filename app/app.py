@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.45"
+APP_VERSION = "1.4.46"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -43779,6 +43779,10 @@ exit /b 1
     def _cu_info(self):
         st = self._cu_state(); R = dict(st.get('chk') or {}); D = self._cu_store()
         info = R.get('info') or {}
+        try:                                                                    # V1.4.46 檢查是更新前做的、現在已經是那一版（或更新）→ 不算有新版（使用者：已經更新了還一直跳）
+            vn = lambda v: tuple(int(x) for x in re.findall(r'\d+', str(v or ''))[:4])
+            if R.get('newer') and info.get('version') and vn(APP_VERSION) >= vn(info.get('version')) and not R.get('need_shell'): R['newer'] = False; R['newer_code'] = False
+        except Exception: pass
         rec, live = self._cu_recording()
         return {'ok': True, 'cur': APP_VERSION, 'launcher': self._cu_launcher(), 'on': bool(self.cfg('upd.cloud_on')), 'kbps': int(self.cfg('upd.cloud_kbps') or 2048),
                 'chk': {k: R.get(k) for k in ('ok', 'newer', 'need_shell', 'newer_code', 'skipped', 't', 'message', 'url')} if R else None,
