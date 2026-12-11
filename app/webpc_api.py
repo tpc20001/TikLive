@@ -1081,7 +1081,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
         J(win._hlp_cap_set(d.get('cap'))); return True
     if name == 'jh/aitest':                                              # V1.4.38 🧪 最近幾場 YouTube 給 3060 的 AI 試跑（要密碼）
-        n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test(n_)); return True
+        n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test_dl(n_) if d.get('dl') else win._jh_ai_test(n_)); return True
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）

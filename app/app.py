@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.42"
+APP_VERSION = "1.4.43"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14151,7 +14151,8 @@ class MainWindow(QMainWindow):
         except Exception: na = 0
         return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5),
                 'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
-                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
+                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_wait': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test_wait')),
+                'ytdlp': (lambda y_, st_: {'ready': bool(y_[0] and y_[1]), 'inst': st_.get('inst') or '', 'msg': st_.get('inst_msg') or ''})(self._ytdlp_paths(), self._ytdlp_state()), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
 
     # ----- 舊場次補跑（電腦裡還有 MP4 的；YouTube 上的見 _hlp_ai_yt）-----
     def _hlp_ai_cands(self, local=True):
@@ -14354,6 +14355,26 @@ class MainWindow(QMainWindow):
                 return {'ok': bool(r.get('ok')), 'message': '3060：' + str(r.get('message') or '')}
             return dict(self._hlp_http('cloud', timeout=15), ok=True)
         except Exception as ex: return {'ok': False, 'message': '連不到 3060：' + self._hlp_err_text(ex)}
+
+    def _jh_ai_test_dl(self, n=3):
+        """V1.4.43 試跑時按了「下載 YouTube 工具」：開始下載，下載好自己接著試跑（使用者：「按了確定，也不知道有沒有在下載、有沒有在試跑」）."""
+        S = self.__dict__.setdefault('_hlp_s', {})
+        r = self._ytdlp_install()
+        S['ai_test_wait'] = True
+        def run():
+            try:
+                t0 = time.time()
+                while time.time() - t0 < 900:
+                    time.sleep(3); y, dn = self._ytdlp_paths(); st = self._ytdlp_state()
+                    if y and dn and st.get('inst') != 'running': break
+                    if st.get('inst') == 'fail': self._jh_log(f"🧪 YouTube 工具沒裝成：{st.get('inst_msg')}"); return
+                y, dn = self._ytdlp_paths()
+                if y and dn:
+                    r2 = self._jh_ai_test(n); self._jh_log('🧪 ' + str(r2.get('message') or ''))
+                    if not r2.get('ok'): S['ai_test_res'] = str(r2.get('message') or '')
+            finally: S['ai_test_wait'] = False
+        threading.Thread(target=run, name='TikLiveAiTestDl', daemon=True).start()
+        return {'ok': True, 'message': (r.get('message') or '開始下載') + '；下載好會自己開始試跑'}
 
     def _jh_ai_test(self, n=3):
         """V1.4.38 🧪 使用者 12/11：「3060 先讀三支 YouTube 影片…以最近的場次…測試而已」：挑最近有 YouTube 網址的 n 場（不管等級、不管這台還有沒有 MP4），
