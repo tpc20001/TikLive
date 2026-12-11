@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.0'
+VER = '1.0.1'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -252,6 +252,35 @@ def motion(prev, cur):
     return float(np.median(d) * 0.6 + np.max(d) * 0.2 + dc * 0.2)
 
 
+def merge_win(W, gap=5.0):
+    W = sorted(W); o = []
+    for a, b in W:
+        if o and a <= o[-1][1] + gap: o[-1] = (o[-1][0], max(o[-1][1], b))
+        else: o.append((a, b))
+    return o
+
+
+def auto_windows(kf, dur, max_min=60.0):
+    """從關鍵格自己挑「可能在跳舞」的段落：主角站著（1～2 個人）或 CLIP 覺得像跳舞；前後各多 8 秒、隔不到 20 秒的併起來、至少 10 秒；
+    總長超過 max_min 分鐘就留分數高的."""
+    T = kf.get('t') or []; C = (kf.get('clip') or {}).get('dance') or [0.0] * len(T)
+    hits = []
+    for i, t in enumerate(T):
+        st = kf['st'][i] if 1 <= kf['np'][i] <= 2 else 0.0
+        sc = max(st, min(1.0, float(C[i]) * 1.6))
+        if sc >= 0.5: hits.append((t, sc))
+    W = []
+    for t, sc in hits:
+        if W and t - 8 <= W[-1][1] + 20: W[-1][1] = t + 8; W[-1][2].append(sc)
+        else: W.append([max(0.0, t - 8), t + 8, [sc]])
+    W = [(a, min(b, dur or b), sum(s) / len(s)) for a, b, s in W if (min(b, dur or b) - a) >= 10]
+    W.sort(key=lambda w: -w[2]); o = []; tot = 0.0
+    for a, b, sc in W:
+        if tot + (b - a) > max_min * 60: continue
+        o.append((round(a, 1), round(b, 1))); tot += b - a
+    return sorted(o)
+
+
 # ---------------- 聲音：音量、節拍、像不像音樂 ----------------
 def audio_feat(ff, src, dur, ctl):
     SR = 11025; HOP = 256; WIN = 1024
@@ -346,11 +375,14 @@ def scan(a):
         ks = sorted(bk); EM = np.stack([np.mean(bk[k], 0) for k in ks]); EM /= np.maximum(1e-6, np.linalg.norm(EM, axis=1, keepdims=True))
         kf['e10'] = {'k': ks, 'd': base64.b64encode(EM.astype(np.float16).tobytes()).decode()}
     out['kf'] = kf
-    # 2) 指定的段落：每秒 4 張看手腳動作
+    # 2) 指定的段落（--win）＋自己從關鍵格挑的（--auto-win：站著、或 CLIP 覺得像跳舞）：每秒 4 張看手腳動作
     W = []
     for s in (a.win or '').split(','):
         m = re.match(r'^\s*([\d.]+)-([\d.]+)\s*$', s)
         if m and float(m.group(2)) > float(m.group(1)): W.append((float(m.group(1)), float(m.group(2))))
+    if a.auto_win:
+        aw = auto_windows(kf, dur, a.auto_max)
+        out['aw'] = aw; W = merge_win(W + aw)
     DN = []; tot = sum(b - a_ for a_, b in W) or 1; done = 0.0
     for wa, wb in W:
         T, MV, ST, NP = [], [], [], []; prev = None
@@ -367,6 +399,19 @@ def scan(a):
     if not a.no_audio:
         try: out['au'] = audio_feat(a.ff, a.src, dur, ctl)
         except Exception as ex: out['au_err'] = str(ex)[:200]
+    # 4) 小圖（YouTube 那種沒有影片檔的，卡片封面用）
+    if a.thumbs:
+        TH = {}
+        tl = [str(round((wa + wb) / 2, 1)) for wa, wb in W] if a.thumbs == 'auto' else a.thumbs.split(',')   # auto＝每個段落的中間
+        for x in tl[:60]:
+            try: tt = float(x)
+            except Exception: continue
+            try:
+                r_ = subprocess.run([a.ff, '-hide_banner', '-loglevel', 'error', '-ss', f'{tt:.2f}'] + (['-reconnect', '1'] if url else []) + ['-i', a.src, '-frames:v', '1',
+                                     '-vf', 'scale=270:-2', '-q:v', '5', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'], capture_output=True, timeout=120, creationflags=NOWIN)
+                if r_.stdout[:2] == b'\xff\xd8': TH[str(x)] = base64.b64encode(r_.stdout).decode()
+            except Exception: pass
+        out['th'] = TH
     out['secs'] = round(time.time() - t0, 1)
     jdump(a.out, out); ctl.say('做完', 100)
     return 0
@@ -388,11 +433,11 @@ def selftest(a):
     subprocess.run([a.ff, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=20',
                     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', v],
                    check=True, creationflags=NOWIN)
-    ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0)
+    ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0, auto_win=True, auto_max=60.0, thumbs='5,12')
     scan(ns)
     with open(o, encoding='utf-8') as f: r = json.load(f)
-    ok = len(r['kf']['t']) >= 5 and len(r['dn']) == 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15
-    print(json.dumps({'ok': ok, 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'au': len(r.get('au', {}).get('rms', [])),
+    ok = len(r['kf']['t']) >= 5 and len(r['dn']) >= 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15 and len(r.get('th') or {}) == 2
+    print(json.dumps({'ok': ok, 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'aw': r.get('aw'), 'th': len(r.get('th') or {}), 'au': len(r.get('au', {}).get('rms', [])),
                       'clip': list((r['kf'].get('clip') or {}).keys()), 'secs': r.get('secs')}, ensure_ascii=False))
     return 0 if ok else 1
 
@@ -404,6 +449,8 @@ def main(argv=None):
     s.add_argument('--win', default=''); s.add_argument('--ctl', default=''); s.add_argument('--prog', default='')
     s.add_argument('--kf-step', dest='kf_step', type=float, default=2.0); s.add_argument('--dense', type=float, default=4.0)
     s.add_argument('--cpu', action='store_true'); s.add_argument('--no-audio', dest='no_audio', action='store_true'); s.add_argument('--dur', type=float, default=0)
+    s.add_argument('--auto-win', dest='auto_win', action='store_true'); s.add_argument('--auto-max', dest='auto_max', type=float, default=60.0)
+    s.add_argument('--thumbs', default='', help='要截小圖的時間（秒，逗號分開）→ 結果裡 th：{秒: base64 JPEG}')
     i = sp.add_parser('info'); i.add_argument('--cpu', action='store_true')
     t = sp.add_parser('selftest'); t.add_argument('--ff', required=True); t.add_argument('--cpu', action='store_true')
     a = ap.parse_args(argv)
