@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.41"
+APP_VERSION = "1.4.42"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13753,10 +13753,13 @@ class MainWindow(QMainWindow):
         except Exception: sp = None
         sens = float((cfg.get('sens') or {}).get(u) or 1.0)
         segs = self._jh_dance_find(F['t'], F['b'], sens, float(cfg.get('min_len') or 40), sp, cap=(7.0 if self._jh_grades().get(u) == 'AD' else 0.0))
+        try: segs = list(segs or []) + self._jh_ai_extra(sid, segs or [])       # V1.4.42 🤖 AI 自己找到、原本的方法漏掉的段落也剪
+        except Exception as ex: self._jh_log(f'#{sid} 🤖 AI 找段落失敗：{ex}')
         if not segs: return ('done', 0)
         files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}; ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
-        for a, b, sc in segs:
-            if f'd{int(a)}' in have: n += 1; continue                            # V1.2.91 上次等到一半已經剪好的不重剪
+        for sg_ in segs:
+            a, b, sc = sg_[:3]; kk_ = (sg_[3] if len(sg_) > 3 else 'd') + str(int(a))
+            if kk_ in have: n += 1; continue                                    # V1.2.91 上次等到一半已經剪好的不重剪
             why = self._jh_why_not()
             if why: return ('wait', n)
             if not self._jh_space_ok(b - a): self._jh_S()['msg'] = '影片庫那顆空間不夠，先等'; return ('wait', n)
@@ -13775,7 +13778,8 @@ class MainWindow(QMainWindow):
                         PK = [(sum(bb[4:8]), tt) for tt, bb in zip(F['t'], F['b']) if a <= tt <= b and len(bb) >= 8]
                         if PK: pk = round(max(0.0, min(fb - st - 0.5, max(PK)[1] - t_c)), 1)
                     except Exception: pk = None
-                    it_ = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}', 'pk': pk}
+                    it_ = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': kk_, 'pk': pk}
+                    if kk_.startswith('a'): it_['src'] = 'ai'                   # V1.4.42 AI 自己找到的
                     try:                                                        # V1.4.35 🤖 有 AI 結果就順便打分數
                         ai_ = self._jh_ai_judge(sid, t_c, t_c + (fb - st))
                         if ai_:
@@ -13841,6 +13845,8 @@ class MainWindow(QMainWindow):
                     try: x['sz'] = int(Path(str(x.get('f') or '')).stat().st_size)
                     except Exception: x['sz'] = 0
             if nsz: self._jh_save('items')
+            try: self._jh_ai_recut(S, t_end)                                    # V1.4.42 🤖 後來才有 AI 結果的場次：補剪 AI 找到的段落
+            except Exception as ex: self._jh_log(f'🤖 補剪失敗：{ex}')
             C = self._jh_cands(); S['qn'] = len(C); S['cq'] = dict(Counter(c[1] for c in C))
             if not C: S['msg'] = '都做完了'; return
             done = self._jh_load('done', {})
@@ -13955,6 +13961,58 @@ class MainWindow(QMainWindow):
             em = [sum(c) / len(E) for c in zip(*E)]; nn = math.sqrt(sum(v * v for v in em)) or 1.0; em = [v / nn for v in em]
         x = [round(v, 4) for v in (clip, stand, move, beat, pk, none, h, music)]
         return x, em
+
+    def _jh_ai_extra(self, sid, segs):
+        """V1.4.42 使用者 12/11 20:31「還是沒看到 AI 介入後辨別出的影片片段，一部都沒有」：原本的方法一場常常 0 段（AD 109 場只有 5 段），
+        AI 只幫那 5 段打分數當然看不到 → AI 自己挑的段落（站著／像跳舞，3060 每秒 4 張看過手腳）分數夠的也剪出來（key a秒，卡片寫「🤖 AI 找到」）.
+        跟原本的段落重疊的不重剪. 回 [(a, b, 分數, 'a')]."""
+        TL = self._jh_ai_tl(sid)
+        if not TL or not TL.get('aw'): return []
+        c = self._jh_cfg(); thr = max(0.45, float(c.get('ai_thr') or 0.4)); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)
+        occ = [(float(a), float(b)) for a, b, *_ in segs]
+        for it in self._jh_load('items', {}).values():
+            if it.get('k') == 'dance' and int(it.get('sid') or 0) == int(sid): occ.append((float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0)))
+        out = []
+        for a, b, _nm in TL['aw']:
+            a, b = float(a), float(b)
+            if b - a < ml or any(min(b, y) - max(a, x) > 0.3 * (b - a) for x, y in occ): continue
+            j = self._jh_ai_judge(sid, a, b, TL)
+            if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'a')); occ.append((a, b))
+        if out: self._jh_log(f'#{sid} 🤖 AI 自己找到 {len(out)} 段（原本的方法沒抓到）')
+        return out
+
+    def _jh_ai_recut(self, S, t_end):
+        """V1.4.42 已經做過精華的 AD 場次，後來才有 AI 結果的 → 再跑一次找跳舞（原本剪過的不重剪，只補 AI 找到的）. 每輪最多做到時間到."""
+        D = self._jh_load('done', {}); G = self._jh_grades(); todo = []
+        try: aid = self._jh_d() / 'ai'; L = sorted(aid.glob('*.json'), key=lambda p_: p_.stat().st_mtime, reverse=True)
+        except Exception: L = []
+        for p_ in L[:400]:
+            try: sid = int(p_.stem)
+            except Exception: continue
+            v = D.get(str(sid)) or {}
+            if not v or v.get('g') != 'AD' or v.get('st') not in ('done', 'none'): continue
+            try: mt = p_.stat().st_mtime
+            except Exception: continue
+            if float(v.get('ai_cut') or 0) >= mt: continue
+            todo.append((sid, str(v.get('u') or ''), mt))
+        for sid, u, mt in todo:
+            if time.time() > t_end or self._jh_why_not(): return
+            if not u or G.get(u) != 'AD': continue
+            try:
+                rw = self._web_db('SELECT live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (sid,)) or []
+                ls, sa, ea = rw[0]; t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
+            except Exception: continue
+            S['cur'] = f'@{u} #{sid} 🤖 補剪 AI 找到的'
+            try: st, n = self._jh_do_dance(sid, u, t0, te)
+            except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} 🤖 補剪失敗：{ex}')
+            if st == 'wait': continue
+            with S['lk']:
+                d_ = D.get(str(sid)) or {}; d_['ai_cut'] = int(max(time.time(), mt)) + 1; d_['n'] = max(int(d_.get('n') or 0), n)
+                if n and d_.get('st') == 'none': d_['st'] = 'done'
+                D[str(sid)] = d_
+            self._jh_save('done')
+            try: self._jh_ai_apply(sid, rescore=True)
+            except Exception: pass
 
     def _jh_ai_rule(self, x):
         """還沒學到你的口味時的打分數（規則）：手腳動 40%＋CLIP 25%＋站著 20%＋節拍 15%；幾乎沒動、PK、沒人扣很多."""
