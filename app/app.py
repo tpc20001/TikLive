@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.28"
+APP_VERSION = "1.4.29"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -20904,6 +20904,8 @@ try { NLConnect | Out-Null; Unset
         thr = _IoThrottle.get()
         out = {'pub': len(pub), 'fetch': len(fet), 'paused': bool(lane.paused), 'cur': None,
                'cap_pct': round(thr.pct), 'cap': round(thr.rate()), 'now': round(thr.speed())}      # V0.6.17 E 槽傳輸速度
+        try: out['hold'] = self._pub_hold_pub()                                 # V1.4.29 💾 留在 C 槽的
+        except Exception: pass
         if cur:
             pct = (pr['done'] / pr['total'] * 100) if pr and pr.get('total') else 0
             out['cur'] = {'kind': cur[0], 'name': who(cur[1]), 'pct': round(pct, 1), 'bytes': int(pr['total']) if pr else 0, 'speed': round(float(lane.speed or 0))}
@@ -26261,6 +26263,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._ssd_heal_tick()                                              # V1.2.20 SSD 轉好沒排隊的放回排隊
         except Exception: pass
+        try: self._pub_hold_tick()                                              # V1.4.29 💾 C 槽到 80% 才搬
+        except Exception: pass
         try: self._health_tick()
         except Exception: self._ui_error('health tick')
         try: self._netfix_queue()                                               # V0.7.42.025 只處理你按的「重建連線」排隊（之前這裡誤呼叫每 2 秒的流量 tick）
@@ -30445,6 +30449,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             shutil.rmtree(folder, ignore_errors=True)
             if (_flv_jobs().get(key) or {}).get('cancel'): _flv_jobs().pop(key, None); return        # cancelled: back in the list
             self._flv_job(key, state='failed', msg='轉檔沒有成功，FLV 照樣留在 HDD 原處'); return
+        if not fe and mp4s and self._pub_hold_try(folder): return              # V1.4.29 C 槽還沒用到 80%：先留在 C 槽（看、剪、給 3060 都快），滿了才搬
         if fe: dst = Path(fe['origin'])
         else:
             dst = self.video_root() / folder.parent.name / folder.name
@@ -30714,6 +30719,63 @@ $r | ConvertTo-Json -Depth 4 -Compress
             try: self._wd_log(f'分流：I 槽上有 {n} 部 FLV 沒在轉檔排隊（重開程式前搬過去的），已補排進 I 那條')
             except Exception: pass
 
+    # ================= V1.4.29 💾 做完的 MP4 先留在 C 槽（SSD），C 用到 80% 才搬到影片庫硬碟 =================
+    # 使用者 12/11：「做完的 MP4 先放 1060 的 C 槽，滿 80% 才搬到 R」「對 繼續 滿80%搬」。
+    # 最高原則 C 不能滿：只在「C 用量 < 80%、剩 > max(100 GB, 保留空間×2＋20 GB)、C 槽守門員 0 級」時才留；
+    # 任何一條不成立 → 每分鐘放最舊的回搬檔排隊（守門員亮燈就全部放回）。關掉：_DB_SSD\ssd_hold.json {"on": false}.
+    PUB_HOLD_PCT = 80
+
+    def _pub_hold_cfg(self):
+        try: d = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'ssd_hold.json').read_text(encoding='utf-8'))
+        except Exception: d = {}
+        try: pct = max(50, min(85, int(d.get('pct', self.PUB_HOLD_PCT))))
+        except Exception: pct = self.PUB_HOLD_PCT
+        return {'on': d.get('on', True) is not False, 'pct': pct}
+
+    def _pub_hold_room(self, margin=0.0):
+        """C 還能不能多放（True＝可以留）；margin：放回時用的緩衝（用量要降到 pct-2 才停止放回）."""
+        c = self._pub_hold_cfg()
+        if not c['on'] or not self._ssd_root() or self._cg2_level() > 0: return False
+        try: du = shutil.disk_usage(str(Path(PACKAGE_ROOT)))
+        except Exception: return False
+        floor = float(self.cfg('rec.ssd_min_free') or 60) * 1024 ** 3
+        return du.used / max(1, du.total) * 100 < c['pct'] - margin and du.free > max(100 * 1024 ** 3, 2 * floor + 20 * 1024 ** 3)
+
+    def _pub_hold_try(self, folder):
+        H = self.__dict__.setdefault('_pub_held', {}); R = self.__dict__.setdefault('_pub_rel', set())
+        k = str(folder)
+        if k in R: R.discard(k); H.pop(k, None); return False                  # 已經決定要搬了
+        if not self._is_ssd_path(folder) or not self._pub_hold_room(): H.pop(k, None); return False
+        if k not in H:
+            try: sz = sum(f.stat().st_size for f in Path(folder).iterdir() if f.is_file())
+            except Exception: sz = 0
+            try: mt = Path(folder).stat().st_mtime
+            except Exception: mt = time.time()
+            H[k] = (mt, sz)
+        return True
+
+    def _pub_hold_tick(self):
+        """每分鐘（_anom_tick）：C 不夠放了 → 把最舊的放回搬檔排隊（守門員亮燈就全部）；只讀剩餘空間，不掃檔."""
+        H = self.__dict__.get('_pub_held') or {}
+        if not H: return
+        for k in [k for k in H if not Path(k).exists()]: H.pop(k, None)
+        if not H: return
+        allout = self._cg2_level() > 0 or not self._pub_hold_cfg()['on']
+        if not allout and self._pub_hold_room(margin=2.0): return
+        lane = _HddLane.get(); R = self.__dict__.setdefault('_pub_rel', set())
+        with lane.cv:
+            if not allout and (lane.pub or (lane.cur and lane.cur[0] == 'publish')): return   # 一次放一場（還在搬就等它）
+        ks = sorted(H, key=lambda k: H[k][0]) if allout else [min(H, key=lambda k: H[k][0])]
+        for k in ks: R.add(k); lane.put('publish', k)
+        try: self._wd_log(f"💾 C 槽用到 {self._pub_hold_cfg()['pct']}%（或守門員亮燈）→ 把 {len(ks)} 場放回搬到影片庫：{Path(ks[0]).name}" + (' 等' if len(ks) > 1 else ''))
+        except Exception: pass
+
+    def _pub_hold_pub(self):
+        H = self.__dict__.get('_pub_held') or {}
+        try: du = shutil.disk_usage(str(Path(PACKAGE_ROOT))); cp = round(du.used / max(1, du.total) * 100)
+        except Exception: cp = None
+        return {'n': len(H), 'gb': round(sum(v[1] for v in H.values()) / 1e9, 1), 'pct': self._pub_hold_cfg()['pct'], 'c_pct': cp, 'on': self._pub_hold_cfg()['on']}
+
     def _ssd_heal_tick(self):
         """V1.2.20 自我修復（每 30 分鐘，背景）：SSD 工作區裡「已經轉好 MP4、沒在錄、沒在轉、沒在排隊、放超過 20 分鐘」的場次，
         放回搬到硬碟的排隊。以前只有開程式時才會掃（1.1.82～1.2.13 搬檔壞掉時被丟掉的那些，修好後不重開程式就不會再搬）."""
@@ -30727,9 +30789,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 lane = _HddLane.get(); active = self._active_rec_dirs(); q = _merge_queue()
                 conv = set(str(x) for x in list(q.get('waiting') or [])) | {str(x or '') for x in _mq_act_t(q)} | set(self.__dict__.get('_video_finalizing') or ())
                 with lane.cv: inq = set(lane.pub) | ({lane.cur[1]} if lane.cur else set())
+                held = set((self.__dict__.get('_pub_held') or {}).keys())         # V1.4.29 故意留在 C 槽的不算「沒在排隊」
                 for d in root.glob('*/session_*'):
                     sd = str(d)
-                    if not d.is_dir() or sd in active or sd in conv or sd in inq: continue
+                    if not d.is_dir() or sd in active or sd in conv or sd in inq or sd in held: continue
                     if any(d.glob('*.flv')) or any(d.glob('*.copying')) or any(d.glob('*.part')) or (d / '_merge_work').exists() or not any(d.glob('*.mp4')): continue
                     try:
                         if time.time() - d.stat().st_mtime < 1200: continue
@@ -31769,6 +31832,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
         if lane.paused and cur: msg[-1] += '　<span style="color:#f0ad4e">⏸ 暫停中</span>'
         _t = _IoThrottle.get(); msg.append(f'SSD → HDD 傳輸速度：{(str(round(_t.pct)) + "%（約 " + fmt_rate(_t.rate()) + "，穩定傳輸）") if _t.pct < 100 else "不限速"}（設定 → 錄音 可以改），目前實際 {fmt_rate(_t.speed())}，E 槽現在忙碌 {(_IoGovernor.get().busy or 0):.0f}%')
         msg.append(f'等著搬回 HDD {len(pub)} 個 · 等著複製到 SSD {len(fet)} 個 · HDD 實測 {fmt_rate(hdd)} · SSD 轉檔約 {fmt_rate(conv)}')
+        try:                                                                    # V1.4.29 💾
+            hp = self._pub_hold_pub()
+            if hp['on']: msg.append(f"💾 做完的先留在 C 槽：{hp['n']} 場 {hp['gb']} GB（C 槽現在用 {hp['c_pct']}%，到 {hp['pct']}% 才開始搬到影片庫）")
+        except Exception: pass
         msg.append(f'SSD 工作資料夾：{self._ssd_dir()}（剩 {self._fmt_b(free)}）' if root else
                    f'<span style="color:#f0ad4e">沒有使用 SSD 暫存（{"設定裡關掉了" if not self.cfg("rec.ssd_stage") else "主程式和影片庫在同一顆硬碟"}），會直接在原硬碟轉檔。</span>')
         self.flv_lane.setText('<br>'.join(msg))
