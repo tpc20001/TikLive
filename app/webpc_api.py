@@ -909,6 +909,8 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
+    if name == 'helper/rcu' and method == 'GET':                         # V1.4.37 3060 的雲端更新狀態（經過這台問；只讀）
+        _bg(win, sock, lambda: win._hlp_rcu('')); return True
     if name == 'helper/ai' and method == 'GET':                          # V1.4.35 🤖 這台的 AI 判斷元件狀態（只讀）
         J(win._ai_pub()); return True
     if name == 'jh/ai' and method == 'GET':                              # V1.4.35 🤖 精華 AI 判斷統計（只讀）
@@ -1078,6 +1080,8 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''), {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win')})); return True
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
         J(win._hlp_cap_set(d.get('cap'))); return True
+    if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
+        op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）
         J(win._ai_install()); return True
     if name == 'helper/aiurl':                                           # V1.4.35 🤖 1060 給 YouTube 串流網址，這台的 AI 邊讀邊看（要密碼）

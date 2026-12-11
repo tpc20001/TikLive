@@ -3982,6 +3982,19 @@ function hlpSelfOpen(){if(document.getElementById("hlpLive"))return;const o=docu
     if(b.dataset.v==="off"&&confirm("這台改回一般版（可以監控主播）？")){const r=await kPost("/api/pc/helper/role",{on:false});toast((r&&r.message)||"");if(r&&r.ok)close();}};
   draw();}
 /* V1.3.95 🤝 幫手精簡畫面：整頁換成只看幫手電腦在做什麼（4 秒更新）；按「↩ 回原本的畫面」才回去 */
+async function hlpRcu(){   /* V1.4.37 ☁ 從 1060 的 App 幫 3060 更新（3060 裝不成平板 App 時用） */
+  let w=document.getElementById("rcuPop");if(w)w.remove();w=document.createElement("div");w.id="rcuPop";w.className="cuPop";w.style.cssText="position:fixed;inset:0;z-index:9996;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px";
+  const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+  const box=t=>`<div style="background:var(--panel,#1b1f27);border:1px solid rgba(140,150,165,.35);border-radius:14px;padding:16px;max-width:420px;width:100%;font-size:14px;line-height:1.7"><b style="font-size:16px">☁ 更新 3060</b><button data-r="x" style="float:right">✕</button><div style="margin-top:8px">${t}</div></div>`;
+  document.body.appendChild(w);w.innerHTML=box("問 3060 中…（會先叫它檢查雲端有沒有新版，約 10 秒）");
+  w.onclick=async e=>{const b=e.target.closest("[data-r]");if(e.target===w||(b&&b.dataset.r==="x")){w.remove();return;}if(!b)return;
+    if(b.dataset.r==="up"){b.disabled=true;b.textContent="叫 3060 更新中…";const r=await kPost("/api/pc/helper/rcuset",{op:"update"});toast((r&&r.message)||"");w.innerHTML=box(`${ew((r&&r.message)||"")}<br><small>輕量更新不用重開；3060 會自己套用。過一下再按一次「☁ 更新 3060」看版本。</small>`);}};
+  const r=await kPost("/api/pc/helper/rcuset",{op:"check"});if(!w.isConnected)return;
+  if(!r||r.ok===false){w.innerHTML=box(`✖ ${ew((r&&r.message)||"連不到 3060")}`);return;}
+  const c=r.chk||{},nw=c.newer||c.newer_code;
+  w.innerHTML=box(`3060 現在：<b>V${ew(r.cur||"?")}</b><br>雲端最新：<b>${r.ver?"V"+ew(r.ver):"（沒查到）"}</b>${c.message?`<br><small>${ew(c.message)}</small>`:""}${r.busy||r.dl?`<br>⏳ 3060 正在更新：${ew(r.msg||"")}`:""}
+    ${c.need_shell?`<p style="color:#f59e0b">這版要換 EXE，要在 3060 電腦前面更新。</p>`:""}
+    <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">${nw&&!c.need_shell&&!r.busy?'<button class="pill" data-r="up">⬇ 叫 3060 更新</button>':`<span>${nw?"":"✔ 已經是最新版"}</span>`}</div>`);}
 function hlpLiveOpen(){if(document.getElementById("hlpLive"))return;const o=document.createElement("div");o.id="hlpLive";document.body.appendChild(o);document.body.classList.add("hlvOn","hlvRemote");let tm=0;const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
   const close=()=>{clearTimeout(tm);o.remove();document.body.classList.remove("hlvOn","hlvRemote");};
   const draw=async()=>{let j;try{j=await (typeof api==="function"?api:J)("/api/pc/helper/live");}catch(e){j=null;}if(!o.isConnected)return;
@@ -3991,10 +4004,11 @@ function hlpLiveOpen(){if(document.getElementById("hlpLive"))return;const o=docu
     o.innerHTML=`<div class="hlvTop"><b>🤝 幫手電腦</b><button data-v="x">↩ 回原本的畫面</button></div>
       ${hlvBoard(M,j&&j.awake?I:null,null,false,!j||!j.ok?"讀不到":!j.set?"還沒設定幫手電腦（⚙ 幫手設定）":j.awake?"":"睡著／連不到（按下面 ⏰ 喚醒）")}${hlvCards(j&&j.awake?I:null,false)}${hlvGauges(j&&j.awake?I:null,false)}
       <div class="hlvCard"><b>🖱 無邊界滑鼠</b><p>${K.conn?`<b style="color:#45d483">✔ 已接上 ${ew(K.peer)}</b>${K.mode==="remote"?" · 現在在控制幫手電腦":""}`:K.alive?"等幫手電腦上線，一上線就自動接好":ew(K.why||"沒開")}</p></div>
-      <div class="hlvBt">${j&&j.set&&!j.awake?'<button data-v="wake">⏰ 喚醒</button>':""}<button data-v="set">⚙ 幫手設定</button></div>`;
+      <div class="hlvBt">${j&&j.set&&!j.awake?'<button data-v="wake">⏰ 喚醒</button>':""}<button data-v="rcu">☁ 更新 3060</button><button data-v="set">⚙ 幫手設定</button></div>`;
     tm=setTimeout(draw,4000);};
   o.onclick=async e=>{const b=e.target.closest("[data-v]");if(!b)return;if(b.dataset.v==="x"){close();return;}
     if(b.dataset.v==="wake"){const r=await kPost("/api/pc/helper/wake",{});toast((r&&r.message)||"");return;}
+    if(b.dataset.v==="rcu"){hlpRcu();return;}
     if(b.dataset.v==="set"){close();if(typeof PAGES!=="undefined"&&typeof go==="function"&&PAGES[64])go(64);else location.hash="#tool/hlp";}};
   if(typeof vgBackPush==="function")vgBackPush(()=>close());draw();}
 /* V0.7.36 「✂ 轉檔」右上：新做好（含排隊中）的支數，點開歸零；右下：正在轉的工作數 */

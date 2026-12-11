@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.36"
+APP_VERSION = "1.4.37"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14280,6 +14280,23 @@ class MainWindow(QMainWindow):
             except Exception: pass
         if n: self._jh_log(f'@{u} #{sid} 🤖 從 YouTube 找到 {n} 段跳舞')
         return n
+
+    def _hlp_rcu(self, op=''):
+        """V1.4.37 在 1060（手機／平板的 1060 App）幫 3060 檢查／套用雲端更新：轉給 3060 的「☁ 更新」（cloud、cloud/set），密碼用幫手設定裡那組.
+        使用者 12/11：3060 裝不成平板 App，「我要幫 3060 更新」."""
+        if not self._hlp_base(): return {'ok': False, 'message': '還沒設定幫手電腦（工具 → 🤝 幫手電腦）'}
+        try:
+            if op in ('check', 'update'):
+                r = self._hlp_http('cloud/set', data={'op': op}, timeout=30)
+                if op == 'check':
+                    t0 = time.time()
+                    while time.time() - t0 < 25:
+                        time.sleep(2); i_ = self._hlp_http('cloud', timeout=15)
+                        if (i_.get('chk') or {}).get('t') and float((i_.get('chk') or {}).get('t') or 0) >= t0 - 2: return dict(i_, ok=True, message='3060 檢查好了')
+                    return dict(self._hlp_http('cloud', timeout=15), ok=True, message='3060 還在檢查，等一下再看')
+                return {'ok': bool(r.get('ok')), 'message': '3060：' + str(r.get('message') or '')}
+            return dict(self._hlp_http('cloud', timeout=15), ok=True)
+        except Exception as ex: return {'ok': False, 'message': '連不到 3060：' + self._hlp_err_text(ex)}
 
     def _hlp_ai_lane_start(self, info):
         if self.__dict__.get('_hlp_al_run') or not (info or {}).get('ai', {}).get('ok'): return
