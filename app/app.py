@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.43"
+APP_VERSION = "1.4.44"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13972,13 +13972,17 @@ class MainWindow(QMainWindow):
         occ = [(float(a), float(b)) for a, b, *_ in segs]
         for it in self._jh_load('items', {}).values():
             if it.get('k') == 'dance' and int(it.get('sid') or 0) == int(sid): occ.append((float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0)))
-        out = []
+        out = []; best = None; nsh = 0
         for a, b, _nm in TL['aw']:
             a, b = float(a), float(b)
-            if b - a < ml or any(min(b, y) - max(a, x) > 0.3 * (b - a) for x, y in occ): continue
+            if b - a < ml: nsh += 1; continue
+            if any(min(b, y) - max(a, x) > 0.3 * (b - a) for x, y in occ): continue
             j = self._jh_ai_judge(sid, a, b, TL)
+            if j and (best is None or j['p'] > best[0]): best = (j['p'], j.get('w', ''), j.get('x'), a, b)
             if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'a')); occ.append((a, b))
         if out: self._jh_log(f'#{sid} 🤖 AI 自己找到 {len(out)} 段（原本的方法沒抓到）')
+        else:                                                                   # V1.4.44 沒找到也記為什麼（AI 挑了幾段、最高幾分、8 個數字），之後拿 LOG 調門檻
+            self._jh_log(f"#{sid} 🤖 AI 沒找到夠格的：挑了 {len(TL['aw'])} 段（太短 {nsh}）" + (f"，最高 {round(best[0] * 100)} 分 {int(best[3])}～{int(best[4])} 秒（{best[1]}；{best[2]}）" if best else ''))
         return out
 
     def _jh_ai_recut(self, S, t_end):
@@ -16000,6 +16004,8 @@ class MainWindow(QMainWindow):
                 st['inst'] = 'ok'; st['inst_msg'] = '✔ 安裝好了（yt-dlp＋Deno）'; self._wd_log('YouTube 剪輯工具：yt-dlp＋Deno 安裝好了')
             except Exception as ex:
                 st['inst'] = 'fail'; st['inst_msg'] = f'✖ 安裝失敗：{ex}'
+                try: self._wd_log(f'YouTube 剪輯工具（yt-dlp＋Deno）沒裝成：{ex}')     # V1.4.44 之前沒記，看不出為什麼一直要重裝
+                except Exception: pass
         threading.Thread(target=work, name='TikLiveYtdlpInst', daemon=True).start()
         return {'ok': True, 'message': '開始下載 yt-dlp 和 Deno（約 60 MB）'}
 
