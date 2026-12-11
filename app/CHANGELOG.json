@@ -1,5 +1,12 @@
 [
  {
+  "version": "1.4.41",
+  "date": "2026-12-11",
+  "items": [
+   "按「🧪 試跑：最近 3 場 YouTube」時，1060 還沒有 YouTube 工具就直接問「現在下載？」（yt-dlp＋Deno，約 60 MB，官方 GitHub），不用另外找按鈕"
+  ]
+ },
+ {
   "version": "1.4.40",
   "date": "2026-12-11",
   "items": [

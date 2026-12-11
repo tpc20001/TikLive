@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.40"
+APP_VERSION = "1.4.41"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14306,7 +14306,10 @@ class MainWindow(QMainWindow):
         if not info: return {'ok': False, 'message': '3060 沒醒（先按 ⏰ 喚醒）'}
         if not (info.get('ai') or {}).get('ok'): return {'ok': False, 'message': '3060 還沒裝好 AI 判斷元件（在 3060 的幫手畫面按「⬇ 安裝」）'}
         y, dn = self._ytdlp_paths()
-        if not (y and dn): return {'ok': False, 'message': '這台（1060）還沒裝 yt-dlp：「YouTube 上傳」頁按「安裝剪輯工具」'}
+        if not (y and dn):                                                      # V1.4.41 直接問要不要裝（之前叫使用者去找按鈕，手機版沒有那顆）
+            st_ = self._ytdlp_state()
+            if st_.get('inst') == 'running': return {'ok': False, 'message': f"正在下載剪輯工具（yt-dlp＋Deno）：{st_.get('inst_msg') or ''}，好了再按一次"}
+            return {'ok': False, 'need_ytdlp': True, 'message': '要先在 1060 下載 YouTube 工具（yt-dlp＋Deno，約 60 MB，從官方 GitHub）'}
         L = sorted(self._yt_linkmap().keys(), reverse=True)[:max(1, min(10, int(n or 3)))]
         if not L: return {'ok': False, 'message': '還沒有上傳好的 YouTube 場次'}
         S['ai_test'] = True
