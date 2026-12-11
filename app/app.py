@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.29"
+APP_VERSION = "1.4.30"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44568,6 +44568,9 @@ exit /b 1
             while not _app_closing() and self._hlp_base() and not self._hlp_role():
                 try:
                     r = self._hlp_http('helper/peer', data={'st': self._hlp_peer_stat()}, timeout=6)
+                    try:                                                        # V1.4.30 3060 上按「退回 1060 做」的場次 → 這台自己做、不再送
+                        for sid_ in (r or {}).get('back') or []: self._jh_S().setdefault('nohlp', set()).add(str(sid_))
+                    except Exception: pass
                     W = (r or {}).get('want') or {}
                     if W and float(W.get('t') or 0) > float(self.__dict__.get('_hlp_want_t') or 0):
                         self.__dict__['_hlp_want_t'] = float(W.get('t') or 0); d_ = {k: bool(W[k]) for k in ('stt', 'jh') if k in W}
@@ -44584,7 +44587,9 @@ exit /b 1
         """幫手這邊：收 1060 的狀態，回使用者在這邊勾的分擔."""
         st = d.get('st') if isinstance(d.get('st'), dict) else {}
         self.__dict__['_hlp_peer'] = dict(st, rx=time.time())
-        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}}
+        B = self.__dict__.get('_hlp_back') or {}
+        for k in [k for k, t in B.items() if time.time() - t > 86400]: B.pop(k, None)
+        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}, 'back': list(B)}
 
     def _hlp_want_set(self, d):
         """幫手這邊：勾／取消「分擔轉字幕」「分擔精華看動作」→ 1060 下次送狀態（15 秒內）時照做."""
@@ -44743,7 +44748,9 @@ exit /b 1
             P = []
             if c.get('stt') and (sq >= 20 or bk >= 100): P.append(f'轉字幕排隊 {sq} 場' + (f'（還有 {bk} 場等著補轉）' if bk else ''))
             if c.get('jh', True) is not False and jq >= 10: P.append(f'精華還有 {jq} 場')
-            if P: txt = '、'.join(P) + '，這台趕不上；可以按「⏰ 喚醒」叫 3060 來幫忙'
+            pc_ = self.__dict__.get('_hlp_pc')                                  # V1.4.30 3060 已經醒著在幫忙 → 不用提示
+            awake_ = bool(pc_ and pc_[1] and time.time() - float(pc_[0] or 0) < 300)
+            if P and not awake_: txt = '、'.join(P) + '，這台趕不上；可以按「⏰ 喚醒」叫 3060 來幫忙'
         self.__dict__['_hlp_whint'] = txt
         if txt and time.time() - float(self.__dict__.get('_hlp_whint_t') or 0) > 4 * 3600:
             self.__dict__['_hlp_whint_t'] = time.time()
@@ -44884,6 +44891,7 @@ exit /b 1
                     for k in range(len(q) - 1, -1, -1):
                         j_ = q[k]
                         if int(j_['sid']) in busy or (not j_.get('s') and str(j_.get('u') or '').lower() in nc): continue
+                        if str(j_['sid']) in self._jh_S().get('nohlp', set()): continue   # V1.4.30 你在 3060 按了「退回 1060 做」
                         job = q.pop(k); break
                 if not job: break
                 sid = int(job['sid'])
@@ -44934,7 +44942,7 @@ exit /b 1
                         if F0.get('b') and int(F0.get('v') or 0) >= 4: continue
                     except Exception: pass
                     with S['lk']:
-                        if sid in CL or sid == S.get('lsid') or sid in S.get('hbad', set()): continue
+                        if sid in CL or sid == S.get('lsid') or sid in S.get('hbad', set()) or str(sid) in S.get('nohlp', set()): continue
                         CL.add(sid); pick = (sid, u)
                     break
                 if not pick:
@@ -44964,7 +44972,7 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'jid': k, 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
                   for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
             hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)), 'who': x.get('who', ''), 'fn': x.get('fn', ''),
                      'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', ''), 'tk': 1 if (x.get('tk') or x.get('st') == 'taken') else 0}
@@ -45317,10 +45325,13 @@ exit /b 1
             else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
 
-    def _hlp_cancel(self, jid):
+    def _hlp_cancel(self, jid, back=False):
         x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
         if x:
             x['cancel'] = True
+            if back:                                                            # V1.4.30 你按「↩ 退回 1060 做」：記住這場，1060 下次送狀態時告訴它別再送來
+                x['msg'] = '你退回 1060 了'
+                if x.get('sid'): self.__dict__.setdefault('_hlp_back', {})[str(x['sid'])] = time.time()
             c = x.get('ctx') or {}; c['cancel'] = True
             p = c.get('proc')
             try:

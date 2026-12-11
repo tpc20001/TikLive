@@ -1075,7 +1075,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
         J(win._hlp_cap_set(d.get('cap'))); return True
     if name == 'helper/cancel':
-        J(win._hlp_cancel(str(d.get('id', '')))); return True
+        J(win._hlp_cancel(str(d.get('id', '')), back=bool(d.get('back', False)))); return True
     if name == 'helper/cfgset':                                          # V1.3.94 這台的幫手設定
         J(win._hlp_cfg_set(d)); return True
     if name == 'helper/peer':                                            # V1.4.03 1060 送狀態過來（要密碼）
