@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.46"
+APP_VERSION = "1.4.47"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13779,12 +13779,13 @@ class MainWindow(QMainWindow):
                         if PK: pk = round(max(0.0, min(fb - st - 0.5, max(PK)[1] - t_c)), 1)
                     except Exception: pk = None
                     it_ = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': kk_, 'pk': pk}
-                    if kk_.startswith('a'): it_['src'] = 'ai'                   # V1.4.42 AI 自己找到的
+                    if kk_[:1] in ('a', 'b'): it_['src'] = 'ai'                 # V1.4.42 AI 自己找到的（V1.4.47 起 b）
                     try:                                                        # V1.4.35 🤖 有 AI 結果就順便打分數
                         ai_ = self._jh_ai_judge(sid, t_c, t_c + (fb - st))
                         if ai_:
                             it_['ai'] = ai_; cf_ = self._jh_cfg()
-                            if cf_.get('ai_mode', 'mark') == 'hide' and ai_['p'] < float(cf_.get('ai_thr') or 0.4): it_['hid'] = 5
+                            if self._jh_ai_seated(ai_): it_['hid'] = 7                  # V1.4.47 坐著晃
+                            elif cf_.get('ai_mode', 'mark') == 'hide' and ai_['p'] < float(cf_.get('ai_thr') or 0.4): it_['hid'] = 5
                     except Exception: pass
                     self._jh_add(it_); n += 1
                 break
@@ -13918,8 +13919,11 @@ class MainWindow(QMainWindow):
             for i, ft in enumerate(kf.get('t') or []):
                 if ok(ft): KF.append((m(ft), kf['np'][i], kf['st'][i], kf['h'][i], {k: v[i] for k, v in C.items()}))
             for w in R.get('dn') or []:
+                ML_ = w.get('ml') or []                                         # V1.4.47 AI 元件 1.0.2 起：手腳「相對身體」的動作（坐椅子整個人晃不算）
                 for i, ft in enumerate(w.get('t') or []):
-                    if ok(ft): DN.append((m(ft), w['mv'][i], w['st'][i], w['np'][i]))
+                    if ok(ft):
+                        mv_ = ML_[i] if i < len(ML_) and ML_[i] is not None else (w['mv'][i] if not ML_ else None)
+                        DN.append((m(ft), mv_, w['st'][i], w['np'][i]))
             au = R.get('au') or {}
             for i in range(len(au.get('rms') or [])):
                 if ok(i): AU[int(m(i))] = (au['rms'][i], au['bt'][i] if i < len(au.get('bt') or []) else 0, au['mu'][i] if i < len(au.get('mu') or []) else 0)
@@ -13973,20 +13977,77 @@ class MainWindow(QMainWindow):
         for it in self._jh_load('items', {}).values():
             if it.get('k') == 'dance' and int(it.get('sid') or 0) == int(sid): occ.append((float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0)))
         out = []; best = None; nsh = 0
-        for a, b, _nm in TL['aw']:
+        W2 = []
+        for a, b, _nm in TL['aw']: W2.extend(self._jh_ai_refine(TL, float(a), float(b)))   # V1.4.47 大段 → 真的在跳的那幾十秒
+        ml = max(10.0, min(ml, 20.0))
+        for a, b in W2:
             a, b = float(a), float(b)
             if b - a < ml: nsh += 1; continue
             if any(min(b, y) - max(a, x) > 0.3 * (b - a) for x, y in occ): continue
             j = self._jh_ai_judge(sid, a, b, TL)
             if j and (best is None or j['p'] > best[0]): best = (j['p'], j.get('w', ''), j.get('x'), a, b)
-            if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'a')); occ.append((a, b))
+            if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'b')); occ.append((a, b))   # V1.4.47 新算法的 key 用 b
         if out: self._jh_log(f'#{sid} 🤖 AI 自己找到 {len(out)} 段（原本的方法沒抓到）')
         else:                                                                   # V1.4.44 沒找到也記為什麼（AI 挑了幾段、最高幾分、8 個數字），之後拿 LOG 調門檻
-            self._jh_log(f"#{sid} 🤖 AI 沒找到夠格的：挑了 {len(TL['aw'])} 段（太短 {nsh}）" + (f"，最高 {round(best[0] * 100)} 分 {int(best[3])}～{int(best[4])} 秒（{best[1]}；{best[2]}）" if best else ''))
+            self._jh_log(f"#{sid} 🤖 AI 沒找到夠格的：挑了 {len(TL['aw'])} 大段 → 手腳一直在動的 {len(W2)} 小段（太短 {nsh}）" + (f"，最高 {round(best[0] * 100)} 分 {int(best[3])}～{int(best[4])} 秒（{best[1]}；{best[2]}）" if best else ''))
         return out
+
+    def _jh_ai_seated(self, ai):
+        """V1.4.47 使用者 12/12：「明明坐著，只是一直轉辦公椅、左右搖擺…這個主播 25 場都有」→ AI 看到大部分時間是坐著（站著 < 0.25）、畫面有人 → 算不是跳舞."""
+        try:
+            x = ai.get('x') or []
+            return len(x) >= 6 and x[1] < 0.25 and x[5] < 0.5
+        except Exception: return False
+
+    def _jh_ai_refine(self, TL, a, b):
+        """V1.4.47 使用者 12/12 01:33「抓的 range 太廣…一整段十幾分鐘，跳舞可能就那二十秒…感覺是判別有問題」：
+        AI 挑的大段（站著／像跳舞就算）裡，用每秒 4 張的關節點找「手腳一直在大動、人站著、畫面 1～2 個人」的秒數：
+        每秒＝那秒的動作中位數；門檻＝max(0.022, 這場平常動作 30 百分位×3)；前後 5 秒裡 3 秒以上在動才算；隔 ≤6 秒的併起來；前後各留 2 秒.
+        回 [(開始, 結束)]（開播後秒數）. 沒有每秒 4 張的資料（舊結果）→ 不切（回空，寧可不剪也不要一大段）."""
+        D = [r for r in TL['dn'] if a <= r[0] <= b]
+        if len(D) < 20: return []
+        ALL = sorted(r[1] for r in TL['dn'] if r[1] is not None)
+        base = ALL[int(len(ALL) * 0.3)] if ALL else 0.0
+        thr = max(0.022, base * 3.0)
+        B = {}
+        for t, mv, st, np_ in D: B.setdefault(int(t), []).append((mv, st, np_))
+        S0, S1 = int(a), int(b); act = {}
+        for sec in range(S0, S1 + 1):
+            L = B.get(sec) or []
+            mv = sorted(x[0] for x in L if x[0] is not None)
+            if not mv: act[sec] = False; continue
+            m = mv[len(mv) // 2]; st = sum(x[1] for x in L) / len(L); npm = max(x[2] for x in L)
+            act[sec] = m >= thr and st >= 0.35 and 1 <= npm <= 2
+        sm = {sec: sum(1 for k in range(sec - 2, sec + 3) if act.get(k)) >= 3 for sec in act}
+        segs = []; cur = None
+        for sec in range(S0, S1 + 1):
+            if sm.get(sec):
+                if cur and sec - cur[1] <= 6: cur[1] = sec
+                else:
+                    if cur: segs.append(cur)
+                    cur = [sec, sec]
+        if cur: segs.append(cur)
+        return [(max(a, x - 2.0), min(b, y + 3.0)) for x, y in segs if y - x >= 6]
 
     def _jh_ai_recut(self, S, t_end):
         """V1.4.42 已經做過精華的 AD 場次，後來才有 AI 結果的 → 再跑一次找跳舞（原本剪過的不重剪，只補 AI 找到的）. 每輪最多做到時間到."""
+        CF = self._jh_cfg()
+        if int(CF.get('aiv') or 0) < 2:                                         # V1.4.47 舊算法 AI 自己剪的（一整段十幾分鐘）藏起來（檔案留著），用新算法重找
+            I = self._jh_load('items', {}); D0 = self._jh_load('done', {}); nh = 0; ys = set()
+            with S['lk']:
+                for x in I.values():
+                    if x.get('src') in ('ai', 'yt') and x.get('k') == 'dance' and not x.get('hid') and int(x.get('fb') or 0) <= 0:
+                        x['hid'] = 6; nh += 1
+                        if x.get('src') == 'yt': ys.add((int(x.get('sid') or 0), str(x.get('u') or '')))
+                for v in D0.values(): v.pop('ai_cut', None)
+                CF['aiv'] = 2
+            self._jh_save('items'); self._jh_save('done'); self._jh_save('cfg')
+            for sid_, u_ in ys:
+                try: self._jh_ai_yt_items(sid_, u_)
+                except Exception: pass
+            try: self._jh_ai_apply(None, rescore=True)                          # 原本方法找到、AI 看是坐著晃的 → 藏起來
+            except Exception: pass
+            self._jh_log(f'🤖 AI 找段落改新算法（只取手腳一直在動的那幾十秒）：舊的 {nh} 支藏起來、重找')
         D = self._jh_load('done', {}); G = self._jh_grades(); todo = []
         try: aid = self._jh_d() / 'ai'; L = sorted(aid.glob('*.json'), key=lambda p_: p_.stat().st_mtime, reverse=True)
         except Exception: L = []
@@ -14021,8 +14082,8 @@ class MainWindow(QMainWindow):
     def _jh_ai_rule(self, x):
         """還沒學到你的口味時的打分數（規則）：手腳動 40%＋CLIP 25%＋站著 20%＋節拍 15%；幾乎沒動、PK、沒人扣很多."""
         clip, stand, move, beat, pk, none, h, music = x
-        p = 0.25 * min(1.0, clip * 1.3) + 0.2 * stand + 0.4 * move + 0.15 * beat   # 雲端測試：照片裡站著不動的人 CLIP 也說像跳舞 → 手腳有沒有在動最重要
-        if move < 0.15: p *= 0.6
+        p = 0.15 * min(1.0, clip * 1.3) + 0.2 * stand + 0.5 * move + 0.15 * beat   # V1.4.47 CLIP 對站著的人也說像跳舞 → 再降；手腳一直在動最重要
+        if move < 0.3: p *= 0.5
         if pk > 0.5: p *= 0.4
         if none > 0.5: p *= 0.3
         if h < 0.25 and stand < 0.3: p *= 0.7                                   # 人很小又沒站著（遠景、背景）
@@ -14094,6 +14155,10 @@ class MainWindow(QMainWindow):
                     ai = dict(ai); ai['p'], ai['m'] = self._jh_ai_score(ai['x'], em)
                 it['ai'] = ai; n += 1
                 if int(it.get('fb') or 0) > 0: continue                         # 你按過 👍 的永遠不藏
+                if self._jh_ai_seated(ai):                                      # V1.4.47 AI 看到一直坐著（坐辦公椅晃）→ 不管哪個模式都藏（hid＝7，檔案留著）
+                    if not it.get('hid'): it['hid'] = 7
+                    continue
+                if it.get('hid') == 7: it.pop('hid', None)
                 if mode == 'hide' and ai['p'] < thr and not it.get('hid'): it['hid'] = 5
                 elif it.get('hid') == 5 and (mode != 'hide' or ai['p'] >= thr): it.pop('hid', None)
         if n: self._jh_save('items')
@@ -14153,7 +14218,7 @@ class MainWindow(QMainWindow):
         A = [x for x in D if x.get('ai')]; M = self._jh_ai_model(); c = self._jh_cfg()
         try: na = len(list((self._jh_d() / 'ai').glob('*.json')))
         except Exception: na = 0
-        return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5),
+        return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5), 'seated': sum(1 for x in D if x.get('hid') == 7),
                 'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
                 'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_wait': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test_wait')),
                 'ytdlp': (lambda y_, st_: {'ready': bool(y_[0] and y_[1]), 'yt': bool(y_[0]), 'deno': bool(y_[1]), 'inst': st_.get('inst') or '', 'msg': st_.get('inst_msg') or '', 'pct': st_.get('inst_pct'), 'lab': st_.get('inst_lab') or ''})(self._ytdlp_paths(), self._ytdlp_state()), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
@@ -14325,14 +14390,16 @@ class MainWindow(QMainWindow):
             for k_, b64 in (R.get('th') or {}).items():
                 try: TH[float(y_.get('ra') or 0) + float(k_)] = (b64, y_)
                 except Exception: pass
-        for a, b, nm in TL['aw']:
-            if b - a < ml or f'y{int(a)}' in have: continue
+        ml = max(10.0, min(ml, 20.0))
+        for a0, b0, nm in TL['aw']:
+          for a, b in self._jh_ai_refine(TL, float(a0), float(b0)):          # V1.4.47 只取真的在跳的那幾十秒
+            if b - a < ml or f'z{int(a)}' in have: continue
             y_ = ((A.get('files') or {}).get(nm) or {}).get('yt') or {}
             if not y_.get('vid'): continue
             ai = self._jh_ai_judge(sid, a, b, TL)
             if not ai or ai['p'] < thr: continue
             s0 = max(0, int(a - float(y_.get('ra') or 0)))
-            it = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'sc': ai['p'], 'key': f'y{int(a)}',
+            it = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'sc': ai['p'], 'key': f'z{int(a)}',
                   'ai': ai, 'src': 'yt', 'ytv': {'id': y_['vid'], 's': s0, 'e': s0 + int(b - a) + 1}}
             self._jh_add(it); n += 1
             try:                                                                # 封面：離段落中間最近的那張
