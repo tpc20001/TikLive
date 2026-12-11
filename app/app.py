@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.39"
+APP_VERSION = "1.4.40"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14097,7 +14097,7 @@ class MainWindow(QMainWindow):
 
     # ----- 舊場次補跑（電腦裡還有 MP4 的；YouTube 上的見 _hlp_ai_yt）-----
     def _hlp_ai_cands(self, local=True):
-        """還沒有 AI 結果的 AD 場次（精華做過了）：local＝MP4 還在這台；不然＝只剩 YouTube. 新的先. 最多看 30 天."""
+        """還沒有 AI 結果的 AD 場次（精華做過了）：local＝MP4 還在這台；不然＝只剩 YouTube. 新的先（V1.4.40 不限天數）."""
         D = self._jh_load('done', {}); S = self._jh_S(); nohlp = S.get('nohlp', set()); out = []
         try: VB = self._vb_index() or {}
         except Exception: VB = {}
@@ -14105,8 +14105,7 @@ class MainWindow(QMainWindow):
             try: sid = int(k)
             except Exception: continue
             if v.get('g') != 'AD' or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue
-            if time.time() - float(v.get('t') or 0) > 30 * 86400: continue
-            if self._jh_ai_p(sid).exists(): continue
+            if self._jh_ai_p(sid).exists(): continue                          # V1.4.40 使用者：以前的 AD 全部拿來給 AI 看（不限 30 天，影片還在就補）
             fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
             has = bool(fs) and all(f.exists() for f in fs)
             if local and has: out.append((float(v.get('t') or 0), sid, str(v.get('u') or ''), fs))
