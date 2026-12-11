@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.47"
+APP_VERSION = "1.4.48"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14008,7 +14008,7 @@ class MainWindow(QMainWindow):
         if len(D) < 20: return []
         ALL = sorted(r[1] for r in TL['dn'] if r[1] is not None)
         base = ALL[int(len(ALL) * 0.3)] if ALL else 0.0
-        thr = max(0.022, base * 3.0)
+        thr = max(0.022, base * 3.0); big = max(0.035, base * 4.5)                # V1.4.48 big＝很大的動作（幾秒就算）
         B = {}
         for t, mv, st, np_ in D: B.setdefault(int(t), []).append((mv, st, np_))
         S0, S1 = int(a), int(b); act = {}
@@ -14016,18 +14016,20 @@ class MainWindow(QMainWindow):
             L = B.get(sec) or []
             mv = sorted(x[0] for x in L if x[0] is not None)
             if not mv: act[sec] = False; continue
-            m = mv[len(mv) // 2]; st = sum(x[1] for x in L) / len(L); npm = max(x[2] for x in L)
-            act[sec] = m >= thr and st >= 0.35 and 1 <= npm <= 2
-        sm = {sec: sum(1 for k in range(sec - 2, sec + 3) if act.get(k)) >= 3 for sec in act}
+            m = mv[len(mv) // 2]; mx = mv[-1]; st = sum(x[1] for x in L) / len(L); npm = max(x[2] for x in L)
+            ok_ = st >= 0.35 and 1 <= npm <= 2
+            act[sec] = 2 if (ok_ and mx >= big) else 1 if (ok_ and m >= thr) else 0
+        # 一秒算「在跳」：那秒有很大的動作，或前後 5 秒裡 3 秒以上手腳一直在動
+        hit = sorted(sec for sec in act if act[sec] == 2 or sum(1 for k in range(sec - 2, sec + 3) if act.get(k)) >= 3)
+        # V1.4.48 使用者 12/12：「大動作只有兩秒…過了三十秒又兩秒…中間其實都是在跳舞，結果被你刪掉了，這樣也不行」→ 隔 30 秒內的接成一段
         segs = []; cur = None
-        for sec in range(S0, S1 + 1):
-            if sm.get(sec):
-                if cur and sec - cur[1] <= 6: cur[1] = sec
-                else:
-                    if cur: segs.append(cur)
-                    cur = [sec, sec]
+        for sec in hit:
+            if cur and sec - cur[1] <= 30: cur[1] = sec; cur[2] += 1
+            else:
+                if cur: segs.append(cur)
+                cur = [sec, sec, 1]
         if cur: segs.append(cur)
-        return [(max(a, x - 2.0), min(b, y + 3.0)) for x, y in segs if y - x >= 6]
+        return [(max(a, x - 3.0), min(b, y + 4.0)) for x, y, n in segs if n >= 4 and y - x >= 4]   # 至少 4 秒有在跳
 
     def _jh_ai_recut(self, S, t_end):
         """V1.4.42 已經做過精華的 AD 場次，後來才有 AI 結果的 → 再跑一次找跳舞（原本剪過的不重剪，只補 AI 找到的）. 每輪最多做到時間到."""
@@ -14174,7 +14176,14 @@ class MainWindow(QMainWindow):
             em = None
             try: em = list(_st.unpack('<512e', base64.b64decode(ai['e']))) if ai.get('e') else None
             except Exception: em = None
-            (G if fb > 0 else B).append((ai['x'], em))
+            if not it.get('ai_tp'): (G if fb > 0 else B).append((ai['x'], em))
+        for it in I.values():                                                   # V1.4.48 你標出「真正在跳的地方」：標的＝對、剩下的＝不是
+            for o_, L_ in ((it.get('ai_tp'), G), *((n_, B) for n_ in (it.get('ai_tn') or []))):
+                if not o_ or not o_.get('x'): continue
+                em = None
+                try: em = list(_st.unpack('<512e', base64.b64decode(o_['e']))) if o_.get('e') else None
+                except Exception: em = None
+                L_.append((o_['x'], em))
         M = {'n': [len(G), len(B)], 't': round(time.time())}
         if len(G) >= 8 and len(B) >= 8:
             def mean(L):
@@ -14493,6 +14502,46 @@ class MainWindow(QMainWindow):
         threading.Thread(target=self._hlp_ai_lane, name='TikLiveHlpAi', daemon=True).start()
 
     # ---------- V1.2.81 回饋、看動作曲線、用新靈敏度重找、合集 ----------
+    def _jh_trim(self, id_, a=None, b=None):
+        """V1.4.48 POST jh/trim：使用者在一段裡標出「真正在跳的地方」（a、b＝這段影片裡的秒數；都空＝清掉）.
+        → 記在片段 trim；拿來學：標的那段當 👍、剩下夠長的當 👎（AI 學口味用）；標得比整段短很多 → 這位找跳舞的靈敏度調嚴一點（原本的方法）.
+        使用者：「讓我去選這個片段…哪邊是真的我需要的，然後他再去修正說應該是 1.0 還是 1.1 還是 0.5」."""
+        S = self._jh_S(); id_ = str(id_ or ''); msg = '已記下'
+        with S['lk']:
+            I = self._jh_load('items', {}); it = I.get(id_)
+            if not it: return {'ok': False, 'message': '找不到這一段'}
+            d = float(it.get('d') or 0)
+            if a is None or b is None or str(a) == '' or str(b) == '':
+                it.pop('trim', None); it.pop('ai_tp', None); it.pop('ai_tn', None); self._jh_save('items'); return {'ok': True, 'message': '清掉了'}
+            a = max(0.0, min(d, float(a))); b = max(0.0, min(d, float(b)))
+            if b - a < 2: return {'ok': False, 'message': '太短了（至少 2 秒）'}
+            it['trim'] = [round(a, 1), round(b, 1)]
+            if int(it.get('fb') or 0) <= 0: it['fb'] = 1; it.pop('hid', None)    # 標了＝這段裡有跳舞
+        sid = int(it.get('sid') or 0); t0 = float(it.get('t') or 0); u = str(it.get('u') or '')
+        try:                                                                    # AI：標的那段＝對、前後剩下 ≥ 8 秒的＝不是
+            TL = self._jh_ai_tl(sid)
+            if TL:
+                jp = self._jh_ai_judge(sid, t0 + a, t0 + b, TL)
+                if jp: it['ai_tp'] = {k: jp[k] for k in ('x', 'e') if k in jp}
+                neg = [(t0, t0 + a)] if a >= 8 else []
+                if d - b >= 8: neg.append((t0 + b, t0 + d))
+                tn = []
+                for x_, y_ in neg:
+                    jn = self._jh_ai_judge(sid, x_, y_, TL)
+                    if jn: tn.append({k: jn[k] for k in ('x', 'e') if k in jn})
+                if tn: it['ai_tn'] = tn
+        except Exception: pass
+        self._jh_save('items')
+        f = (b - a) / max(1.0, d)
+        if it.get('k') == 'dance' and it.get('src') not in ('ai', 'yt') and f < 0.6:   # 原本的方法抓太長 → 嚴一點
+            c = self._jh_cfg(); s0 = float((c.get('sens') or {}).get(u) or 1.0); s1 = round(max(0.3, s0 * (0.95 if f > 0.3 else 0.9)), 2)
+            if s1 != s0:
+                with S['lk']: c.setdefault('sens', {})[u] = s1
+                self._jh_save('cfg'); msg += f'；這段只有 {round(f * 100)}% 在跳 → 這位找跳舞的靈敏度 {s0:.2f} → {s1:.2f}（嚴一點，下一場開始用）'
+        try: self._jh_ai_retrain_soon()
+        except Exception: pass
+        return {'ok': True, 'message': msg, 'trim': it.get('trim')}
+
     def _jh_fb(self, id_, v):
         """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消."""
         try: self._jh_ai_retrain_soon()                                         # V1.4.35 🤖 學你的口味

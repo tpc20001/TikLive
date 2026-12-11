@@ -7969,7 +7969,8 @@ function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
   let h=`<div class="jhW"><div class="jhUH"><button class="jhBtn" data-ja="back">← 全部主播</button>${jhAvHtml(u,name,false,0)}<b>${jhE(name)}</b>${g?`<i style="font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px;background:${G[1]}">${G[0]}</i>`:""}<span class="jhGrow"></span>
 ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播</button>`:""}${nw?`<button class="jhBtn" data-ja="seenall">✔ 全部標成看過（${nw}）</button>`:""}</div>`;
-  if(JHG[g]&&g!=="S"&&d)h+=`<div class="jhSt">💃 找跳舞的靈敏度：<input type="range" min="0.5" max="2" step="0.1" value="${d.sens||1}" data-jr="sens" style="vertical-align:middle;width:140px"> <b class="jhSv">${(+(d.sens||1)).toFixed(1)}</b>（越大抓越多；從下一場開始用）</div>`;
+  if(JHG[g]&&g!=="S"&&d){const sv=+(d.sens||1),sw=sv<0.8?"嚴：只抓很明顯的，可能漏掉一些":sv>1.25?"鬆：多抓一點，會有比較多不是跳舞的":"一般";   /* V1.4.48 使用者：「靈敏度 1.0 我根本不知道怎麼調」 */
+    h+=`<div class="jhSt">💃 找跳舞：<small>嚴</small> <input type="range" min="0.5" max="2" step="0.1" value="${sv}" data-jr="sens" style="vertical-align:middle;width:140px"> <small>鬆</small> <b class="jhSv">${sv.toFixed(1)}</b> · ${sw}<br><small>不用自己調：看片時按 👎（不是跳舞）會自動嚴一點；按「✂ 標出真正在跳的地方」，標得比整段短也會自動嚴一點。調了從下一場開始用，或按「🔄 用現在的靈敏度重找」。</small></div>`;}
   if(!d){R.innerHTML=h+`<div class="jhSt">讀取中…</div></div>`;return;}
   {const P=d.proc||{};h+=`<div class="jhSt">處理過 ${(P.done||0)+(P.none||0)} 場${P.none?`（${P.none} 場${g==="S"?"沒有手機錄屏":"沒有影片"}）`:""}${d.q?` · 還有 ${d.q} 場在排`:""}${P.err?` · ${P.err} 場失敗`:""}</div>`;}
   {const HS=jhHlByU()[u]||[];JH.hlL=HS;if(HS.length){const nn=HS.filter(x=>!x.seen).length;h+=`<div class="jhSs">✨ 精選・跳舞<small>${HS.length} 段${nn?` · 沒看過 ${nn}`:""}</small><button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-ja="hlu">▶ 連續看</button></div><div class="jhHlL">${jhHlCards(HS)}</div>`;}
@@ -7981,7 +7982,7 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
     h+=`<div class="jhSs">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")} 開播`:"#"+s.sid}<small>${s.items.length} 段 · #${s.sid}</small>${g==="S"&&ng>=2&&!hasC?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jc="${s.sid}">🎞 接成合集</button>`:""}${g&&g!=="S"?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jr2="${s.sid}" title="用存著的動作數字重新判斷（不用重掃）；舊的段落藏起來">🔄 用現在的靈敏度重找</button>`:""}</div>${g&&g!=="S"?`<canvas class="jhMo" data-ms="${s.sid}" title="這場的動作：灰＝下半部動多少、橘＝會被當成跳舞的段落、藍＝已經剪的"></canvas>`:""}<div class="jhCl">`;
     for(const x of s.items){const gift=x.k==="gift";
       const combo=x.k==="combo";h+=`<button class="jhK${x.seen?"":" nw"}" data-ji="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">${combo?"🎞 合集":gift?"🎁 禮物":x.k==="talk"?jhE(x.lab||"💬 有趣的話"):x.src==="yt"?"▶ YouTube 跳舞":x.src==="ai"?"🤖 AI 找到的跳舞":"💃 跳舞"}${x.fb>0?" 👍":""}${x.ai?` <b class="jhAi" style="color:${x.ai.p>=.6?"#4ade80":x.ai.p>=.4?"#fbbf24":"#f87171"}" title="${jhE(x.ai.w||"")}">🤖${Math.round(x.ai.p*100)}</b>`:""}</span><span class="du">${jhT(x.d)}</span>${x.seen?"":'<span class="nb">NEW</span>'}
-<span class="tx"><b>${combo?`${x.n||""} 段接成一支 · 💎 ${(x.dia||0).toLocaleString()}`:gift?jhE(x.gn||"禮物")+` · 💎 ${(x.dia||0).toLocaleString()}`:x.k==="talk"?`「${jhE(x.tx||"")}」`:`跳舞 ${jhT(x.d)}`}</b><small>${combo?"整場的禮物精華":"開播後 "+jhT(x.t)}${gift&&x.who?" · "+jhE(x.who):""}${x.k==="dance"&&x.sc?` · ${x.sc>=8?"🔥🔥🔥":x.sc>=4?"🔥🔥":"🔥"}`:""}${x.rh!=null&&x.rh>=0.3?` · 🎵 有節奏`:""}${x.ai&&x.ai.w?`<br>🤖 ${jhE(x.ai.w)}`:""}</small></span></button>`;k++;}
+<span class="tx"><b>${combo?`${x.n||""} 段接成一支 · 💎 ${(x.dia||0).toLocaleString()}`:gift?jhE(x.gn||"禮物")+` · 💎 ${(x.dia||0).toLocaleString()}`:x.k==="talk"?`「${jhE(x.tx||"")}」`:`跳舞 ${jhT(x.d)}`}</b><small>${combo?"整場的禮物精華":"開播後 "+jhT(x.t)}${gift&&x.who?" · "+jhE(x.who):""}${x.k==="dance"&&x.sc?` · ${x.sc>=8?"🔥🔥🔥":x.sc>=4?"🔥🔥":"🔥"}`:""}${x.rh!=null&&x.rh>=0.3?` · 🎵 有節奏`:""}${x.ai&&x.ai.w?`<br>🤖 ${jhE(x.ai.w)}`:""}${x.trim?` · ✂ 已標 ${Math.round(x.trim[1]-x.trim[0])} 秒`:""}</small></span></button>`;k++;}
     h+=`</div>`;}
   R.innerHTML=h+`</div>`;jhMoLoad();}
 async function jhMoLoad(){const cs=[...(JH.root?JH.root.querySelectorAll("canvas.jhMo"):[])].slice(0,8);for(const c of cs){const sid=c.dataset.ms;let j=JH.mo&&JH.mo[sid];
@@ -7991,6 +7992,19 @@ function jhMoDraw(c,j,sid){const r=c.getBoundingClientRect(),dpr=window.devicePi
   const P=j.pts,t1=Math.max(60,P[P.length-1][0]+10),X=t=>t/t1*W;g.fillStyle="rgba(255,160,60,.35)";for(const s of j.segs||[])g.fillRect(X(s[0]),0,Math.max(2,X(s[1])-X(s[0])),H);
   for(const p of P){const v=Math.min(1,p[1]/12),e=Math.min(1,p[2]/(j.k||8));g.fillStyle=`rgba(${Math.round(120+135*e)},${Math.round(170-60*e)},200,.9)`;g.fillRect(X(p[0]),H-v*(H-4),Math.max(1,W/P.length),v*(H-4));}
   const ss=(JH.ud&&JH.ud.sessions||[]).find(x=>String(x.sid)===String(sid));g.fillStyle="#4dc9ff";for(const x of (ss&&ss.items)||[])if(x.k==="dance")g.fillRect(X(x.t),0,Math.max(2,X(x.t+x.d)-X(x.t)),3);}
+/* V1.4.48 ✂ 標出真正在跳的地方：播到開始按「從這裡」、播到結束按「到這裡」、存 → 只播那段、AI 學、原本方法的靈敏度自動調 */
+function jhTrimUi(V){const x=JH.L[JH.i];if(!x)return;let p=V.querySelector(".jhTr");if(p){p.remove();return;}const vd=V.querySelector("video");
+  if(x.ytv&&x.ytv.id){if(typeof toast==="function")toast("YouTube 的片段先不能標（之後再做）");return;}
+  p=document.createElement("div");p.className="jhTr";p.style.cssText="padding:8px 10px;background:rgba(20,24,32,.95);color:#fff;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center";
+  let a=(x.trim||[])[0],b=(x.trim||[])[1];const f=s=>s==null?"—":`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+  const draw=()=>{p.innerHTML=`<b>✂ 真正在跳的地方</b><span>${f(a)} → ${f(b)}</span><button data-t="a">⏮ 從這裡開始</button><button data-t="b">到這裡結束 ⏭</button><button data-t="s">💾 存</button><button data-t="c">清掉</button><button data-t="x">✕</button><small style="flex-basis:100%;opacity:.75">播到開始跳的地方按「從這裡開始」，播到跳完按「到這裡結束」，再按存。AI 會照你標的學，下一次抓得更準。</small>`;};
+  draw();V.insertBefore(p,V.querySelector(".bar"));
+  p.onclick=async e=>{const t=e.target.closest("[data-t]");if(!t)return;e.stopPropagation();const k=t.dataset.t;
+    if(k==="a"){a=+vd.currentTime.toFixed(1);if(b!=null&&b<=a)b=null;draw();}else if(k==="b"){b=+vd.currentTime.toFixed(1);if(a==null)a=0;draw();}
+    else if(k==="x")p.remove();
+    else if(k==="c"){const r=await jhPost("/api/pc/jh/trim",{id:x.id});delete x.trim;a=b=null;draw();if(typeof toast==="function")toast((r&&r.message)||"");}
+    else if(k==="s"){if(a==null||b==null||b-a<2){if(typeof toast==="function")toast("先標開始和結束（至少 2 秒）");return;}
+      const r=await jhPost("/api/pc/jh/trim",{id:x.id,a,b});if(r&&r.ok){x.trim=r.trim;x.fb=1;try{jhFbBtn(V,x);}catch(e){}p.remove();vd.currentTime=x.trim[0];vd.play().catch(()=>{});}if(typeof toast==="function")toast((r&&r.message)||"");}};}
 function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub]");if(!b)return;
   if(b.dataset.jhl!=null){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,+b.dataset.jhl,(JH.hl||{}).lab);return;}   /* V1.4.00 精選段落：從這段開始連續看 */
   if(b.dataset.jub){if(typeof hlBlockPost==="function")hlBlockPost("u",b.dataset.jub,false).then(j=>{if(typeof toast==="function")toast((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||""));jhLoad(true);});return;}
@@ -8037,11 +8051,12 @@ function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};let ov=document.getElementById("jh
     const r=await jhPost("/api/pc/jh/cfg",d);if(r&&r.message&&typeof toast==="function")toast(r.message);ov.remove();jhLoad(true);};}
 let JHSN=[],JHSNt=0;function jhSeen(id){JHSN.push(id);clearTimeout(JHSNt);JHSNt=setTimeout(()=>{const ids=JHSN.splice(0);if(ids.length)jhPost("/api/pc/jh/seen",{ids});},1500);}
 function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.length-1,i));let V=document.getElementById("jhV");
-  if(!V){V=document.createElement("div");V.id="jhV";V.innerHTML=`<video playsinline controls autoplay></video><div class="bar"><button data-jv="x">✕</button><button data-jv="p">◀ 上一段</button><button data-jv="n">下一段 ▶</button><span class="ttl"></span><button data-jv="up" title="對，是跳舞">👍</button><button data-jv="dn" title="不是跳舞：藏起來，這位的靈敏度降一點">👎</button><button data-jv="rp" title="看這一場的回放（從這一段開始）">↗ 回放</button><button data-jv="dl" title="存到手機／電腦">⬇</button><button data-jv="a">連播</button></div>`;
+  if(!V){V=document.createElement("div");V.id="jhV";V.innerHTML=`<video playsinline controls autoplay></video><div class="bar"><button data-jv="x">✕</button><button data-jv="p">◀ 上一段</button><button data-jv="n">下一段 ▶</button><span class="ttl"></span><button data-jv="up" title="對，是跳舞">👍</button><button data-jv="dn" title="不是跳舞：藏起來，這位的靈敏度降一點">👎</button><button data-jv="cut" title="標出這段裡真正在跳的地方（AI 會學）">✂ 標</button><button data-jv="rp" title="看這一場的回放（從這一段開始）">↗ 回放</button><button data-jv="dl" title="存到手機／電腦">⬇</button><button data-jv="a">連播</button></div>`;
     document.body.appendChild(V);document.body.classList.add("jhvOn");const vd=V.querySelector("video");vd.onended=()=>{if(JH.auto&&JH.i<JH.L.length-1)jhOpen(JH.i+1);};
     V.onclick=e=>{const b=e.target.closest("[data-jv]");if(!b)return;const k=b.dataset.jv;if(k==="x")jhClose();else if(k==="p")jhOpen(JH.i-1);else if(k==="n")jhOpen(JH.i+1);else if(k==="a"){JH.auto=!JH.auto;b.classList.toggle("on",JH.auto);}else if(k==="rp"){const x=JH.L[JH.i];if(!x)return;const t=Math.max(0,Math.floor(x.t>0?x.t:0));
       if(typeof openHist==="function"&&typeof PAGES!=="undefined"){jhClose();setTimeout(()=>{try{openHist(x.sid,(JH.ud&&JH.ud.name)||x.u||"","",t,"");}catch(err){}},80);}
       else{jhClose(true);try{location.replace("#rp/"+x.sid+(t?"/"+t:""));}catch(err){location.hash="#rp/"+x.sid;}}}
+    else if(k==="cut"){jhTrimUi(V);}
     else if(k==="dl"){const x=JH.L[JH.i];if(!x)return;const a=document.createElement("a");a.href=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}&dl=1`;a.download="";document.body.appendChild(a);a.click();a.remove();}
     else if(k==="up"||k==="dn"){const x=JH.L[JH.i];if(!x)return;const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);x.fb=v;
       jhPost("/api/pc/jh/fb",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});jhFbBtn(V,x);if(v<0){JH.L.splice(JH.i,1);if(!JH.L.length){jhClose();jhLoad(true);}else jhOpen(Math.min(JH.i,JH.L.length-1));}}};
@@ -8050,7 +8065,10 @@ function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.l
   const x=L[JH.i],vd=V.querySelector("video");let yf=V.querySelector("iframe.jhYt");if(yf)yf.remove();
   if(x.ytv&&x.ytv.id){try{vd.pause();}catch(e){}vd.removeAttribute("src");vd.style.display="none";yf=document.createElement("iframe");yf.className="jhYt";yf.allow="autoplay; encrypted-media; fullscreen";yf.setAttribute("allowfullscreen","");   /* V1.4.35 🤖 YouTube 舊場次：直接從那個時間播 */
     yf.style.cssText="flex:1;min-height:0;width:100%;border:0;background:#000";yf.src=`https://www.youtube-nocookie.com/embed/${encodeURIComponent(x.ytv.id)}?start=${x.ytv.s|0}&end=${x.ytv.e|0}&autoplay=1&playsinline=1&rel=0`;V.insertBefore(yf,V.firstChild);}
-  else{vd.style.display="";vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.play().catch(()=>{});}
+  else{vd.style.display="";vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.play().catch(()=>{});
+    {const tp=V.querySelector(".jhTr");if(tp)tp.remove();}
+    vd.onloadedmetadata=()=>{if(x.trim&&x.trim[0]>0)try{vd.currentTime=x.trim[0];}catch(e){}};   /* V1.4.48 標過的只播那段 */
+    vd.ontimeupdate=()=>{if(x.trim&&vd.currentTime>=x.trim[1]){vd.pause();if(JH.auto&&JH.i<JH.L.length-1)jhOpen(JH.i+1);}};}
   {const dl=V.querySelector('[data-jv="dl"]');if(dl)dl.hidden=!!(x.ytv&&x.ytv.id);}
   V.querySelector(".ttl").textContent=`${JH.i+1}/${L.length}${x.name?" · "+x.name:""}${x.ai?" · 🤖"+Math.round(x.ai.p*100):""} · ${x.k==="combo"?"🎞 合集 "+(x.n||"")+" 段 💎"+(x.dia||0):x.k==="gift"?"🎁 "+(x.gn||"禮物")+" 💎"+(x.dia||0):x.k==="talk"?(x.lab||"💬")+"「"+(x.tx||"")+"」":"💃 跳舞 "+jhT(x.d)}${x.t>=0?" · 開播後 "+jhT(x.t):""}`;V.querySelector('[data-jv="a"]').classList.toggle("on",JH.auto);jhFbBtn(V,x);
   if(!x.seen){x.seen=true;jhSeen(x.id);}}

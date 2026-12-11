@@ -1276,6 +1276,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'vb/clip/cfg': J(dict(win._clip_set_cfg(d.get('cfg') or {}), ok=True)); return True
     if name == 'vb/clip/star': J(win._clip_star(int(d.get('sid') or 0), str(d.get('f') or ''), bool(d.get('on')))); return True
     if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
+    if name == 'jh/trim': J(win._jh_trim(d.get('id'), d.get('a'), d.get('b'))); return True                              # V1.4.48 標出真正在跳的地方（要密碼）
     if name == 'jh/fb': J(win._jh_fb(d.get('id'), d.get('v'))); return True                                             # V1.2.81 👍／👎（要密碼）
     if name == 'jh/redo': J(win._jh_redo(d.get('sid'))); return True                                                     # V1.2.81 用現在的靈敏度重找這場（要密碼）
     if name == 'jh/combo': J(win._jh_combo(d.get('sid'))); return True                                                   # V1.2.81 接成合集（要密碼）
