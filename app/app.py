@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.44"
+APP_VERSION = "1.4.45"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14156,7 +14156,7 @@ class MainWindow(QMainWindow):
         return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5),
                 'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
                 'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_wait': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test_wait')),
-                'ytdlp': (lambda y_, st_: {'ready': bool(y_[0] and y_[1]), 'inst': st_.get('inst') or '', 'msg': st_.get('inst_msg') or ''})(self._ytdlp_paths(), self._ytdlp_state()), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
+                'ytdlp': (lambda y_, st_: {'ready': bool(y_[0] and y_[1]), 'yt': bool(y_[0]), 'deno': bool(y_[1]), 'inst': st_.get('inst') or '', 'msg': st_.get('inst_msg') or '', 'pct': st_.get('inst_pct'), 'lab': st_.get('inst_lab') or ''})(self._ytdlp_paths(), self._ytdlp_state()), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
 
     # ----- 舊場次補跑（電腦裡還有 MP4 的；YouTube 上的見 _hlp_ai_yt）-----
     def _hlp_ai_cands(self, local=True):
@@ -14392,7 +14392,8 @@ class MainWindow(QMainWindow):
         if not (y and dn):                                                      # V1.4.41 直接問要不要裝（之前叫使用者去找按鈕，手機版沒有那顆）
             st_ = self._ytdlp_state()
             if st_.get('inst') == 'running': return {'ok': False, 'message': f"正在下載剪輯工具（yt-dlp＋Deno）：{st_.get('inst_msg') or ''}，好了再按一次"}
-            return {'ok': False, 'need_ytdlp': True, 'message': '要先在 1060 下載 YouTube 工具（yt-dlp＋Deno，約 60 MB，從官方 GitHub）'}
+            fl_ = f"（上次沒裝成：{str(st_.get('inst_msg') or '')[2:80]}）" if st_.get('inst') == 'fail' else ''
+            return {'ok': False, 'need_ytdlp': True, 'message': f'要先在 1060 下載 YouTube 工具（yt-dlp＋Deno，約 60 MB，從官方 GitHub）{fl_}'}
         L = sorted(self._yt_linkmap().keys(), reverse=True)[:max(1, min(10, int(n or 3)))]
         if not L: return {'ok': False, 'message': '還沒有上傳好的 YouTube 場次'}
         S['ai_test'] = True
@@ -15993,6 +15994,7 @@ class MainWindow(QMainWindow):
                             b = r.read(1 << 20)
                             if not b: break
                             fo.write(b); got += len(b); st['inst_msg'] = f'下載 {label}：{got / 1e6:.0f}' + (f' / {tot / 1e6:.0f} MB' if tot else ' MB')
+                            st['inst_pct'] = round(got / tot * 100) if tot else None; st['inst_lab'] = label   # V1.4.45 進度條
                     os.replace(str(tmp), str(out))
                 get('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe', d / 'yt-dlp.exe', 'yt-dlp')
                 z = d / 'deno.zip'; get('https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip', z, 'Deno')
