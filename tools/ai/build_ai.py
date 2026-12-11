@@ -1,5 +1,5 @@
 """雲端打包 TikLive AI 判斷元件（.github/workflows/ai.yml 叫）：
-1) 下載模型（找人 YOLOX-tiny、姿勢 RTMPose-s：OpenMMLab，Apache-2.0；CLIP ViT-B/32：Xenova 轉的 ONNX）
+1) 下載模型（找人 YOLOX-tiny、姿勢 RTMPose-s：OpenMMLab，Apache-2.0；CLIP ViT-B/32：Xenova 轉的 ONNX，fp32；fp16 那版新的 onnxruntime 載不進來）
 2) 用 CLIP 文字模型先把「跳舞／坐著聊天／分割畫面…」算成向量 → models/prompts.json（執行時不用文字模型）
 3) PyInstaller 打包 tlm_ai.exe（onnxruntime-directml：任何 DX12 顯示卡，不用裝 CUDA）
 4) 自我測試：合成影片跑一遍；拿一張有人的照片確認「找人」真的找得到
@@ -18,7 +18,7 @@ OMM = 'https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/'
 URLS = {
     'person': OMM + 'yolox_tiny_8xb8-300e_humanart-6f3252f9.zip',
     'pose': OMM + 'rtmpose-s_simcc-body7_pt-body7_420e-256x192-acd4a1ef_20230504.zip',
-    'clip': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_fp16.onnx',
+    'clip': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx',
     'clip_text': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx',
     'tok': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json',
 }
