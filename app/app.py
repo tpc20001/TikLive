@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.35"
+APP_VERSION = "1.4.36"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45846,7 +45846,9 @@ exit /b 1
 
     def _ai_pub(self):
         S = self._ai_st(); ex = self._ai_exe(); I = self._ai_info() if ex else None
-        ok = bool(ex and I and I.get('ver') and all((I.get('models') or {}).values()))
+        try: vo = tuple(int(v) for v in str((I or {}).get('ver') or '0').split('.')) >= (1, 0, 1)   # 1.0.0 沒有「自己挑段落」→ 要更新
+        except Exception: vo = False
+        ok = bool(ex and I and I.get('ver') and vo and all((I.get('models') or {}).values()))
         return {'ok': ok, 'have': bool(ex), 'ver': (I or {}).get('ver', ''), 'dev': (I or {}).get('dev', ''), 'err': (I or {}).get('err', ''),
                 'inst': S.get('inst', ''), 'msg': S.get('msg', ''), 'pct': S.get('pct', 0)}
 
@@ -45859,8 +45861,17 @@ exit /b 1
             import urllib.request, zipfile
             d = self._ai_dir(); d.mkdir(parents=True, exist_ok=True); zp = d / '_dl.zip'
             try:
-                rq = urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/releases?per_page=50', headers={'User-Agent': 'TikLive', 'Accept': 'application/vnd.github+json'})
-                with urllib.request.urlopen(rq, timeout=60) as r: RL = json.loads(r.read().decode('utf-8'))
+                hd = {'User-Agent': 'TikLive', 'Accept': 'application/vnd.github+json'}
+                rq = urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/git/matching-refs/tags/ai-v', headers=hd)   # V1.4.36 先找 ai-v 標籤（程式版本發很多，releases 第一頁會被擠掉）
+                with urllib.request.urlopen(rq, timeout=60) as r: TG = [str(x.get('ref', '')).rsplit('/', 1)[-1] for x in json.loads(r.read().decode('utf-8'))]
+                def vk(t):
+                    try: return tuple(int(x) for x in t[4:].split('.'))
+                    except Exception: return (0,)
+                RL = []
+                for tg in sorted(TG, key=vk, reverse=True)[:3]:
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/releases/tags/{tg}', headers=hd), timeout=60) as r: RL.append(json.loads(r.read().decode('utf-8')))
+                    except Exception: continue
                 best = None
                 for rl in RL:
                     tg = str(rl.get('tag_name') or '')
