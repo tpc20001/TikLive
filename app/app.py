@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.33"
+APP_VERSION = "1.4.34"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45530,6 +45530,15 @@ exit /b 1
             self.__dict__['_kvm_stall_seen'] = n_
         except Exception: pass
         if self._kvm_alive() and self.__dict__.get('_kvm_sig') == sig: return
+        if self.__dict__.get('_kvm_sig') == sig:                                # V1.4.34 同一個設定一直死掉重開：一小時最多 6 次
+            B = [t for t in (self.__dict__.get('_kvm_boom') or []) if time.time() - t < 3600]; self.__dict__['_kvm_boom'] = B
+            if len(B) >= 6:
+                if not self.__dict__.get('_kvm_boom_said'):
+                    self.__dict__['_kvm_boom_said'] = True
+                    try: self._wd_log('🖱 無邊界滑鼠小程式一小時內停了 6 次 → 先不重開，下一個小時再試')
+                    except Exception: pass
+                self.__dict__['_kvm_why'] = '滑鼠小程式一小時內停了 6 次，先休息（下一個小時再試；LOG 有紀錄）'; return
+            B.append(time.time()); self.__dict__['_kvm_boom_said'] = False
         self._kvm_launch(w, sig)
 
     def _kvm_launch(self, w, sig):
