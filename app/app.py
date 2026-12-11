@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.34"
+APP_VERSION = "1.4.35"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13775,7 +13775,14 @@ class MainWindow(QMainWindow):
                         PK = [(sum(bb[4:8]), tt) for tt, bb in zip(F['t'], F['b']) if a <= tt <= b and len(bb) >= 8]
                         if PK: pk = round(max(0.0, min(fb - st - 0.5, max(PK)[1] - t_c)), 1)
                     except Exception: pk = None
-                    self._jh_add({'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}', 'pk': pk}); n += 1
+                    it_ = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': f'd{int(a)}', 'pk': pk}
+                    try:                                                        # V1.4.35 🤖 有 AI 結果就順便打分數
+                        ai_ = self._jh_ai_judge(sid, t_c, t_c + (fb - st))
+                        if ai_:
+                            it_['ai'] = ai_; cf_ = self._jh_cfg()
+                            if cf_.get('ai_mode', 'mark') == 'hide' and ai_['p'] < float(cf_.get('ai_thr') or 0.4): it_['hid'] = 5
+                    except Exception: pass
+                    self._jh_add(it_); n += 1
                 break
         return ('done', n)
 
@@ -13862,9 +13869,430 @@ class MainWindow(QMainWindow):
         finally:
             S['busy'] = False; S['cur'] = ''; S['lsid'] = None
 
+
+    # ================= V1.4.35 🤖 本地 AI 判斷跳舞：1060 這邊（收結果、打分數、學你的 👍👎）=================
+    # 資料：_DB_SSD\jh\ai\場次.json {'v':1,'files':{檔名: tlm_ai 結果}}；判斷結果寫在精華片段的 'ai'：{'p' 0～1, 'w' 理由, 'x' 8 個數字, 'e' CLIP 平均向量}
+    # 模式（精華設定）：ai_mode＝'mark' 只標分數（預設，先小規模試）／'hide' 分數低於 ai_thr 的藏起來（hid＝5，檔案留著、可以再打開）
+    AI_FX = ('clip', 'stand', 'move', 'beat', 'pk', 'none', 'h', 'music')
+
+    def _jh_ai_p(self, sid): return self._jh_d() / 'ai' / f'{int(sid)}.json'
+
+    def _jh_ai_load(self, sid):
+        try: return json.loads(self._jh_ai_p(sid).read_text(encoding='utf-8'))
+        except Exception: return None
+
+    def _jh_ai_put(self, sid, nm, ai, yt=None):
+        """存一支影片（檔名）的 AI 結果；yt＝YouTube 那種（沒有本機檔）：{'url','vid','off'}."""
+        if not isinstance(ai, dict): return
+        p = self._jh_ai_p(sid)
+        with self._jh_S()['lk']:
+            A = self._jh_ai_load(sid) or {'v': 1, 'files': {}}
+            if yt: ai = dict(ai, yt=yt)
+            A.setdefault('files', {})[str(nm)] = ai; A['t'] = round(time.time())
+            try:
+                p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(A), encoding='utf-8'); os.replace(tp, p)
+            except Exception as ex: self._jh_log(f'#{sid} AI 結果存不了：{ex}')
+
+    def _jh_ai_tl(self, sid, A=None):
+        """把每支影片的 AI 結果換成「開播後第幾秒」：kf（關鍵格）、dn（段落每秒 4 張）、au（每秒聲音）、e10（每 10 秒的 CLIP 向量）、aw（AI 自己挑的段落）."""
+        import base64, struct as _st
+        A = A or self._jh_ai_load(sid)
+        if not A or not A.get('files'): return None
+        try: rng = self._hist_ranges(sid) or []
+        except Exception: rng = []
+        RM = {nm: (ra, rb, off) for ra, rb, nm, off in rng}
+        KF = []; DN = []; AU = {}; E10 = []; AW = []
+        for nm, R in (A.get('files') or {}).items():
+            if R.get('yt'): ra, rb, off = float(R['yt'].get('ra') or 0), float(R['yt'].get('ra') or 0) + float(R.get('dur') or 0), 0.0
+            elif nm in RM: ra, rb, off = RM[nm]; ra, rb, off = float(ra), float(rb), float(off)
+            else: continue
+            ok = lambda ft: off - 1 <= ft <= off + (rb - ra) + 2
+            m = lambda ft: ra + ft - off
+            kf = R.get('kf') or {}; C = kf.get('clip') or {}
+            for i, ft in enumerate(kf.get('t') or []):
+                if ok(ft): KF.append((m(ft), kf['np'][i], kf['st'][i], kf['h'][i], {k: v[i] for k, v in C.items()}))
+            for w in R.get('dn') or []:
+                for i, ft in enumerate(w.get('t') or []):
+                    if ok(ft): DN.append((m(ft), w['mv'][i], w['st'][i], w['np'][i]))
+            au = R.get('au') or {}
+            for i in range(len(au.get('rms') or [])):
+                if ok(i): AU[int(m(i))] = (au['rms'][i], au['bt'][i] if i < len(au.get('bt') or []) else 0, au['mu'][i] if i < len(au.get('mu') or []) else 0)
+            e = kf.get('e10') or {}
+            try:
+                raw = base64.b64decode(e.get('d') or ''); n = len(raw) // 1024
+                for j, k10 in enumerate((e.get('k') or [])[:n]):
+                    ft = k10 * 10 + 5
+                    if ok(ft): E10.append((m(ft), list(_st.unpack_from('<512e', raw, j * 1024))))
+            except Exception: pass
+            for a_, b_ in R.get('aw') or []:
+                if ok(a_): AW.append((m(a_), m(b_), nm))
+        KF.sort(key=lambda r: r[0]); DN.sort(key=lambda r: r[0]); E10.sort(key=lambda r: r[0])
+        return {'kf': KF, 'dn': DN, 'au': AU, 'e10': E10, 'aw': sorted(AW)}
+
+    def _jh_ai_feat(self, TL, a, b):
+        """這一段（開播後 a～b 秒）的 8 個數字＋CLIP 平均向量：
+        clip＝CLIP 覺得像跳舞（跳舞／(跳舞＋坐＋站)）、stand＝主角站著、move＝手腳動多少、beat＝聲音有節拍、pk＝兩個人以上的比例、none＝沒人的比例、h＝主角佔畫面多高、music＝像音樂."""
+        K = [r for r in TL['kf'] if a <= r[0] <= b]
+        if not K: return None
+        n = len(K)
+        cd = [r[4].get('dance', 0) / max(1e-6, r[4].get('dance', 0) + r[4].get('sit', 0) + r[4].get('stand', 0)) for r in K if r[4]]
+        clip = sum(cd) / len(cd) if cd else 0.0
+        pk = sum(1 for r in K if r[1] >= 2) / n; none = sum(1 for r in K if r[1] == 0) / n
+        pkc = [r[4].get('pk', 0) for r in K if r[4]]
+        if pkc and sum(pkc) / len(pkc) > 0.4: pk = max(pk, sum(pkc) / len(pkc))
+        stand = sum(r[2] for r in K) / n; h = sum(r[3] for r in K) / n
+        D = [r for r in TL['dn'] if a <= r[0] <= b]
+        mv = [r[1] for r in D if r[1] is not None]
+        if D:
+            stand = max(stand, sum(r[2] for r in D) / len(D)) if len(D) >= 8 else stand
+        move = min(1.0, (sorted(mv)[len(mv) // 2] if mv else 0.0) / 0.05) if mv else stand * 0.5   # 每 0.25 秒動 5% 身高以上＝很明顯在動（之後用你的 👍👎 校正）
+        U = [TL['au'][s] for s in range(int(a), int(b) + 1) if s in TL['au']]
+        beat = min(1.0, (sum(u[1] for u in U) / len(U)) / 0.35) if U else 0.0
+        music = (sum(u[2] for u in U) / len(U)) if U else 0.0
+        E = [e for t, e in TL['e10'] if a - 5 <= t <= b + 5]
+        em = None
+        if E:
+            em = [sum(c) / len(E) for c in zip(*E)]; nn = math.sqrt(sum(v * v for v in em)) or 1.0; em = [v / nn for v in em]
+        x = [round(v, 4) for v in (clip, stand, move, beat, pk, none, h, music)]
+        return x, em
+
+    def _jh_ai_rule(self, x):
+        """還沒學到你的口味時的打分數（規則）：手腳動 40%＋CLIP 25%＋站著 20%＋節拍 15%；幾乎沒動、PK、沒人扣很多."""
+        clip, stand, move, beat, pk, none, h, music = x
+        p = 0.25 * min(1.0, clip * 1.3) + 0.2 * stand + 0.4 * move + 0.15 * beat   # 雲端測試：照片裡站著不動的人 CLIP 也說像跳舞 → 手腳有沒有在動最重要
+        if move < 0.15: p *= 0.6
+        if pk > 0.5: p *= 0.4
+        if none > 0.5: p *= 0.3
+        if h < 0.25 and stand < 0.3: p *= 0.7                                   # 人很小又沒站著（遠景、背景）
+        return round(max(0.0, min(1.0, p)), 3)
+
+    def _jh_ai_why(self, x):
+        clip, stand, move, beat, pk, none, h, music = x
+        W = []
+        if pk > 0.5: W.append('👥 PK／兩個人')
+        if none > 0.5: W.append('🚫 常常沒人')
+        if stand >= 0.5: W.append('🧍 站著')
+        elif stand < 0.25: W.append('🪑 多半坐著')
+        if move >= 0.5: W.append('💃 手腳動很多')
+        elif move < 0.2: W.append('手腳沒什麼動')
+        if beat >= 0.5: W.append('🎵 有節拍')
+        if clip >= 0.5: W.append('CLIP 像跳舞')
+        return '・'.join(W[:4])
+
+    def _jh_ai_model(self):
+        M = self.__dict__.get('_jh_aim')
+        if M is None:
+            try: M = json.loads((self._jh_d() / 'ai_model.json').read_text(encoding='utf-8'))
+            except Exception: M = {}
+            self.__dict__['_jh_aim'] = M
+        return M
+
+    def _jh_ai_score(self, x, em):
+        """有學過你的 👍👎（各 8 個以上）→ 用學到的（8 個數字＋跟你按 👍／👎 的畫面有多像）；不然用規則."""
+        M = self._jh_ai_model(); r = self._jh_ai_rule(x)
+        if not M.get('w'): return r, 'rule'
+        sg = 0.0
+        if em and M.get('g') and M.get('b'):
+            sg = sum(a * b for a, b in zip(em, M['g'])) - sum(a * b for a, b in zip(em, M['b']))
+        f = list(x) + [sg * 10, r, 1.0]
+        z = sum(w * v for w, v in zip(M['w'], f))
+        return round(1 / (1 + math.exp(-max(-30, min(30, z)))), 3), 'learn'
+
+    def _jh_ai_judge(self, sid, a, b, TL=None):
+        TL = TL or self._jh_ai_tl(sid)
+        if not TL: return None
+        r = self._jh_ai_feat(TL, a, b)
+        if not r: return None
+        x, em = r; p, how = self._jh_ai_score(x, em)
+        import base64, struct as _st
+        o = {'p': p, 'w': self._jh_ai_why(x), 'x': x, 'm': how}
+        if em: o['e'] = base64.b64encode(_st.pack('<512e', *em)).decode()
+        return o
+
+    def _jh_ai_apply(self, sid=None, rescore=False):
+        """把 AI 分數寫到這場（sid＝None：全部有 AI 的）的跳舞片段；模式是「藏起來」就把分數低的藏起來（hid＝5），分數高回來的再打開."""
+        import base64, struct as _st
+        S = self._jh_S(); c = self._jh_cfg(); mode = c.get('ai_mode', 'mark'); thr = float(c.get('ai_thr') or 0.4); n = 0
+        TLs = {}
+        with S['lk']:
+            I = self._jh_load('items', {})
+            for it in I.values():
+                if it.get('k') != 'dance' or (sid is not None and int(it.get('sid') or 0) != int(sid)): continue
+                ai = it.get('ai')
+                if ai is None or (sid is not None and not rescore):
+                    s_ = int(it.get('sid') or 0)
+                    if s_ not in TLs: TLs[s_] = self._jh_ai_tl(s_)
+                    if not TLs[s_]: continue
+                    ai = self._jh_ai_judge(s_, float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0), TLs[s_])
+                    if not ai: continue
+                elif rescore and ai.get('x'):
+                    em = None
+                    try: em = list(_st.unpack('<512e', base64.b64decode(ai['e']))) if ai.get('e') else None
+                    except Exception: em = None
+                    ai = dict(ai); ai['p'], ai['m'] = self._jh_ai_score(ai['x'], em)
+                it['ai'] = ai; n += 1
+                if int(it.get('fb') or 0) > 0: continue                         # 你按過 👍 的永遠不藏
+                if mode == 'hide' and ai['p'] < thr and not it.get('hid'): it['hid'] = 5
+                elif it.get('hid') == 5 and (mode != 'hide' or ai['p'] >= thr): it.pop('hid', None)
+        if n: self._jh_save('items')
+        return n
+
+    def _jh_ai_train(self):
+        """用你按過 👍／👎 的跳舞片段（有 AI 數字的）學：邏輯迴歸（純 Python，幾百筆一下就好）＋ 👍、👎 各自的平均畫面向量. 各 8 筆以上才用."""
+        import base64, struct as _st
+        I = self._jh_load('items', {}); G = []; B = []
+        for it in I.values():
+            ai = it.get('ai') or {}; fb = int(it.get('fb') or 0)
+            if it.get('k') != 'dance' or not fb or not ai.get('x'): continue
+            em = None
+            try: em = list(_st.unpack('<512e', base64.b64decode(ai['e']))) if ai.get('e') else None
+            except Exception: em = None
+            (G if fb > 0 else B).append((ai['x'], em))
+        M = {'n': [len(G), len(B)], 't': round(time.time())}
+        if len(G) >= 8 and len(B) >= 8:
+            def mean(L):
+                L = [e for _x, e in L if e]
+                if not L: return None
+                v = [sum(c) / len(L) for c in zip(*L)]; nn = math.sqrt(sum(a * a for a in v)) or 1.0; return [a / nn for a in v]
+            g, b = mean(G), mean(B); M['g'] = g; M['b'] = b
+            def fx(x, em):
+                sg = (sum(p * q for p, q in zip(em, g)) - sum(p * q for p, q in zip(em, b))) if (em and g and b) else 0.0
+                return list(x) + [sg * 10, self._jh_ai_rule(x), 1.0]
+            X = [fx(x, e) for x, e in G] + [fx(x, e) for x, e in B]; Y = [1.0] * len(G) + [0.0] * len(B)
+            wg = len(B) / max(1, len(G)); W_ = [wg] * len(G) + [1.0] * len(B)          # 兩邊數量不一樣時平衡一下
+            w = [0.0] * len(X[0]); lr = 0.5; lam = 0.01
+            for _ in range(600):
+                gr = [0.0] * len(w)
+                for f, y, sw in zip(X, Y, W_):
+                    z = sum(a * c for a, c in zip(w, f)); pr = 1 / (1 + math.exp(-max(-30, min(30, z))))
+                    for j in range(len(w)): gr[j] += sw * (pr - y) * f[j]
+                w = [w[j] - lr * (gr[j] / len(X) + lam * w[j]) for j in range(len(w))]
+            ok = sum(1 for f, y in zip(X, Y) if (sum(a * c for a, c in zip(w, f)) > 0) == (y > 0.5))
+            M['w'] = [round(v, 5) for v in w]; M['acc'] = round(ok / len(X), 3)
+        try: (self._jh_d() / 'ai_model.json').write_text(json.dumps(M), encoding='utf-8')
+        except Exception: pass
+        self.__dict__['_jh_aim'] = M
+        return M
+
+    def _jh_ai_retrain_soon(self):
+        """按了 👍／👎 → 20 秒後（連續按的併成一次）背景重新學、重算全部分數."""
+        def run():
+            time.sleep(20)
+            if time.time() - float(self.__dict__.get('_jh_ai_rt') or 0) < 19: return
+            try:
+                M = self._jh_ai_train(); self._jh_ai_apply(None, rescore=True)
+                if M.get('w'): self._jh_log(f"🤖 AI 學了你的 👍 {M['n'][0]}／👎 {M['n'][1]}，自己對照的準確率 {round(M.get('acc', 0) * 100)}%")
+            except Exception as ex: self._jh_log(f'🤖 AI 學習失敗：{ex}')
+        self.__dict__['_jh_ai_rt'] = time.time()
+        threading.Thread(target=run, name='TikLiveAiLearn', daemon=True).start()
+
+    def _jh_ai_stat(self):
+        I = self._jh_load('items', {}); D = [x for x in I.values() if x.get('k') == 'dance']
+        A = [x for x in D if x.get('ai')]; M = self._jh_ai_model(); c = self._jh_cfg()
+        try: na = len(list((self._jh_d() / 'ai').glob('*.json')))
+        except Exception: na = 0
+        return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5),
+                'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
+                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
+
+    # ----- 舊場次補跑（電腦裡還有 MP4 的；YouTube 上的見 _hlp_ai_yt）-----
+    def _hlp_ai_cands(self, local=True):
+        """還沒有 AI 結果的 AD 場次（精華做過了）：local＝MP4 還在這台；不然＝只剩 YouTube. 新的先. 最多看 30 天."""
+        D = self._jh_load('done', {}); S = self._jh_S(); nohlp = S.get('nohlp', set()); out = []
+        try: VB = self._vb_index() or {}
+        except Exception: VB = {}
+        for k, v in D.items():
+            try: sid = int(k)
+            except Exception: continue
+            if v.get('g') != 'AD' or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue
+            if time.time() - float(v.get('t') or 0) > 30 * 86400: continue
+            if self._jh_ai_p(sid).exists(): continue
+            fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
+            has = bool(fs) and all(f.exists() for f in fs)
+            if local and has: out.append((float(v.get('t') or 0), sid, str(v.get('u') or ''), fs))
+        if not local:                                                           # YouTube 上有、這台沒有 MP4 的 AD 場次（不管以前精華做過沒）
+            G = self._jh_grades(); seen = set()
+            for sid in sorted(self._yt_linkmap().keys(), reverse=True):
+                if sid in seen or str(sid) in nohlp or self._jh_ai_p(sid).exists(): continue
+                seen.add(sid)
+                fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
+                if fs and all(f.exists() for f in fs): continue
+                try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
+                except Exception: u = ''
+                if u and G.get(u) == 'AD': out.append((float(sid), sid, u, []))
+        out.sort(reverse=True)
+        return out
+
+    def _hlp_ai_lane(self):
+        """V1.4.35 🤖 1060 這邊的 AI 補跑線：3060 醒著、裝好 AI 元件 → 一場一場把還在這台的 MP4 傳過去只跑 AI（一次只傳一個，跟精華線共用）；
+        做完了換 YouTube 上的舊場次（只傳網址，3060 邊讀邊看）."""
+        S = self.__dict__.setdefault('_hlp_s', {})
+        try:
+            for local in (True, False):
+                if not local and self._jh_cfg().get('ai_yt', True) is False: break
+                C = self._hlp_ai_cands(local)
+                if not local: S['ai_ytq'] = len(C)
+                for _t, sid, u, fs in C[:200]:
+                    if _app_closing(): return
+                    info = self._hlp_ping()
+                    if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: return
+                    if local: ok = self._hlp_remote_ai(fs, sid, u)
+                    else: ok = self._hlp_ai_yt(sid, u)
+                    if ok:
+                        self._jh_ai_apply(sid, rescore=True)
+                        if not local: self._jh_ai_yt_items(sid, u)
+                    elif ok is None: return                                     # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
+        finally:
+            S['ai_cur'] = ''; self.__dict__['_hlp_al_run'] = False
+
+    def _hlp_ai_win(self, sid, ra, rb, off):
+        """這支影片要仔細看（每秒 4 張）的段落：這場已經剪出來的跳舞片段，換成影片裡的秒數（前後多 5 秒）."""
+        W = []
+        for it in self._jh_load('items', {}).values():
+            if it.get('k') != 'dance' or int(it.get('sid') or 0) != int(sid): continue
+            a = float(it.get('t') or 0) - 5; b = a + float(it.get('d') or 0) + 10
+            if b < ra or a > rb: continue
+            W.append(f'{max(0.0, off + max(a, ra) - ra):.1f}-{off + min(b, rb) - ra:.1f}')
+        return ','.join(W[:60])
+
+    def _hlp_remote_ai(self, paths, sid, u):
+        """把這場的 MP4 一支一支傳給 3060 只跑 AI；回 True（全部有結果）／False（這場不行，跳過）／None（幫手出事，整條線先停）."""
+        S = self.__dict__.setdefault('_hlp_s', {}); CH = 16 << 20
+        try: rng = {nm: (float(ra), float(rb), float(off)) for ra, rb, nm, off in (self._hist_ranges(sid) or [])}
+        except Exception: rng = {}
+        got = 0
+        for i, pth in enumerate(paths):
+            nm = pth.name
+            if nm not in rng: continue
+            try:
+                size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
+                S['ai_cur'] = f'#{sid} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
+                with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:
+                    while off < size:
+                        t_ = time.time()
+                        while self._jh_scan_pause(drv):
+                            if _app_closing() or time.time() - t_ > 900: return None
+                            time.sleep(2)
+                        b = fh.read(CH)
+                        r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                        if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
+                        off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
+                        el = time.time() - tb
+                        if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
+                ra, rb, of = rng[nm]
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 #{sid} @{u} {i + 1}/{len(paths)}'[:80],
+                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of)}, timeout=60)
+                if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+                S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'
+                res = self._hlp_ai_wait(jid)
+                if res is None: return None
+                if res: self._jh_ai_put(sid, nm, res); got += 1
+            except Exception as ex:
+                S['last_err'] = str(ex)[:120]; self._jh_log(f'@{u} #{sid} 🤖 AI 補跑沒成功：{ex}')
+                return None if ('幫手' in str(ex) or '連' in str(ex)) else False
+        if got: self._jh_log(f'@{u} #{sid} 🤖 3060 的 AI 看完 {got} 支')
+        return got > 0
+
+    def _hlp_ai_wait(self, jid, limit=4 * 3600):
+        """等 3060 的 AI 做完：回結果 dict／{}（沒結果）／None（幫手不見了）."""
+        t1 = time.time(); miss = 0
+        while not _app_closing():
+            time.sleep(5)
+            try: r = self._hlp_http(f'helper/stt?id={jid}', timeout=60); miss = 0
+            except Exception:
+                miss += 1
+                if miss >= 12: return None
+                continue
+            st = r.get('st')
+            if st in ('run', 'wait'):
+                if time.time() - t1 > limit:
+                    try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
+                    except Exception: pass
+                    return {}
+                continue
+            if st == 'done' and isinstance(r.get('ai'), dict): return r['ai']
+            if st == 'gone': return None
+            self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(r.get('message') or st)[:120]
+            return {}
+        return None
+
+
+    def _hlp_ai_yt(self, sid, u):
+        """V1.4.35 🤖 只剩 YouTube 的舊場次：1060 用 yt-dlp 拿 360P 的串流網址（不下載），交給 3060 的 AI 邊讀邊看；回 True／False／None（幫手出事）."""
+        S = self.__dict__.setdefault('_hlp_s', {})
+        y, dn = self._ytdlp_paths()
+        if not (y and dn): S['ai_cur'] = '🤖 YouTube 舊場次：這台還沒裝 yt-dlp（「YouTube 上傳」頁按「安裝剪輯工具」）'; return False
+        L = sorted(self._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2]))
+        if not L: return False
+        got = 0
+        for i, (L0, url, _k) in enumerate(L):
+            S['ai_cur'] = f'#{sid} @{u} 🤖 問 YouTube 要 360P 串流 {i + 1}/{len(L)}'
+            try:
+                r = subprocess.run([str(y), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', '18/b[height<=480][vcodec^=avc1]/b[height<=480]/w', '-j', url],
+                                   capture_output=True, text=True, errors='replace', timeout=180, **_no_window_kwargs(idle=True))
+                J = json.loads((r.stdout or '').strip().splitlines()[-1])
+                su = str(J.get('url') or ''); du = float(J.get('duration') or 0)
+                if not su: raise RuntimeError(((r.stderr or '').strip().splitlines() or ['拿不到網址'])[-1][:160])
+            except Exception as ex:
+                self._jh_log(f'@{u} #{sid} 🤖 YouTube 串流網址拿不到：{ex}'); continue
+            try:
+                r = self._hlp_http('helper/aiurl', data={'url': su, 'dur': du, 'label': f'🤖▶ #{sid} @{u} {i + 1}/{len(L)}'[:80],
+                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
+                if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+            except Exception as ex:
+                S['last_err'] = str(ex)[:120]; return None
+            S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 YouTube {i + 1}/{len(L)}'
+            res = self._hlp_ai_wait(r['id'], limit=5 * 3600)
+            if res is None: return None
+            if res:
+                m_ = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
+                self._jh_ai_put(sid, f'yt{i + 1}', res, yt={'url': url, 'vid': m_.group(1) if m_ else '', 'ra': float(L0)}); got += 1
+        if got: self._jh_log(f'@{u} #{sid} 🤖 YouTube 上的 {got} 部看完了')
+        return got > 0
+
+    def _jh_ai_yt_items(self, sid, u):
+        """YouTube 舊場次：AI 自己挑的段落裡，分數夠的做成精華片段（沒有影片檔：點開直接從 YouTube 那個時間播；封面是 AI 截的小圖）."""
+        import base64
+        A = self._jh_ai_load(sid); TL = self._jh_ai_tl(sid, A)
+        if not TL: return 0
+        c = self._jh_cfg(); thr = max(0.5, float(c.get('ai_thr') or 0.4)); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)
+        have = self._jh_keys(sid); n = 0
+        TH = {}
+        for nm, R in (A.get('files') or {}).items():
+            y_ = R.get('yt') or {}
+            for k_, b64 in (R.get('th') or {}).items():
+                try: TH[float(y_.get('ra') or 0) + float(k_)] = (b64, y_)
+                except Exception: pass
+        for a, b, nm in TL['aw']:
+            if b - a < ml or f'y{int(a)}' in have: continue
+            y_ = ((A.get('files') or {}).get(nm) or {}).get('yt') or {}
+            if not y_.get('vid'): continue
+            ai = self._jh_ai_judge(sid, a, b, TL)
+            if not ai or ai['p'] < thr: continue
+            s0 = max(0, int(a - float(y_.get('ra') or 0)))
+            it = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'sc': ai['p'], 'key': f'y{int(a)}',
+                  'ai': ai, 'src': 'yt', 'ytv': {'id': y_['vid'], 's': s0, 'e': s0 + int(b - a) + 1}}
+            self._jh_add(it); n += 1
+            try:                                                                # 封面：離段落中間最近的那張
+                mid = (a + b) / 2; k2 = min(TH, key=lambda q: abs(q - mid)) if TH else None
+                if k2 is not None and abs(k2 - mid) < 60:
+                    d = self._jh_d() / 'th'; d.mkdir(parents=True, exist_ok=True); (d / f"{it['id']}.jpg").write_bytes(base64.b64decode(TH[k2][0]))
+            except Exception: pass
+        if n: self._jh_log(f'@{u} #{sid} 🤖 從 YouTube 找到 {n} 段跳舞')
+        return n
+
+    def _hlp_ai_lane_start(self, info):
+        if self.__dict__.get('_hlp_al_run') or not (info or {}).get('ai', {}).get('ok'): return
+        c = self._jh_cfg()
+        if c.get('ai', True) is False or not c.get('on', True): return
+        self.__dict__['_hlp_al_run'] = True
+        threading.Thread(target=self._hlp_ai_lane, name='TikLiveHlpAi', daemon=True).start()
+
     # ---------- V1.2.81 回饋、看動作曲線、用新靈敏度重找、合集 ----------
     def _jh_fb(self, id_, v):
         """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消."""
+        try: self._jh_ai_retrain_soon()                                         # V1.4.35 🤖 學你的口味
+        except Exception: pass
         S = self._jh_S(); id_ = str(id_ or '')
         with S['lk']:
             I = self._jh_load('items', {}); it = I.get(id_)
@@ -14066,6 +14494,12 @@ class MainWindow(QMainWindow):
         with S['lk']:
             if 'on' in d: c['on'] = bool(d['on'])
             if 'a_on' in d: c['a_on'] = bool(d['a_on'])
+            if 'ai' in d: c['ai'] = bool(d['ai'])                                # V1.4.35 🤖
+            if 'ai_yt' in d: c['ai_yt'] = bool(d['ai_yt'])
+            if d.get('ai_mode') in ('mark', 'hide'): c['ai_mode'] = d['ai_mode']
+            if 'ai_thr' in d:
+                try: c['ai_thr'] = round(max(0.05, min(0.95, float(d['ai_thr']))), 2)
+                except Exception: pass
             for k, lo, hi in (('s_min', 1, 100000), ('days', 1, 30), ('min_len', 15, 600), ('min_free', 5, 2000), ('cpu_max', 30, 100)):
                 if k in d:
                     try: c[k] = max(lo, min(hi, int(d[k])))
@@ -14074,6 +14508,7 @@ class MainWindow(QMainWindow):
                 try: c.setdefault('sens', {})[str(d['u'])] = round(max(0.3, min(3.0, float(d['sens']))), 2)
                 except Exception: pass
         self._jh_save('cfg')
+        if 'ai_mode' in d or 'ai_thr' in d: threading.Thread(target=lambda: self._jh_ai_apply(None, rescore=True), name='TikLiveAiApply', daemon=True).start()
         if d.get('now') and not S['busy']: S['t'] = 0; self._jh_tick()
         return {'ok': True, 'message': '已存' + ('，開始跑一輪' if d.get('now') else '')}
 
@@ -44447,7 +44882,8 @@ exit /b 1
                         off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
-                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
+                ai_ = '1' if ((info.get('ai') or {}).get('ok') and self._jh_cfg().get('ai', True) is not False) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI
+                r = self._hlp_http('helper/start', data={'ai': ai_, 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
             self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
@@ -44468,6 +44904,7 @@ exit /b 1
                     left.pop(nm, None)
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
+                        if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -44526,7 +44963,7 @@ exit /b 1
             self.__dict__['_hlp_peer_run'] = True; threading.Thread(target=self._hlp_peer_loop, name='TikLiveHlpPeer', daemon=True).start()
         c = self._hlp_cfg(); w_stt = bool(c.get('stt')); w_jh = c.get('jh', True) is not False
         if not (w_stt or w_jh): return
-        if (not w_stt or self.__dict__.get('_hlp_sl_run')) and (not w_jh or self.__dict__.get('_hlp_jl_run')): return
+        if (not w_stt or self.__dict__.get('_hlp_sl_run')) and (not w_jh or self.__dict__.get('_hlp_jl_run')) and (not w_jh or self.__dict__.get('_hlp_al_run')): return
         self.__dict__['_hlp_lane_chk'] = True
         def chk():
             try:
@@ -44540,6 +44977,7 @@ exit /b 1
                     threading.Thread(target=self._hlp_push_ffmpeg, name='TikLiveHlpFf', daemon=True).start()
                 if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True):
                     self.__dict__['_hlp_jl_run'] = True; threading.Thread(target=self._hlp_jh_lane, name='TikLiveHlpJh', daemon=True).start()
+                if w_jh and info.get('jh'): self._hlp_ai_lane_start(info)       # V1.4.35 🤖 舊場次補跑 AI
             except Exception: pass
             finally: self.__dict__['_hlp_lane_chk'] = False
         threading.Thread(target=chk, name='TikLiveHlpChk', daemon=True).start()
@@ -44981,7 +45419,7 @@ exit /b 1
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
             return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
-                    'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
+                    'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'ai': self._ai_pub(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
     def _hlp_up(self, jid, off, size, body):
@@ -45008,7 +45446,9 @@ exit /b 1
             return {'ok': True, 'got': cur + len(body)}
 
     def _hlp_start(self, jid, size, kind='stt', label='', meta=None):
-        meta = {k: str(v)[:120] for k, v in (meta or {}).items() if k in ('who', 'fn', 'sid') and v not in (None, '')}
+        win_ = str((meta or {}).get('win') or '')[:4000]
+        meta = {k: str(v)[:120] for k, v in (meta or {}).items() if k in ('who', 'fn', 'sid', 'ai') and v not in (None, '')}
+        if win_: meta['win'] = win_
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
@@ -45030,6 +45470,15 @@ exit /b 1
             for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
             J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}, **meta)
             threading.Thread(target=self._hlp_run_jh, args=(jid, mp4, ff), name='TikLiveHelperJh', daemon=True).start()
+            return {'ok': True}
+        if kind == 'ai':                                                        # V1.4.35 🤖 只跑 AI（舊場次：動作看過了）
+            ff = self._experiment_ffmpeg()
+            if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
+            if not self._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
+            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            J = self.__dict__.setdefault('_hlp_j', {})
+            J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'ai', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}, **meta)
+            threading.Thread(target=self._hlp_run_ai, args=(jid, mp4, ff), name='TikLiveHelperAi', daemon=True).start()
             return {'ok': True}
         if not self._hlp_info().get('stt'): return {'ok': False, 'message': '這台的語音轉字幕元件還沒裝好（到「語音轉字幕」頁安裝）'}
         wav = p.with_suffix('.wav'); os.replace(p, wav)
@@ -45341,6 +45790,8 @@ exit /b 1
                 R = self._jh_scan_file(ff, mp4, 0, helper=lambda ts=0: (self._hlp_jh_prog(x, ts), self._hlp_cap_wait(), bool(x.get('cancel')))[2])   # V1.4.13 超過你設的上限就慢下來
                 if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
+                if str(x.get('ai') or '') == '1' and self._ai_exe() and not x.get('cancel'):   # V1.4.35 🤖 同一支影片接著給 AI 看（找人、姿勢、CLIP、節拍）
+                    x['ai_res'] = self._hlp_ai_scan(x, mp4, ff, auto=True, dur=float(x.get('dur') or 0))
                 x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
@@ -45363,12 +45814,187 @@ exit /b 1
             if self._hlp_over() > 0: x['step'] += ' · 超過上限，放慢'
         except Exception: pass
 
+
+    # ================= V1.4.35 🤖 本地 AI 判斷跳舞（3060 用顯示卡跑 tlm_ai 元件：找人、姿勢、CLIP、聲音節拍；完全本地、不用雲端）=================
+    # 使用者 12/11：「用本地端的 CLIP…3060 效能這麼高…有沒有更全面的配套…侦测动作虽然只要十八秒，可是就是不准」「要做完整、做详细、做仔细，我会小规模先测试」
+    AI_REPO = 'tpc20001/TikLive'
+
+    def _ai_dir(self): return Path(PACKAGE_ROOT) / 'tools' / 'ai'
+
+    def _ai_exe(self):
+        p = self._ai_dir() / 'tlm_ai' / ('tlm_ai.exe' if os.name == 'nt' else 'tlm_ai')
+        return p if p.exists() else None
+
+    def _ai_st(self): return self.__dict__.setdefault('_ai_s', {'inst': '', 'msg': '', 'pct': 0, 'info': None, 'info_t': 0})
+
+    def _ai_info(self, fresh=False):
+        """元件版本、用顯示卡還是 CPU（跑一次 `tlm_ai info`，10 分鐘快取；背景跑，不卡畫面）."""
+        S = self._ai_st(); ex = self._ai_exe()
+        if not ex: S['info'] = None; return None
+        if S.get('info') and not fresh and time.time() - float(S.get('info_t') or 0) < 600: return S['info']
+        if S.get('info_run'): return S.get('info')
+        def run():
+            S['info_run'] = True
+            try:
+                r = subprocess.run([str(ex), 'info'], capture_output=True, text=True, errors='replace', timeout=120, **_no_window_kwargs())
+                S['info'] = json.loads((r.stdout or '').strip().splitlines()[-1]); S['info_t'] = time.time()
+            except Exception as e_: S['info'] = {'err': str(e_)[:200]}; S['info_t'] = time.time()
+            finally: S['info_run'] = False
+        if fresh: run()
+        else: threading.Thread(target=run, name='TikLiveAiInfo', daemon=True).start()
+        return S.get('info')
+
+    def _ai_pub(self):
+        S = self._ai_st(); ex = self._ai_exe(); I = self._ai_info() if ex else None
+        ok = bool(ex and I and I.get('ver') and all((I.get('models') or {}).values()))
+        return {'ok': ok, 'have': bool(ex), 'ver': (I or {}).get('ver', ''), 'dev': (I or {}).get('dev', ''), 'err': (I or {}).get('err', ''),
+                'inst': S.get('inst', ''), 'msg': S.get('msg', ''), 'pct': S.get('pct', 0)}
+
+    def _ai_install(self):
+        """使用者按「安裝／更新 AI 判斷元件」才做：從這個專案的 GitHub Releases（ai-v*）下載 TikLive_AI_V*.zip（約 400 MB）解開到 tools\ai\tlm_ai. 背景做."""
+        S = self._ai_st()
+        if S.get('inst') == 'run': return {'ok': False, 'message': '已經在下載了'}
+        S.update({'inst': 'run', 'msg': '找最新版…', 'pct': 0})
+        def run():
+            import urllib.request, zipfile
+            d = self._ai_dir(); d.mkdir(parents=True, exist_ok=True); zp = d / '_dl.zip'
+            try:
+                rq = urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/releases?per_page=50', headers={'User-Agent': 'TikLive', 'Accept': 'application/vnd.github+json'})
+                with urllib.request.urlopen(rq, timeout=60) as r: RL = json.loads(r.read().decode('utf-8'))
+                best = None
+                for rl in RL:
+                    tg = str(rl.get('tag_name') or '')
+                    if not tg.startswith('ai-v'): continue
+                    try: vv = tuple(int(x) for x in tg[4:].split('.'))
+                    except Exception: continue
+                    for asx in rl.get('assets') or []:
+                        if str(asx.get('name', '')).startswith('TikLive_AI_V') and str(asx.get('name', '')).endswith('.zip') and (best is None or vv > best[0]):
+                            best = (vv, asx['browser_download_url'], int(asx.get('size') or 0), tg)
+                if not best: raise RuntimeError('GitHub 上還沒有 AI 元件（雲端還在打包？晚點再按）')
+                S['msg'] = f'下載 {best[3]}（{best[2] / 1e6:.0f} MB）'
+                rq = urllib.request.Request(best[1], headers={'User-Agent': 'TikLive'})
+                with urllib.request.urlopen(rq, timeout=120) as r, open(zp, 'wb') as f:
+                    got = 0
+                    while True:
+                        b = r.read(1 << 20)
+                        if not b: break
+                        f.write(b); got += len(b); S['pct'] = round(got / max(1, best[2]) * 100, 1)
+                S['msg'] = '解壓縮…'; nd = d / '_new'; shutil.rmtree(nd, ignore_errors=True)
+                with zipfile.ZipFile(zp) as z:
+                    for m in z.namelist():                                       # 只解到 _new 底下（不讓壓縮檔亂寫別的地方）
+                        if m.startswith('/') or '..' in m.replace('\\', '/').split('/'): raise RuntimeError('壓縮檔內容怪怪的，不解')
+                    z.extractall(nd)
+                old = d / 'tlm_ai'
+                if old.exists(): shutil.rmtree(old, ignore_errors=True)
+                os.replace(nd / 'tlm_ai', old); shutil.rmtree(nd, ignore_errors=True)
+                I = self._ai_info(fresh=True) or {}
+                if I.get('err') or not I.get('ver'): raise RuntimeError(f"裝好了但打不開：{I.get('err') or '沒有回應'}")
+                S.update({'inst': 'ok', 'msg': f"✔ 裝好了 V{I.get('ver')}（用{'顯示卡' if 'GPU' in str(I.get('dev')) else ' CPU（比較慢）'}）", 'pct': 100})
+                self._wd_log(f"🤖 AI 判斷元件裝好了：V{I.get('ver')}，{I.get('dev')}")
+            except Exception as ex:
+                S.update({'inst': 'err', 'msg': f'沒裝成：{ex}'[:200]})
+                try: self._wd_log(f'🤖 AI 判斷元件沒裝成：{ex}')
+                except Exception: pass
+            finally:
+                try: zp.unlink()
+                except Exception: pass
+        threading.Thread(target=run, name='TikLiveAiInst', daemon=True).start()
+        return {'ok': True, 'message': '開始下載 AI 判斷元件（約 400 MB，只要下載一次）'}
+
+    def _hlp_ai_scan(self, x, src, ff, win='', auto=True, thumbs='', dur=0):
+        """叫 tlm_ai 看一支影片（或 YouTube 網址）；超過效能上限、ComfyUI 在跑、玩遊戲 → 叫它暫停；取消 → 叫它停. 回結果 dict 或 None."""
+        ex = self._ai_exe()
+        if not ex: return None
+        d = self._hlp_jdir() / 'ai'; d.mkdir(parents=True, exist_ok=True); k = os.urandom(5).hex()
+        out = d / f'{k}.json'; ctl = d / f'{k}.ctl'; prog = d / f'{k}.prog'
+        cmd = [str(ex), 'scan', '--ff', str(ff), '--src', str(src), '--out', str(out), '--ctl', str(ctl), '--prog', str(prog)]
+        if win: cmd += ['--win', str(win)]
+        if auto: cmd += ['--auto-win']
+        if thumbs: cmd += ['--thumbs', str(thumbs)]
+        if dur: cmd += ['--dur', str(dur)]
+        kw = _no_window_kwargs(low_priority=True)                               # 比一般低一點（但不是最低：要餵顯示卡）
+        def wctl(o_):
+            try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
+            except Exception: pass
+        x['step'] = '🤖 AI 準備中'
+        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
+        except Exception as e_: x['ai_err'] = str(e_)[:160]; return None
+        t0 = time.time(); tq = 0.0; pz = False
+        try:
+            while p.poll() is None:
+                time.sleep(1)
+                if time.time() - tq > 5:                                        # 5 秒看一次要不要讓路
+                    tq = time.time()
+                    try: cq = self._hlp_comfy_q() or 0
+                    except Exception: cq = 0
+                    pz = bool(self._hlp_over() > 0 or cq > 0)
+                    wctl({'pause': pz, 'cancel': bool(x.get('cancel'))})
+                try: pr = json.loads(prog.read_text(encoding='utf-8'))
+                except Exception: pr = {}
+                if pr:
+                    x['pct'] = pr.get('pct', 0)
+                    x['step'] = f"🤖 AI {pr.get('stage', '')} {round(float(pr.get('pct') or 0))}%" + (' · 讓路中（ComfyUI／超過上限）' if pz else '')
+                if x.get('cancel'): wctl({'cancel': True})
+                if time.time() - t0 > 4 * 3600: p.kill(); x['ai_err'] = 'AI 看太久（4 小時）'; return None
+            if p.returncode != 0:
+                try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')[-300:]
+                except Exception: er = ''
+                x['ai_err'] = f'AI 沒跑完（{p.returncode}）{er}'[:200]; return None
+            try: return json.loads(out.read_text(encoding='utf-8'))
+            except Exception as e_: x['ai_err'] = f'AI 結果讀不到：{e_}'[:160]; return None
+        finally:
+            try: p.kill()
+            except Exception: pass
+            for f in (out, ctl, prog, Path(str(out) + '.tmp'), Path(str(prog) + '.tmp')):
+                try: f.unlink()
+                except Exception: pass
+
+    def _hlp_run_ai(self, jid, src, ff, url=False):
+        """kind ai（已經看過動作、只差 AI 的舊場次）／aiurl（YouTube 網址）：排在看動作那條（顯示卡一次一件）."""
+        J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
+        x['step'] = '排隊，等前一支看完'
+        try:
+            with lk:
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                x['st'] = 'run'; x['t1'] = time.time()
+                if os.name == 'nt':
+                    try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)
+                    except Exception: es = None
+                res = self._hlp_ai_scan(x, src, ff, win=x.get('win', ''), auto=True, thumbs='auto' if url else '', dur=float(x.get('dur') or 0))
+                if res is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else (x.get('ai_err') or 'AI 沒跑完'); return
+                x['ai_res'] = res; x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '🤖 AI 看完，等 1060 來拿'
+        except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+        finally:
+            if x.get('st') == 'run': x['st'] = 'err'
+            x.setdefault('end', time.time()); self._hlp_joblog(x)
+            if not url:
+                try: Path(str(src)).unlink()
+                except Exception: pass
+            if es is not None:
+                try: es.SetThreadExecutionState(0x80000000)
+                except Exception: pass
+
+    def _hlp_ai_url(self, d):
+        """POST helper/aiurl：1060 把 YouTube 的串流網址給這台，AI 邊讀邊看（不存檔）."""
+        if not self._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+        if not self._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
+        ff = self._experiment_ffmpeg()
+        if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
+        url = str(d.get('url') or '')
+        if not re.match(r'^https://[a-z0-9.-]+\.(googlevideo|youtube)\.com/', url): return {'ok': False, 'message': '只收 YouTube 的網址'}
+        jid = os.urandom(8).hex(); J = self.__dict__.setdefault('_hlp_j', {})
+        meta = {k: str(v)[:120] for k, v in d.items() if k in ('who', 'fn', 'sid') and v not in (None, '')}
+        J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'aiurl', 'label': str(d.get('label') or '')[:80], 'dur': float(d.get('dur') or 0)}, **meta)
+        threading.Thread(target=self._hlp_run_ai, args=(jid, url, ff, True), name='TikLiveHelperAiUrl', daemon=True).start()
+        return {'ok': True, 'id': jid}
+
     def _hlp_stat(self, jid):
         x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
         if x.get('st') == 'done':
-            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
+            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
+            elif x.get('kind') in ('ai', 'aiurl'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'
             else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
 
