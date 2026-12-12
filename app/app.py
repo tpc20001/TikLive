@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.56"
+APP_VERSION = "1.4.57"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14326,6 +14326,7 @@ class MainWindow(QMainWindow):
             if True:
                 for local, _t, sid, u, fs in C[:200]:
                     if _app_closing(): return
+                    if self._hlp_jh_pending(): S['ai_cur'] = '🤖 先讓新下播的場次做精華（做完再回來補舊的）'; return   # V1.4.57 新的優先
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: return
                     if local: ok = self._hlp_remote_ai(fs, sid, u)
@@ -14336,6 +14337,28 @@ class MainWindow(QMainWindow):
                     elif ok is None: return                                     # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
         finally:
             S['ai_cur'] = ''; self.__dict__['_hlp_al_run'] = False
+
+    def _hlp_jh_pending(self):
+        """V1.4.57 還有新下播、還沒看動作的 AD 場次（精華線該先做的）→ AI 補舊的先讓路. 1 分鐘快取."""
+        c = self.__dict__.get('_hlp_jpc')
+        if c and time.time() - c[0] < 60: return c[1]
+        n = 0
+        try:
+            S = self._jh_S(); bad = S.get('hbad') or set(); WT = S.get('wt') or {}; D = self._jh_load('done', {})
+            for sid, u, g, t0, te in self._jh_cands()[:30]:
+                if g != 'AD' or sid in bad or time.time() < float(WT.get(sid) or 0) or str(sid) in D: continue
+                try:
+                    F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
+                    if F0.get('b') and int(F0.get('v') or 0) >= 4: continue       # 動作已經看好了，只差剪（這台很快）
+                except Exception: pass
+                n += 1; break
+            if n and not self.__dict__.get('_hlp_jl_run'): n = 0                 # 精華線沒在跑（等轉檔之類）→ 不擋 AI
+            if n:                                                               # 擋太久（30 分鐘）也放一場過去，免得 AI 完全停住
+                t0_ = self.__dict__.setdefault('_hlp_jpc_t0', time.time())
+                if time.time() - t0_ > 1800: self.__dict__['_hlp_jpc_t0'] = time.time(); n = 0
+            else: self.__dict__.pop('_hlp_jpc_t0', None)
+        except Exception: n = 0
+        self.__dict__['_hlp_jpc'] = (time.time(), bool(n)); return bool(n)
 
     def _hlp_ai_win(self, sid, ra, rb, off):
         """這支影片要仔細看（每秒 4 張）的段落：這場已經剪出來的跳舞片段，換成影片裡的秒數（前後多 5 秒）."""
@@ -45937,7 +45960,7 @@ exit /b 1
                 if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
                 fly = [t for t in fly if t.is_alive()]
                 if len(fly) >= max(1, min(8, int(self._hlp_cfg().get('pre') or 4))): time.sleep(5); continue   # V1.4.13 預先傳幾場（3060 那邊可以調，預設 3）
-                if time.time() - tC > 300: C = list(reversed(self._jh_cands())); tC = time.time()
+                if time.time() - tC > 300: C = list(self._jh_cands()); tC = time.time()   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
                 WT = S.get('wt') or {}; pick = None
                 for sid, u, g, t0, te in C:
                     if g != 'AD' or time.time() < float(WT.get(sid) or 0): continue
