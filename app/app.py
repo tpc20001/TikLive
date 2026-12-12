@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.52"
+APP_VERSION = "1.4.53"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14313,7 +14313,7 @@ class MainWindow(QMainWindow):
             try: vv = tuple(int(x) for x in str(I0.get('ver') or '0').split('.'))
             except Exception: vv = (0,)
             if I0.get('have') and vv < (1, 0, 2):                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
-                if I0.get('inst') != 'run' and time.time() - float(S.get('ai_upd_t') or 0) > 3 * 3600:
+                if I0.get('inst') != 'run' and time.time() - float(S.get('ai_upd_t') or 0) > 1800:
                     S['ai_upd_t'] = time.time()
                     try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log(f"🤖 3060 的 AI 元件 V{I0.get('ver') or '?'} 太舊 → 自動更新到最新版")
                     except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
@@ -14552,7 +14552,19 @@ class MainWindow(QMainWindow):
         return {'ok': True, 'message': f'開始試跑：最近 {len(L)} 場 YouTube 交給 3060 的 AI 看（一場大概幾分鐘～十幾分鐘；精華設定的 AI 區塊看進度）'}
 
     def _hlp_ai_lane_start(self, info):
-        if self.__dict__.get('_hlp_al_run') or not (info or {}).get('ai', {}).get('ok'): return
+        ai = (info or {}).get('ai') or {}
+        try: vv = tuple(int(x) for x in str(ai.get('ver') or '0').split('.'))
+        except Exception: vv = (0,)
+        if ai and (not ai.get('ok') or vv < (1, 0, 2)) and ai.get('inst') != 'run' and (ai.get('have') or ai.get('inst') == 'err' or ai.get('ver')):
+            S = self.__dict__.setdefault('_hlp_s', {})                          # V1.4.53 元件舊了／壞了／上次沒換成 → 自動再裝（30 分鐘試一次）；以前「壞掉」時整條線就停住不動
+            if time.time() - float(S.get('ai_upd_t') or 0) > 1800 and not self.__dict__.get('_hlp_al_run'):
+                S['ai_upd_t'] = time.time()
+                try:
+                    self._hlp_http('helper/aiinst', data={}, timeout=30)
+                    self._jh_log(f"🤖 3060 的 AI 元件 {('V' + ai.get('ver')) if ai.get('ver') else '不能用'}（{ai.get('msg') or ''}）→ 自動更新到最新版")
+                except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
+            if not ai.get('ok'): return
+        if self.__dict__.get('_hlp_al_run') or not ai.get('ok'): return
         c = self._jh_cfg()
         if c.get('ai', True) is False or not c.get('on', True): return
         self.__dict__['_hlp_al_run'] = True
@@ -45217,7 +45229,8 @@ exit /b 1
             if hp:
                 try: ai = self._ai_pub()
                 except Exception: ai = {}
-            R['ai'] = ((f"✔ AI 元件 V{ai.get('ver')}（{'顯示卡' if str(ai.get('dev') or '').upper() not in ('', 'CPU') else 'CPU'}）" if ai.get('ver') else ('AI 元件還沒裝好' if (I or hp) else '3060 沒回應，看不到 AI 元件')), not ai.get('ver'))
+            if ai.get('inst') in ('run', 'err') and ai.get('msg'): R['ai'] = (('⏳ ' if ai.get('inst') == 'run' else '⚠ ') + str(ai.get('msg')) + (f"（{ai.get('pct')}%）" if ai.get('inst') == 'run' and ai.get('pct') else ''), ai.get('inst') == 'err')
+            else: R['ai'] = ((f"✔ AI 元件 V{ai.get('ver')}（{'顯示卡' if str(ai.get('dev') or '').upper() not in ('', 'CPU') else 'CPU'}）" if ai.get('ver') else ('AI 元件還沒裝好' if (I or hp) else '3060 沒回應，看不到 AI 元件')), not ai.get('ver'))
             if hp: R['rcu'] = ('這台就是 3060：用 TikLive 自己的「☁ 更新」。', False)
             else: R['rcu'] = ((f"3060 是 V{I.get('ver')}、這台是 V{APP_VERSION}" if I else '3060 沒回應：先喚醒 3060。'), not I)
             try: y, dn = self._ytdlp_paths(); R['yt'] = (('✔ 裝好了' if (y and dn) else '還沒裝'), not (y and dn))
@@ -46360,7 +46373,9 @@ exit /b 1
             S['info_run'] = True
             try:
                 r = subprocess.run([str(ex), 'info'], capture_output=True, text=True, errors='replace', timeout=120, **_no_window_kwargs())
-                S['info'] = json.loads((r.stdout or '').strip().splitlines()[-1]); S['info_t'] = time.time()
+                L_ = (r.stdout or '').strip().splitlines()
+                if not L_: raise RuntimeError('元件沒有回應（檔案不完整？）' + ((' ' + (r.stderr or '').strip().splitlines()[-1][:150]) if (r.stderr or '').strip() else ''))   # V1.4.53 以前只會說 list index out of range
+                S['info'] = json.loads(L_[-1]); S['info_t'] = time.time()
             except Exception as e_: S['info'] = {'err': str(e_)[:200]}; S['info_t'] = time.time()
             finally: S['info_run'] = False
         if fresh: run()
@@ -46419,8 +46434,22 @@ exit /b 1
                         if m.startswith('/') or '..' in m.replace('\\', '/').split('/'): raise RuntimeError('壓縮檔內容怪怪的，不解')
                     z.extractall(nd)
                 old = d / 'tlm_ai'
-                if old.exists(): shutil.rmtree(old, ignore_errors=True)
-                os.replace(nd / 'tlm_ai', old); shutil.rmtree(nd, ignore_errors=True)
+                for od in d.glob('_old*'): shutil.rmtree(od, ignore_errors=True)
+                if os.name == 'nt' and old.exists():                             # V1.4.53 卡住沒結束的舊 tlm_ai.exe 會鎖住檔案（上次就是這樣換到一半壞掉）→ 只關我們自己的 tlm_ai.exe
+                    try: subprocess.run(['taskkill', '/F', '/IM', 'tlm_ai.exe'], capture_output=True, timeout=30, **_no_window_kwargs()); time.sleep(2)
+                    except Exception: pass
+                if old.exists():                                                 # V1.4.53 先整個改名（舊的還在跑就改不了 → 不刪任何東西、舊版照用、等一下再換），不再邊刪邊換弄壞
+                    bk = d / f'_old{int(time.time())}'
+                    try: os.replace(old, bk)
+                    except Exception: raise RuntimeError('舊的 AI 元件正在用，換不了（舊版照常可用，等一下會自己再試）')
+                try: os.replace(nd / 'tlm_ai', old)
+                except Exception:
+                    try: os.replace(bk, old)
+                    except Exception: pass
+                    raise
+                shutil.rmtree(nd, ignore_errors=True)
+                try: shutil.rmtree(bk, ignore_errors=True)
+                except Exception: pass
                 I = self._ai_info(fresh=True) or {}
                 if I.get('err') or not I.get('ver'): raise RuntimeError(f"裝好了但打不開：{I.get('err') or '沒有回應'}")
                 S.update({'inst': 'ok', 'msg': f"✔ 裝好了 V{I.get('ver')}（用{'顯示卡' if 'GPU' in str(I.get('dev')) else ' CPU（比較慢）'}）", 'pct': 100})
