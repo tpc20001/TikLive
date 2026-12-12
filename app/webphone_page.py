@@ -7903,7 +7903,7 @@ async function mxClick(e){const b=e.target.closest("[data-m]");if(!b)return;cons
   if(m==="out"){if(!confirm(`照「結果」那條輸出 ${(d.segs||[]).length} 支影片（每段一支、各自原本的解析度，不混在一起）？\n被上傳的蓋掉的那段手機特效不輸出；整支用到的直接複製，只用到一部分的照原本解析度剪。`))return;const r=await rvPost("/api/pc/pfx/set",{op:"mixout",sid:MX.sid});if(r&&r.message&&typeof toast==="function")toast(r.message);await mxLoad();return;}}
 /* V1.2.80 🎬 精華（新版）：跟審核一樣照等級分組、一位一個頭像（上面＝新的幾支）；S＝手機錄屏的禮物精華、A／AD／AS＝跳舞段落；右上「🕘 舊的」＝原本的精彩畫面 */
 const JH={root:null,d:null,u:"",ud:null,go:"",L:[],i:0,auto:true,tm:0,busy:false};
-const JHG={S:["S","#ffc94d","🎁 手機錄屏的禮物精華＋💬 有趣的話"],A:["A","#45d483","💬 字幕裡有趣的話"],AD:["AD","#56e39f","💃 跳舞段落（看畫面）＋💬 有趣的話"],AS:["AS","#f78fb3","💬 字幕裡有趣的話"]};   /* V1.3.05 跳舞只看 AD；字幕片段四級都做 */
+const JHG={S:["S","#ffc94d","🎁 禮物精華＋💬 有趣的話＋💃 跳舞"],A:["A","#45d483","💬 有趣的話＋💃 跳舞"],AD:["AD","#56e39f","💃 跳舞＋💬 有趣的話"],AS:["AS","#f78fb3","💬 有趣的話＋💃 跳舞"],B:["B","#7aa2ff","💃 跳舞"],E:["E","#a78bfa","💃 跳舞"],N:["未","#9aa5b3","未分類 · 💃 跳舞"]};   /* V1.4.61 全部都找跳舞 */   /* V1.3.05 跳舞只看 AD；字幕片段四級都做 */
 function jhE(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function jhPhone(){return typeof PAGES==="undefined";}
 function jhAB(){const b=typeof B==="string"?B:"";return typeof imgB==="function"?imgB(b):b;}

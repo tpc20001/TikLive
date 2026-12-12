@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.60"
+APP_VERSION = "1.4.61"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13082,6 +13082,7 @@ class MainWindow(QMainWindow):
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
     JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
+    JH_DGRADES = ('S', 'A', 'AD', 'AS', 'B', 'E', 'N')                         # V1.4.61 使用者 12/13：117 位全部都找跳舞（N＝未分類）；禮物（S）、有趣的話（S／A／AD／AS）照舊
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
 
@@ -13171,7 +13172,12 @@ class MainWindow(QMainWindow):
     def _jh_grades(self):
         try: RG = self._rv_grades() or {}
         except Exception: RG = {}
-        return {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g') in self.JH_GRADES}
+        G = {str(u): str(x.get('g') or '') for u, x in RG.items() if isinstance(x, dict) and x.get('g')}
+        try:                                                                    # V1.4.61 有在監控、還沒分等級的＝N（未分類）也找跳舞
+            for u in list(getattr(self, 'engines', {}) or {}):
+                if str(u) not in G: G[str(u)] = 'N'
+        except Exception: pass
+        return {u: (g if g in self.JH_DGRADES else 'N') for u, g in G.items() if g not in ('G', 'F')}   # G＝只錄聲音（沒畫面）、F＝刪除：不找
 
     @staticmethod
     def _jh_gzh(g):
@@ -13229,7 +13235,7 @@ class MainWindow(QMainWindow):
         """一輪：還沒找過字幕片段的場次（新的先）→ 有字幕才找；字幕還沒轉好就等（3 天放棄）."""
         if self._jh_cfg().get('talk_on') is False: return
         TD = self._jh_load('tdone', {}); WT = S.setdefault('twt', {})
-        for sid, u, g, t0, te in self._jh_cands('tdone')[:60]:
+        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_GRADES][:60]:   # V1.4.61 有趣的話只做 S／A／AD／AS
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
             try:
@@ -13862,7 +13868,24 @@ class MainWindow(QMainWindow):
                 if why: S['msg'] = f'先等：{why}'; return
                 if time.time() > t_end: S['msg'] = '這一輪做到這裡，5 分鐘後繼續'; return
                 S['cur'] = f'@{u} #{sid}'
-                try: st, n = self._jh_do_gift(sid, u, t0, te) if g == 'S' else self._jh_do_dance(sid, u, t0, te) if g == 'AD' else ('skip', 0)   # V1.3.05 使用者 12/06：看畫面找跳舞只做 AD（A、AS 改用字幕找有趣的話）
+                GD = self._jh_load('gdone', {})                                  # V1.4.61 S 的禮物先做（不用等 3060），跳舞等 3060 看好動作再補
+                if g == 'S' and str(sid) not in GD:
+                    try: stg, ng = self._jh_do_gift(sid, u, t0, te)
+                    except Exception as ex: stg, ng = 'err', 0; self._jh_log(f'#{sid} @{u} 禮物失敗：{ex}')
+                    if stg != 'wait':
+                        with S['lk']: GD[str(sid)] = {'st': stg, 'n': ng, 't': round(time.time())}
+                        if len(GD) > 5000:
+                            for k_ in sorted(GD, key=lambda k_: GD[k_].get('t') or 0)[:1000]: GD.pop(k_, None)
+                        self._jh_save('gdone')
+                        if ng: self._jh_log(f'@{u} #{sid}：🎁 禮物 {ng} 段')
+                if g != 'AD' and self._hlp_base() and not self._jh_feat_ready(sid) and time.time() - te < 3 * 86400:   # V1.4.61 新加的等級（S／A／AS／B／E／未分類）看動作交給 3060，1060 不多扛；3 天還沒等到才自己做
+                    WT[sid] = time.time() + 1800; continue
+                try:
+                    st, n = self._jh_do_dance(sid, u, t0, te)                    # V1.4.61 每個等級都找跳舞（同一段不會重複剪）
+                    if g == 'S':                                                # S 的禮物上面先做了；還在等手機錄屏 → 整場晚點再來
+                        gd_ = GD.get(str(sid))
+                        if not gd_: st = 'wait'
+                        else: st = 'done' if 'done' in (st, gd_.get('st')) else st
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 失敗：{ex}')
                 if st == 'wait':
                     WT[sid] = time.time() + 1800
@@ -13872,7 +13895,7 @@ class MainWindow(QMainWindow):
                 self._jh_save('done')
                 cq_ = S.get('cq') or {}
                 if cq_.get(u): cq_[u] = max(0, int(cq_[u]) - 1); S['qn'] = max(0, int(S.get('qn') or 0) - 1)   # V1.2.90 做完一場，「還有幾場在排」馬上扣
-                if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物' if g == 'S' else '💃 跳舞'} {n} 段")
+                if n: self._jh_log(f"@{u} #{sid}：{'🎁 禮物＋💃 跳舞' if g == 'S' else '💃 跳舞'} {n} 段")
             S['msg'] = '這一輪做完了'
         finally:
             S['busy'] = False; S['cur'] = ''; S['lsid'] = None
@@ -14341,6 +14364,13 @@ class MainWindow(QMainWindow):
         finally:
             S['ai_cur'] = ''; self.__dict__['_hlp_al_run'] = False
 
+    def _jh_feat_ready(self, sid):
+        """V1.4.61 這場的動作數字（3060 看好的或這台看好的）已經有了."""
+        try:
+            F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
+            return bool(F0.get('b') and int(F0.get('v') or 0) >= 4)
+        except Exception: return False
+
     def _hlp_jh_pending(self):
         """V1.4.57 還有新下播、還沒看動作的 AD 場次（精華線該先做的）→ AI 補舊的先讓路. 1 分鐘快取."""
         c = self.__dict__.get('_hlp_jpc')
@@ -14349,7 +14379,7 @@ class MainWindow(QMainWindow):
         try:
             S = self._jh_S(); bad = S.get('hbad') or set(); WT = S.get('wt') or {}; D = self._jh_load('done', {})
             for sid, u, g, t0, te in self._jh_cands()[:30]:
-                if g != 'AD' or sid in bad or time.time() < float(WT.get(sid) or 0) or str(sid) in D: continue
+                if sid in bad or time.time() < float(WT.get(sid) or 0) or str(sid) in D: continue   # V1.4.61 全部等級
                 try:
                     F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
                     if F0.get('b') and int(F0.get('v') or 0) >= 4: continue       # 動作已經看好了，只差剪（這台很快）
@@ -14766,7 +14796,7 @@ class MainWindow(QMainWindow):
         for v in list(DN.values()):
             if v.get('st') == 'none': nn[v.get('u')] += 1
             elif v.get('st') == 'done' and not v.get('n'): dz[v.get('u')] += 1
-        for g in self.JH_GRADES:
+        for g in self.JH_DGRADES:
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
             rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
@@ -45966,7 +45996,7 @@ exit /b 1
                 if time.time() - tC > 300: C = list(self._jh_cands()); tC = time.time()   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
                 WT = S.get('wt') or {}; pick = None
                 for sid, u, g, t0, te in C:
-                    if g != 'AD' or time.time() < float(WT.get(sid) or 0): continue
+                    if time.time() < float(WT.get(sid) or 0): continue           # V1.4.61 全部等級都看動作（找跳舞）
                     try:
                         F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
                         if F0.get('b') and int(F0.get('v') or 0) >= 4: continue
