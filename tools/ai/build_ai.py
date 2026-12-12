@@ -16,8 +16,8 @@ HERE = Path(__file__).resolve().parent
 MD = HERE / 'models'
 OMM = 'https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/'
 URLS = {
-    'person': OMM + 'yolox_tiny_8xb8-300e_humanart-6f3252f9.zip',
-    'pose': OMM + 'rtmpose-s_simcc-body7_pt-body7_420e-256x192-acd4a1ef_20230504.zip',
+    'person': OMM + 'yolox_m_8xb8-300e_humanart-c2c7a14a.zip',                       # V1.0.3 tiny → m（找人更準；rtmlib balanced 組合）
+    'pose': OMM + 'rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip',  # V1.0.3 s → m（關節點更準）
     'clip': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx',
     'clip_text': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx',
     'tok': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json',

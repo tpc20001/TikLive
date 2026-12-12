@@ -4,8 +4,8 @@
 「要做完整、做詳細、做仔細，我會小規模先測試」
 
 模型（都放在元件資料夾 models\\，ONNX，用 onnxruntime-directml 跑：任何 DX12 顯示卡都行，不用裝 CUDA）：
-  person.onnx   YOLOX-tiny 找人（OpenMMLab RTMPose 專案的 ONNX，Apache-2.0）
-  pose.onnx     RTMPose-s 17 個關節點（同上）
+  person.onnx   YOLOX-m 找人（V1.0.3 起；原本 tiny）（OpenMMLab RTMPose 專案的 ONNX，Apache-2.0）
+  pose.onnx     RTMPose-m 17 個關節點（V1.0.3 起；原本 s）（同上）
   clip.onnx     CLIP ViT-B/32 影像（Xenova 轉的 ONNX）；prompts.json＝打包時先算好的文字向量（跳舞／坐著聊天／分割畫面…）
 聲音：自己用 numpy 算音量和節拍（不用模型）。
 
@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.2'
+VER = '1.0.3'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -134,7 +134,7 @@ class Models:
             self.clip_out = 'image_embeds' if 'image_embeds' in outs else outs[0]
         if self.det is not None:
             di = self.det.get_inputs()[0]; self.det_in = di.name; self.det_f16 = 'float16' in di.type
-            sh = di.shape; self.det_hw = (int(sh[2]) if isinstance(sh[2], int) else 416, int(sh[3]) if isinstance(sh[3], int) else 416)
+            sh = di.shape; self.det_hw = (int(sh[2]) if isinstance(sh[2], int) else 640, int(sh[3]) if isinstance(sh[3], int) else 640)
         if self.pose is not None:
             pi = self.pose.get_inputs()[0]; self.pose_in = pi.name; self.pose_f16 = 'float16' in pi.type
             sh = pi.shape; self.pose_hw = (int(sh[2]) if isinstance(sh[2], int) else 256, int(sh[3]) if isinstance(sh[3], int) else 192)
