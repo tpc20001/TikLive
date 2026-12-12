@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.62"
+APP_VERSION = "1.4.63"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13082,6 +13082,7 @@ class MainWindow(QMainWindow):
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
     JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
+    AI_WANT = (1, 0, 3)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
     JH_DGRADES = ('S', 'A', 'AD', 'AS', 'B', 'E', 'N')                         # V1.4.61 使用者 12/13：117 位全部都找跳舞（N＝未分類）；禮物（S）、有趣的話（S／A／AD／AS）照舊
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
@@ -14352,7 +14353,7 @@ class MainWindow(QMainWindow):
             I0 = (self._hlp_ping() or {}).get('ai') or {}
             try: vv = tuple(int(x) for x in str(I0.get('ver') or '0').split('.'))
             except Exception: vv = (0,)
-            if I0.get('have') and vv < (1, 0, 2):                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
+            if I0.get('have') and vv < self.AI_WANT:                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
                 if I0.get('inst') != 'run' and time.time() - float(S.get('ai_upd_t') or 0) > 1800:
                     S['ai_upd_t'] = time.time()
                     try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log(f"🤖 3060 的 AI 元件 V{I0.get('ver') or '?'} 太舊 → 自動更新到最新版")
@@ -14627,7 +14628,7 @@ class MainWindow(QMainWindow):
         ai = (info or {}).get('ai') or {}
         try: vv = tuple(int(x) for x in str(ai.get('ver') or '0').split('.'))
         except Exception: vv = (0,)
-        if ai and (not ai.get('ok') or vv < (1, 0, 2)) and ai.get('inst') != 'run' and (ai.get('have') or ai.get('inst') == 'err' or ai.get('ver')):
+        if ai and (not ai.get('ok') or vv < self.AI_WANT) and ai.get('inst') != 'run' and (ai.get('have') or ai.get('inst') == 'err' or ai.get('ver')):
             S = self.__dict__.setdefault('_hlp_s', {})                          # V1.4.53 元件舊了／壞了／上次沒換成 → 自動再裝（30 分鐘試一次）；以前「壞掉」時整條線就停住不動
             if time.time() - float(S.get('ai_upd_t') or 0) > 1800 and not self.__dict__.get('_hlp_al_run'):
                 S['ai_upd_t'] = time.time()
