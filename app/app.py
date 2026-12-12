@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.61"
+APP_VERSION = "1.4.62"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13196,7 +13196,19 @@ class MainWindow(QMainWindow):
         ('job', '💼 工作學校', 2.0, (r'我(?:白天|平常|以前|之前)?(?:是|在)(?:做|當|当)?(?:護士|护士|老師|老师|美甲|美髮|美发|會計|会计|工程師|工程师|業務|业务|空姐|模特|學生|学生|上班族|服務生|服务生)', r'我(?:讀|念|唸)(?:的)?(?:是)?.{0,6}(?:大學|大学|科系|系)', r'我(?:大學|大学)(?:讀|念|唸|是)')),
         ('like', '⭐ 我最喜歡', 1.5, (r'我最(?:喜歡|喜欢|愛|爱)(?:吃|的|看|聽|听|玩)?.{2,}', r'我的興趣|我的兴趣|我(?:最)?討厭|我(?:最)?讨厌')),
         ('story', '📖 小故事', 2.0, (r'我(?:跟你們|跟你们)(?:說|说)(?:一個|一个)?(?:秘密|故事)', r'(?:說|说)(?:一個|一个)(?:秘密|故事)', r'我(?:小時候|小时候)', r'我(?:以前|之前)(?:被|曾經|曾经)')),
+        # V1.4.62 使用者 12/13：「有趣的話」要更廣（例如主播今天去了百貨公司）
+        ('day', '🛍 今天去哪做什麼', 2.0, (r'我(?:今天|昨天|前天|剛剛|刚刚|剛才|刚才|早上|中午|下午|晚上|前幾天|前几天|上禮拜|上礼拜|上週|上周|週末|周末|(?:上個|上个)?(?:禮拜|礼拜|星期|週|周)[一二三四五六日天]|放假|休假)(?:有|就|也|又|還|还|一個人|一个人|跟.{1,6}|和.{1,6})?(?:去了?|跑去|跑到|逛了?|去逛|去看|看了?|遇到|碰到|撞到|參加|参加|搭|坐|排隊|排队)(?!.*(?:禮物|礼物|刷|送))', r'我(?:今天|昨天|剛剛|刚刚)(?:在|到)(?:百貨|百货|夜市|全聯|全联|家樂福|家乐福|好市多|IKEA|宜家|超商|便利商店|7-11|小七|全家|醫院|医院|機場|机场|高鐵|高铁|捷運|捷运|公園|公园|海邊|海边|山上|KTV|電影院|电影院|健身房|美容院|夾娃娃|夹娃娃)')),
+        ('food', '🍜 吃了什麼', 1.8, (r'我(?:今天|昨天|剛剛|刚刚|剛才|刚才|早上|中午|晚上|宵夜)?(?:吃了|吃的是|點了|点了|喝了|煮了|自己煮|去吃)', r'我(?:最近|現在|现在)?(?:在)?(?:減肥|减肥|節食|节食|戒糖|斷食|断食)')),
+        ('buy', '🛒 買了什麼', 1.8, (r'我(?:今天|昨天|剛剛|刚刚|最近)?(?:買了|买了|新買|新买|剛買|刚买|網購|网购|下單|下单|搶到|抢到)', r'我(?:新|剛|刚)(?:做|弄)了?(?:頭髮|头发|指甲|美甲|睫毛|眉毛)')),
+        ('trip', '✈ 旅行出國', 2.0, (r'我.{0,6}?(?:去|飛|飞)(?:日本|韓國|韩国|泰國|泰国|香港|澳門|澳门|美國|美国|歐洲|欧洲|大陸|大陆|上海|北京|東京|东京|大阪|京都|沖繩|冲绳|首爾|首尔|曼谷|峇里島|巴厘岛|越南|新加坡|馬來西亞|马来西亚|墾丁|垦丁|綠島|绿岛|蘭嶼|兰屿|出國|出国|旅行|旅遊|旅游|度假)',)),
+        ('pet', '🐶 寵物', 2.0, (r'我(?:家)?(?:的)?(?:狗狗|狗|貓咪|猫咪|貓|猫|兔子|倉鼠|仓鼠|鸚鵡|鹦鹉|寵物|宠物)(?:今天|昨天|很|超|好|都|會|会|叫|在|把|又|一直)',)),
+        ('family', '👪 家人', 2.0, (r'我(?:媽媽|妈妈|媽|妈|爸爸|爸|妹妹|姊姊|姐姐|哥哥|弟弟|阿嬤|阿嬷|阿公|奶奶|爺爺|爷爷|外婆|外公|女兒|女儿|兒子|儿子)(?:說|说|叫我|今天|昨天|跟我|很|超|都|竟然|居然|生日|生病)',)),
+        ('body', '🩺 身體狀況', 2.0, (r'我(?:今天|昨天|最近|這幾天|这几天)?(?:生病|感冒|發燒|发烧|受傷|受伤|扭到|拔牙|去看醫生|去看医生|打針|打针|過敏|过敏|喉嚨痛|喉咙痛|頭痛|头痛|肚子痛|失眠|睡不著|睡不着)',)),
+        ('plan', '📅 接下來要做', 1.8, (r'我(?:明天|後天|后天|下禮拜|下礼拜|下週|下周|過幾天|过几天|這禮拜|这礼拜|週末|周末|月底)(?:要|會|会|準備|准备|打算)(?!.*(?:禮物|礼物|刷|送|PK|pk))',)),
+        ('oops', '😳 糗事', 2.0, (r'我(?:超|很|好|真的)?(?:糗|丟臉|丢脸|尷尬|尴尬|出糗)', r'我(?:今天|昨天|剛剛|刚刚)?(?:差點|差点|不小心|居然|竟然)(?:把|被|跌|摔|忘|走錯|走错|搭錯|搭错|弄)')),
+        ('dream', '💭 夢想願望', 2.0, (r'我(?:的)?(?:夢想|梦想|願望|愿望|目標|目标)(?:是|就是)', r'我(?:以後|以后|將來|将来|未來|未来)(?:想|要)(?:當|当|開|开|去|買|买|住)')),
     )
+    JH_TALK_BEG = (r'刷(?:一|個|个|點|点|波|起來|起来)?(?:禮物|礼物|小心心|愛心|爱心|火箭|跑車|跑车|嘉年華|嘉年华)', r'(?:送|刷|打賞|打赏)(?:我|主播|一下|一個|一个)', r'(?:禮物|礼物|音浪|抖幣|抖币|鑽石|钻石|打賞|打赏)', r'(?:點|点)(?:個|个)?(?:關注|关注|讚|赞|小心心)', r'(?:加|進|进)(?:個|个)?(?:粉團|粉团|粉絲團|粉丝团|燈牌|灯牌)', r'(?:PK|pk)(?:幫|帮|贏|赢|輸|输)|守護|守护|上票|榜一|榜二|榜三|大哥')   # V1.4.62 使用者：要禮物的不要
     JH_TALK_BORING = ('哈哈', '謝謝', '谢谢', '感謝', '感谢', '歡迎', '欢迎', '晚安', '早安', '午安', '關注', '关注', '點讚', '点赞', '禮物', '礼物', '抖幣', '音浪')
 
     def _jh_talk_find(self, subs):
@@ -13210,6 +13222,7 @@ class MainWindow(QMainWindow):
             except Exception: continue
             t = tx.replace(' ', '')
             if len(t) < 5 or len(t) > 80: continue                              # 太短（「我是」）或一長串（字幕亂掉）都不要
+            if any(_re.search(r_, t) for r_ in self.JH_TALK_BEG): continue      # V1.4.62 要禮物、要關注、PK 的：不要
             best = None
             for k, lab, w, R in C:
                 if any(r.search(t) for r in R):
@@ -13217,9 +13230,9 @@ class MainWindow(QMainWindow):
                     if sum(1 for z in self.JH_TALK_BORING if z in t) >= 2: sc -= 1.5   # 一句裡都是客套話：打哈哈
                     if best is None or sc > best[0]: best = (sc, k, lab)
             if best and best[0] >= 2.0: hits.append((a, b, best[0], best[1], best[2], tx.strip()[:60], i))
-        hits.sort(key=lambda h: -h[2]); out = []; used = set()
+        hits.sort(key=lambda h: -h[2]); out = []; used = Counter()
         for a, b, sc, k, lab, tx, i in hits:
-            if k in used or any(abs(a - o[0]) < 60 for o in out): continue
+            if used[k] >= (2 if k in ('day', 'food', 'buy', 'plan', 'family', 'pet') else 1) or any(abs(a - o[0]) < 60 for o in out): continue   # V1.4.62 生活記憶點同類最多 2 段
             ctx = [str(y[2] or '').strip() for y in (subs or [])[max(0, i - 1):i + 3] if y]   # 前一句～後兩句：有接著講才有意思
             if len(''.join(ctx)) < len(tx) + 8: continue                         # 講一句就沒下文：不算
             s0 = max(0.0, a - 6.0); e0 = min(b + 14.0, a + 60.0)
@@ -13227,14 +13240,18 @@ class MainWindow(QMainWindow):
                 try:
                     if float(y[0]) - e0 + 14.0 < 4.0 and float(y[1]) <= a + 60.0: e0 = max(e0, float(y[1]) + 3.0)
                 except Exception: break
-            out.append((round(s0, 1), round(e0, 1), round(sc, 2), k, lab, tx)); used.add(k)
-            if len(out) >= int(self._jh_cfg().get('talk_max') or 3): break
+            out.append((round(s0, 1), round(e0, 1), round(sc, 2), k, lab, tx)); used[k] += 1
+            if len(out) >= int(self._jh_cfg().get('talk_max') or 5): break      # V1.4.62 預設一場最多 5 段（類別變多了）
         return sorted(out)
 
     def _jh_talk_round(self, S, t_end):
         """一輪：還沒找過字幕片段的場次（新的先）→ 有字幕才找；字幕還沒轉好就等（3 天放棄）."""
         if self._jh_cfg().get('talk_on') is False: return
         TD = self._jh_load('tdone', {}); WT = S.setdefault('twt', {})
+        CF_ = self._jh_cfg()
+        if int(CF_.get('talkv') or 0) < 2:                                     # V1.4.62 類別變多 → 最近幾天的場次重找一次（剪過的同一句不會重剪）
+            with S['lk']: TD.clear()
+            CF_['talkv'] = 2; self._jh_save('cfg'); self._jh_save('tdone')
         for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_GRADES][:60]:   # V1.4.61 有趣的話只做 S／A／AD／AS
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
