@@ -10436,7 +10436,8 @@ function pupNick(u){const L=(PUP.info&&PUP.info.users)||[];const x=L.find(r=>r[0
 function pupAv(u,n){const t=pupE((String(n||u||"?").trim()||"?").slice(0,1));return `<span class="pupAv">${t}<img src="${imgB(pupB())}/avatar/${encodeURIComponent(u)}" alt="" loading="lazy" onerror="this.remove()"></span>`;}
 
 /* ---------- 開 App：問有沒有錄、上傳中斷了 ---------- */
-async function pupAskCheck(){if(PUP.askDone||document.getElementById("pupAsk")||document.getElementById("pupOv"))return;
+async function pupAskCheck(){{const h=document.getElementById("pupHint");if(h)h.remove();return;}   /* V1.4.55 使用者 12/13：S 級下播後「上傳手機錄屏」提醒不要了（手機已經用 ADB 直接錄）；上傳功能本身還在工具頁 */
+  if(PUP.askDone||document.getElementById("pupAsk")||document.getElementById("pupOv"))return;
   const [a,info]=await Promise.all([pupGet("/api/pc/pup/ask"),pupGet("/api/pc/pup")]);if(info&&info.ok)PUP.info=info;
   const brk=info&&info.ok?info.items.filter(x=>!x.done&&x.stale&&!PUP.q.some(j=>j.id===x.id)):[];
   pupHint(a,brk);return;   /* TK_V1.0.86 不再跳視窗問：右下角一個小提示，你要傳的時候再點 */

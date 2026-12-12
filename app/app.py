@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.54"
+APP_VERSION = "1.4.55"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -24490,7 +24490,7 @@ try { NLConnect | Out-Null; Unset
 
     def _pup_ask(self):
         S = [x for x in self._pup_sessions(3) if not x['n'] and not x['none']]
-        return {'ok': True, 'need': bool(S), 'list': S[:40], 'users': [[u, self.streamer_names.get(u, u)] for u in self._pup_users()]}
+        return {'ok': True, 'need': False, 'list': [], 'users': [[u, self.streamer_names.get(u, u)] for u in self._pup_users()]}
 
     def _pup_none(self, sids):
         D = self._pup_db(); now = int(time.time())
