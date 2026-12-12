@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.48"
+APP_VERSION = "1.4.49"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14301,7 +14301,7 @@ class MainWindow(QMainWindow):
             nm = pth.name
             if nm not in rng: continue
             try:
-                size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
+                size = pth.stat().st_size; jid = self._hlp_fjid('ai', pth, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 S['ai_cur'] = f'#{sid} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:
                     while off < size:
@@ -45130,7 +45130,7 @@ exit /b 1
         try:
             stg = self._hlp_stage(paths, sid, u)                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
-                onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = os.urandom(8).hex(); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
+                onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = self._hlp_fjid('jh', onm, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
                     while off < size:
@@ -46290,12 +46290,47 @@ exit /b 1
     # 使用者 12/10：「我不想要它唤醒之后就一直唤醒…好了之后半小时没有操作，就休眠」；遠端送 ComfyUI 工作時沒人碰滑鼠，算到一半不能睡。
     HLP_COMFY_PORTS = (8188, 8000)
 
+    def _hlp_fjid(self, kind, name, size):
+        """V1.4.49 同一支影片每次傳都用同一個編號：斷線重傳時從斷的地方接著傳（幫手那邊的半截檔會接上），不會每次重來、留一堆半截檔."""
+        import hashlib
+        return hashlib.sha1(f'{kind}|{Path(str(name)).name}|{int(size)}'.encode('utf-8')).hexdigest()[:16]
+
+    def _hlp_jsweep(self, age=3600):
+        """V1.4.49 使用者 12/12 截圖：3060 的 helper_jobs 堆了 282 個檔、393.5 GB.
+        原因：傳到一半斷線（SSL EOF、1060 重開、更新）→ 1060 重傳用新的編號，舊的半截檔（.part）沒人收；開始失敗、取消的也可能留下.
+        → 收檔資料夾裡「不是正在收、也不是排隊／正在做的工作」而且 1 小時沒動的檔，刪掉；ai 資料夾裡 6 小時沒動的也刪. 只刪這個資料夾第一層的檔."""
+        d = self._hlp_jdir()
+        if not d.exists(): return 0
+        J = self.__dict__.get('_hlp_j') or {}; RC = self.__dict__.get('_hlp_rcv') or {}
+        keep = {k for k, x in J.items() if x.get('st') in ('run', 'wait')} | set(RC.keys())
+        n = 0; gb = 0.0; now = time.time()
+        for f in list(d.iterdir()):
+            try:
+                if not f.is_file() or f.stem.split('.')[0] in keep: continue
+                st = f.stat()
+                if now - st.st_mtime < age: continue
+                f.unlink(); n += 1; gb += st.st_size / 1e9
+            except Exception: pass
+        try:
+            for f in list((d / 'ai').iterdir()):
+                try:
+                    if f.is_file() and now - f.stat().st_mtime > 6 * 3600: f.unlink()
+                except Exception: pass
+        except Exception: pass
+        if n:
+            try: self._wd_log(f'🧹 幫手收檔資料夾清掉 {n} 個沒人要的檔（{gb:.1f} GB；傳到一半斷掉、沒開始的）')
+            except Exception: pass
+        return n
+
     def _hlp_awake_tick(self):
         """每分鐘（_anom_tick，只有幫手版）：在背景查一次，忙就重設 Windows 的閒置計時（一次性，不是一直醒著）."""
         if not self._hlp_role() or self.__dict__.get('_hlp_aw_run'): return
         self.__dict__['_hlp_aw_run'] = True
         def work():
             why = []
+            try:                                                                # V1.4.49 順便清收檔資料夾裡沒人要的檔（10 分鐘一次）
+                if time.time() - float(self.__dict__.get('_hlp_sw_t') or 0) > 600: self.__dict__['_hlp_sw_t'] = time.time(); self._hlp_jsweep()
+            except Exception: pass
             try:
                 J = self.__dict__.get('_hlp_j') or {}
                 n = sum(1 for x in J.values() if x.get('st') in ('run', 'wait'))
