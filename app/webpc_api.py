@@ -1007,6 +1007,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'fxh/marks' and method == 'GET': i_ = str(q.get('id', '')); _bg(win, sock, lambda: win._mark_info(i_)); return True                 # V1.2.73 📌 標記：狀態（只讀）
     if name == 'fxh/new' and method == 'GET': s_ = q.get('since', ''); _bg(win, sock, lambda: win._fxh_new(s_)); return True                          # V1.2.74 分頁上的小數字（只讀）
     if name == 'fxh/hot' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._hot_feed(q_)); return True                                    # V1.2.74 🔥 熱門時刻（只讀；go=1 只是去算，不改任何東西）
+    if name == 'jh/favs' and method == 'GET': _bg(win, sock, win._jh_favs); return True                                  # V1.4.56 ⭐ 最愛（只讀）
     if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
     if name == 'jh/new' and method == 'GET': _bg(win, sock, lambda: win._jh_newlist()); return True                                  # V1.2.86 全部還沒看過的（只讀）
     if name == 'jh/user' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_user(u_)); return True
@@ -1282,6 +1283,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
     if name == 'jh/airedo': _bg(win, sock, lambda: win._jh_ai_redo_user(d.get('u'))); return True                         # V1.4.50 這位用最新版 AI 重看（要密碼）
     if name == 'jh/trim': J(win._jh_trim(d.get('id'), d.get('a'), d.get('b'))); return True                              # V1.4.48 標出真正在跳的地方（要密碼）
+    if name == 'jh/fav': J(win._jh_fav(d.get('id'), d.get('v'))); return True                                           # V1.4.56 ⭐ 最愛（要密碼）
     if name == 'jh/fb': J(win._jh_fb(d.get('id'), d.get('v'))); return True                                             # V1.2.81 👍／👎（要密碼）
     if name == 'jh/redo': J(win._jh_redo(d.get('sid'))); return True                                                     # V1.2.81 用現在的靈敏度重找這場（要密碼）
     if name == 'jh/combo': J(win._jh_combo(d.get('sid'))); return True                                                   # V1.2.81 接成合集（要密碼）

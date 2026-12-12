@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.55"
+APP_VERSION = "1.4.56"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14610,6 +14610,37 @@ class MainWindow(QMainWindow):
         except Exception: pass
         return {'ok': True, 'message': msg, 'trim': it.get('trim')}
 
+    def _jh_favs(self):
+        """V1.4.56 GET jh/favs：所有主播的 ⭐ 最愛放在一起（一個資料夾的感覺，不分等級）；最近加的在最前面."""
+        I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
+        L = [dict(x) for x in I.values() if x.get('fav') and not x.get('hid')]
+        sids = sorted({int(x.get('sid') or 0) for x in L}); t0 = {}
+        if sids:
+            try:
+                for sid, ls, sa in self._web_db(f"SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({','.join('?' * len(sids))})", tuple(sids)) or []:
+                    t0[int(sid)] = float(ls or 0) or 0
+            except Exception: pass
+        for x in L:
+            x.pop('f', None); x['seen'] = x['id'] in SN; x['name'] = self.streamer_names.get(x.get('u'), x.get('u')); x['t0'] = t0.get(int(x.get('sid') or 0), 0)
+        L.sort(key=lambda x: -float(x.get('fav') or 0))
+        return {'ok': True, 'items': L}
+
+    def _jh_fav(self, id_, v):
+        """V1.4.56 POST jh/fav：⭐ 最愛（使用者 12/13：一場八段裡最喜歡的那一段）. 打星也當 👍（AI 學口味）；取消星不動 👍."""
+        S = self._jh_S(); id_ = str(id_ or ''); v = 1 if v and int(v) > 0 else 0
+        with S['lk']:
+            I = self._jh_load('items', {}); it = I.get(id_)
+            if not it: return {'ok': False, 'message': '找不到這一段'}
+            if v: it['fav'] = int(time.time())
+            else: it.pop('fav', None)
+            up = bool(v and int(it.get('fb') or 0) == 0)
+            if up: it['fb'] = 1
+        self._jh_save('items')
+        if up:
+            try: self._jh_ai_retrain_soon()
+            except Exception: pass
+        return {'ok': True, 'message': '⭐ 加到最愛' if v else '已取消最愛', 'fav': v, 'fb': int(it.get('fb') or 0)}
+
     def _jh_fb(self, id_, v):
         """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消."""
         try: self._jh_ai_retrain_soon()                                         # V1.4.35 🤖 學你的口味
@@ -14715,7 +14746,7 @@ class MainWindow(QMainWindow):
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 

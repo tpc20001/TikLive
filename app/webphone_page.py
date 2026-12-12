@@ -7971,17 +7971,26 @@ function jhHlCards(L){return L.map((x,k)=>{const mid=Math.round((x.a+x.b)/2),cl=
 function jhAvHtml(u,name,live,nw){return `<span class="jhAv"><i>${jhE((String(name||u||"?").trim()||"?").slice(0,1))}</i><img loading="lazy" alt="" src="${jhAB()}/avatar/${encodeURIComponent(u)}" onerror="this.remove()">${live?"<s>LIVE</s>":""}${nw?`<b class="jhN">${nw>99?"99+":nw}</b>`:""}</span>`;}
 function jhStatus(d){if(!d)return "讀取中…";const c=d.cfg||{};let s=d.busy?`⏳ 正在做：${jhE(d.cur||"…")}${d.pz?` · ⏸ 先停一下（${jhE(d.pz)}）`:d.slow?" · 🐢 CPU 有點忙，慢慢看":""}`:(d.msg?`上一輪：${jhE(d.msg)}`:"等下一輪（5 分鐘一次）");
   return s+` · 已處理 ${d.done||0} 場、還有 ${d.qn||0} 場在排 · S 只剪 ≥${c.s_min||100} 鑽的禮物 · 看最近 ${c.days||3} 天${d.gb!=null?` · 精華共 ${d.gb} GB`:""}${d.free>=0&&d.free<(c.min_free||50)+20?` · <b style="color:#ffb454">影片庫只剩 ${d.free} GB（少於 ${c.min_free||50} GB 就先不剪）</b>`:""}${c.on===false?" · ⏸ 已暫停":""}`;}
-function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();const d=JH.d;
+function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();if(JH.fv)return jhFavDraw();const d=JH.d;
   let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span>${d&&d.new?`<button class="jhBtn on" data-ja="allnew">▶ 看全部新的（${d.new}）</button>`:""}<button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
 <div class="jhSt">${jhStatus(d)}</div>`+jhHlPanel();
   if(!d){R.innerHTML=h+"</div>";return;}
   const HM=jhHlByU(),seenU={};
+  h+=`<div class="jhGrid" style="margin:8px 0 4px"><button class="jhC jhFavC" data-ja="favs"><span class="jhAv"><i style="background:linear-gradient(135deg,#ffd166,#ff8a3d);color:#3a2300">⭐</i></span><span class="jhNm">最愛</span><small>${d.favn?d.favn+" 段":"還沒有"}</small></button></div>`;   /* V1.4.56 */
   for(const g of d.groups||[]){(g.rows||[]).forEach(r=>{seenU[r.u]=1;});const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
     h+=`<div class="jhGH"><i style="background:${G[1]}">${G[0]}</i><span>${G[2]}</span><small>${(g.rows||[]).length} 位${nw?` · 新的 ${nw} 支`:""}</small></div>`;
     h+=(g.rows||[]).length?`<div class="jhGrid">${g.rows.map(r=>`<button class="jhC${r.new?" nw":""}${r.n||r.q||r.run?"":" zero"}" data-ju="${jhE(r.u)}">${jhAvHtml(r.u,r.name,r.live,r.new)}<span class="jhNm">${jhE(r.name||r.u)}</span><small>${r.run?"⏳ 處理中":r.n?r.n+" 支":r.nn&&g.g==="S"?`📵 ${r.nn} 場沒手機錄屏`:r.nn?`${r.nn} 場沒影片`:r.dz?`看過 ${r.dz} 場・沒找到`:"還沒有"}${r.q&&!r.run?` · 排 ${r.q} 場`:""}${HM[r.u]?`<span class="jhHn"> · ✨${HM[r.u].length}</span>`:""}</small></button>`).join("")}</div>`:`<div class="jhSt">這個等級沒有主播（到「審核」分級）</div>`;}
   {const ex=Object.keys(HM).filter(u=>!seenU[u]);if(ex.length){ex.sort((a,b)=>HM[b].length-HM[a].length);
     h+=`<div class="jhGH"><i style="background:#ffd27a">✨</i><span>其他等級、有精選跳舞的主播</span><small>${ex.length} 位</small></div><div class="jhGrid">${ex.map(u=>{const L=HM[u],nn=L.filter(x=>!x.seen).length;return `<button class="jhC${nn?" nw":""}" data-ju="${jhE(u)}">${jhAvHtml(u,L[0].name,false,nn)}<span class="jhNm">${jhE(L[0].name||u)}</span><small class="jhHn">✨ ${L.length} 段</small></button>`;}).join("")}</div>`;}}
   R.innerHTML=h+`<div class="jhSt" style="margin-top:14px">S：主播下播後，用手機錄屏那邊的影片，把 ${(d.cfg||{}).s_min||100} 鑽以上的禮物前後剪下來（12 秒內連著送的併成一段）。A／AD／AS：不看禮物，找「站起來、全身在動」的段落整段剪下來（至少 ${(d.cfg||{}).min_len||40} 秒，不限長度）。錄影優先：電腦忙、搬檔中、C 槽吃緊就先等。</div></div>`;}
+/* V1.4.56 ⭐ 最愛：所有主播的最愛片段放一起（不分等級）；預設最近加的在前面，可改成照直播時間 */
+async function jhFavs(){JH.fv={L:null};jhFavDraw();const j=await jhGet("/api/pc/jh/favs");if(!JH.fv)return;JH.fv.L=(j&&j.ok&&j.items)||[];jhFavDraw();}
+function jhFavL(){const L=((JH.fv&&JH.fv.L)||[]).slice();if(JH.fvs==="t")L.sort((a,b)=>((+b.t0||0)+(+b.t||0))-((+a.t0||0)+(+a.t||0)));return L;}
+function jhFavDraw(){const R=JH.root;if(!R||!JH.fv)return;const L=jhFavL();
+  let h=`<div class="jhW"><div class="jhTop"><button class="jhBtn" data-ja="favback">←</button><b>⭐ 最愛</b><small style="opacity:.7">${JH.fv.L?L.length+" 段":"讀取中…"}</small><span class="jhGrow"></span><button class="jhBtn" data-ja="favsort">${JH.fvs==="t"?"排序：直播時間（新→舊）":"排序：最近加的在前"}</button>${L.length?`<button class="jhBtn on" data-ja="favall">▶ 全部連播</button>`:""}</div>`;
+  if(JH.fv.L&&!L.length)h+=`<div class="jhSt">還沒有最愛：看精華時按 ☆，那一段就會放到這裡。</div>`;
+  h+=`<div class="jhCl">`+L.map((x,k)=>{const t=x.t0?new Date(((+x.t0)+(+x.t||0))*1000):null;return `<button class="jhK" data-jfv="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">⭐ ${jhE(x.name||x.u||"")}</span><span class="tx" style="display:block;padding:4px 8px;font-size:12px">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:""} · ${jhT(x.trim?x.trim[1]-x.trim[0]:x.d)}</span></button>`;}).join("")+`</div></div>`;
+  R.innerHTML=h;}
 function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d.g:"";const G=JHG[g]||[g,"#888",""];
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
   let h=`<div class="jhW"><div class="jhUH"><button class="jhBtn" data-ja="back">← 全部主播</button>${jhAvHtml(u,name,false,0)}<b>${jhE(name)}</b>${g?`<i style="font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px;background:${G[1]}">${G[0]}</i>`:""}<span class="jhGrow"></span>
@@ -7998,7 +8007,7 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
   const SS=d.sessions||[];let SV=SS;if(JH.us){SV=SS.filter(s=>String(s.sid)===String(JH.us));if(!SV.length)JH.us="";}
   if(!JH.us&&SS.length){h+=`<div class="jhSG">`;for(const s of SS){if(!s.items.length)continue;const t=s.t0?new Date(s.t0*1000):null,nn=s.items.filter(x=>!x.seen).length,f=s.items[0];
       const P=jhSPieces(s),tot=P.reduce((a,p)=>a+p.b-p.a,0);
-      h+=`<button class="jhSC${nn?" nw":""}" data-jsp="${s.sid}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${f.id}" onerror="this.style.visibility='hidden'">${nn?`<span class="nb">NEW ${nn}</span>`:""}<span class="vv">▶ ${tot?jhT(tot):s.items.length+" 段"}</span><span class="jsd" data-jss="${s.sid}" title="看這場的每一段、重找">≡</span><span class="tx"><b>${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid}</b><small>${s.items.length} 段 · #${s.sid}</small></span></button>`;}
+      h+=`<button class="jhSC${nn?" nw":""}" data-jsp="${s.sid}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${f.id}" onerror="this.style.visibility='hidden'">${nn?`<span class="nb">NEW ${nn}</span>`:""}<span class="vv">▶ ${tot?jhT(tot):s.items.length+" 段"}${s.items.some(x=>x.fav)?" · ⭐"+s.items.filter(x=>x.fav).length:""}</span><span class="jsd" data-jss="${s.sid}" title="看這場的每一段、重找">≡</span><span class="tx"><b>${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid}</b><small>${s.items.length} 段 · #${s.sid}</small></span></button>`;}
     R.innerHTML=h+`</div></div>`;return;}
   if(JH.us){JH.L=SV[0].items;h+=`<div style="margin:10px 0 4px"><button class="jhBtn" data-ja="sback">← 全部場次</button></div>`;}
   let k=0;for(const s of SV){const t=s.t0?new Date(s.t0*1000):null;
@@ -8029,7 +8038,8 @@ function jhTrimUi(V){const x=JH.L[JH.i];if(!x)return;let p=V.querySelector(".jhT
     else if(k==="c"){const r=await jhPost("/api/pc/jh/trim",{id:x.id});delete x.trim;a=b=null;draw();if(typeof toast==="function")toast((r&&r.message)||"");}
     else if(k==="s"){if(a==null||b==null||b-a<2){if(typeof toast==="function")toast("先標開始和結束（至少 2 秒）");return;}
       const r=await jhPost("/api/pc/jh/trim",{id:x.id,a,b});if(r&&r.ok){x.trim=r.trim;x.fb=1;try{jhFbBtn(V,x);}catch(e){}p.remove();vd.currentTime=x.trim[0];vd.play().catch(()=>{});}if(typeof toast==="function")toast((r&&r.message)||"");}};}
-function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub],[data-jai],[data-jss],[data-jsp]");if(!b)return;
+function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub],[data-jai],[data-jss],[data-jsp],[data-jfv]");if(!b)return;
+  if(b.dataset.jfv!=null){JH.L=jhFavL();jhOpen(+b.dataset.jfv);return;}
   if(b.dataset.jai){if(!JH.u||!confirm(`@${JH.u} 的場次全部用最新版 AI 重看？（舊的片段留著，卡片上會寫是哪一版）`))return;b.disabled=true;jhPost("/api/pc/jh/airedo",{u:JH.u}).then(r=>{if(typeof toast==="function")toast((r&&r.message)||"");b.textContent="🤖 排好了";});return;}
   if(b.dataset.jhl!=null){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,+b.dataset.jhl,(JH.hl||{}).lab);return;}   /* V1.4.00 精選段落：從這段開始連續看 */
   if(b.dataset.jub){if(typeof hlBlockPost==="function")hlBlockPost("u",b.dataset.jub,false).then(j=>{if(typeof toast==="function")toast((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||""));jhLoad(true);});return;}
@@ -8041,6 +8051,7 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   if(b.dataset.jr2){if(JH.mo)delete JH.mo[b.dataset.jr2];jhPost("/api/pc/jh/redo",{sid:+b.dataset.jr2}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);setTimeout(()=>jhLoad(true),10000);});return;}
   const a=b.dataset.ja;
   if(a==="sback"){JH.us="";jhDraw();return;}
+  if(a==="favs"){jhFavs();return;}if(a==="favback"){JH.fv=null;jhDraw();return;}if(a==="favsort"){JH.fvs=JH.fvs==="t"?"":"t";jhFavDraw();return;}if(a==="favall"){const L=jhFavL();if(L.length){JH.L=L;JH.auto=true;jhOpen(0);}return;}
   if(a==="back"){JH.us="";if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
   else if(a==="old"){if(jhPhone())location.hash="#fxh/__old";else{JH.u="__old";jhOld();}}
   else if(a==="playall"){jhOpen(0);}
@@ -8079,13 +8090,14 @@ function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};let ov=document.getElementById("jh
     const r=await jhPost("/api/pc/jh/cfg",d);if(r&&r.message&&typeof toast==="function")toast(r.message);ov.remove();jhLoad(true);};}
 let JHSN=[],JHSNt=0;function jhSeen(id){JHSN.push(id);clearTimeout(JHSNt);JHSNt=setTimeout(()=>{const ids=JHSN.splice(0);if(ids.length)jhPost("/api/pc/jh/seen",{ids});},1500);}
 function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.length-1,i));let V=document.getElementById("jhV");if(V&&V.dataset.sm){try{V.querySelector("video").pause();}catch(e){}V.remove();V=null;JH.S=null;}
-  if(!V){V=document.createElement("div");V.id="jhV";V.innerHTML=`<video playsinline controls autoplay></video><div class="bar"><button data-jv="x">✕</button><button data-jv="p">◀ 上一段</button><button data-jv="n">下一段 ▶</button><span class="ttl"></span><button data-jv="up" title="對，是跳舞">👍</button><button data-jv="dn" title="不是跳舞：藏起來，這位的靈敏度降一點">👎</button><button data-jv="cut" title="標出這段裡真正在跳的地方（AI 會學）">✂ 標</button><button data-jv="rp" title="看這一場的回放（從這一段開始）">↗ 回放</button><button data-jv="dl" title="存到手機／電腦">⬇</button><button data-jv="a">連播</button></div>`;
+  if(!V){V=document.createElement("div");V.id="jhV";V.innerHTML=`<video playsinline controls autoplay></video><div class="bar"><button data-jv="x">✕</button><button data-jv="p">◀ 上一段</button><button data-jv="n">下一段 ▶</button><span class="ttl"></span><button data-jv="fv" title="這段加到最愛">☆</button><button data-jv="up" title="對，是跳舞">👍</button><button data-jv="dn" title="不是跳舞：藏起來，這位的靈敏度降一點">👎</button><button data-jv="cut" title="標出這段裡真正在跳的地方（AI 會學）">✂ 標</button><button data-jv="rp" title="看這一場的回放（從這一段開始）">↗ 回放</button><button data-jv="dl" title="存到手機／電腦">⬇</button><button data-jv="a">連播</button></div>`;
     document.body.appendChild(V);document.body.classList.add("jhvOn");const vd=V.querySelector("video");vd.onended=()=>{if(JH.auto&&JH.i<JH.L.length-1)jhOpen(JH.i+1);};
     V.onclick=e=>{const b=e.target.closest("[data-jv]");if(!b)return;const k=b.dataset.jv;if(k==="x")jhClose();else if(k==="p")jhOpen(JH.i-1);else if(k==="n")jhOpen(JH.i+1);else if(k==="a"){JH.auto=!JH.auto;b.classList.toggle("on",JH.auto);}else if(k==="rp"){const x=JH.L[JH.i];if(!x)return;const t=Math.max(0,Math.floor(x.t>0?x.t:0));
       if(typeof openHist==="function"&&typeof PAGES!=="undefined"){jhClose();setTimeout(()=>{try{openHist(x.sid,(JH.ud&&JH.ud.name)||x.u||"","",t,"");}catch(err){}},80);}
       else{jhClose(true);try{location.replace("#rp/"+x.sid+(t?"/"+t:""));}catch(err){location.hash="#rp/"+x.sid;}}}
     else if(k==="cut"){jhTrimUi(V);}
     else if(k==="dl"){const x=JH.L[JH.i];if(!x)return;const a=document.createElement("a");a.href=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}&dl=1`;a.download="";document.body.appendChild(a);a.click();a.remove();}
+    else if(k==="fv"){const x=JH.L[JH.i];if(!x)return;const v=x.fav?0:1;x.fav=v?1:0;if(v&&!x.fb)x.fb=1;jhFbBtn(V,x);jhPost("/api/pc/jh/fav",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});}
     else if(k==="up"||k==="dn"){const x=JH.L[JH.i];if(!x)return;const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);x.fb=v;
       jhPost("/api/pc/jh/fb",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});jhFbBtn(V,x);if(v<0){JH.L.splice(JH.i,1);if(!JH.L.length){jhClose();jhLoad(true);}else jhOpen(Math.min(JH.i,JH.L.length-1));}}};
     let sy=0;V.addEventListener("touchstart",e=>{sy=e.touches[0].clientY;},{passive:true});V.addEventListener("touchend",e=>{const dy=e.changedTouches[0].clientY-sy;if(Math.abs(dy)>90&&e.target.tagName!=="BUTTON"){jhOpen(JH.i+(dy<0?1:-1));}},{passive:true});
@@ -8111,14 +8123,19 @@ function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length
   JH.S={SS,si,P,T,k:0};let V=document.getElementById("jhV");if(V&&!V.dataset.sm){try{V.querySelector("video").pause();}catch(e){}V.remove();V=null;}
   if(!V){V=document.createElement("div");V.id="jhV";V.dataset.sm="1";
     V.innerHTML=`<div class="jsVw"><video playsinline autoplay></video><div class="vgPvG jsG"></div><div class="vbSwp"><b></b><small></small><i><u></u></i></div></div>
-<div class="jsTl"><div class="jsTr"><i></i><s></s></div><span class="jsTt"></span></div>
-<div class="bar"><button data-jv="x">✕</button><button data-jv="sp">▲ 上一場</button><button data-jv="sn">下一場 ▼</button><button data-jv="pp">⏯</button><span class="ttl"></span><button data-jv="up" title="這段對，是跳舞">👍</button><button data-jv="dn" title="這段不是跳舞：藏起來">👎</button><button data-jv="rp" title="看這一場的回放（從現在這裡）">↗ 回放</button><button data-jv="a">連播</button></div>`;
+<div class="jsCh"></div><div class="jsTl"><button class="jsZ" title="放大：進度條只顯示現在這一段，比較好點準">🔍 放大這段</button><div class="jsTr"><s></s><i></i><b class="jsBub"></b></div><span class="jsTt"></span></div>
+<div class="bar"><button data-jv="x">✕</button><button data-jv="sp">▲ 上一場</button><button data-jv="sn">下一場 ▼</button><button data-jv="pp">⏯</button><span class="ttl"></span><button data-jv="fv" title="這段加到最愛">☆</button><button data-jv="up" title="這段對，是跳舞">👍</button><button data-jv="dn" title="這段不是跳舞：藏起來">👎</button><button data-jv="rp" title="看這一場的回放（從現在這裡）">↗ 回放</button><button data-jv="a">連播</button></div>`;
     document.body.appendChild(V);document.body.classList.add("jhvOn");
     if(!document.getElementById("jsCss")){const c=document.createElement("style");c.id="jsCss";c.textContent=`#jhV .jsVw{flex:1;min-height:0;position:relative;display:flex}#jhV .jsVw video{flex:1;min-height:0;width:100%;background:#000}
 #jhV .jsG{position:absolute;inset:0;touch-action:pan-y;cursor:pointer}#jhV .vbSwp{display:none;position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(0,0,0,.72);color:#fff;border-radius:14px;padding:10px 16px;text-align:center;pointer-events:none;min-width:150px}
 #jhV .vbSwp b{display:block;font-size:22px}#jhV .vbSwp small{opacity:.85}#jhV .vbSwp i{display:block;height:4px;background:rgba(255,255,255,.25);border-radius:2px;margin-top:6px}#jhV .vbSwp u{display:block;height:100%;background:#4dc9ff;border-radius:2px;width:0}
 #jhV .jsTl{display:flex;align-items:center;gap:10px;padding:6px 12px;background:rgba(20,22,28,.95);color:#fff;font-size:12.5px}#jhV .jsTr{flex:1;height:14px;position:relative;cursor:pointer;background:rgba(255,255,255,.16);border-radius:7px;overflow:hidden}
-#jhV .jsTr i{position:absolute;left:0;top:0;bottom:0;background:#ff4d7d;width:0}#jhV .jsTr s{position:absolute;inset:0;text-decoration:none}#jhV .jsTr s em{position:absolute;top:0;bottom:0;width:2px;background:rgba(0,0,0,.55)}#jhV .jsTt{font-variant-numeric:tabular-nums;white-space:nowrap}`;document.head.appendChild(c);}
+#jhV .jsTl{flex-wrap:wrap;row-gap:8px}#jhV .jsTr{height:22px;overflow:visible;touch-action:none;order:3;flex:1 1 100%;margin:4px 0 2px}#jhV .jsTr i{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;background:#fff;box-shadow:0 0 4px #000;border-radius:2px;left:0}#jhV .jsTr s{position:absolute;inset:0;text-decoration:none;border-radius:7px;overflow:hidden}
+#jhV .jsTr s em{position:absolute;top:0;bottom:0;background:rgba(255,255,255,.22);border-right:1px solid rgba(0,0,0,.6)}#jhV .jsTr s em:nth-child(even){background:rgba(255,255,255,.38)}#jhV .jsTr s em.on{background:#ff4d7d}#jhV .jsTr s em.pl{background:rgba(255,77,125,.45)}
+#jhV .jsBub{display:none;position:absolute;bottom:28px;transform:translateX(-50%);background:rgba(0,0,0,.85);color:#fff;font-size:12.5px;font-weight:600;border-radius:8px;padding:4px 9px;white-space:nowrap;pointer-events:none}
+#jhV .jsZ{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;border-radius:9px;padding:4px 9px;font-size:12.5px;white-space:nowrap}#jhV .jsZ.on{background:#2f7cf6;border-color:#2f7cf6}
+#jhV .jsCh{display:flex;gap:6px;overflow-x:auto;padding:6px 10px 2px;background:rgba(20,22,28,.95);scrollbar-width:none}#jhV .jsCh::-webkit-scrollbar{display:none}
+#jhV .jsCh button{flex:0 0 auto;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;border-radius:9px;padding:4px 10px;font-size:12.5px;font-variant-numeric:tabular-nums}#jhV .jsCh button b{margin-right:5px}#jhV .jsCh button.on{background:#ff4d7d;border-color:#ff4d7d;font-weight:700}#jhV .jsCh button.dn{opacity:.45;text-decoration:line-through}#jhV .jsTt{font-variant-numeric:tabular-nums;white-space:nowrap}`;document.head.appendChild(c);}
     const vd=V.querySelector("video");
     vd.ontimeupdate=()=>{const S=JH.S;if(!S)return;const p=S.P[S.k];if(!p)return;if(vd.currentTime>=p.b-0.08){if(S.k<S.P.length-1)jhSGo(S.o2=p.o+p.b-p.a+0.01,true);else{vd.pause();if(JH.auto&&S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);}}jhSBar();};
     vd.onended=()=>{const S=JH.S;if(!S)return;if(S.k<S.P.length-1)jhSGo(S.P[S.k+1].o+0.01,true);else if(JH.auto&&S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);};
@@ -8126,16 +8143,26 @@ function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length
       if(k==="x")jhClose();else if(k==="sp")jhSOpen(S.SS,S.si-1,0);else if(k==="sn")jhSOpen(S.SS,S.si+1,0);else if(k==="pp"){if(vd.paused)vd.play().catch(()=>{});else vd.pause();}
       else if(k==="a"){JH.auto=!JH.auto;b.classList.toggle("on",JH.auto);}
       else if(k==="rp"&&x){const t=Math.max(0,Math.floor((+x.t||0)+vd.currentTime));if(typeof openHist==="function"&&typeof PAGES!=="undefined"){jhClose();setTimeout(()=>{try{openHist(x.sid,(JH.ud&&JH.ud.name)||x.u||"","",t,"");}catch(err){}},80);}else{jhClose(true);try{location.replace("#rp/"+x.sid+(t?"/"+t:""));}catch(err){location.hash="#rp/"+x.sid;}}}
+      else if(k==="fv"&&x){const v=x.fav?0:1;x.fav=v?1:0;if(v&&!x.fb)x.fb=1;jhSFb();jhPost("/api/pc/jh/fav",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});}
       else if((k==="up"||k==="dn")&&x){const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);x.fb=v;jhPost("/api/pc/jh/fb",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});
         if(v<0){const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);jhSOpen(S.SS,S.si,g);}else jhSFb();}};
-    const tr=V.querySelector(".jsTr");tr.onclick=e=>{const S=JH.S;if(!S)return;const r=tr.getBoundingClientRect();jhSGo(Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))*S.T);};
+    const tr=V.querySelector(".jsTr"),bub=V.querySelector(".jsBub");let td=null;   /* V1.4.56 按住進度條拖：上面泡泡寫「第幾段・幾秒」，放開才跳；滑鼠移過去也會顯示 */
+    const at=e=>{const S=JH.S,r=tr.getBoundingClientRect(),f=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),[z0,z1]=jhSRange();return [f,z0+f*(z1-z0)];};
+    const tip=e=>{const S=JH.S;if(!S)return;const [f,g]=at(e),[k]=jhSAt(g),p=S.P[k];bub.style.left=(f*100)+"%";bub.style.display="block";bub.textContent=`第 ${k+1}/${S.P.length} 段 · ${jhT(g-p.o)} / ${jhT(p.b-p.a)}`;return g;};
+    tr.addEventListener("pointerdown",e=>{if(!JH.S)return;td=e.pointerId;try{tr.setPointerCapture(e.pointerId);}catch(x){}td={id:e.pointerId,g:tip(e)};jhSBar(td.g);e.preventDefault();});
+    tr.addEventListener("pointermove",e=>{const g=tip(e);if(td&&e.pointerId===td.id){td.g=g;jhSBar(g);}});
+    tr.addEventListener("pointerup",e=>{if(!td||e.pointerId!==td.id)return;const g=td.g;td=null;bub.style.display="none";jhSGo(g,true);});
+    tr.addEventListener("pointerleave",()=>{if(!td)bub.style.display="none";});tr.addEventListener("pointercancel",()=>{td=null;bub.style.display="none";});
+    V.querySelector(".jsZ").onclick=e=>{const S=JH.S;if(!S)return;S.z=!S.z;JH.sz=S.z;e.currentTarget.classList.toggle("on",S.z);jhSSegs();jhSBar();};
+    V.querySelector(".jsCh").onclick=e=>{const b=e.target.closest("[data-pk]");if(!b||!JH.S)return;const p=JH.S.P[+b.dataset.pk];if(p)jhSGo(p.o+0.01,true);};
     jhSSwipe(V);let sy=0,sx=0;V.addEventListener("touchstart",e=>{sy=e.touches[0].clientY;sx=e.touches[0].clientX;},{passive:true});
     V.addEventListener("touchend",e=>{const dy=e.changedTouches[0].clientY-sy,dx=e.changedTouches[0].clientX-sx;if(Math.abs(dy)>90&&Math.abs(dy)>Math.abs(dx)*1.3&&e.target.tagName!=="BUTTON"){const S=JH.S;if(S)jhSOpen(S.SS,S.si+(dy<0?1:-1),0);}},{passive:true});
     document.addEventListener("keydown",jhSKey,true);
     if(jhPhone()){try{history.pushState({jhv:1},"");}catch(e){}window.addEventListener("popstate",jhPop);}}
   V.querySelector('[data-jv="a"]').classList.toggle("on",!!JH.auto);
   const t=s.t0?new Date(s.t0*1000):null;V.querySelector(".ttl").textContent=`${si+1}/${SS.length} 場 · ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid} · ${P.length} 段接成 ${jhT(T)}`;
-  V.querySelector(".jsTr s").innerHTML=P.slice(1).map(p=>`<em style="left:${(p.o/T*100).toFixed(2)}%"></em>`).join("");
+  JH.S.z=!!JH.sz;V.querySelector(".jsZ").classList.toggle("on",JH.S.z);
+  V.querySelector(".jsCh").innerHTML=P.map((p,i)=>`<button data-pk="${i}"${p.x.fb<0?' class="dn"':""}><b>${i+1}</b>${jhT(p.b-p.a)}<i>${p.x.fav?"⭐":""}</i></button>`).join("");JH.S.ks=-2;
   for(const x of s.items)if(!x.seen){x.seen=true;jhSeen(x.id);}
   JH.S.k=-1;jhSGo(Math.max(0,Math.min(T-0.5,+g0||0)));}
 function jhSAt(g){const S=JH.S;let k=0;for(let i=0;i<S.P.length;i++)if(g>=S.P[i].o-0.001)k=i;const p=S.P[k];return [k,p.a+Math.max(0,Math.min(p.b-p.a-0.05,g-p.o))];}
@@ -8144,8 +8171,14 @@ function jhSGo(g,keep){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)r
   if(k!==S.k){S.k=k;const x=S.P[k].x;vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.onloadedmetadata=()=>{try{vd.currentTime=lt;}catch(e){}if(pl)vd.play().catch(()=>{});};jhSFb();}
   else{try{vd.currentTime=lt;}catch(e){}if(pl&&vd.paused&&keep)vd.play().catch(()=>{});}jhSBar(g);}
 function jhSFb(){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;const x=S.P[S.k]&&S.P[S.k].x;if(!x)return;const d=x.k==="dance"||x.k==="talk";
-  V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});V.querySelector('[data-jv="up"]').classList.toggle("on",x.fb>0);V.querySelector('[data-jv="dn"]').classList.toggle("on",x.fb<0);}
-function jhSBar(g){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;g=g==null?jhSNow():g;V.querySelector(".jsTr i").style.width=(g/Math.max(1,S.T)*100).toFixed(2)+"%";
+  V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});V.querySelector('[data-jv="up"]').classList.toggle("on",x.fb>0);V.querySelector('[data-jv="dn"]').classList.toggle("on",x.fb<0);
+  const f=V.querySelector('[data-jv="fv"]');if(f){f.textContent=x.fav?"⭐":"☆";f.classList.toggle("on",!!x.fav);}const c=V.querySelector(`.jsCh [data-pk="${S.k}"] i`);if(c)c.textContent=x.fav?"⭐":"";}
+function jhSRange(){const S=JH.S;if(!S)return [0,1];if(S.z&&S.P[S.k]){const p=S.P[S.k];return [p.o,p.o+p.b-p.a];}return [0,Math.max(1,S.T)];}
+function jhSSegs(){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;const [z0,z1]=jhSRange(),w=z1-z0;
+  V.querySelector(".jsTr s").innerHTML=S.z?`<em class="on" style="left:0;width:100%"></em>`:S.P.map((p,i)=>`<em data-i="${i}" class="${i===S.k?"on":""}" style="left:${(p.o/w*100).toFixed(3)}%;width:${Math.max(0.15,(p.b-p.a)/w*100).toFixed(3)}%"></em>`).join("");S.zk=S.k;}
+function jhSBar(g){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;g=g==null?jhSNow():g;
+  if(S.zk!==S.k||S.z&&S.zk!==S.k)jhSSegs();if(S.ks!==S.k){S.ks=S.k;V.querySelectorAll(".jsCh button").forEach((b,i)=>{b.classList.toggle("on",i===S.k);if(i===S.k)try{b.scrollIntoView({inline:"center",block:"nearest",behavior:"smooth"});}catch(e){}});}
+  const [z0,z1]=jhSRange();V.querySelector(".jsTr i").style.left=(Math.max(0,Math.min(1,(g-z0)/(z1-z0)))*100).toFixed(2)+"%";
   const x=S.P[S.k]&&S.P[S.k].x;V.querySelector(".jsTt").textContent=`${jhT(g)} / ${jhT(S.T)} · 第 ${S.k+1}/${S.P.length} 段${x&&x.t>=0?" · 開播後 "+jhT((+x.t||0)+(g-S.P[S.k].o)+S.P[S.k].a):""}`;}
 function jhSKey(e){const V=document.getElementById("jhV"),S=JH.S;if(!V||!V.dataset.sm||!S){document.removeEventListener("keydown",jhSKey,true);return;}
   const tg=e.target&&e.target.tagName;if(tg==="INPUT"||tg==="TEXTAREA"||tg==="SELECT")return;const k=e.key;let d=null;
@@ -8163,7 +8196,7 @@ function jhSSwipe(V){const G=V.querySelector(".jsG"),box=V.querySelector(".vbSwp
   const end=()=>{const w=g;g=null;if(w)box.style.display="none";return w;};
   G.addEventListener("pointerup",e=>{if(!g||e.pointerId!==g.id)return;const w=end();if(!w.on){if(vd.paused)vd.play().catch(()=>{});else vd.pause();return;}jhSGo(w.base+w.acc,w.play);});
   G.addEventListener("pointercancel",()=>{const w=end();if(w&&w.on&&w.play)vd.play().catch(()=>{});});}
-function jhFbBtn(V,x){const d=x.k==="dance"||x.k==="talk";V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});const u=V.querySelector('[data-jv="up"]'),n=V.querySelector('[data-jv="dn"]');if(u)u.classList.toggle("on",x.fb>0);if(n)n.classList.toggle("on",x.fb<0);}
+function jhFbBtn(V,x){{const f=V.querySelector('[data-jv="fv"]');if(f){f.textContent=x.fav?"⭐":"☆";f.classList.toggle("on",!!x.fav);}}const d=x.k==="dance"||x.k==="talk";V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});const u=V.querySelector('[data-jv="up"]'),n=V.querySelector('[data-jv="dn"]');if(u)u.classList.toggle("on",x.fb>0);if(n)n.classList.toggle("on",x.fb<0);}
 function jhPop(){if(document.getElementById("jhV"))jhClose(true);}
 function jhClose(fromPop){const V=document.getElementById("jhV");JH.S=null;document.removeEventListener("keydown",jhSKey,true);if(V){try{V.querySelector("video").pause();}catch(e){}V.remove();}document.body.classList.remove("jhvOn");window.removeEventListener("popstate",jhPop);
   if(!fromPop&&jhPhone()){try{if(history.state&&history.state.jhv)history.back();}catch(e){}}jhDraw();if(!JH.u)setTimeout(()=>jhLoad(true),1600);}
