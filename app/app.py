@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.53"
+APP_VERSION = "1.4.54"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13978,7 +13978,6 @@ class MainWindow(QMainWindow):
         occ = [(float(a), float(b)) for a, b, *_ in segs]
         cv = TL.get('ver') or ''
         for it in self._jh_load('items', {}).values():
-            if it.get('src') in ('ai', 'yt') and str((it.get('ai') or {}).get('v') or '') != cv: continue   # V1.4.50 舊版 AI 剪的留著，但不擋新版
             if it.get('k') == 'dance' and int(it.get('sid') or 0) == int(sid): occ.append((float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0)))
         out = []; best = None; nsh = 0
         W2 = []
