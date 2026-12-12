@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.59"
+APP_VERSION = "1.4.60"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -46791,6 +46791,13 @@ exit /b 1
 
     def _kvm_tick(self):
         """每分鐘（_anom_tick）：該跑沒跑 → 開；不該跑 → 關；設定換了 → 重開. 只看小檔，不連網路."""
+        c0 = self._hlp_cfg()
+        if not c0.get('kvm_hk_v60'):                                            # V1.4.60 使用者 12/13：切換鍵改成 Alt＋`（兩台都跑這段、只改一次；之後在設定改回來也不會再被改）
+            c1 = dict(c0); c1['kvm_hk'] = 0xC0; c1['kvm_hk_v60'] = 1
+            try:
+                p = self._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(c1, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+                self.__dict__['_hlp_c'] = c1
+            except Exception: pass
         w, why = self._kvm_want()
         self.__dict__['_kvm_why'] = why
         self._kvm_write_cfg(w[0] if w else '')
@@ -46882,7 +46889,13 @@ exit /b 1
         except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
         self.__dict__['_hlp_c'] = c
         threading.Thread(target=lambda: (time.sleep(0.2), self._ui_call.emit(self._kvm_tick)), daemon=True).start()
-        return {'ok': True, 'message': '存好了（幾秒內生效）'}
+        if 'hk' in d and not d.get('_peer') and not self._hlp_role() and self._hlp_base():   # V1.4.60 切換鍵兩台要一樣 → 1060 改了順便叫 3060 也改
+            hk_ = c.get('kvm_hk')
+            def _sync():
+                try: self._hlp_http('helper/kvmset', data={'hk': hk_, '_peer': 1}, timeout=10)
+                except Exception: pass
+            threading.Thread(target=_sync, daemon=True).start()
+        return {'ok': True, 'message': '存好了（幾秒內生效）' + ('；3060 也一起改' if 'hk' in d and self._hlp_base() and not self._hlp_role() else '')}
 
     def _stt_catchup_block(self):
         """V1.3.92 使用者 12/10「轉字幕一直在等」：清倉模式（rec.catchup，預設開）會把背景轉字幕整個停掉，但 C／I 早就清空了還一直停著.
