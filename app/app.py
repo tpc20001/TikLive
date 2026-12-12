@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.58"
+APP_VERSION = "1.4.59"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14276,7 +14276,7 @@ class MainWindow(QMainWindow):
         for k, v in D.items():
             try: sid = int(k)
             except Exception: continue
-            if v.get('g') != 'AD' or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue
+            if v.get('g') not in ('S', 'A', 'AD') or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue   # V1.4.59 使用者 12/13：快被刪的 S／A／AD 都補（其他等級不用）
             if self._jh_ai_p(sid).exists(): continue                          # V1.4.40 使用者：以前的 AD 全部拿來給 AI 看（不限 30 天，影片還在就補）
             fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
             has = bool(fs) and all(f.exists() for f in fs)
@@ -14290,7 +14290,7 @@ class MainWindow(QMainWindow):
                 if fs and all(f.exists() for f in fs): continue
                 try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
                 except Exception: u = ''
-                if u and G.get(u) == 'AD': out.append((float(sid), sid, u, []))
+                if u: out.append((float(sid), sid, u, []))                     # V1.4.59 使用者：YouTube 上的全部都補（最新的往回）
         if local: out.sort(key=lambda r: r[1])                                  # V1.4.58 使用者 12/13：這台的舊 AD 從最舊的先（快被刪的先抓；來不及就算了，YouTube 上還有）
         else: out.sort(reverse=True)
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
@@ -14319,7 +14319,11 @@ class MainWindow(QMainWindow):
                     except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
                 S['ai_cur'] = '🤖 3060 的 AI 元件更新中（好了自動接著看）'; return
             CL = self._hlp_ai_cands(True)
-            CY = self._hlp_ai_cands(False) if self._jh_cfg().get('ai_yt', True) is not False else []
+            CY = []
+            if self._jh_cfg().get('ai_yt', True) is not False:                  # V1.4.59 YouTube 清單一天整理一次（使用者：一天找一次有沒有漏掉新的就好）；新上傳的那天會排到最前面
+                yc = S.get('ai_ytc')
+                if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), self._hlp_ai_cands(False))
+                CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
             if True:
