@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.51"
+APP_VERSION = "1.4.52"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45168,7 +45168,36 @@ exit /b 1
 
     def _wel_refresh(self):
         """各小工具現在的狀態（背景查：會連 3060、讀小檔）."""
-        def get():
+        get = self._wel_stat
+        def show(R):
+            if isinstance(R, Exception) or not self.__dict__.get('_wel_o'): return
+            for k_, v_ in R.items():
+                if k_ == '_kvm_how':
+                    h_ = dict((t[0], t[4]) for t in self.WEL_TOOLS)['kvm']
+                    try: self._wel_o['hw']['kvm'].setText(h_.format(hk=v_[0], idle=v_[2]))
+                    except Exception: pass
+                    continue
+                self._wel_say(k_, v_[0], v_[1])
+        self._bg_then(get, show)
+
+    def _wel_pub(self):
+        """V1.4.51 網頁／手機的「🧰 小工具」：卡片內容＋現在狀態（背景執行緒呼叫）."""
+        R = self._wel_stat(); out = []
+        for key, ic, nm, col, how in self.WEL_TOOLS:
+            if key == 'kvm':
+                v_ = R.get('_kvm_how') or ('1', '', '')
+                how = how.format(hk=v_[0], idle=v_[2])
+            st, er = R.get(key) or ('', False)
+            out.append({'k': key, 'ic': ic, 'nm': nm, 'col': col, 'how': how, 'st': st, 'err': bool(er), 'acts': [[l, a] for l, a in self._wel_acts(key)]})
+        return {'ok': True, 'tools': out}
+
+    def _wel_web_do(self, act):
+        F = {'wake': lambda: self._hlp_wake(), 'cr': lambda: self._hlp_launch('ComfyRemote'),
+             'rcuchk': lambda: self._hlp_rcu('check'), 'rcuupd': lambda: self._hlp_rcu('update')}.get(str(act or ''))
+        return F() if F else {'ok': False, 'message': '不認得的動作'}
+
+    def _wel_stat(self):
+        if True:
             R = {}; base = bool(self._hlp_base()); hp = self._hlp_role()
             I = self._hlp_ping() if base else None
             try: k = self._kvm_pub()
@@ -45196,16 +45225,6 @@ exit /b 1
             R['web'] = (('✔ 網頁版開著（有密碼）' if self._web_pw_set() else '✔ 網頁版開著') if self.cfg('phone.enabled') else '網頁版關著（設定 → 手機遙控）', not self.cfg('phone.enabled'))
             R['cu'] = ('準備中', True)
             return R
-        def show(R):
-            if isinstance(R, Exception) or not self.__dict__.get('_wel_o'): return
-            for k_, v_ in R.items():
-                if k_ == '_kvm_how':
-                    h_ = dict((t[0], t[4]) for t in self.WEL_TOOLS)['kvm']
-                    try: self._wel_o['hw']['kvm'].setText(h_.format(hk=v_[0], idle=v_[2]))
-                    except Exception: pass
-                    continue
-                self._wel_say(k_, v_[0], v_[1])
-        self._bg_then(get, show)
 
     def _hlp_add_block(self, *a):
         try: self.statusBar().showMessage('🤝 這台是幫手版，不加主播（主播請加在 24 小時錄影那台）', 8000)
