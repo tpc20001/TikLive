@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.57"
+APP_VERSION = "1.4.58"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14291,7 +14291,8 @@ class MainWindow(QMainWindow):
                 try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
                 except Exception: u = ''
                 if u and G.get(u) == 'AD': out.append((float(sid), sid, u, []))
-        out.sort(reverse=True)
+        if local: out.sort(key=lambda r: r[1])                                  # V1.4.58 使用者 12/13：這台的舊 AD 從最舊的先（快被刪的先抓；來不及就算了，YouTube 上還有）
+        else: out.sort(reverse=True)
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
         if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
         return out
@@ -14319,10 +14320,8 @@ class MainWindow(QMainWindow):
                 S['ai_cur'] = '🤖 3060 的 AI 元件更新中（好了自動接著看）'; return
             CL = self._hlp_ai_cands(True)
             CY = self._hlp_ai_cands(False) if self._jh_cfg().get('ai_yt', True) is not False else []
-            S['ai_ytq'] = len(CY); C = []
-            for i_ in range(max(len(CL), len(CY))):                             # V1.4.50 使用者：本地一場、YouTube 一場交錯（兩邊都先看得到）
-                if i_ < len(CL): C.append((True,) + tuple(CL[i_]))
-                if i_ < len(CY): C.append((False,) + tuple(CY[i_]))
+            S['ai_ytq'] = len(CY)
+            C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
             if True:
                 for local, _t, sid, u, fs in C[:200]:
                     if _app_closing(): return
