@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.50"
+APP_VERSION = "1.4.51"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -3062,6 +3062,7 @@ class MainWindow(QMainWindow):
         self._dbm_timer=QTimer(self); self._dbm_timer.timeout.connect(self._db_maint); self._dbm_timer.start(60000); QTimer.singleShot(20000,self._db_maint)
         self._deep_timer=QTimer(self); self._deep_timer.timeout.connect(self._deep_auto_tick); self._deep_timer.start(60000)   # V0.6.04
         self._anom_timer=QTimer(self); self._anom_timer.timeout.connect(self._anom_tick); self._anom_timer.start(60000)       # V0.6.07 資源異常觀察
+        QTimer.singleShot(600, lambda: (lambda f: f and f())(getattr(self, '_wel_boot', None)))   # V1.4.51 🚪 歡迎畫面＋🧰 小工具
         try:                                                             # V0.5.54 data drive kept under 80 % busy
             self._iogov=_IoGovernor.get()
             self._iogov.notify=lambda paused,busy: self._experiment_status((f'{self._iogov.drive} 硬碟忙碌 {busy:.0f}%：轉檔先暫停，讓錄影與資料庫優先' if paused
@@ -26984,6 +26985,8 @@ try { NLConnect | Out-Null; Unset
         if self._hlp_role() and not self.__dict__.get('_hlp_dlg'):              # V1.3.96 幫手版：開精簡小視窗
             try: self._hlp_role_ui()
             except Exception: pass
+        try: self._wel_side_btn()                                               # V1.4.51 🧰 小工具（熱更新後不用重開就有）
+        except Exception: pass
         try: self._kvm_tick()                                                   # V1.3.97 🖱 無邊界滑鼠：幫手上線就接好
         except Exception: pass
         try: self._hlp_awake_tick()                                             # V1.3.98 幫手版：忙的時候不讓它睡
@@ -45018,6 +45021,191 @@ exit /b 1
             r = self._hlp_role_set(not hp)
             self.statusBar().showMessage(str(r.get('message') or ''), 10000)
             if not r.get('ok'): QMessageBox.warning(self, '🤝 幫手版', str(r.get('message') or '沒有成功'))
+
+    # ---------- V1.4.51 🚪 歡迎畫面＋🧰 小工具（使用者 12/12：開程式先選 TikLive 或小工具，3 秒沒選就進 TikLive；跟 TikLive 不太相關的小工具集中在這裡，看得懂怎麼用） ----------
+    WEL_TOOLS = (
+        ('hlp', '🤝', '幫手電腦（3060 分擔工作）', '#45d483',
+         '1060 二十四小時錄影；3060 幫忙轉字幕、找精華、AI 看跳舞。3060 要開著 TikLive 幫手版。程式不會自己叫醒 3060：要它幫忙時按「喚醒 3060」。'),
+        ('kvm', '🖱', '無邊界滑鼠（一組鍵盤滑鼠控制兩台）', '#4dc9ff',
+         '按 Alt＋{hk} 切到另一台（再按一次回來）。{idle}複製的文字、圖片兩台共用；1060 的聲音會從 3060 的喇叭出來。'),
+        ('cr', '🎨', 'ComfyRemote（3060 畫圖遙控）', '#b48cff',
+         '3060 上的 ComfyUI 遙控程式。它被關掉時按「打開 ComfyRemote」，1060 會叫 3060 把它打開（只會開它，不開別的）。'),
+        ('ai', '🤖', 'AI 判斷跳舞（3060 顯示卡）', '#ff7eb6',
+         '3060 用顯示卡看影片，只抓真的站起來在跳的那幾十秒（本地影片、YouTube 舊場次交錯看）。元件舊了會自己更新，不用按。結果在「精彩」頁，卡片上寫是哪一版 AI 看的。'),
+        ('rcu', '☁', '幫 3060 更新', '#f0ad4e',
+         '3060 的 TikLive 有新版時，在這裡幫它檢查、套用，不用走到 3060 前面。'),
+        ('yt', '▶', 'YouTube 剪輯工具（yt-dlp）', '#ff6b6b',
+         '讓 AI 看 YouTube 上的舊場次、剪 YouTube 片段用。沒裝的話，在「YouTube 上傳」頁按「安裝剪輯工具」，或精彩頁 🧪 試跑時會問你。'),
+        ('web', '📱', '手機／平板遙控', '#4dc9ff',
+         '手機、平板連上 Tailscale 後，打開 TikLive 的網址、輸入密碼就能看、能操作。這裡按一下會在這台的瀏覽器打開。'),
+        ('cu', '📊', 'Claude 用量（手機小工具）', '#9aa5b3',
+         '準備中：5 小時、每週用量和重置倒數，做成手機桌面小工具。要先知道 1060 工作列上那個用量程式叫什麼。'),
+    )
+
+    def _wel_boot(self):
+        """開程式後：顯示歡迎畫面（可以關掉）、左下加「🧰 小工具」. 只是畫面，不碰錄影."""
+        try: self._wel_side_btn()
+        except Exception: pass
+        try:
+            off = str(self.ui_settings.value('wel_off', '') or '') in ('1', 'true', 'True')
+        except Exception: off = False
+        if not off and self.isVisible() and not self._hlp_role(): self._wel_show('wel')
+
+    def _wel_side_btn(self):
+        """左下「🤝 幫手電腦」下面加「🧰 小工具」（已經有就不加；熱更新後一分鐘內也會出現）."""
+        if self.__dict__.get('_wel_btn'): return
+        nb = getattr(self, 'net_btn', None); lay = nb.parentWidget().layout() if nb is not None and nb.parentWidget() else None
+        if lay is None: return
+        b = QPushButton('🧰 小工具'); b.setObjectName('net_btn'); b.setStyleSheet('QPushButton#net_btn{text-align:left;padding:4px 8px;}')
+        b.setToolTip('幫手電腦、無邊界滑鼠、ComfyRemote、AI、幫 3060 更新…每個都寫怎麼用'); b.clicked.connect(lambda: self._wel_show('tools'))
+        i = lay.indexOf(nb); lay.insertWidget(i + 2 if i >= 0 else lay.count(), b); self.__dict__['_wel_btn'] = b
+
+    def _wel_close(self):
+        O = self.__dict__.pop('_wel_o', None)
+        if O is None: return
+        try: O['tm'].stop(); O['w'].hide(); O['w'].deleteLater()
+        except Exception: pass
+
+    def _wel_show(self, page='wel'):
+        """蓋在主畫面上的一層（不是新視窗）：歡迎（3 秒倒數進 TikLive）／小工具（卡片：狀態、怎麼用、按鈕）."""
+        O = self.__dict__.get('_wel_o')
+        if O is None:
+            from PySide6.QtWidgets import QScrollArea, QStackedWidget
+            w = QWidget(self); w.setObjectName('welO'); w.setAttribute(Qt.WA_StyledBackground, True)
+            w.setStyleSheet('QWidget#welO{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #070b12,stop:0.55 #0f1a2b,stop:1 #1a1430)}'
+                            'QLabel{color:#dfe9f5;background:transparent}QCheckBox{color:#7f93ab;background:transparent}'
+                            'QPushButton.wb{background:rgba(20,28,40,0.75);border:1px solid rgba(120,160,210,0.35);border-radius:12px;color:#dfe9f5;padding:6px 14px;font-size:13px}'
+                            'QPushButton.wb:hover{border-color:#4dc9ff;color:#fff}')
+            st = QStackedWidget(w); st.setStyleSheet('background:transparent'); lo = QVBoxLayout(w); lo.setContentsMargins(0, 0, 0, 0); lo.addWidget(st)
+            # 歡迎
+            p1 = QWidget(); v = QVBoxLayout(p1); v.setContentsMargins(40, 30, 40, 24); v.addStretch(4)
+            t = QLabel(f'<div style="font-size:44px;font-weight:800;letter-spacing:3px;color:#f2f6fb">TikLive</div>'
+                       f'<div style="font-size:15px;letter-spacing:4px;color:#8ea4bf">直播監控・錄影・精華　·　V{APP_VERSION}　·　{self.pc_role_name()}</div>')
+            t.setAlignment(Qt.AlignCenter); v.addWidget(t); v.addSpacing(30)
+            row = QHBoxLayout(); row.addStretch(1); BB = []
+            for key, txt, col in (('go', '📺  TikLive\n直播、錄影、精華', '#4dc9ff'), ('tools', '🧰  小工具\n幫手電腦・無邊界滑鼠・ComfyRemote・AI…', '#45d483')):
+                b = QPushButton(txt); b.setCursor(Qt.PointingHandCursor); b.setMinimumSize(280, 110)
+                b.setStyleSheet(f'QPushButton{{background:rgba(20,28,40,0.78);border:1px solid rgba(120,160,210,0.30);border-top:4px solid {col};border-radius:18px;font-size:16px;color:#dfe9f5;padding:12px}}'
+                                f'QPushButton:hover{{background:rgba(40,60,90,0.9);border-color:{col};color:#fff}}')
+                row.addWidget(b); row.addSpacing(18); BB.append(b)
+            row.addStretch(1); v.addLayout(row); v.addSpacing(16)
+            cd = QLabel(''); cd.setAlignment(Qt.AlignCenter); cd.setStyleSheet('font-size:14px;color:#8ea4bf'); v.addWidget(cd)
+            v.addStretch(5)
+            ck = QCheckBox('下次開程式不要顯示這個畫面（左下「🧰 小工具」隨時找得到）'); r2 = QHBoxLayout(); r2.addStretch(1); r2.addWidget(ck); r2.addStretch(1); v.addLayout(r2)
+            ck.toggled.connect(lambda on: self.ui_settings.setValue('wel_off', '1' if on else ''))
+            st.addWidget(p1)
+            # 小工具
+            p2 = QWidget(); v2 = QVBoxLayout(p2); v2.setContentsMargins(24, 18, 24, 14)
+            hd = QHBoxLayout(); hl = QLabel('<span style="font-size:24px;font-weight:800">🧰 小工具</span>　<span style="color:#8ea4bf">跟直播不太相關、兩台電腦共用的東西都在這裡；每張卡片寫了怎麼用</span>'); hl.setWordWrap(True)
+            hd.addWidget(hl, 1); bx = QPushButton('📺 進入 TikLive'); bx.setProperty('class', 'wb'); bx.setCursor(Qt.PointingHandCursor); hd.addWidget(bx); v2.addLayout(hd); v2.addSpacing(8)
+            sa = QScrollArea(); sa.setWidgetResizable(True); sa.setFrameShape(QFrame.NoFrame); sa.setStyleSheet('QScrollArea{background:transparent}QScrollArea>QWidget>QWidget{background:transparent}')
+            gw = QWidget(); g = QGridLayout(gw); g.setSpacing(12); g.setContentsMargins(0, 0, 6, 0); SL = {}; HW = {}
+            for k_, (key, ic, nm, col, how) in enumerate(self.WEL_TOOLS):
+                f = QFrame(); f.setObjectName('welC'); f.setStyleSheet(f'QFrame#welC{{background:rgba(20,28,40,0.78);border:1px solid rgba(120,160,210,0.28);border-left:4px solid {col};border-radius:14px}}')
+                fv = QVBoxLayout(f); fv.setContentsMargins(14, 10, 14, 12); fv.setSpacing(6)
+                a = QLabel(f'<span style="font-size:16px;font-weight:700">{ic} {nm}</span>'); fv.addWidget(a)
+                s = QLabel('讀取中…'); s.setWordWrap(True); s.setStyleSheet('color:#a7f3d0;font-size:12.5px'); fv.addWidget(s); SL[key] = s
+                h = QLabel(how); h.setWordWrap(True); h.setStyleSheet('color:#9fb3c8;font-size:12.5px'); fv.addWidget(h); HW[key] = h
+                br = QHBoxLayout(); br.setSpacing(8)
+                for lab, act in self._wel_acts(key):
+                    b = QPushButton(lab); b.setProperty('class', 'wb'); b.setCursor(Qt.PointingHandCursor); b.clicked.connect(lambda _c=False, act=act, key=key: self._wel_do(key, act)); br.addWidget(b)
+                br.addStretch(1); fv.addLayout(br); fv.addStretch(1)
+                g.addWidget(f, k_ // 2, k_ % 2)
+            sa.setWidget(gw); v2.addWidget(sa, 1)
+            ft = QLabel('左下「🧰 小工具」隨時回來這裡　·　Esc 關掉'); ft.setAlignment(Qt.AlignCenter); ft.setStyleSheet('color:#4f6178;font-size:11px'); v2.addWidget(ft)
+            st.addWidget(p2)
+            tm = QTimer(w); O = {'w': w, 'st': st, 'cd': cd, 'n': 3, 'cnt': False, 'tm': tm, 'sl': SL, 'hw': HW, 'ck': ck}
+            def tick():
+                w.setGeometry(self.rect()); w.raise_()
+                if O['cnt']:
+                    O['n'] -= 1
+                    if O['n'] <= 0: self._wel_close(); return
+                    cd.setText(f'{O["n"]} 秒後自動進入 TikLive')
+            tm.timeout.connect(tick); tm.start(1000)
+            BB[0].clicked.connect(self._wel_close); bx.clicked.connect(self._wel_close)
+            BB[1].clicked.connect(lambda: self._wel_show('tools'))
+            from PySide6.QtGui import QShortcut, QKeySequence
+            QShortcut(QKeySequence(Qt.Key_Escape), w, activated=self._wel_close)
+            self.__dict__['_wel_o'] = O
+            try: ck.setChecked(str(self.ui_settings.value('wel_off', '') or '') in ('1', 'true', 'True'))
+            except Exception: pass
+        O['w'].setGeometry(self.rect()); O['w'].show(); O['w'].raise_()
+        if page == 'tools':
+            O['cnt'] = False; O['st'].setCurrentIndex(1); self._wel_refresh()
+        else:
+            O['n'] = 3; O['cnt'] = True; O['cd'].setText('3 秒後自動進入 TikLive'); O['st'].setCurrentIndex(0)
+
+    def _wel_acts(self, key):
+        return {'hlp': [('⏰ 喚醒 3060', 'wake'), ('⚙ 設定', 'hlpset'), ('🌐 完整設定（網頁）', 'hlpweb')],
+                'kvm': [('⚙ 設定（網頁）', 'hlpweb')],
+                'cr': [('▶ 打開 ComfyRemote', 'cr')],
+                'ai': [('🎬 打開精彩頁（網頁）', 'jhweb')],
+                'rcu': [('🔍 檢查', 'rcuchk'), ('⬆ 套用更新', 'rcuupd')],
+                'yt': [],
+                'web': [('🌐 在這台打開', 'web')],
+                'cu': []}.get(key, [])
+
+    def _wel_say(self, key, txt, err=False):
+        O = self.__dict__.get('_wel_o')
+        if O and key in O['sl']: O['sl'][key].setText(str(txt)); O['sl'][key].setStyleSheet(f"color:{'#fca5a5' if err else '#a7f3d0'};font-size:12.5px")
+
+    def _wel_do(self, key, act):
+        from PySide6.QtGui import QDesktopServices
+        def web(h=''):
+            try: QDesktopServices.openUrl(QUrl(self.phone_url() + h))
+            except Exception as ex: self._wel_say(key, f'打不開瀏覽器：{ex}', True)
+        if act == 'hlpset': self._hlp_qt_open(); return
+        if act == 'hlpweb': web('#tool/hlp'); return
+        if act == 'jhweb': web('#fxh'); return
+        if act == 'web': web(); return
+        F = {'wake': lambda: self._hlp_wake(), 'cr': lambda: self._hlp_launch('ComfyRemote'),
+             'rcuchk': lambda: self._hlp_rcu('check'), 'rcuupd': lambda: self._hlp_rcu('update')}.get(act)
+        if not F: return
+        if act == 'rcuupd' and QMessageBox.question(self, '☁ 幫 3060 更新', '叫 3060 現在套用新版？（3060 在做的工作會先停一下）') != QMessageBox.Yes: return
+        self._wel_say(key, '⏳ 處理中…')
+        self._bg_then(F, lambda r: self._wel_say(key, (str(r) if isinstance(r, Exception) else str((r or {}).get('message') or ('好了' if (r or {}).get('ok') else '沒有成功'))),
+                                                 isinstance(r, Exception) or not (r or {}).get('ok')))
+
+    def _wel_refresh(self):
+        """各小工具現在的狀態（背景查：會連 3060、讀小檔）."""
+        def get():
+            R = {}; base = bool(self._hlp_base()); hp = self._hlp_role()
+            I = self._hlp_ping() if base else None
+            try: k = self._kvm_pub()
+            except Exception: k = {}
+            try: c = self._kvm_cfg()
+            except Exception: c = {}
+            if hp: R['hlp'] = ('這台就是幫手（3060）。', False)
+            elif not base: R['hlp'] = ('還沒設定幫手電腦：按「⚙ 設定」。', True)
+            elif I: R['hlp'] = (f"✔ 3060 醒著（V{I.get('ver') or '?'}）" + (f"，效能上限 {I.get('cap_eff')}%" if I.get('cap_eff') else ''), False)
+            else: R['hlp'] = ('3060 沒回應（睡著或關機）：要它幫忙時按「⏰ 喚醒 3060」。', True)
+            R['kvm'] = (('✔ 已接上 ' + str(k.get('peer') or '')) if k.get('conn') else ('⚠ ' + (k.get('err') or k.get('why') or ('等對方連線' if k.get('alive') else '沒在跑'))), not k.get('conn'))
+            hk = {0x31: '1', 0x32: '2', 0x33: '3', 0xC0: '`'}.get(int(c.get('hk') or 0x31), '1'); il = int(c.get('idle', 180) or 0)
+            R['_kvm_how'] = (hk, '', (f'{il // 60} 分鐘沒動自動回到這台。' if il >= 60 else f'{il} 秒沒動自動回到這台。') if il > 0 else '不會自動回來。')
+            if hp: R['cr'] = ('這台（3060）上的 ComfyRemote 被關掉時，1060 那邊按一下就會打開。', False)
+            else: R['cr'] = (('3060 醒著，可以叫它打開。' if I else '3060 沒回應：先喚醒 3060。'), not I)
+            ai = (I or {}).get('ai') or {}
+            if hp:
+                try: ai = self._ai_pub()
+                except Exception: ai = {}
+            R['ai'] = ((f"✔ AI 元件 V{ai.get('ver')}（{'顯示卡' if str(ai.get('dev') or '').upper() not in ('', 'CPU') else 'CPU'}）" if ai.get('ver') else ('AI 元件還沒裝好' if (I or hp) else '3060 沒回應，看不到 AI 元件')), not ai.get('ver'))
+            if hp: R['rcu'] = ('這台就是 3060：用 TikLive 自己的「☁ 更新」。', False)
+            else: R['rcu'] = ((f"3060 是 V{I.get('ver')}、這台是 V{APP_VERSION}" if I else '3060 沒回應：先喚醒 3060。'), not I)
+            try: y, dn = self._ytdlp_paths(); R['yt'] = (('✔ 裝好了' if (y and dn) else '還沒裝'), not (y and dn))
+            except Exception: R['yt'] = ('看不到', True)
+            R['web'] = (('✔ 網頁版開著（有密碼）' if self._web_pw_set() else '✔ 網頁版開著') if self.cfg('phone.enabled') else '網頁版關著（設定 → 手機遙控）', not self.cfg('phone.enabled'))
+            R['cu'] = ('準備中', True)
+            return R
+        def show(R):
+            if isinstance(R, Exception) or not self.__dict__.get('_wel_o'): return
+            for k_, v_ in R.items():
+                if k_ == '_kvm_how':
+                    h_ = dict((t[0], t[4]) for t in self.WEL_TOOLS)['kvm']
+                    try: self._wel_o['hw']['kvm'].setText(h_.format(hk=v_[0], idle=v_[2]))
+                    except Exception: pass
+                    continue
+                self._wel_say(k_, v_[0], v_[1])
+        self._bg_then(get, show)
 
     def _hlp_add_block(self, *a):
         try: self.statusBar().showMessage('🤝 這台是幫手版，不加主播（主播請加在 24 小時錄影那台）', 8000)
