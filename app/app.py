@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.49"
+APP_VERSION = "1.4.50"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13779,7 +13779,7 @@ class MainWindow(QMainWindow):
                         if PK: pk = round(max(0.0, min(fb - st - 0.5, max(PK)[1] - t_c)), 1)
                     except Exception: pk = None
                     it_ = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(t_c, 1), 'd': round(fb - st, 1), 'f': str(out), 'sc': sc, 'rh': rh, 'key': kk_, 'pk': pk}
-                    if kk_[:1] in ('a', 'b'): it_['src'] = 'ai'                 # V1.4.42 AI 自己找到的（V1.4.47 起 b）
+                    if kk_[:1] in ('a', 'b', 'c'): it_['src'] = 'ai'                 # V1.4.42 AI 自己找到的（V1.4.47 起 b）
                     try:                                                        # V1.4.35 🤖 有 AI 結果就順便打分數
                         ai_ = self._jh_ai_judge(sid, t_c, t_c + (fb - st))
                         if ai_:
@@ -13937,7 +13937,8 @@ class MainWindow(QMainWindow):
             for a_, b_ in R.get('aw') or []:
                 if ok(a_): AW.append((m(a_), m(b_), nm))
         KF.sort(key=lambda r: r[0]); DN.sort(key=lambda r: r[0]); E10.sort(key=lambda r: r[0])
-        return {'kf': KF, 'dn': DN, 'au': AU, 'e10': E10, 'aw': sorted(AW)}
+        vs = sorted({str(R.get('ver') or '') for R in (A.get('files') or {}).values() if R.get('ver')})
+        return {'kf': KF, 'dn': DN, 'au': AU, 'e10': E10, 'aw': sorted(AW), 'ver': vs[-1] if vs else ''}
 
     def _jh_ai_feat(self, TL, a, b):
         """這一段（開播後 a～b 秒）的 8 個數字＋CLIP 平均向量：
@@ -13974,7 +13975,9 @@ class MainWindow(QMainWindow):
         if not TL or not TL.get('aw'): return []
         c = self._jh_cfg(); thr = max(0.45, float(c.get('ai_thr') or 0.4)); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)
         occ = [(float(a), float(b)) for a, b, *_ in segs]
+        cv = TL.get('ver') or ''
         for it in self._jh_load('items', {}).values():
+            if it.get('src') in ('ai', 'yt') and str((it.get('ai') or {}).get('v') or '') != cv: continue   # V1.4.50 舊版 AI 剪的留著，但不擋新版
             if it.get('k') == 'dance' and int(it.get('sid') or 0) == int(sid): occ.append((float(it.get('t') or 0), float(it.get('t') or 0) + float(it.get('d') or 0)))
         out = []; best = None; nsh = 0
         W2 = []
@@ -13986,7 +13989,7 @@ class MainWindow(QMainWindow):
             if any(min(b, y) - max(a, x) > 0.3 * (b - a) for x, y in occ): continue
             j = self._jh_ai_judge(sid, a, b, TL)
             if j and (best is None or j['p'] > best[0]): best = (j['p'], j.get('w', ''), j.get('x'), a, b)
-            if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'b')); occ.append((a, b))   # V1.4.47 新算法的 key 用 b
+            if j and j['p'] >= thr: out.append((round(a, 1), round(b, 1), round(j['p'], 3), 'c' if str(TL.get('ver') or '') >= '1.0.2' else 'b')); occ.append((a, b))   # V1.4.47 新算法 b；V1.4.50 AI V1.0.2 看的用 c（跟舊版並存）
         if out: self._jh_log(f'#{sid} 🤖 AI 自己找到 {len(out)} 段（原本的方法沒抓到）')
         else:                                                                   # V1.4.44 沒找到也記為什麼（AI 挑了幾段、最高幾分、8 個數字），之後拿 LOG 調門檻
             self._jh_log(f"#{sid} 🤖 AI 沒找到夠格的：挑了 {len(TL['aw'])} 大段 → 手腳一直在動的 {len(W2)} 小段（太短 {nsh}）" + (f"，最高 {round(best[0] * 100)} 分 {int(best[3])}～{int(best[4])} 秒（{best[1]}；{best[2]}）" if best else ''))
@@ -14050,6 +14053,19 @@ class MainWindow(QMainWindow):
             try: self._jh_ai_apply(None, rescore=True)                          # 原本方法找到、AI 看是坐著晃的 → 藏起來
             except Exception: pass
             self._jh_log(f'🤖 AI 找段落改新算法（只取手腳一直在動的那幾十秒）：舊的 {nh} 支藏起來、重找')
+        if int(CF.get('aiv') or 0) < 3:                                         # V1.4.50 舊片段補上「哪一版 AI 看的」
+            I = self._jh_load('items', {}); VV = {}
+            with S['lk']:
+                for x in I.values():
+                    a_ = x.get('ai')
+                    if not a_ or a_.get('v'): continue
+                    s_ = int(x.get('sid') or 0)
+                    if s_ not in VV:
+                        A_ = self._jh_ai_load(s_) or {}; vs_ = sorted({str(R.get('ver') or '') for R in (A_.get('files') or {}).values() if R.get('ver')})
+                        VV[s_] = vs_[-1] if vs_ else '1.0.1'
+                    a_['v'] = VV[s_]
+                CF['aiv'] = 3
+            self._jh_save('items'); self._jh_save('cfg')
         D = self._jh_load('done', {}); G = self._jh_grades(); todo = []
         try: aid = self._jh_d() / 'ai'; L = sorted(aid.glob('*.json'), key=lambda p_: p_.stat().st_mtime, reverse=True)
         except Exception: L = []
@@ -14080,6 +14096,25 @@ class MainWindow(QMainWindow):
             self._jh_save('done')
             try: self._jh_ai_apply(sid, rescore=True)
             except Exception: pass
+
+    def _jh_ai_redo_user(self, u):
+        """V1.4.50 使用者 12/12：「指定主播，就針對他去做」→ 這位的場次全部用最新版 AI 重看（排最前面）；舊版剪的片段留著（卡片寫舊版號），新版找到的另外剪."""
+        u = str(u or '').strip().lstrip('@')
+        if not u: return {'ok': False, 'message': '沒有指定主播'}
+        D = self._jh_load('done', {}); n = 0
+        for k, v in D.items():
+            if str(v.get('u') or '') != u: continue
+            try: self._jh_ai_p(int(k)).unlink(); n += 1
+            except Exception: pass
+        for sid in list(self._yt_linkmap().keys()):
+            try:
+                rw = self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or []
+                if rw and str(rw[0][0] or '') == u and self._jh_ai_p(sid).exists(): self._jh_ai_p(sid).unlink(); n += 1
+            except Exception: pass
+        CF = self._jh_cfg(); P = [x for x in (CF.get('ai_pri') or []) if x != u]
+        CF['ai_pri'] = [u] + P[:9]; self._jh_save('cfg')
+        self._jh_log(f'🤖 @{u} 用最新版 AI 重看：{n} 場的舊 AI 結果拿掉、排最前面')
+        return {'ok': True, 'message': f'@{u} 排到最前面，3060 醒著就開始用最新版 AI 重看（舊的片段留著，卡片上看得出是哪一版）'}
 
     def _jh_ai_rule(self, x):
         """還沒學到你的口味時的打分數（規則）：手腳動 40%＋CLIP 25%＋站著 20%＋節拍 15%；幾乎沒動、PK、沒人扣很多."""
@@ -14130,7 +14165,7 @@ class MainWindow(QMainWindow):
         if not r: return None
         x, em = r; p, how = self._jh_ai_score(x, em)
         import base64, struct as _st
-        o = {'p': p, 'w': self._jh_ai_why(x), 'x': x, 'm': how}
+        o = {'p': p, 'w': self._jh_ai_why(x), 'x': x, 'm': how, 'v': TL.get('ver') or ''}   # V1.4.50 v＝哪一版 AI 元件看的（卡片上分得出新舊）
         if em: o['e'] = base64.b64encode(_st.pack('<512e', *em)).decode()
         return o
 
@@ -14257,6 +14292,8 @@ class MainWindow(QMainWindow):
                 except Exception: u = ''
                 if u and G.get(u) == 'AD': out.append((float(sid), sid, u, []))
         out.sort(reverse=True)
+        P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
+        if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
         return out
 
     def _hlp_ai_lane(self):
@@ -14264,11 +14301,30 @@ class MainWindow(QMainWindow):
         做完了換 YouTube 上的舊場次（只傳網址，3060 邊讀邊看）."""
         S = self.__dict__.setdefault('_hlp_s', {})
         try:
-            for local in (True, False):
-                if not local and self._jh_cfg().get('ai_yt', True) is False: break
-                C = self._hlp_ai_cands(local)
-                if not local: S['ai_ytq'] = len(C)
-                for _t, sid, u, fs in C[:200]:
+            CF = self._jh_cfg()
+            if not CF.get('redo8179'):                                          # V1.4.50 使用者 12/12：「直播場次 8179 這位主播的所有場次」用新版 AI 重看（只做一次）
+                try:
+                    u0 = str((self._web_db('SELECT username FROM sessions WHERE id=?', (8179,)) or [['']])[0][0] or '')
+                    if u0: self._jh_ai_redo_user(u0)
+                except Exception as ex: self._jh_log(f'🤖 #8179 主播重看沒排成：{ex}')
+                CF['redo8179'] = 1; self._jh_save('cfg')
+            I0 = (self._hlp_ping() or {}).get('ai') or {}
+            try: vv = tuple(int(x) for x in str(I0.get('ver') or '0').split('.'))
+            except Exception: vv = (0,)
+            if I0.get('have') and vv < (1, 0, 2):                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
+                if I0.get('inst') != 'run' and time.time() - float(S.get('ai_upd_t') or 0) > 3 * 3600:
+                    S['ai_upd_t'] = time.time()
+                    try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log(f"🤖 3060 的 AI 元件 V{I0.get('ver') or '?'} 太舊 → 自動更新到最新版")
+                    except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
+                S['ai_cur'] = '🤖 3060 的 AI 元件更新中（好了自動接著看）'; return
+            CL = self._hlp_ai_cands(True)
+            CY = self._hlp_ai_cands(False) if self._jh_cfg().get('ai_yt', True) is not False else []
+            S['ai_ytq'] = len(CY); C = []
+            for i_ in range(max(len(CL), len(CY))):                             # V1.4.50 使用者：本地一場、YouTube 一場交錯（兩邊都先看得到）
+                if i_ < len(CL): C.append((True,) + tuple(CL[i_]))
+                if i_ < len(CY): C.append((False,) + tuple(CY[i_]))
+            if True:
+                for local, _t, sid, u, fs in C[:200]:
                     if _app_closing(): return
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: return
@@ -14399,16 +14455,16 @@ class MainWindow(QMainWindow):
             for k_, b64 in (R.get('th') or {}).items():
                 try: TH[float(y_.get('ra') or 0) + float(k_)] = (b64, y_)
                 except Exception: pass
-        ml = max(10.0, min(ml, 20.0))
+        ml = max(10.0, min(ml, 20.0)); zk = 'w' if str(TL.get('ver') or '') >= '1.0.2' else 'z'   # V1.4.50 V1.0.2 看的 key 用 w（舊版的留著）
         for a0, b0, nm in TL['aw']:
           for a, b in self._jh_ai_refine(TL, float(a0), float(b0)):          # V1.4.47 只取真的在跳的那幾十秒
-            if b - a < ml or f'z{int(a)}' in have: continue
+            if b - a < ml or f'{zk}{int(a)}' in have: continue
             y_ = ((A.get('files') or {}).get(nm) or {}).get('yt') or {}
             if not y_.get('vid'): continue
             ai = self._jh_ai_judge(sid, a, b, TL)
             if not ai or ai['p'] < thr: continue
             s0 = max(0, int(a - float(y_.get('ra') or 0)))
-            it = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'sc': ai['p'], 'key': f'z{int(a)}',
+            it = {'k': 'dance', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'sc': ai['p'], 'key': f'{zk}{int(a)}',
                   'ai': ai, 'src': 'yt', 'ytv': {'id': y_['vid'], 's': s0, 'e': s0 + int(b - a) + 1}}
             self._jh_add(it); n += 1
             try:                                                                # 封面：離段落中間最近的那張

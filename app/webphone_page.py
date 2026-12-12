@@ -7920,6 +7920,8 @@ function jhCss(){if(document.getElementById("jhCss"))return;const st=document.cr
 #jhV .bar{display:flex;align-items:center;gap:8px;padding:8px 10px;color:#fff;font-size:13px;background:rgba(20,22,28,.95);flex-wrap:wrap}#jhV .bar .ttl{flex:1;min-width:120px}
 #jhV .bar button{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;border-radius:9px;padding:6px 11px;font-size:13.5px}
 #jhV .bar button.on{background:#2f7cf6;border-color:#2f7cf6}body.jhvOn #sysFab,body.jhvOn .upNote{display:none!important}
+.jhSG{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.jhSC{position:relative;border-radius:12px;overflow:hidden;background:rgba(140,150,165,.12);cursor:pointer;border:2px solid transparent;color:inherit;padding:0;text-align:left;font:inherit}.jhSC.nw{border-color:rgba(255,201,77,.6)}
+.jhSC .th{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:#000}.jhSC .tx{padding:5px 8px;font-size:12px;line-height:1.35}.jhSC .tx b{display:block;font-size:13px}.jhSC .tx small{opacity:.7}.jhSC .nb{position:absolute;right:6px;top:6px;background:#ff3b5c;color:#fff;font-size:10px;font-weight:800;border-radius:6px;padding:1px 6px}.jhSC .vv{position:absolute;left:6px;bottom:50px;max-width:calc(100% - 12px);overflow:hidden;white-space:nowrap;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;border-radius:6px;padding:1px 6px}
 .jhMo{display:block;width:100%;height:34px;border-radius:8px;margin:0 0 6px}
 .jhHl{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin:2px 0 10px}.jhHlB{border:1px solid rgba(140,150,165,.3);border-radius:12px;padding:8px 11px;background:rgba(140,150,165,.07);font-size:13px;line-height:1.5;min-width:0}.jhHlB>b{display:block;font-size:13.5px;margin-bottom:2px}.jhHlB small{opacity:.8;display:block}
 .jhHlP{display:block;height:6px;border-radius:3px;background:rgba(140,150,165,.25);margin-top:6px;overflow:hidden}.jhHlP u{display:block;height:100%;background:#45d483}.jhHlA{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}.jhHlB .pill{margin:3px 4px 0 0}
@@ -7970,18 +7972,25 @@ function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d
   let h=`<div class="jhW"><div class="jhUH"><button class="jhBtn" data-ja="back">← 全部主播</button>${jhAvHtml(u,name,false,0)}<b>${jhE(name)}</b>${g?`<i style="font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px;background:${G[1]}">${G[0]}</i>`:""}<span class="jhGrow"></span>
 ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播</button>`:""}${nw?`<button class="jhBtn" data-ja="seenall">✔ 全部標成看過（${nw}）</button>`:""}</div>`;
   if(JHG[g]&&g!=="S"&&d){const sv=+(d.sens||1),sw=sv<0.8?"嚴：只抓很明顯的，可能漏掉一些":sv>1.25?"鬆：多抓一點，會有比較多不是跳舞的":"一般";   /* V1.4.48 使用者：「靈敏度 1.0 我根本不知道怎麼調」 */
-    h+=`<div class="jhSt">💃 找跳舞：<small>嚴</small> <input type="range" min="0.5" max="2" step="0.1" value="${sv}" data-jr="sens" style="vertical-align:middle;width:140px"> <small>鬆</small> <b class="jhSv">${sv.toFixed(1)}</b> · ${sw}<br><small>不用自己調：看片時按 👎（不是跳舞）會自動嚴一點；按「✂ 標出真正在跳的地方」，標得比整段短也會自動嚴一點。調了從下一場開始用，或按「🔄 用現在的靈敏度重找」。</small></div>`;}
+    h+=`<div class="jhSt">💃 找跳舞：<small>嚴</small> <input type="range" min="0.5" max="2" step="0.1" value="${sv}" data-jr="sens" style="vertical-align:middle;width:140px"> <small>鬆</small> <b class="jhSv">${sv.toFixed(1)}</b> · ${sw}<br><small><button class="jhBtn" data-jai="1" style="margin:4px 0">🤖 用最新版 AI 重看這位</button><br>不用自己調：看片時按 👎（不是跳舞）會自動嚴一點；按「✂ 標出真正在跳的地方」，標得比整段短也會自動嚴一點。調了從下一場開始用，或按「🔄 用現在的靈敏度重找」。</small></div>`;}
   if(!d){R.innerHTML=h+`<div class="jhSt">讀取中…</div></div>`;return;}
   {const P=d.proc||{};h+=`<div class="jhSt">處理過 ${(P.done||0)+(P.none||0)} 場${P.none?`（${P.none} 場${g==="S"?"沒有手機錄屏":"沒有影片"}）`:""}${d.q?` · 還有 ${d.q} 場在排`:""}${P.err?` · ${P.err} 場失敗`:""}</div>`;}
   {const HS=jhHlByU()[u]||[];JH.hlL=HS;if(HS.length){const nn=HS.filter(x=>!x.seen).length;h+=`<div class="jhSs">✨ 精選・跳舞<small>${HS.length} 段${nn?` · 沒看過 ${nn}`:""}</small><button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-ja="hlu">▶ 連續看</button></div><div class="jhHlL">${jhHlCards(HS)}</div>`;}
     if(all.length||HS.length)h+=`<div class="jhSs" style="margin-top:16px">🎬 精華片段<small>${all.length} 支</small></div>`;}
   if(!all.length&&!JHG[g])h+=`<div class="jhSt">這位不是 S／A／AD／AS，不做精華片段（上面的精選照常有）。</div>`;
   else if(!all.length)h+=`<div class="jhSt">還沒有精華。${g==="S"?"S 要有手機錄屏那邊的影片才會剪。":"下播、影片轉好以後會自動找跳舞的段落；沒有找到站起來跳舞的場次不會有片段。"}</div>`;
-  let k=0;for(const s of d.sessions||[]){const t=s.t0?new Date(s.t0*1000):null;
+  /* V1.4.50 使用者：每場一整條（粉紅那條）有點難看 → 先一格一格的場次小卡，點進去才看這場的片段 */
+  const SS=d.sessions||[];let SV=SS;if(JH.us){SV=SS.filter(s=>String(s.sid)===String(JH.us));if(!SV.length)JH.us="";}
+  if(!JH.us&&SS.length){h+=`<div class="jhSG">`;for(const s of SS){if(!s.items.length)continue;const t=s.t0?new Date(s.t0*1000):null,nn=s.items.filter(x=>!x.seen).length,f=s.items[0];
+      const vs=[...new Set(s.items.filter(x=>x.ai).map(x=>x.ai.v||"1.0.1"))].sort();
+      h+=`<button class="jhSC${nn?" nw":""}" data-jss="${s.sid}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${f.id}" onerror="this.style.visibility='hidden'">${nn?`<span class="nb">NEW ${nn}</span>`:""}${vs.length?`<span class="vv">🤖 ${vs.map(v=>"V"+v).join("／")}</span>`:""}<span class="tx"><b>${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid}</b><small>${s.items.length} 段 · #${s.sid}</small></span></button>`;}
+    R.innerHTML=h+`</div></div>`;return;}
+  if(JH.us){JH.L=SV[0].items;h+=`<div style="margin:10px 0 4px"><button class="jhBtn" data-ja="sback">← 全部場次</button></div>`;}
+  let k=0;for(const s of SV){const t=s.t0?new Date(s.t0*1000):null;
     const ng=s.items.filter(x=>x.k==="gift").length,hasC=s.items.some(x=>x.k==="combo");
     h+=`<div class="jhSs">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")} 開播`:"#"+s.sid}<small>${s.items.length} 段 · #${s.sid}</small>${g==="S"&&ng>=2&&!hasC?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jc="${s.sid}">🎞 接成合集</button>`:""}${g&&g!=="S"?`<button class="jhBtn" style="padding:3px 9px;font-size:12.5px" data-jr2="${s.sid}" title="用存著的動作數字重新判斷（不用重掃）；舊的段落藏起來">🔄 用現在的靈敏度重找</button>`:""}</div>${g&&g!=="S"?`<canvas class="jhMo" data-ms="${s.sid}" title="這場的動作：灰＝下半部動多少、橘＝會被當成跳舞的段落、藍＝已經剪的"></canvas>`:""}<div class="jhCl">`;
     for(const x of s.items){const gift=x.k==="gift";
-      const combo=x.k==="combo";h+=`<button class="jhK${x.seen?"":" nw"}" data-ji="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">${combo?"🎞 合集":gift?"🎁 禮物":x.k==="talk"?jhE(x.lab||"💬 有趣的話"):x.src==="yt"?"▶ YouTube 跳舞":x.src==="ai"?"🤖 AI 找到的跳舞":"💃 跳舞"}${x.fb>0?" 👍":""}${x.ai?` <b class="jhAi" style="color:${x.ai.p>=.6?"#4ade80":x.ai.p>=.4?"#fbbf24":"#f87171"}" title="${jhE(x.ai.w||"")}">🤖${Math.round(x.ai.p*100)}</b>`:""}</span><span class="du">${jhT(x.d)}</span>${x.seen?"":'<span class="nb">NEW</span>'}
+      const combo=x.k==="combo";h+=`<button class="jhK${x.seen?"":" nw"}" data-ji="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">${combo?"🎞 合集":gift?"🎁 禮物":x.k==="talk"?jhE(x.lab||"💬 有趣的話"):x.src==="yt"?"▶ YouTube 跳舞":x.src==="ai"?"🤖 AI 找到的跳舞":"💃 跳舞"}${x.fb>0?" 👍":""}${x.ai?` <b class="jhAi" style="color:${x.ai.p>=.6?"#4ade80":x.ai.p>=.4?"#fbbf24":"#f87171"}" title="${jhE(x.ai.w||"")}">🤖${Math.round(x.ai.p*100)}</b><small class="jhAiV" style="margin-left:4px;padding:0 5px;border-radius:6px;font-size:10.5px;background:${(x.ai.v||"1.0.1")>="1.0.2"?"#1d4ed8":"#555"};color:#fff">AI V${jhE(x.ai.v||"1.0.1")}${(x.ai.v||"1.0.1")>="1.0.2"?"":" 舊"}</small>`:""}</span><span class="du">${jhT(x.d)}</span>${x.seen?"":'<span class="nb">NEW</span>'}
 <span class="tx"><b>${combo?`${x.n||""} 段接成一支 · 💎 ${(x.dia||0).toLocaleString()}`:gift?jhE(x.gn||"禮物")+` · 💎 ${(x.dia||0).toLocaleString()}`:x.k==="talk"?`「${jhE(x.tx||"")}」`:`跳舞 ${jhT(x.d)}`}</b><small>${combo?"整場的禮物精華":"開播後 "+jhT(x.t)}${gift&&x.who?" · "+jhE(x.who):""}${x.k==="dance"&&x.sc?` · ${x.sc>=8?"🔥🔥🔥":x.sc>=4?"🔥🔥":"🔥"}`:""}${x.rh!=null&&x.rh>=0.3?` · 🎵 有節奏`:""}${x.ai&&x.ai.w?`<br>🤖 ${jhE(x.ai.w)}`:""}${x.trim?` · ✂ 已標 ${Math.round(x.trim[1]-x.trim[0])} 秒`:""}</small></span></button>`;k++;}
     h+=`</div>`;}
   R.innerHTML=h+`</div>`;jhMoLoad();}
@@ -8005,15 +8014,18 @@ function jhTrimUi(V){const x=JH.L[JH.i];if(!x)return;let p=V.querySelector(".jhT
     else if(k==="c"){const r=await jhPost("/api/pc/jh/trim",{id:x.id});delete x.trim;a=b=null;draw();if(typeof toast==="function")toast((r&&r.message)||"");}
     else if(k==="s"){if(a==null||b==null||b-a<2){if(typeof toast==="function")toast("先標開始和結束（至少 2 秒）");return;}
       const r=await jhPost("/api/pc/jh/trim",{id:x.id,a,b});if(r&&r.ok){x.trim=r.trim;x.fb=1;try{jhFbBtn(V,x);}catch(e){}p.remove();vd.currentTime=x.trim[0];vd.play().catch(()=>{});}if(typeof toast==="function")toast((r&&r.message)||"");}};}
-function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub]");if(!b)return;
+function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub],[data-jai],[data-jss]");if(!b)return;
+  if(b.dataset.jai){if(!JH.u||!confirm(`@${JH.u} 的場次全部用最新版 AI 重看？（舊的片段留著，卡片上會寫是哪一版）`))return;b.disabled=true;jhPost("/api/pc/jh/airedo",{u:JH.u}).then(r=>{if(typeof toast==="function")toast((r&&r.message)||"");b.textContent="🤖 排好了";});return;}
   if(b.dataset.jhl!=null){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,+b.dataset.jhl,(JH.hl||{}).lab);return;}   /* V1.4.00 精選段落：從這段開始連續看 */
   if(b.dataset.jub){if(typeof hlBlockPost==="function")hlBlockPost("u",b.dataset.jub,false).then(j=>{if(typeof toast==="function")toast((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||""));jhLoad(true);});return;}
+  if(b.dataset.jss){JH.us=b.dataset.jss;jhDraw();try{JH.root.scrollIntoView({block:"start"});}catch(e){}return;}
   if(b.dataset.ju){jhGoU(b.dataset.ju);return;}
   if(b.dataset.ji){jhOpen(+b.dataset.ji);return;}
   if(b.dataset.jc){jhPost("/api/pc/jh/combo",{sid:+b.dataset.jc}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);setTimeout(()=>jhLoad(true),8000);});return;}
   if(b.dataset.jr2){if(JH.mo)delete JH.mo[b.dataset.jr2];jhPost("/api/pc/jh/redo",{sid:+b.dataset.jr2}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);setTimeout(()=>jhLoad(true),10000);});return;}
   const a=b.dataset.ja;
-  if(a==="back"){if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
+  if(a==="sback"){JH.us="";jhDraw();return;}
+  if(a==="back"){JH.us="";if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
   else if(a==="old"){if(jhPhone())location.hash="#fxh/__old";else{JH.u="__old";jhOld();}}
   else if(a==="playall"){jhOpen(0);}
   else if(a==="hlall"){const L=(JH.hl&&JH.hl.segs)||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,0,JH.hl.lab);}
@@ -8021,7 +8033,7 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   else if(a==="allnew"){jhGet("/api/pc/jh/new").then(j=>{if(!j||!j.ok||!(j.items||[]).length)return;JH.L=j.items;jhOpen(0);}).catch(()=>{});}
   else if(a==="seenall"){const ids=JH.L.filter(x=>!x.seen).map(x=>x.id);JH.L.forEach(x=>x.seen=true);jhDraw();jhPost("/api/pc/jh/seen",{ids}).then(()=>jhLoad(true));}
   else if(a==="cfg")jhCfg();}
-function jhGoU(u){if(jhPhone())location.hash="#fxh/"+encodeURIComponent(u);else{JH.u=u;JH.ud=null;jhDraw();jhLoad();}}
+function jhGoU(u){JH.us="";if(jhPhone())location.hash="#fxh/"+encodeURIComponent(u);else{JH.u=u;JH.ud=null;jhDraw();jhLoad();}}
 if(typeof document!=="undefined")document.addEventListener("change",e=>{const r=e.target;if(!r||r.dataset.jr!=="sens"||!JH.u)return;const v=+r.value;const sv=document.querySelector(".jhSv");if(sv)sv.textContent=v.toFixed(1);jhPost("/api/pc/jh/cfg",{u:JH.u,sens:v});});
 function jhCfg(){const c=(JH.d&&JH.d.cfg)||{};let ov=document.getElementById("jhCfgOv");if(ov)ov.remove();ov=document.createElement("div");ov.id="jhCfgOv";
   ov.style.cssText="position:fixed;inset:0;z-index:9995;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px";
@@ -8070,7 +8082,7 @@ function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.l
     vd.onloadedmetadata=()=>{if(x.trim&&x.trim[0]>0)try{vd.currentTime=x.trim[0];}catch(e){}};   /* V1.4.48 標過的只播那段 */
     vd.ontimeupdate=()=>{if(x.trim&&vd.currentTime>=x.trim[1]){vd.pause();if(JH.auto&&JH.i<JH.L.length-1)jhOpen(JH.i+1);}};}
   {const dl=V.querySelector('[data-jv="dl"]');if(dl)dl.hidden=!!(x.ytv&&x.ytv.id);}
-  V.querySelector(".ttl").textContent=`${JH.i+1}/${L.length}${x.name?" · "+x.name:""}${x.ai?" · 🤖"+Math.round(x.ai.p*100):""} · ${x.k==="combo"?"🎞 合集 "+(x.n||"")+" 段 💎"+(x.dia||0):x.k==="gift"?"🎁 "+(x.gn||"禮物")+" 💎"+(x.dia||0):x.k==="talk"?(x.lab||"💬")+"「"+(x.tx||"")+"」":"💃 跳舞 "+jhT(x.d)}${x.t>=0?" · 開播後 "+jhT(x.t):""}`;V.querySelector('[data-jv="a"]').classList.toggle("on",JH.auto);jhFbBtn(V,x);
+  V.querySelector(".ttl").textContent=`${JH.i+1}/${L.length}${x.name?" · "+x.name:""}${x.ai?" · 🤖"+Math.round(x.ai.p*100)+"（AI V"+(x.ai.v||"1.0.1")+"）":""} · ${x.k==="combo"?"🎞 合集 "+(x.n||"")+" 段 💎"+(x.dia||0):x.k==="gift"?"🎁 "+(x.gn||"禮物")+" 💎"+(x.dia||0):x.k==="talk"?(x.lab||"💬")+"「"+(x.tx||"")+"」":"💃 跳舞 "+jhT(x.d)}${x.t>=0?" · 開播後 "+jhT(x.t):""}`;V.querySelector('[data-jv="a"]').classList.toggle("on",JH.auto);jhFbBtn(V,x);
   if(!x.seen){x.seen=true;jhSeen(x.id);}}
 function jhFbBtn(V,x){const d=x.k==="dance"||x.k==="talk";V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});const u=V.querySelector('[data-jv="up"]'),n=V.querySelector('[data-jv="dn"]');if(u)u.classList.toggle("on",x.fb>0);if(n)n.classList.toggle("on",x.fb<0);}
 function jhPop(){if(document.getElementById("jhV"))jhClose(true);}
