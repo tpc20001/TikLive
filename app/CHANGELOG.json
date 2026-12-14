@@ -1,5 +1,12 @@
 [
  {
+  "version": "1.4.65",
+  "date": "2026-12-14",
+  "items": [
+   "3060 幫手會隨時寫一個小檔（C:\\ProgramData\\TikLive\\gpu_share.json）告訴 SortCut：TikLive 現在有沒有在用顯示卡、上限幾 %；SortCut 照這個退讓"
+  ]
+ },
+ {
   "version": "1.4.64",
   "date": "2026-12-14",
   "items": [

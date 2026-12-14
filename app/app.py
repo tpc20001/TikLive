@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.64"
+APP_VERSION = "1.4.65"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -46064,11 +46064,26 @@ exit /b 1
                      'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', ''), 'tk': 1 if (x.get('tk') or x.get('st') == 'taken') else 0}
                     for k, x in sorted(J.items(), key=lambda kv: -float(kv[1].get('end') or kv[1].get('t') or 0)) if x.get('st') not in ('run', 'wait')][:24]
             dn = [x for x in J.values() if x.get('st') == 'done']
+            self._hlp_gpu_share(J)
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
             return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'ai': self._ai_pub(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
+
+    def _hlp_gpu_share(self, J=None):
+        """V1.4.65 跟 SortCut 對接（使用者 12/14：3060 上 TikLive 優先、約用八成；SortCut 跑舊檔慢慢來）.
+        寫 C:\\ProgramData\\TikLive\\gpu_share.json（1060 每分鐘問一次時更新）：
+        {v:1, t:現在秒數, busy:TikLive 有沒有在用顯示卡（AI／精華／字幕在跑）, kinds:[...], cap:TikLive 上限%, want:'tiklive'}
+        SortCut 讀這個檔：busy＝true → 自己退到剩下的（100−cap）%；t 超過 180 秒沒更新 → 當作 TikLive 沒在用."""
+        try:
+            if os.name != 'nt' or not self._hlp_role(): return
+            J = J if J is not None else (self.__dict__.get('_hlp_j') or {})
+            ks = sorted({str(x.get('kind', 'stt')) for x in J.values() if x.get('st') == 'run'})
+            d = Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'TikLive'; d.mkdir(parents=True, exist_ok=True)
+            o = {'v': 1, 't': round(time.time()), 'busy': bool(ks), 'kinds': ks, 'cap': int(self._hlp_cap_eff()[0]), 'want': 'tiklive', 'app': 'TikLive', 'ver': APP_VERSION}
+            tp = d / 'gpu_share.tmp'; tp.write_text(json.dumps(o), encoding='utf-8'); os.replace(tp, d / 'gpu_share.json')
+        except Exception: pass
 
     def _hlp_up(self, jid, off, size, body):
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
