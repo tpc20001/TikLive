@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.72"
+APP_VERSION = "1.4.73"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13082,7 +13082,7 @@ class MainWindow(QMainWindow):
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
     JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
-    AI_WANT = (1, 0, 4)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
+    AI_WANT = (1, 0, 5)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
     JH_DGRADES = ('S', 'A', 'AD', 'AS', 'B', 'E', 'N')                         # V1.4.61 使用者 12/13：117 位全部都找跳舞（N＝未分類）；禮物（S）、有趣的話（S／A／AD／AS）照舊
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
@@ -13353,6 +13353,7 @@ class MainWindow(QMainWindow):
         out.sort(); return out
 
     def _jh_sing_ai(self, sid):
+        (self.__dict__.setdefault('_sing_mo', {})).pop(int(sid), None)
         """V1.4.72 AI 元件 1.0.4 的 🎤 結果（每 5 秒：唱歌、講話、音樂）換成開播後秒數；沒有 → None."""
         A = self._jh_ai_load(sid)
         if not A or not A.get('files'): return None
@@ -13367,7 +13368,16 @@ class MainWindow(QMainWindow):
             else: continue
             for t, s_, sp, mu in sg['p']:
                 if off - 1 <= t <= off + (rb - ra) + 2: P.append((ra + t - off, float(s_), float(sp), float(mu)))
+            for t, o_ in (R.get('mo') or []):                                   # V1.4.73 AI 1.0.5：唱歌時嘴巴張開程度（-1＝看不到臉）
+                if off - 1 <= t <= off + (rb - ra) + 2: self.__dict__.setdefault('_sing_mo', {}).setdefault(int(sid), []).append((ra + t - off, float(o_)))
         return sorted(P) or None
+
+    def _jh_sing_bg(self, sid, a, b):
+        """V1.4.73 這段嘴巴幾乎沒在動 → 1（🎧 可能是背景原唱）；看得到臉的不夠多 → None（不判斷）."""
+        V = [o for t, o in (self.__dict__.get('_sing_mo') or {}).get(int(sid), []) if a <= t <= b and o >= 0]
+        if len(V) < 8: return None
+        m = sum(V) / len(V); sd = (sum((x - m) ** 2 for x in V) / len(V)) ** 0.5
+        return 1 if sd < 0.012 and m < 0.08 else 0
 
     @staticmethod
     def _jh_sing_segs(P, thr=0.35, gap=10.0, minlen=45.0):
@@ -13431,15 +13441,15 @@ class MainWindow(QMainWindow):
             segs = []
             for a, b, sc in self._jh_sing_segs(P):
                 nm_, art, tx, unk = self._jh_sing_name(sub, a, b)
-                segs.append((a, b, nm_, art, tx, unk, sc))
-        else: segs = [(a, b, nm_, art, tx, 0, None) for a, b, nm_, art, tx in self._jh_sing_find(sub)]   # 還沒有 AI：只收歌詞庫對得上的
+                segs.append((a, b, nm_, art, tx, unk, sc, self._jh_sing_bg(sid, a, b)))
+        else: segs = [(a, b, nm_, art, tx, 0, None, None) for a, b, nm_, art, tx in self._jh_sing_find(sub)]   # 還沒有 AI：只收歌詞庫對得上的
         if not segs: return ('done', 0)
         try: rng = self._hist_ranges(sid)
         except Exception: rng = []
         files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}
         if not rng or any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return ('none', 0)
         ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
-        for a, b, nm_, art, tx, unk, aisc in segs:
+        for a, b, nm_, art, tx, unk, aisc, bg in segs:
             if f's{int(a)}' in have: n += 1; continue
             if self._jh_why_not(): return ('wait', n)
             if not self._jh_space_ok(b - a): return ('wait', n)
@@ -13450,7 +13460,7 @@ class MainWindow(QMainWindow):
                 out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_唱歌_{re.sub(r'[^0-9A-Za-z一-鿿]+', '', nm_ or '未知歌曲')[:20]}_{int(round(b - a))}秒.mp4"
                 self._jh_S()['cur'] = f'@{u} 🎤 剪 {nm_}'
                 ok, st, out = self._jh_cut(ff, files[nm], fa, fb, out)
-                if ok: self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'song': nm_, 'art': art, 'tx': tx, 'unk': unk, 'aisg': aisc, 'key': f's{int(a)}'}); n += 1
+                if ok: self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'song': nm_, 'art': art, 'tx': tx, 'unk': unk, 'aisg': aisc, 'bg': 1 if bg else 0, 'key': f's{int(a)}'}); n += 1
                 break
         return ('done', n)
 
