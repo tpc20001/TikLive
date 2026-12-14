@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.65"
+APP_VERSION = "1.4.66"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45314,6 +45314,58 @@ exit /b 1
             st, er = R.get(key) or ('', False)
             out.append({'k': key, 'ic': ic, 'nm': nm, 'col': col, 'how': how, 'st': st, 'err': bool(er), 'acts': [[l, a] for l, a in self._wel_acts(key)]})
         return {'ok': True, 'tools': out}
+
+    def _kit_grid(self):
+        """V1.4.66 🗂 九宮格總控台（使用者 12/14）：左中右＝1060／3060／4080，上中下＝排隊／正在做／送出.
+        只讀，背景執行緒呼叫；3060 的資料用 30 秒快取的 ping（不多連）."""
+        now = time.time(); out = {'ok': True, 'now': round(now), 'cols': []}
+        sm = (getattr(self, 'sysmon', None).data or {}) if getattr(self, 'sysmon', None) else {}
+        def gmax(G): return round(max([float(g.get('use') or 0) for g in (G or [])] or [0]))
+        # ── 1060（這台）
+        try: live = sum(1 for u in self.engines if self.engine_status.get(u) == 'LIVE')
+        except Exception: live = 0
+        S = self.__dict__.get('_hlp_s') or {}; JS = self._jh_S() if hasattr(self, '_jh_S') else {}
+        try: nq = len(self._jh_cands())
+        except Exception: nq = 0
+        try: nai = len(self._hlp_ai_cands(True))
+        except Exception: nai = 0
+        I = self._hlp_ping() if self._hlp_base() else None
+        jobs3 = list((I or {}).get('jobs') or [])
+        def sp(j):
+            try:
+                m = float(j.get('min') or 0) * 60; s_ = float(j.get('sec') or 0); p_ = float(j.get('pct') or 0) / 100
+                return round(m * p_ / s_, 1) if m and s_ > 5 and p_ > 0.02 else None
+            except Exception: return None
+        KN = {'stt': '📝 字幕', 'jh': '💃 看動作', 'ai': '🤖 AI 跳舞', 'ffmpeg': '🎞 轉檔'}
+        c1 = {'pc': '1060', 'dg': '1', 'col': '#45d483', 'name': '24/7 錄影（這台）', 'cpu': sm.get('cpu'), 'ram': sm.get('ram'), 'gpu': gmax(sm.get('gpus')) if sm.get('gpus') else None,
+              'cap': None, 'capnote': '錄影優先，有自己的保護',
+              'q': [{'t': '💃 精華等著看', 'n': nq, 'to': '3060'}, {'t': '🤖 舊場次等 AI 補', 'n': nai, 'to': '3060'}, {'t': '▶ YouTube 舊場次等補', 'n': S.get('ai_ytq'), 'to': '3060', 'note': '還沒正式大量跑'}],
+              'run': [{'t': '🔴 錄影中', 'n': live}] + ([{'t': '💃 ' + str(JS.get('cur'))}] if JS.get('cur') else []) + ([{'t': str(S.get('ai_cur'))}] if S.get('ai_cur') else []),
+              'out': [{'t': f"{KN.get(j.get('k'), j.get('k'))} → 3060", 'pct': j.get('pct'), 'st': j.get('st')} for j in jobs3 if j.get('st') == 'wait'][:6]}
+        out['cols'].append(c1)
+        # ── 3060
+        if I:
+            u = I.get('use') or {}; ce = I.get('cap_eff') or [I.get('cap'), '']
+            c3 = {'pc': '3060', 'dg': '3', 'col': '#ff9f43', 'name': 'TikLive 幫手＋SortCut', 'cpu': u.get('cpu_all'), 'ram': u.get('ram_all'), 'gpu': u.get('gpu_all'),
+                  'cap': (ce[0] if isinstance(ce, (list, tuple)) else ce), 'capnote': (ce[1] if isinstance(ce, (list, tuple)) and len(ce) > 1 else '') or '', 'capset': True, 'ai': (I.get('ai') or {}).get('ver'),
+                  'q': [{'t': f"{KN.get(j.get('k'), j.get('k'))} 排隊", 'from': '1060'} for j in jobs3 if j.get('st') == 'wait'][:6],
+                  'run': [{'t': f"{KN.get(j.get('k'), j.get('k'))}", 'pct': j.get('pct'), 'x': sp(j), 'sec': j.get('sec'), 'from': '1060'} for j in jobs3 if j.get('st') == 'run'] + [{'t': '🗂 SortCut', 'note': '等 SortCut 提供狀態（見試算表對接分頁）'}],
+                  'out': [{'t': '結果 → 1060（剪片段、放進精彩）'}] if any(j.get('st') == 'run' for j in jobs3) else []}
+        else:
+            c3 = {'pc': '3060', 'dg': '3', 'col': '#ff9f43', 'name': 'TikLive 幫手＋SortCut', 'off': True, 'msg': '沒回應（睡著／關機）' if self._hlp_base() else '還沒設定幫手電腦', 'q': [], 'run': [], 'out': []}
+        out['cols'].append(c3)
+        # ── 4080
+        out['cols'].append({'pc': '4080', 'dg': '4', 'col': '#a78bfa', 'name': '公司（外網約 12 MB/s）', 'off': True, 'msg': '還沒接上：等 SortCut／4080 提供狀態', 'q': [], 'run': [], 'out': []})
+        # 塞車：3060 排隊 ≥3 → 1060 先別急著傳（各線本來就一次只傳一個）
+        nw = sum(1 for j in jobs3 if j.get('st') == 'wait')
+        out['jam'] = (f'3060 還有 {nw} 個在排隊：1060 先不急著傳（一次只送一個，等它消化）' if nw >= 3 else '')
+        return out
+
+    def _kit_cap(self, pc, v):
+        if str(pc) == '3060' and self._hlp_base() and not self._hlp_role():
+            try: return self._hlp_http('helper/capset', data={'cap': int(v)}, timeout=10) or {'ok': False}
+            except Exception as ex: return {'ok': False, 'message': self._hlp_err_text(ex)}
+        return {'ok': False, 'message': '這台不能從這裡調'}
 
     def _wel_web_do(self, act):
         F = {'wake': lambda: self._hlp_wake(), 'cr': lambda: self._hlp_launch('ComfyRemote'),

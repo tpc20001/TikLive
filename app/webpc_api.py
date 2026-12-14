@@ -909,6 +909,7 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
+    if name == 'kit/grid' and method == 'GET': _bg(win, sock, win._kit_grid); return True                                # V1.4.66 🗂 九宮格（只讀）
     if name == 'kit' and method == 'GET':                                # V1.4.51 🧰 小工具：卡片＋狀態（只讀）
         _bg(win, sock, win._wel_pub); return True
     if name == 'helper/rcu' and method == 'GET':                         # V1.4.37 3060 的雲端更新狀態（經過這台問；只讀）
@@ -1087,6 +1088,7 @@ def route(win, sock, method, rest, q, body):
         n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test_dl(n_) if d.get('dl') else win._jh_ai_test(n_)); return True
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
+    if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
     if name == 'kit/do':                                                 # V1.4.51 🧰 小工具的按鈕：喚醒、打開 ComfyRemote、幫 3060 更新（要密碼）
         act_ = str(d.get('act') or ''); _bg(win, sock, lambda: win._wel_web_do(act_)); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）
