@@ -1,5 +1,14 @@
 [
  {
+  "version": "1.4.67",
+  "date": "2026-12-15",
+  "items": [
+   "照試算表「對接」第六段：同一台 TikLive＋SortCut 加起來最多用到總上限（預設 90%，留 10% 給你操作）",
+   "在哪一邊拉都一樣：TikLive 拉完寫 C:\\ProgramData\\SharedBudget\\budget.json，SortCut 拉的 TikLive 5 秒內跟上",
+   "兩邊都在跑時各拿一半；SortCut 沒在跑就整個給 TikLive；TikLive 每 10 秒寫 tiklive.json 告訴 SortCut"
+  ]
+ },
+ {
   "version": "1.4.66",
   "date": "2026-12-14",
   "items": [

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.66"
+APP_VERSION = "1.4.67"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -27101,6 +27101,8 @@ try { NLConnect | Out-Null; Unset
         if self._hlp_role() and not self.__dict__.get('_hlp_dlg'):              # V1.3.96 幫手版：開精簡小視窗
             try: self._hlp_role_ui()
             except Exception: pass
+        try: self._sb_start()                                                   # V1.4.67 共用效能上限（跟 SortCut）
+        except Exception: pass
         try: self._wel_side_btn()                                               # V1.4.51 🧰 小工具（熱更新後不用重開就有）
         except Exception: pass
         try: self._kvm_tick()                                                   # V1.3.97 🖱 無邊界滑鼠：幫手上線就接好
@@ -46123,6 +46125,62 @@ exit /b 1
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'ai': self._ai_pub(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
+    # ── V1.4.67 兩邊共用效能上限（SortCut 主導的規格，寫在試算表「對接 TikLive×SortCut」第六段）
+    SB_DIR = Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'SharedBudget'
+
+    def _sb_atomic(self, name, obj):
+        try:
+            self.SB_DIR.mkdir(parents=True, exist_ok=True); tp = self.SB_DIR / (name + '.tmp')
+            tp.write_text(json.dumps(obj), encoding='utf-8'); os.replace(tp, self.SB_DIR / name)
+        except Exception: pass
+
+    def _sb_write(self, total):
+        if os.name != 'nt': return
+        t = time.time(); self.__dict__.setdefault('_sb', {})['bt'] = t
+        self._sb_atomic('budget.json', {'v': 1, 'total': int(total), 't': round(t, 3), 'by': 'TikLive'})
+
+    def _sb_want(self):
+        """TikLive 這台現在有沒有要用 CPU／顯示卡的工作，回 kinds（空＝沒有）."""
+        ks = set()
+        try:
+            for x in (self.__dict__.get('_hlp_j') or {}).values():
+                if x.get('st') == 'run': ks.add(str(x.get('kind', 'stt')))
+        except Exception: pass
+        try:
+            if (self._jh_S() or {}).get('busy'): ks.add('jh')
+        except Exception: pass
+        return sorted(ks)
+
+    def _sb_loop(self):
+        """背景執行緒：每 5 秒讀 budget.json（比較新就跟上）、讀 sortcut.json；每 10 秒寫 tiklive.json. 只碰小檔."""
+        n = 0
+        while not _app_closing():
+            try:
+                SB = self.__dict__.setdefault('_sb', {})
+                try:
+                    b = json.loads((self.SB_DIR / 'budget.json').read_text(encoding='utf-8'))
+                    tt = float(b.get('t') or 0); tot = int(b.get('total'))
+                    if 10 <= tot <= 100 and tt > float(SB.get('bt') or 0):
+                        SB['bt'] = tt
+                        if tot != self._hlp_cap(): self._hlp_cap_set(tot, _from_sb=True)
+                except FileNotFoundError:
+                    if not SB.get('init'): self._sb_write(self._hlp_cap() if self._hlp_cap() < 100 else 90)
+                except Exception: pass
+                SB['init'] = 1
+                try: SB['sc'] = json.loads((self.SB_DIR / 'sortcut.json').read_text(encoding='utf-8'))
+                except Exception: SB['sc'] = None
+                if n % 2 == 0:
+                    ks = self._sb_want()
+                    try: u = self.__dict__.get('_hlp_u', {}).get('d') or {}; use = round(max(float(u.get('cpu') or 0), float(u.get('gpu') or 0)))
+                    except Exception: use = 0
+                    self._sb_atomic('tiklive.json', {'v': 1, 't': round(time.time(), 3), 'want': bool(ks), 'kinds': ks, 'use': use})
+            except Exception: pass
+            n += 1; time.sleep(5)
+
+    def _sb_start(self):
+        if os.name != 'nt' or self.__dict__.get('_sb_th'): return
+        th = threading.Thread(target=self._sb_loop, name='shared-budget', daemon=True); self.__dict__['_sb_th'] = th; th.start()
+
     def _hlp_gpu_share(self, J=None):
         """V1.4.65 跟 SortCut 對接（使用者 12/14：3060 上 TikLive 優先、約用八成；SortCut 跑舊檔慢慢來）.
         寫 C:\\ProgramData\\TikLive\\gpu_share.json（1060 每分鐘問一次時更新）：
@@ -46208,8 +46266,8 @@ exit /b 1
         try: return max(20, min(100, int(json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8')).get('cap') or 100)))
         except Exception: return 100
 
-    def _hlp_cap_set(self, v):
-        try: v = max(20, min(100, int(v)))
+    def _hlp_cap_set(self, v, _from_sb=False):
+        try: v = max(10 if _from_sb else 20, min(100, int(v)))
         except Exception: return {'ok': False, 'message': '數字不對'}
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json'; p.parent.mkdir(parents=True, exist_ok=True)
@@ -46217,7 +46275,8 @@ exit /b 1
             except Exception: d0 = {}
             d0['cap'] = v; p.write_text(json.dumps(d0), encoding='utf-8')
         except Exception as ex: return {'ok': False, 'message': f'存不了：{ex}'}
-        return {'ok': True, 'message': '不限制（全速）' if v >= 100 else f'TikLive 最多用到 {v}%（超過就讓它停一下）'}
+        if not _from_sb: self._sb_write(v)                                      # V1.4.67 共用總上限：我拉的 → 寫 budget.json，SortCut 跟上
+        return {'ok': True, 'message': '不限制（全速）' if v >= 100 else f'這台 TikLive＋SortCut 加起來最多 {v}%（兩邊都在跑時各一半）'}
 
     def _hlp_pids(self):
         """這個程式自己＋它開的子行程（whisper、FFmpeg…，兩層）."""
@@ -46347,8 +46406,12 @@ exit /b 1
         self.__dict__['_hlp_gt_c'] = (time.time(), t); return t
 
     def _hlp_cap_eff(self):
-        """V1.4.32 現在真的用的上限：你設的、玩遊戲時的上限（預設 40%）、顯示卡 83°C 以上（50%）取最小；回 (上限, 原因)."""
+        """V1.4.32 現在真的用的上限：你設的、玩遊戲時的上限（預設 40%）、顯示卡 83°C 以上（50%）取最小；回 (上限, 原因).
+        V1.4.67 共用總上限（試算表「對接」第六段）：SortCut 也在跑（sortcut.json want、60 秒內）→ TikLive 只拿一半."""
         cap = self._hlp_cap(); why = ''
+        sc = (self.__dict__.get('_sb') or {}).get('sc')
+        if sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
+            cap = max(10, int(cap / 2)); why = f'SortCut 也在跑，總上限分一半 → TikLive {cap}%'
         try: d = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8'))
         except Exception: d = {}
         gc = max(10, min(100, int(d.get('game', 40)))) if str(d.get('game', 40)).isdigit() else 40
