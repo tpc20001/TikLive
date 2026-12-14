@@ -21,6 +21,9 @@ URLS = {
     'clip': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model.onnx',
     'clip_text': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/text_model.onnx',
     'tok': 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json',
+    # V1.0.4 🎤 聽是不是在唱歌：AST（Audio Spectrogram Transformer，AudioSet 527 類，MIT）
+    'audio': 'https://huggingface.co/Xenova/ast-finetuned-audioset-10-10-0.4593/resolve/main/onnx/model.onnx',
+    'audio_cfg': 'https://huggingface.co/Xenova/ast-finetuned-audioset-10-10-0.4593/resolve/main/config.json',
 }
 # 每一類用好幾句話，平均起來比較穩（CLIP 的老招）
 PROMPTS = {
@@ -59,6 +62,13 @@ def models():
     onnx_from_zip(get(URLS['person']), MD / 'person.onnx')
     onnx_from_zip(get(URLS['pose']), MD / 'pose.onnx')
     get(URLS['clip'], MD / 'clip.onnx')
+    get(URLS['audio'], MD / 'audio.onnx')                                       # V1.0.4 🎤
+    cfg = json.loads(get(URLS['audio_cfg']).decode('utf-8')); lab = {int(k): v for k, v in cfg['id2label'].items()}
+    G = {'sing': [i for i, v in lab.items() if any(w in v.lower() for w in ('singing', 'choir', 'rapping', 'chant', 'yodel', 'humming', 'a capella', 'vocal music'))],
+         'speech': [i for i, v in lab.items() if v in ('Speech', 'Conversation', 'Narration, monologue', 'Male speech, man speaking', 'Female speech, woman speaking', 'Child speech, kid speaking', 'Laughter')],
+         'music': [i for i, v in lab.items() if v == 'Music']}
+    assert G['sing'] and G['speech'] and G['music'], G
+    (MD / 'audio_labels.json').write_text(json.dumps(G), encoding='utf-8'); print('audio labels', {k: len(v) for k, v in G.items()})
     tmp = HERE / '_tmp'; tmp.mkdir(exist_ok=True)
     get(URLS['clip_text'], tmp / 'text.onnx'); get(URLS['tok'], tmp / 'tokenizer.json')
     for n in ('person', 'pose', 'clip'):

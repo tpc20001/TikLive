@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.3'
+VER = '1.0.4'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -116,7 +116,10 @@ class Models:
             try: return ort.InferenceSession(p, so, providers=pv)
             except Exception:
                 return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
-        self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx')
+        self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx'); self.aud = S('audio.onnx')   # V1.0.4 🎤 AST
+        try:
+            with open(os.path.join(MD, 'audio_labels.json'), encoding='utf-8') as f: self.AL = json.load(f)
+        except Exception: self.AL = None
         self.dev = 'GPU' if pv[0] != 'CPUExecutionProvider' else 'CPU'
         try:
             used = (self.clip or self.det).get_providers()[0]
@@ -347,6 +350,59 @@ def audio_feat(ff, src, dur, ctl):
     return {'rms': o_rms, 'bt': o_bt, 'mu': o_mu}
 
 
+# ---------------- V1.0.4 🎤 唱歌：AST 每 5 秒看 10 秒聲音 → 唱歌／講話／音樂 機率 ----------------
+_MELB = None
+def _kaldi_fbank(x):
+    """16kHz 單聲道 → 128 維 log mel（照 torchaudio kaldi.fbank：25ms／10ms、hanning、預強調 0.97、去直流）."""
+    global _MELB
+    L = len(x); n = 1 + (L - 400) // 160
+    if n <= 0: return np.zeros((0, 128), np.float32)
+    idx = np.arange(400)[None, :] + 160 * np.arange(n)[:, None]
+    fr = x[idx].astype(np.float64); fr = fr - fr.mean(1, keepdims=True)
+    fr = np.concatenate([fr[:, :1] * (1 - 0.97), fr[:, 1:] - 0.97 * fr[:, :-1]], 1)
+    fr = fr * np.hanning(400)[None, :]
+    sp = np.abs(np.fft.rfft(fr, 512, axis=1)) ** 2
+    if _MELB is None:
+        mel = lambda f: 1127.0 * np.log(1 + f / 700.0)
+        lo, hi = mel(20.0), mel(8000.0); c = np.linspace(lo, hi, 130)
+        fm = mel(np.arange(257) * 16000.0 / 512)
+        B = np.zeros((128, 257))
+        for m in range(128):
+            l_, ce, r_ = c[m], c[m + 1], c[m + 2]
+            up = (fm - l_) / (ce - l_); dn = (r_ - fm) / (r_ - ce)
+            B[m] = np.maximum(0, np.minimum(up, dn))
+        B[:, 256] = 0; _MELB = B
+    return np.log(np.maximum(sp @ _MELB.T, np.finfo(np.float32).eps)).astype(np.float32)
+
+def sing_feat(M, ff, src, dur, ctl, url=False):
+    if not M.aud or not M.AL: return None
+    SR = 16000; WIN = 163840; HOP = 5 * SR                                       # 10.24 秒一窗、每 5 秒一次
+    cmd = [ff, '-hide_banner', '-nostats', '-loglevel', 'error'] + (['-reconnect', '1'] if url else []) + ['-i', src, '-vn', '-ac', '1', '-ar', str(SR), '-f', 's16le', 'pipe:1']
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=NOWIN)
+    nm = M.aud.get_inputs()[0].name; buf = np.zeros(0, np.float32); t = 0.0; P = []
+    gs, gp, gm = M.AL['sing'], M.AL['speech'], M.AL['music']
+    def run(w, t_):
+        fb = _kaldi_fbank(w)[:1024]
+        if len(fb) < 1024: fb = np.pad(fb, ((0, 1024 - len(fb)), (0, 0)))
+        fb = (fb - (-4.2677393)) / (4.5689974 * 2)
+        lg = M.aud.run(None, {nm: fb[None].astype(np.float32)})[0][0]
+        pr = 1 / (1 + np.exp(-lg))
+        P.append([round(t_, 1), round(float(pr[gs].max()), 3), round(float(pr[gp].max()), 3), round(float(pr[gm].max()), 3)])
+    try:
+        while True:
+            b = p.stdout.read(SR * 2 * 20)
+            if not b: break
+            buf = np.concatenate([buf, np.frombuffer(b[:len(b) // 2 * 2], np.int16).astype(np.float32) / 32768.0])
+            while len(buf) >= WIN:
+                run(buf[:WIN], t); buf = buf[HOP:]; t += 5.0
+                if ctl: ctl.check(); ctl.say('🎤 聽唱歌', min(99, t / max(1, dur) * 100))
+        if len(buf) > SR * 3: run(buf, t)
+    finally:
+        try: p.kill()
+        except Exception: pass
+    return {'hop': 5, 'w': 10.24, 'p': P}                                       # p：[開始秒, 唱歌, 講話, 音樂]
+
+
 # ---------------- 主流程 ----------------
 def scan(a):
     ctl = Ctl(a.ctl, a.prog); t0 = time.time()
@@ -414,6 +470,9 @@ def scan(a):
         DN.append({'a': wa, 'b': wb, 't': T, 'mv': MV, 'st': ST, 'np': NP, 'ml': ML, 'mt': MT}); done += wb - wa
     out['dn'] = DN
     # 3) 聲音
+    if getattr(a, 'sing', False):                                               # V1.0.4 🎤 有勾唱歌的主播才聽
+        try: out['sg'] = sing_feat(M, a.ff, a.src, dur, ctl, url)
+        except Exception as e: out['sg_err'] = str(e)[:200]
     if not a.no_audio:
         try: out['au'] = audio_feat(a.ff, a.src, dur, ctl)
         except Exception as ex: out['au_err'] = str(ex)[:200]
@@ -438,7 +497,7 @@ def scan(a):
 def info(a):
     import onnxruntime as ort
     o = {'ver': VER, 'ort': ort.__version__, 'providers': ort.get_available_providers(),
-         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json')}}
+         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json', 'audio.onnx', 'audio_labels.json')}}
     try: o['dev'] = Models(cpu=a.cpu).dev
     except Exception as ex: o['err'] = str(ex)[:300]
     print(json.dumps(o, ensure_ascii=False)); return 0
@@ -451,11 +510,11 @@ def selftest(a):
     subprocess.run([a.ff, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=20',
                     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '60', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', v],
                    check=True, creationflags=NOWIN)
-    ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0, auto_win=True, auto_max=60.0, thumbs='5,12')
+    ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0, auto_win=True, auto_max=60.0, thumbs='5,12', sing=True)
     scan(ns)
     with open(o, encoding='utf-8') as f: r = json.load(f)
-    ok = len(r['kf']['t']) >= 5 and len(r['dn']) >= 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15 and len(r.get('th') or {}) == 2
-    print(json.dumps({'ok': ok, 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'aw': r.get('aw'), 'th': len(r.get('th') or {}), 'au': len(r.get('au', {}).get('rms', [])),
+    ok = len(r['kf']['t']) >= 5 and len(r['dn']) >= 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15 and len(r.get('th') or {}) == 2 and len((r.get('sg') or {}).get('p') or []) >= 2   # V1.0.4 🎤 AST 也要跑得動
+    print(json.dumps({'ok': ok, 'sg': (r.get('sg') or {}).get('p'), 'sg_err': r.get('sg_err'), 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'aw': r.get('aw'), 'th': len(r.get('th') or {}), 'au': len(r.get('au', {}).get('rms', [])),
                       'clip': list((r['kf'].get('clip') or {}).keys()), 'secs': r.get('secs')}, ensure_ascii=False))
     return 0 if ok else 1
 
@@ -467,6 +526,7 @@ def main(argv=None):
     s.add_argument('--win', default=''); s.add_argument('--ctl', default=''); s.add_argument('--prog', default='')
     s.add_argument('--kf-step', dest='kf_step', type=float, default=2.0); s.add_argument('--dense', type=float, default=4.0)
     s.add_argument('--cpu', action='store_true'); s.add_argument('--no-audio', dest='no_audio', action='store_true'); s.add_argument('--dur', type=float, default=0)
+    s.add_argument('--sing', action='store_true', help='V1.0.4 🎤 也聽唱歌（AST）')
     s.add_argument('--auto-win', dest='auto_win', action='store_true'); s.add_argument('--auto-max', dest='auto_max', type=float, default=60.0)
     s.add_argument('--thumbs', default='', help='要截小圖的時間（秒，逗號分開）→ 結果裡 th：{秒: base64 JPEG}')
     i = sp.add_parser('info'); i.add_argument('--cpu', action='store_true')
