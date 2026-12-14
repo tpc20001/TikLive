@@ -1285,6 +1285,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
     if name == 'jh/airedo': _bg(win, sock, lambda: win._jh_ai_redo_user(d.get('u'))); return True                         # V1.4.50 這位用最新版 AI 重看（要密碼）
     if name == 'jh/trim': J(win._jh_trim(d.get('id'), d.get('a'), d.get('b'))); return True                              # V1.4.48 標出真正在跳的地方（要密碼）
+    if name == 'jh/singedit': J(win._jh_sing_edit(d.get('id'), str(d.get('act') or ''), d)); return True                     # V1.4.70 長按歌曲卡（要密碼）
     if name == 'jh/sing': J(win._jh_sing_set(d.get('u'), bool(d.get('on')))); return True                                # V1.4.69 🎤 這位找唱歌（要密碼）
     if name == 'jh/fav': J(win._jh_fav(d.get('id'), d.get('v'))); return True                                           # V1.4.56 ⭐ 最愛（要密碼）
     if name == 'jh/fb': J(win._jh_fb(d.get('id'), d.get('v'))); return True                                             # V1.2.81 👍／👎（要密碼）

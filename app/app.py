@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.69"
+APP_VERSION = "1.4.70"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13282,6 +13282,21 @@ class MainWindow(QMainWindow):
             L.append(u)
         CF['sing_users'] = L; self._jh_save('cfg')
         return {'ok': True, 'message': (f'🎤 @{u} 會找唱歌（從之後轉好字幕的場次開始，也會補最近幾天）' if on else f'@{u} 不找唱歌了'), 'sing': L}
+
+    def _jh_sing_edit(self, id_, act, d=None):
+        """V1.4.70 長按歌曲卡：name（改歌名／歌手）、note（備註）、notme（不是主播唱的 → 藏起來、記下來）、undo."""
+        d = d or {}; S = self._jh_S(); id_ = str(id_ or '')
+        with S['lk']:
+            I = self._jh_load('items', {}); it = I.get(id_)
+            if not it or it.get('k') != 'sing': return {'ok': False, 'message': '找不到這首'}
+            if act == 'name':
+                it['song'] = str(d.get('song') or '').strip()[:80] or it.get('song'); it['art'] = str(d.get('art') or '').strip()[:60]; it['ed'] = 1; msg = '✏ 改好了'
+            elif act == 'note': it['note'] = str(d.get('note') or '').strip()[:200]; msg = '📝 備註存好了'
+            elif act == 'notme':
+                it['hid'] = 8; it['bg'] = 1; msg = '🎧 標成不是主播唱的（藏起來了；之後判斷會參考）'
+                CF = self._jh_cfg(); CF.setdefault('sing_neg', []).append({'u': it.get('u'), 'song': it.get('song'), 't': round(time.time())}); CF['sing_neg'] = CF['sing_neg'][-300:]; self._jh_save('cfg')
+            else: return {'ok': False, 'message': '不認得'}
+        self._jh_save('items'); return {'ok': True, 'message': msg}
 
     @staticmethod
     def _jh_sing_norm(t):

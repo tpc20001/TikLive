@@ -7955,7 +7955,7 @@ function jhCss(){if(document.getElementById("jhCss"))return;const st=document.cr
 .jhSgB{position:absolute;right:6px;top:6px;z-index:2;background:#a855f7;color:#fff;border-radius:9px;font-size:12px;line-height:18px;padding:0 5px;box-shadow:0 0 0 2px var(--bg,#111)}
 .jhMd{display:flex;gap:8px;margin:8px 0}.jhMd button{border-radius:18px;padding:6px 14px;border:1px solid rgba(140,150,165,.4);background:transparent;color:inherit;font:inherit;font-weight:700}.jhMd button.on{background:#ff4d7d;border-color:#ff4d7d;color:#fff}.jhMd button.on.sg{background:#a855f7;border-color:#a855f7}
 .jhSR{margin:10px 0}.jhSR>b{display:block;font-size:13px;margin:0 0 5px}.jhSRw{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px}.jhSRc{flex:0 0 calc(25% - 6px);min-width:130px;scroll-snap-align:start;border-radius:12px;border:1px solid rgba(168,85,247,.45);background:rgba(168,85,247,.12);color:inherit;font:inherit;text-align:left;padding:8px 10px;cursor:pointer}
-.jhSRc b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;line-height:1.3}.jhSRc small{display:block;opacity:.7;font-size:11.5px;margin-top:3px}.jhSRc.nw{border-color:#ffc94d}
+.jhSRc{position:relative}.jhSI{position:absolute;right:6px;top:5px;font-style:normal;font-size:12px}.jhSRc b{padding-right:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;line-height:1.3}.jhSRc small{display:block;opacity:.7;font-size:11.5px;margin-top:3px}.jhSRc.nw{border-color:#ffc94d}
 .jhSG{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.jhSC{position:relative;border-radius:12px;overflow:hidden;background:rgba(140,150,165,.12);cursor:pointer;border:2px solid transparent;color:inherit;padding:0;text-align:left;font:inherit}.jhSC.nw{border-color:rgba(255,201,77,.6)}
 .jhSC .th{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:#000}.jhSC .tx{padding:5px 8px;font-size:12px;line-height:1.35}.jhSC .tx b{display:block;font-size:13px}.jhSC .tx small{opacity:.7}.jhSC .nb{position:absolute;right:6px;top:6px;background:#ff3b5c;color:#fff;font-size:10px;font-weight:800;border-radius:6px;padding:1px 6px}.jhSC .jsd{position:absolute;right:6px;bottom:50px;background:rgba(0,0,0,.6);color:#fff;font-size:13px;border-radius:6px;padding:0 7px;line-height:20px}.jhSC .vv{position:absolute;left:6px;bottom:50px;max-width:calc(100% - 12px);overflow:hidden;white-space:nowrap;background:rgba(0,0,0,.6);color:#fff;font-size:10.5px;border-radius:6px;padding:1px 6px}
 .jhMo{display:block;width:100%;height:34px;border-radius:8px;margin:0 0 6px}
@@ -7970,7 +7970,22 @@ function jhMount(root){jhCss();JH.root=root;{const e=document.getElementById("nf
   if(JH.u==="__old"){jhOld();return;}
   root.onclick=jhClick;root.oncontextmenu=jhCtx;jhDraw();jhLoad();}
 /* V1.4.69 🎤 長按主播（電腦按右鍵）：勾「唱歌」（最多 10 位）；跳舞全部主播都有 */
-function jhCtx(e){const c=e.target.closest(".jhC[data-ju]");if(!c)return;e.preventDefault();const u=c.dataset.ju,on=((JH.d&&JH.d.sing)||[]).includes(u);
+/* V1.4.70 歌曲卡圖示：✔ 歌詞庫對到、❓ 未知歌曲、🎧 背景原唱、✏ 你改過 */
+function jhSgIc(x){return x.ed?"✏":x.bg?"🎧":(x.song&&x.sc!==0)?(x.unk?"❓":"✔"):"❓";}
+function jhPopAt(el,html){document.querySelectorAll(".jhPop").forEach(x=>x.remove());const r=el.getBoundingClientRect(),P=document.createElement("div");P.className="jhPop";
+  P.style.cssText=`position:fixed;z-index:9999;left:${Math.min(innerWidth-250,Math.max(8,r.left))}px;top:${Math.min(innerHeight-260,r.bottom+4)}px;background:#1c2230;color:#fff;border:1px solid #3a4560;border-radius:12px;padding:10px 12px;box-shadow:0 8px 24px #0008;font-size:14px;width:240px`;
+  P.innerHTML=html;document.body.appendChild(P);setTimeout(()=>document.addEventListener("pointerdown",function f(ev){if(!P.contains(ev.target)){P.remove();document.removeEventListener("pointerdown",f,true);}},true),50);return P;}
+function jhSgMenu(c){const id=c.dataset.sgid;let x=null;((JH.ud&&JH.ud.sessions)||[]).forEach(s=>s.items.forEach(y=>{if(y.id===id)x=y;}));if(!x)return;
+  const P=jhPopAt(c,`<b style="display:block;margin-bottom:6px">${jhE(x.song||"未知歌曲")}</b>${[["name","✏ 改歌名／歌手"],["note","📝 備註"],["fav",x.fav?"☆ 取消最愛":"⭐ 加到最愛"],["copy","📋 複製歌名"],["notme","🎧 不是主播唱的（藏起來）"]].map(a=>`<button data-sa="${a[0]}" style="display:block;width:100%;text-align:left;margin:3px 0;padding:7px 9px;border-radius:9px;border:1px solid #3a4560;background:#252d3d;color:#fff;font:inherit">${a[1]}</button>`).join("")}`);
+  P.onclick=async ev=>{const b=ev.target.closest("[data-sa]");if(!b)return;const a=b.dataset.sa;P.remove();let j=null;
+    if(a==="copy"){try{await navigator.clipboard.writeText((x.song||"")+(x.art?" - "+x.art:""));if(typeof toast==="function")toast("已複製");}catch(e){}return;}
+    if(a==="fav"){const v=x.fav?0:1;j=await jhPost("/api/pc/jh/fav",{id,v});if(j&&j.ok)x.fav=v;}
+    else if(a==="name"){const s=prompt("歌名",x.song||"");if(s==null)return;const ar=prompt("歌手（可以空白）",x.art||"");j=await jhPost("/api/pc/jh/singedit",{id,act:"name",song:s,art:ar||""});if(j&&j.ok){x.song=s;x.art=ar||"";x.ed=1;}}
+    else if(a==="note"){const s=prompt("備註",x.note||"");if(s==null)return;j=await jhPost("/api/pc/jh/singedit",{id,act:"note",note:s});if(j&&j.ok)x.note=s;}
+    else if(a==="notme"){if(!confirm("這首不是主播唱的？會藏起來（檔案保留）"))return;j=await jhPost("/api/pc/jh/singedit",{id,act:"notme"});if(j&&j.ok)JH.ud.sessions.forEach(s=>{s.items=s.items.filter(y=>y.id!==id);});}
+    if(typeof toast==="function"&&j)toast(j.message||"");jhDraw();};}
+function jhCtx(e){{const sc=e.target.closest(".jhSRc[data-sgid]");if(sc){e.preventDefault();jhSgMenu(sc);return;}}
+  const c=e.target.closest(".jhC[data-ju]");if(!c)return;e.preventDefault();const u=c.dataset.ju,on=((JH.d&&JH.d.sing)||[]).includes(u);
   document.querySelectorAll(".jhPop").forEach(x=>x.remove());const r=c.getBoundingClientRect(),P=document.createElement("div");P.className="jhPop";
   P.style.cssText=`position:fixed;z-index:9999;left:${Math.min(innerWidth-230,Math.max(8,r.left))}px;top:${Math.min(innerHeight-130,r.bottom+4)}px;background:#1c2230;color:#fff;border:1px solid #3a4560;border-radius:12px;padding:10px 12px;box-shadow:0 8px 24px #0008;font-size:14px;width:220px`;
   P.innerHTML=`<b style="display:block;margin-bottom:6px">${jhE(c.querySelector(".jhNm")?c.querySelector(".jhNm").textContent:u)}</b><label style="display:block;opacity:.7;margin:4px 0"><input type="checkbox" checked disabled> 💃 跳舞（全部主播都有）</label><label style="display:block;margin:4px 0"><input type="checkbox" data-sg ${on?"checked":""}> 🎤 唱歌（最多 10 位）</label>`;
@@ -8036,8 +8051,9 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
   const hasSg=!!(d.sing||all.some(x=>x.k==="sing"));JH.md=JH.md||{d:true,s:true};const MD={d:JH.md.d||!hasSg,s:hasSg&&JH.md.s};
   h+=`<div class="jhMd"><button class="${MD.d?"on":""}" data-ja="mdd">💃 跳舞</button>${hasSg?`<button class="sg ${MD.s?"on":""}" data-ja="mds">🎤 唱歌</button>`:""}<span class="jhGrow"></span><button data-ja="sgset" title="這位要不要找唱歌（最多 10 位）">${d.sing?"🎤 找唱歌：開":"🎤 找唱歌：關"}</button></div>`;
   if(MD.s&&!JH.us){const SR=(d.sessions||[]).map(s=>({s,L:s.items.filter(x=>x.k==="sing")})).filter(o=>o.L.length);
+    h+=`<div style="display:flex;justify-content:flex-end;margin:-4px 0 2px"><button class="jhBtn" data-ja="sghelp" style="padding:2px 10px;font-size:12px">ⓘ 圖示說明</button></div>`;
     if(!SR.length)h+=`<div class="jhSt">🎤 還沒找到唱歌：字幕轉好後會自動找（要對得上歌詞庫才算一首）。</div>`;
-    for(const o of SR){const t=o.s.t0?new Date(o.s.t0*1000):null;h+=`<div class="jhSR"><b>🎤 ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+o.s.sid} · ${o.L.length} 首</b><div class="jhSRw">${o.L.map((x,i)=>`<button class="jhSRc${x.seen?"":" nw"}" data-jsg="${o.s.sid}:${i}"><b>${jhE(x.song||"未知歌曲")}</b><small>${jhE(x.art||"")}${x.art?" · ":""}${jhT(x.d)}</small></button>`).join("")}</div></div>`;}
+    for(const o of SR){const t=o.s.t0?new Date(o.s.t0*1000):null;h+=`<div class="jhSR"><b>🎤 ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+o.s.sid} · ${o.L.length} 首</b><div class="jhSRw">${o.L.map((x,i)=>`<button class="jhSRc${x.seen?"":" nw"}" data-jsg="${o.s.sid}:${i}" data-sgid="${x.id}"><i class="jhSI">${jhSgIc(x)}</i><b>${jhE(x.song||"未知歌曲")}</b><small>${jhE(x.art||"")}${x.art?" · ":""}${jhT(x.d)}${x.fav?" · ⭐":""}</small>${x.note?`<small>📝 ${jhE(x.note)}</small>`:""}</button>`).join("")}</div></div>`;}
     if(!MD.d){R.innerHTML=h+`</div>`;return;}}
   if(!MD.d&&!JH.us){R.innerHTML=h+`</div>`;return;}
   const SS=(d.sessions||[]).map(s=>({...s,items:s.items.filter(x=>x.k!=="sing")})).filter(s=>s.items.length);let SV=SS;if(JH.us){SV=SS.filter(s=>String(s.sid)===String(JH.us));if(!SV.length)JH.us="";}
@@ -8088,6 +8104,7 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   if(b.dataset.jr2){if(JH.mo)delete JH.mo[b.dataset.jr2];jhPost("/api/pc/jh/redo",{sid:+b.dataset.jr2}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);setTimeout(()=>jhLoad(true),10000);});return;}
   const a=b.dataset.ja;
   if(a==="sback"){JH.us="";jhDraw();return;}
+  if(a==="sghelp"){jhPopAt(b,`<b style="display:block;margin-bottom:6px">🎤 歌曲卡圖示</b>✔ 歌詞庫對到歌名<br>❓ 有在唱，但查不到歌名（可長按補）<br>🎧 可能是背景放原唱，不是主播唱<br>✏ 你改過歌名<br>📝 有備註　⭐ 最愛<br><small style="opacity:.7">長按（電腦右鍵）歌曲卡：改歌名、備註、最愛、複製、標不是主播唱的</small>`);return;}
   if(a==="mdd"||a==="mds"){JH.md=JH.md||{d:true,s:true};const k=a==="mdd"?"d":"s";JH.md[k]=!JH.md[k];if(!JH.md.d&&!JH.md.s)JH.md[k==="d"?"s":"d"]=true;jhDraw();return;}
   if(a==="sgset"){const on=!(JH.ud&&JH.ud.sing);jhPost("/api/pc/jh/sing",{u:JH.u,on}).then(j=>{if(j&&j.ok&&JH.ud)JH.ud.sing=on;if(typeof toast==="function")toast((j&&j.message)||"");jhDraw();});return;}
   if(a==="favs"){jhFavs();return;}if(a==="favback"){JH.fv=null;jhDraw();return;}if(a==="favsort"){JH.fvs=JH.fvs==="t"?"":"t";jhFavDraw();return;}if(a==="favall"){const L=jhFavL();if(L.length){JH.L=L;JH.auto=true;jhOpen(0);}return;}
