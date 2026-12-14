@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.70"
+APP_VERSION = "1.4.71"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13082,7 +13082,7 @@ class MainWindow(QMainWindow):
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
     JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
-    AI_WANT = (1, 0, 3)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
+    AI_WANT = (1, 0, 4)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
     JH_DGRADES = ('S', 'A', 'AD', 'AS', 'B', 'E', 'N')                         # V1.4.61 使用者 12/13：117 位全部都找跳舞（N＝未分類）；禮物（S）、有趣的話（S／A／AD／AS）照舊
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
@@ -13275,6 +13275,9 @@ class MainWindow(QMainWindow):
 
     # ── V1.4.69 🎤 唱歌（使用者 12/15）：只做勾了「唱歌」的主播（最多 10 位）. 第一版：用已經轉好的字幕找「連續唱一段」，
     #    拿幾句去 lrclib.net（免費歌詞庫）比對，對得上 → 一首歌（有歌名、歌手）；剪成片段 k='sing'. 嘴型、分人聲之後再加.
+    def _jh_sing_on(self, u):
+        return '1' if str(u or '') in (self._jh_cfg().get('sing_users') or []) else ''
+
     def _jh_sing_set(self, u, on):
         u = str(u or '').strip(); CF = self._jh_cfg(); L = [x for x in (CF.get('sing_users') or []) if x != u]
         if on:
@@ -14569,7 +14572,7 @@ class MainWindow(QMainWindow):
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
                 ra, rb, of = rng[nm]
                 r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 #{sid} @{u} {i + 1}/{len(paths)}'[:80],
-                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of)}, timeout=60)
+                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of), 'sing': self._jh_sing_on(u)}, timeout=60)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'
                 res = self._hlp_ai_wait(jid)
@@ -14624,7 +14627,7 @@ class MainWindow(QMainWindow):
             except Exception as ex:
                 self._jh_log(f'@{u} #{sid} 🤖 YouTube 串流網址拿不到：{ex}'); continue
             try:
-                r = self._hlp_http('helper/aiurl', data={'url': su, 'dur': du, 'label': f'🤖▶ #{sid} @{u} {i + 1}/{len(L)}'[:80],
+                r = self._hlp_http('helper/aiurl', data={'sing': self._jh_sing_on(u), 'url': su, 'dur': du, 'label': f'🤖▶ #{sid} @{u} {i + 1}/{len(L)}'[:80],
                                                          'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
                 if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
             except Exception as ex:
@@ -45707,7 +45710,7 @@ exit /b 1
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
                 ai_ = '1' if ((info.get('ai') or {}).get('ok') and self._jh_cfg().get('ai', True) is not False) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI
-                r = self._hlp_http('helper/start', data={'ai': ai_, 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
+                r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
             self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
@@ -46841,6 +46844,10 @@ exit /b 1
         if auto: cmd += ['--auto-win']
         if thumbs: cmd += ['--thumbs', str(thumbs)]
         if dur: cmd += ['--dur', str(dur)]
+        if x.get('sing'):                                                       # V1.4.71 🎤 有勾唱歌的主播：AI 元件 V1.0.4 起也聽唱歌（AST）
+            try: vv_ = tuple(int(z) for z in str((self._ai_pub() or {}).get('ver') or '0').split('.'))
+            except Exception: vv_ = (0,)
+            if vv_ >= (1, 0, 4): cmd += ['--sing']
         kw = _no_window_kwargs(low_priority=True)                               # 比一般低一點（但不是最低：要餵顯示卡）
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
@@ -46912,7 +46919,7 @@ exit /b 1
         url = str(d.get('url') or '')
         if not re.match(r'^https://[a-z0-9.-]+\.(googlevideo|youtube)\.com/', url): return {'ok': False, 'message': '只收 YouTube 的網址'}
         jid = os.urandom(8).hex(); J = self.__dict__.setdefault('_hlp_j', {})
-        meta = {k: str(v)[:120] for k, v in d.items() if k in ('who', 'fn', 'sid') and v not in (None, '')}
+        meta = {k: str(v)[:120] for k, v in d.items() if k in ('who', 'fn', 'sid', 'sing') and v not in (None, '')}
         J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'aiurl', 'label': str(d.get('label') or '')[:80], 'dur': float(d.get('dur') or 0)}, **meta)
         threading.Thread(target=self._hlp_run_ai, args=(jid, url, ff, True), name='TikLiveHelperAiUrl', daemon=True).start()
         return {'ok': True, 'id': jid}
