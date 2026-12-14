@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.71"
+APP_VERSION = "1.4.72"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13352,6 +13352,56 @@ class MainWindow(QMainWindow):
                 if len(blk) - i1 - 1 >= 6: todo.append(blk[i1 + 1:])
         out.sort(); return out
 
+    def _jh_sing_ai(self, sid):
+        """V1.4.72 AI 元件 1.0.4 的 🎤 結果（每 5 秒：唱歌、講話、音樂）換成開播後秒數；沒有 → None."""
+        A = self._jh_ai_load(sid)
+        if not A or not A.get('files'): return None
+        try: rng = self._hist_ranges(sid) or []
+        except Exception: rng = []
+        RM = {nm: (float(ra), float(rb), float(off)) for ra, rb, nm, off in rng}; P = []
+        for nm, R in (A.get('files') or {}).items():
+            sg = R.get('sg') or {}
+            if not sg.get('p'): continue
+            if R.get('yt'): ra, rb, off = float(R['yt'].get('ra') or 0), float(R['yt'].get('ra') or 0) + float(R.get('dur') or 0), 0.0
+            elif nm in RM: ra, rb, off = RM[nm]
+            else: continue
+            for t, s_, sp, mu in sg['p']:
+                if off - 1 <= t <= off + (rb - ra) + 2: P.append((ra + t - off, float(s_), float(sp), float(mu)))
+        return sorted(P) or None
+
+    @staticmethod
+    def _jh_sing_segs(P, thr=0.35, gap=10.0, minlen=45.0):
+        """每 5 秒一窗（看 10 秒）的唱歌機率 → 一首一首 [(開始, 結束, 平均唱歌機率)]：換氣、間奏 ≤ 10 秒不斷."""
+        out = []; cur = None
+        for t, s_, sp, mu in P:
+            if s_ >= thr and s_ >= sp * 0.6:
+                if cur and t - cur[1] <= gap: cur[1] = t + 10.24; cur[2].append(s_)
+                else:
+                    if cur: out.append(cur)
+                    cur = [t, t + 10.24, [s_]]
+        if cur: out.append(cur)
+        return [(round(a, 1), round(b, 1), round(sum(v) / len(v), 3)) for a, b, v in out if b - a >= minlen]
+
+    def _jh_sing_name(self, sub, a, b):
+        """這一段的字幕（只當參考）拿 2～3 句去查歌名；兩句以上查到同一首 → (歌名, 歌手, 第一句, 0)；只有一句 → (…, 1＝❓)；都沒有 → ('', '', 第一句, 1)."""
+        L = [(float(x[0]), float(x[1]), str(x[2])) for x in (sub or []) if a - 2 <= float(x[0]) <= b + 2 and str(x[2]).strip()]
+        first = L[0][2][:40] if L else ''
+        if len(L) < 3: return ('', '', first, 1)
+        cand = sorted({x[2].strip() for x in L if len(self._jh_sing_norm(x[2])) >= 6}, key=lambda s_: -len(s_))[:3]
+        votes = Counter(); info = {}
+        for q in cand:
+            try: R = self._jh_sing_lookup(q[:60])
+            except Exception: R = []
+            best = None
+            for nm, art, ly in R:
+                LY = self._jh_sing_norm(ly)
+                hit = sum(1 for x in L if (lambda z: len(z) >= 5 and any(z[k:k + 5] in LY for k in range(0, len(z) - 4, 2)))(self._jh_sing_norm(x[2])))
+                if hit >= 2 and (best is None or hit > best[2]): best = (nm, art, hit)
+            if best: k_ = self._jh_sing_norm(best[0]); votes[k_] += 1; info[k_] = best
+        if not votes: return ('', '', first, 1)
+        k_, n_ = votes.most_common(1)[0]; nm, art, _h = info[k_]
+        return (nm, art, first, 0 if n_ >= 2 else 1)
+
     def _jh_sing_round(self, S, t_end):
         U = set(self._jh_cfg().get('sing_users') or [])
         if not U: return
@@ -13361,27 +13411,35 @@ class MainWindow(QMainWindow):
             if self._jh_why_not() or time.time() > t_end: return
             try: sub = self._stt_sub(sid).get('segs') or []
             except Exception: sub = []
-            if not sub:
+            P = self._jh_sing_ai(sid)                                           # V1.4.72 以 AI 為主、字幕只當參考
+            if not P and self._hlp_base() and time.time() - te < 2 * 86400:   # 3060 的 AI 還沒看完這場 → 等
+                WT[sid] = time.time() + 1800; continue
+            if not sub and not P:
                 if time.time() - te < 3 * 86400: WT[sid] = time.time() + 3600; continue
                 st, n = 'none', 0
             else:
                 S['cur'] = f'@{u} #{sid} 🎤 找唱歌'
-                try: st, n = self._jh_do_sing(sid, u, t0, sub)
+                try: st, n = self._jh_do_sing(sid, u, t0, sub, P)
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
                 if st == 'wait': WT[sid] = time.time() + 1800; continue
             with S['lk']: SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u}
             self._jh_save('sdone')
             if n: self._jh_log(f'@{u} #{sid}：🎤 唱歌 {n} 首')
 
-    def _jh_do_sing(self, sid, u, t0, sub):
-        segs = self._jh_sing_find(sub)
+    def _jh_do_sing(self, sid, u, t0, sub, P=None):
+        if P:                                                                   # V1.4.72 AI 切歌、字幕查歌名（兩句以上一致才 ✔）
+            segs = []
+            for a, b, sc in self._jh_sing_segs(P):
+                nm_, art, tx, unk = self._jh_sing_name(sub, a, b)
+                segs.append((a, b, nm_, art, tx, unk, sc))
+        else: segs = [(a, b, nm_, art, tx, 0, None) for a, b, nm_, art, tx in self._jh_sing_find(sub)]   # 還沒有 AI：只收歌詞庫對得上的
         if not segs: return ('done', 0)
         try: rng = self._hist_ranges(sid)
         except Exception: rng = []
         files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}
         if not rng or any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return ('none', 0)
         ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
-        for a, b, nm_, art, tx in segs:
+        for a, b, nm_, art, tx, unk, aisc in segs:
             if f's{int(a)}' in have: n += 1; continue
             if self._jh_why_not(): return ('wait', n)
             if not self._jh_space_ok(b - a): return ('wait', n)
@@ -13389,10 +13447,10 @@ class MainWindow(QMainWindow):
                 if not (ra - 1 <= a <= rb): continue
                 fa = float(off) + (a - ra); fb = float(off) + (min(b, rb) - ra)
                 od = od or self._jh_outdir(u, sid, t0)
-                out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_唱歌_{re.sub(r'[^0-9A-Za-z一-鿿]+', '', nm_)[:20]}_{int(round(b - a))}秒.mp4"
+                out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_唱歌_{re.sub(r'[^0-9A-Za-z一-鿿]+', '', nm_ or '未知歌曲')[:20]}_{int(round(b - a))}秒.mp4"
                 self._jh_S()['cur'] = f'@{u} 🎤 剪 {nm_}'
                 ok, st, out = self._jh_cut(ff, files[nm], fa, fb, out)
-                if ok: self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'song': nm_, 'art': art, 'tx': tx, 'key': f's{int(a)}'}); n += 1
+                if ok: self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'song': nm_, 'art': art, 'tx': tx, 'unk': unk, 'aisg': aisc, 'key': f's{int(a)}'}); n += 1
                 break
         return ('done', n)
 
