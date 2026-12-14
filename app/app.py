@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.68"
+APP_VERSION = "1.4.69"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13247,6 +13247,8 @@ class MainWindow(QMainWindow):
 
     def _jh_talk_round(self, S, t_end):
         """一輪：還沒找過字幕片段的場次（新的先）→ 有字幕才找；字幕還沒轉好就等（3 天放棄）."""
+        try: self._jh_sing_round(S, t_end)                                      # V1.4.69 🎤 唱歌（只做勾了的主播，最多 10 位）
+        except Exception as ex: self._jh_log(f'🎤 唱歌這輪出錯：{ex}')
         if self._jh_cfg().get('talk_on') is False: return
         TD = self._jh_load('tdone', {}); WT = S.setdefault('twt', {})
         CF_ = self._jh_cfg()
@@ -13270,6 +13272,111 @@ class MainWindow(QMainWindow):
             with S['lk']: TD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'g': g, 'u': u}
             self._jh_save('tdone')
             if n: self._jh_log(f'@{u} #{sid}：💬 有趣的話 {n} 段')
+
+    # ── V1.4.69 🎤 唱歌（使用者 12/15）：只做勾了「唱歌」的主播（最多 10 位）. 第一版：用已經轉好的字幕找「連續唱一段」，
+    #    拿幾句去 lrclib.net（免費歌詞庫）比對，對得上 → 一首歌（有歌名、歌手）；剪成片段 k='sing'. 嘴型、分人聲之後再加.
+    def _jh_sing_set(self, u, on):
+        u = str(u or '').strip(); CF = self._jh_cfg(); L = [x for x in (CF.get('sing_users') or []) if x != u]
+        if on:
+            if len(L) >= 10: return {'ok': False, 'message': '唱歌最多 10 位（AI 負擔）：先取消別位'}
+            L.append(u)
+        CF['sing_users'] = L; self._jh_save('cfg')
+        return {'ok': True, 'message': (f'🎤 @{u} 會找唱歌（從之後轉好字幕的場次開始，也會補最近幾天）' if on else f'@{u} 不找唱歌了'), 'sing': L}
+
+    @staticmethod
+    def _jh_sing_norm(t):
+        try: t = _s2tw(str(t or ''))
+        except Exception: t = str(t or '')
+        return re.sub(r'[^0-9A-Za-z一-鿿ぁ-んァ-ン가-힣]+', '', t).lower()
+
+    def _jh_sing_lookup(self, q):
+        """lrclib.net 搜歌詞（免費、不用帳號）；1 秒最多 1 次；回 [(歌名, 歌手, 歌詞)]."""
+        import urllib.request, urllib.parse
+        S = self.__dict__.setdefault('_sing_s', {}); w = 1.1 - (time.time() - float(S.get('t') or 0))
+        if w > 0: time.sleep(w)
+        S['t'] = time.time()
+        rq = urllib.request.Request('https://lrclib.net/api/search?' + urllib.parse.urlencode({'q': q}), headers={'User-Agent': 'TikLive (github.com/tpc20001/TikLive)'})
+        with urllib.request.urlopen(rq, timeout=15) as r: J = json.loads(r.read().decode('utf-8', 'replace'))
+        return [(str(x.get('trackName') or ''), str(x.get('artistName') or ''), str(x.get('plainLyrics') or '')) for x in (J or [])[:8] if x.get('plainLyrics')]
+
+    def _jh_sing_find(self, sub, maxq=30):
+        """字幕 [(a,b,文字)…] → 歌 [(開始, 結束, 歌名, 歌手, 第一句)]. 連續（間隔 ≤ 6 秒）≥ 40 秒、≥ 6 句的一塊才去查."""
+        L = [(float(a), float(b), str(t)) for a, b, t, *_ in sub if str(t).strip()]
+        blocks = []; cur = []
+        for x in L:
+            if cur and x[0] - cur[-1][1] > 6:
+                blocks.append(cur); cur = []
+            cur.append(x)
+        if cur: blocks.append(cur)
+        out = []; nq = 0
+        for B in blocks:
+            todo = [B]
+            while todo and nq < maxq:
+                blk = todo.pop(0)
+                if len(blk) < 6 or blk[-1][1] - blk[0][0] < 40: continue
+                cand = sorted({x[2].strip() for x in blk if len(self._jh_sing_norm(x[2])) >= 6}, key=lambda s_: -len(s_))[:2]
+                best = None
+                for q in cand:
+                    if nq >= maxq: break
+                    nq += 1
+                    try: R = self._jh_sing_lookup(q[:60])
+                    except Exception: R = []
+                    for nm, art, ly in R:
+                        LY = self._jh_sing_norm(ly)
+                        hit = [i for i, x in enumerate(blk) if (lambda z: len(z) >= 5 and any(z[k:k + 5] in LY for k in range(0, len(z) - 4, 2)))(self._jh_sing_norm(x[2]))]
+                        if len(hit) >= 3 and len(hit) / len(blk) >= 0.3 and (best is None or len(hit) > len(best[2])): best = (nm, art, hit)
+                    if best: break
+                if not best: continue
+                nm, art, hit = best; i0, i1 = hit[0], hit[-1]
+                a = max(0.0, blk[i0][0] - 3); b = blk[i1][1] + 3
+                if b - a >= 30: out.append((round(a, 1), round(b, 1), nm, art, blk[i0][2][:40]))
+                if i0 >= 6: todo.append(blk[:i0])                               # 前後可能還有別首
+                if len(blk) - i1 - 1 >= 6: todo.append(blk[i1 + 1:])
+        out.sort(); return out
+
+    def _jh_sing_round(self, S, t_end):
+        U = set(self._jh_cfg().get('sing_users') or [])
+        if not U: return
+        SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
+        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('sdone') if c_[1] in U][:20]:
+            if time.time() < float(WT.get(sid) or 0): continue
+            if self._jh_why_not() or time.time() > t_end: return
+            try: sub = self._stt_sub(sid).get('segs') or []
+            except Exception: sub = []
+            if not sub:
+                if time.time() - te < 3 * 86400: WT[sid] = time.time() + 3600; continue
+                st, n = 'none', 0
+            else:
+                S['cur'] = f'@{u} #{sid} 🎤 找唱歌'
+                try: st, n = self._jh_do_sing(sid, u, t0, sub)
+                except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
+                if st == 'wait': WT[sid] = time.time() + 1800; continue
+            with S['lk']: SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u}
+            self._jh_save('sdone')
+            if n: self._jh_log(f'@{u} #{sid}：🎤 唱歌 {n} 首')
+
+    def _jh_do_sing(self, sid, u, t0, sub):
+        segs = self._jh_sing_find(sub)
+        if not segs: return ('done', 0)
+        try: rng = self._hist_ranges(sid)
+        except Exception: rng = []
+        files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}
+        if not rng or any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return ('none', 0)
+        ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
+        for a, b, nm_, art, tx in segs:
+            if f's{int(a)}' in have: n += 1; continue
+            if self._jh_why_not(): return ('wait', n)
+            if not self._jh_space_ok(b - a): return ('wait', n)
+            for ra, rb, nm, off in rng:
+                if not (ra - 1 <= a <= rb): continue
+                fa = float(off) + (a - ra); fb = float(off) + (min(b, rb) - ra)
+                od = od or self._jh_outdir(u, sid, t0)
+                out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_唱歌_{re.sub(r'[^0-9A-Za-z一-鿿]+', '', nm_)[:20]}_{int(round(b - a))}秒.mp4"
+                self._jh_S()['cur'] = f'@{u} 🎤 剪 {nm_}'
+                ok, st, out = self._jh_cut(ff, files[nm], fa, fb, out)
+                if ok: self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(ra + st - float(off), 1), 'd': round(fb - st, 1), 'f': str(out), 'song': nm_, 'art': art, 'tx': tx, 'key': f's{int(a)}'}); n += 1
+                break
+        return ('done', n)
 
     def _jh_do_talk(self, sid, u, t0, te, sub):
         segs = self._jh_talk_find(sub)
@@ -14820,7 +14927,7 @@ class MainWindow(QMainWindow):
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'sing': list(self._jh_cfg().get('sing_users') or []), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -14856,7 +14963,7 @@ class MainWindow(QMainWindow):
             try: mine |= {str(r_[0]) for r_ in (self._web_db(f"SELECT id FROM sessions WHERE username=? COLLATE NOCASE AND id IN ({','.join('?' * len(nu))})", (u, *nu)) or [])}
             except Exception: pass
         st_ = Counter(v.get('st') for k, v in D.items() if v.get('u') == u or (not v.get('u') and k in mine))   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
-        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0),
+        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in (cfg.get('sing_users') or []),
                 'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0)}
 
     def _jh_newlist(self):
