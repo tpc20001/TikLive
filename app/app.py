@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.63"
+APP_VERSION = "1.4.64"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -34204,6 +34204,13 @@ $r | ConvertTo-Json -Depth 4 -Compress
         if r in ('main','test'): return r
         return 'main' if (PACKAGE_ROOT/'DATA_LOCATION.txt').exists() else 'test'     # 24/7 keeps its data on the 6TB drive
 
+    def pc_digit(self):
+        """V1.4.64 試算表「共用規則」規則 1：電腦標記 3060＝橘色 3、1060＝綠色 1（4080＝紫色 4，TikLive 沒裝在那台）. 圖示、網頁標題、PWA 名稱都帶."""
+        try:
+            if self._hlp_role(): return '3'
+        except Exception: pass
+        return '1' if self.pc_role() == 'main' else ''
+
     def pc_role_name(self):
         try:
             if self._hlp_role(): return '3060 幫手'                             # V1.3.99 幫手版：不要顯示「測試機」（新裝的沒有 DATA_LOCATION.txt 才被當成測試機）
@@ -34216,11 +34223,12 @@ $r | ConvertTo-Json -Depth 4 -Compress
         try: hp_=self._hlp_role()
         except Exception: hp_=False
         if hp_:                                                                 # V1.4.07 3060 幫手版加到手機主畫面：自己的名字、橘色 3、打開就是幫手的精簡畫面
-            return json.dumps({'name':'TikLive 幫手・3060','short_name':'3060 幫手','id':'/tiklive-helper','start_url':base+'/','scope':'/','display':'standalone','orientation':'any',
+            return json.dumps({'name':'3 TikLive 幫手・3060','short_name':'3 TikLive 幫手','id':'/tiklive-helper','start_url':base+'/','scope':'/','display':'standalone','orientation':'any',
                                'background_color':th['bg'],'theme_color':th.get('nav','#0a0e13'),
                                'icons':[{'src':'/icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},{'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'any'},
                                         {'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'maskable'}]},ensure_ascii=False)
-        return json.dumps({'name':f'TikLive Monitor・{nm}','short_name':('TikLive 測試' if test else 'TikLive 24/7'),'id':('/tiklive-test' if test else '/tiklive-247'),'start_url':base+'/#live','scope':'/',
+        dg_=self.pc_digit(); dg_=(dg_+' ') if dg_ else ''                      # V1.4.64 共用規則 1：名稱前面帶電腦數字
+        return json.dumps({'name':f'{dg_}TikLive Monitor・{nm}','short_name':('TikLive 測試' if test else f'{dg_}TikLive 24/7'),'id':('/tiklive-test' if test else '/tiklive-247'),'start_url':base+'/#live','scope':'/',
                            'display':'standalone','orientation':'any','background_color':th['bg'],'theme_color':th.get('nav','#0a0e13'),
                            'icons':[{'src':'/icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},
                                     {'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'any'},
@@ -34272,7 +34280,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
              f"--cmt:{th['series_comments']};--like:{th['series_likes']};--join:{th['series_joins']};")
         nm=self.pc_role_name(); rc=self.pc_role()
         return (_phone_html().replace('__BASE__',base).replace('/*__THEME__*/',css).replace('__MODE__',THEME_MODE.get('mode','dark'))
-                .replace('__PCNAME__',nm).replace('__PCROLE__',rc).replace('__APPVER__',APP_VERSION).replace('/*__THEMES__*/',f'const THEMES={themes};'))
+                .replace('__PCNAME__',nm).replace('__PCDIG__',(self.pc_digit()+'｜') if self.pc_digit() else '').replace('__PCROLE__',rc).replace('__APPVER__',APP_VERSION).replace('/*__THEMES__*/',f'const THEMES={themes};'))
 
     def _web_session(self, sid, chat_limit=400):
         if not sid: return {'id':0}

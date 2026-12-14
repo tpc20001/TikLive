@@ -10,11 +10,11 @@ def page(win, base, G):   # V1.1.96 同樣的組合只組一次（送出時也�
     if _PG_C.get('k') == k: return _PG_C['v']
     themes = json.dumps(G['THEMES'], ensure_ascii=False)
     v = (h.replace('__BASE__', base).replace('__THEMES__', themes).replace('__MODE__', G['THEME_MODE'].get('mode', 'dark'))
-            .replace('__PCNAME__', win.pc_role_name()).replace('__APPVER__', str(G.get('APP_VERSION', ''))))
+            .replace('__PCNAME__', win.pc_role_name()).replace('__PCDIG__', (win.pc_digit() + '｜') if win.pc_digit() else '').replace('__APPVER__', str(G.get('APP_VERSION', ''))))
     _PG_C.clear(); _PG_C.update(k=k, v=v); return v
 
 
-HTML = r'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TikLive Monitor · 網頁版</title><link rel="icon" href="__BASE__/icon-192.png"><style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}
+HTML = r'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>__PCDIG__TikLive Monitor · 網頁版</title><link rel="icon" href="__BASE__/icon-192.png"><style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--bg);color:var(--text);font:13px "Yu Gothic UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:var(--button);border:1px solid var(--border_strong);border-radius:8px;padding:5px 9px;cursor:pointer;color:var(--text)}

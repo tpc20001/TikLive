@@ -4,7 +4,7 @@
 HTML = r'''<!doctype html><html lang="zh-Hant" data-mode="__MODE__" data-role="__PCROLE__"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a0e13"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><title>TikLive・__PCNAME__</title><link rel="icon" href="/icon-192.png?r=__PCROLE__"><link rel="manifest" href="/manifest.webmanifest?b=__BASE__&r=__PCROLE__"><link rel="apple-touch-icon" href="/apple-touch-icon.png?r=__PCROLE__"><meta name="application-name" content="TikLive・__PCNAME__"><meta name="apple-mobile-web-app-title" content="TikLive・__PCNAME__"><style>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><title>__PCDIG__TikLive・__PCNAME__</title><link rel="icon" href="/icon-192.png?r=__PCROLE__"><link rel="manifest" href="/manifest.webmanifest?b=__BASE__&r=__PCROLE__"><link rel="apple-touch-icon" href="/apple-touch-icon.png?r=__PCROLE__"><meta name="application-name" content="TikLive・__PCNAME__"><meta name="apple-mobile-web-app-title" content="TikLive・__PCNAME__"><style>
 :root{--bg:#0e1116;--nav:#0a0e13;--panel:#11161c;--card:#151a21;--line:#252c35;--line2:#2a3340;--text:#e8ecf2;--strong:#fff;--sub:#8994a4;--muted:#7f8a99;--hover:#161e28;
 --tab:#11161c;--tabon:#202a35;--tabline:#405064;--head:#191f27;--headtext:#aeb7c4;--chart:#0d1218;--grid:#26303b;--vline:#43d9ff;--track:#2a3038;--btn:#171d26;--btnh:#222b37;
 --hist:#b48cff;--histbg:#16131c;--gift:#ffb3c0;--sel:#263342;--alt:#151a21;--cmt:#ffd166;--like:#ff7eb6;--join:#7ee081;
