@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.67"
+APP_VERSION = "1.4.68"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45335,7 +45335,7 @@ exit /b 1
         jobs3 = list((I or {}).get('jobs') or [])
         def sp(j):
             try:
-                m = float(j.get('min') or 0) * 60; s_ = float(j.get('sec') or 0); p_ = float(j.get('pct') or 0) / 100
+                m = float(j.get('min') or 0) * 60 if j.get('k') == 'stt' else float(j.get('dur') or 0); s_ = float(j.get('sec') or 0); p_ = float(j.get('pct') or 0) / 100   # V1.4.68 AI／看動作用影片長度算倍速
                 return round(m * p_ / s_, 1) if m and s_ > 5 and p_ > 0.02 else None
             except Exception: return None
         KN = {'stt': '📝 字幕', 'jh': '💃 看動作', 'ai': '🤖 AI 跳舞', 'ffmpeg': '🎞 轉檔'}
@@ -46024,6 +46024,8 @@ exit /b 1
                 info = self._hlp_ping()
                 if not self._hlp_cfg().get('stt') or not info or not info.get('stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
                 q = st['bq2']; job = None
+                if len(q) < (12 if slot == 'hlp2' else 6):                      # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙
+                    break
                 with st['lock']:
                     busy = self._stt_busy()
                     try: nc = {str(x).lower() for x in (self._nc() or ())}
@@ -46112,7 +46114,7 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'jid': k, 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'dur': x.get('dur'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'jid': k, 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
                   for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
             hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)), 'who': x.get('who', ''), 'fn': x.get('fn', ''),
                      'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', ''), 'tk': 1 if (x.get('tk') or x.get('st') == 'taken') else 0}
@@ -47270,7 +47272,7 @@ exit /b 1
                 ln = ln.strip()
                 if ln and not ln.startswith('ggml_') or any(x in ln for x in ('error', 'failed', 'ERROR')): _stt_log(ln)
             remote_ok = False                                                   # V1.3.94 🤝 有設定幫手電腦：先交給它（全速、這台的顯示卡不用動）；不行再在這台轉
-            if str(cur.get('lane') or '').startswith('hlp') or not (self._stt_lanes().get('hlp') or self._stt_lanes().get('hlp2')):   # V1.4.03 幫手那條線在跑 → 這台的線自己轉（兩台同時做）
+            if str(cur.get('lane') or '').startswith('hlp') or (not (self._stt_lanes().get('hlp') or self._stt_lanes().get('hlp2')) and len(_stt_state().get('bq2') or []) >= 6):   # V1.4.68 1060 自己的線：排隊不多就自己轉（3060 專心 AI）   # V1.4.03 幫手那條線在跑 → 這台的線自己轉（兩台同時做）
                 try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, lambda p_: frac(p_))
                 except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
             if cur.get('remote_only') and not remote_ok:
