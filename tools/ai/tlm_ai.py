@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.4'
+VER = '1.0.5'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -116,7 +116,7 @@ class Models:
             try: return ort.InferenceSession(p, so, providers=pv)
             except Exception:
                 return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
-        self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx'); self.aud = S('audio.onnx')   # V1.0.4 🎤 AST
+        self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx'); self.aud = S('audio.onnx'); self.lmk = S('face106.onnx')   # V1.0.4 🎤 AST；V1.0.5 臉部 106 點
         try:
             with open(os.path.join(MD, 'audio_labels.json'), encoding='utf-8') as f: self.AL = json.load(f)
         except Exception: self.AL = None
@@ -403,6 +403,62 @@ def sing_feat(M, ff, src, dur, ctl, url=False):
     return {'hop': 5, 'w': 10.24, 'p': P}                                       # p：[開始秒, 唱歌, 講話, 音樂]
 
 
+# ---------------- V1.0.5 🎤 嘴巴有沒有在動（主播自己唱 vs 背景放原唱） ----------------
+def mouth_open(M, img):
+    """一張畫面 → 主角嘴巴張開程度（嘴唇上下高度 ÷ 臉寬）；看不到臉 → None."""
+    if not M.lmk: return None
+    B = M.persons(img)
+    if not B: return None
+    kp = M.keypoints(img, B[0])
+    if kp is None: return None
+    v = kp[:, 2] > 0.3
+    if not (v[0] and (v[1] or v[2])): return None
+    pts = [kp[i, :2] for i in (0, 1, 2) if v[i]]; cx, cy = np.mean(pts, 0)
+    s = 0.0
+    if v[3] and v[4]: s = abs(kp[3, 0] - kp[4, 0]) * 1.1
+    if v[1] and v[2]: s = max(s, abs(kp[1, 0] - kp[2, 0]) * 2.4)
+    if s < 16: return None
+    side = s * 1.5; x0 = int(cx - side / 2); y0 = int(cy + 0.1 * s - side / 2); sd = int(side)
+    H, W = img.shape[:2]; pad = np.zeros((sd, sd, 3), np.uint8)
+    xa, ya, xb, yb = max(0, x0), max(0, y0), min(W, x0 + sd), min(H, y0 + sd)
+    if xb <= xa or yb <= ya: return None
+    pad[ya - y0:yb - y0, xa - x0:xb - x0] = img[ya:yb, xa:xb]
+    x = _resize(pad, 192, 192).astype(np.float32).transpose(2, 0, 1)[None]
+    o = M.lmk.run(None, {M.lmk.get_inputs()[0].name: x})[0][0].reshape(-1, 2)[:106]
+    o = (o + 1) * 96
+    fw = float(o[0:33, 0].max() - o[0:33, 0].min())
+    if fw < 20: return None
+    lip = o[52:72]
+    return round(float((lip[:, 1].max() - lip[:, 1].min()) / fw), 4)
+
+def mouth_feat(M, ff, src, sg, ctl, url=False, thr=0.35, maxs=60.0, fps=2.0):
+    """唱歌那幾段（sg 每 5 秒的機率 ≥ thr）每段最多看 60 秒、每秒 2 張的嘴巴張開程度 → [[秒, 張開程度或 -1]]."""
+    if not M.lmk or not sg or not sg.get('p'): return None
+    W = []
+    for t, s_, sp, mu in sg['p']:
+        if s_ >= thr and s_ >= sp * 0.6:
+            if W and t - W[-1][1] <= 10: W[-1][1] = t + 10.24
+            else: W.append([t, t + 10.24])
+    out = []
+    for a, b in [w for w in W if w[1] - w[0] >= 30][:8]:
+        d = min(maxs, b - a); a2 = a + max(0.0, (b - a - d) / 2)
+        cmd = [ff, '-hide_banner', '-nostats', '-loglevel', 'error', '-ss', f'{a2:.2f}', '-t', f'{d:.2f}'] + (['-reconnect', '1'] if url else []) + ['-i', src, '-an', '-sn',
+               '-vf', f'fps={fps},scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, creationflags=NOWIN); n = 540 * 960 * 3; k = 0
+        try:
+            while True:
+                bb = p.stdout.read(n)
+                if not bb or len(bb) < n: break
+                if ctl: ctl.check(); ctl.say('🎤 看嘴巴', 99)
+                try: mo = mouth_open(M, np.frombuffer(bb, np.uint8).reshape(960, 540, 3))
+                except Exception: mo = None
+                out.append([round(a2 + k / fps, 1), -1 if mo is None else mo]); k += 1
+        finally:
+            try: p.kill()
+            except Exception: pass
+    return out
+
+
 # ---------------- 主流程 ----------------
 def scan(a):
     ctl = Ctl(a.ctl, a.prog); t0 = time.time()
@@ -473,6 +529,8 @@ def scan(a):
     if getattr(a, 'sing', False):                                               # V1.0.4 🎤 有勾唱歌的主播才聽
         try: out['sg'] = sing_feat(M, a.ff, a.src, dur, ctl, url)
         except Exception as e: out['sg_err'] = str(e)[:200]
+        try: out['mo'] = mouth_feat(M, a.ff, a.src, out.get('sg'), ctl, url)    # V1.0.5 唱歌那幾段看嘴巴
+        except Exception as e: out['mo_err'] = str(e)[:200]
     if not a.no_audio:
         try: out['au'] = audio_feat(a.ff, a.src, dur, ctl)
         except Exception as ex: out['au_err'] = str(ex)[:200]
@@ -497,10 +555,17 @@ def scan(a):
 def info(a):
     import onnxruntime as ort
     o = {'ver': VER, 'ort': ort.__version__, 'providers': ort.get_available_providers(),
-         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json', 'audio.onnx', 'audio_labels.json')}}
+         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json', 'audio.onnx', 'audio_labels.json', 'face106.onnx')}}
     try: o['dev'] = Models(cpu=a.cpu).dev
     except Exception as ex: o['err'] = str(ex)[:300]
     print(json.dumps(o, ensure_ascii=False)); return 0
+
+
+def _lmk_ok(a):
+    M = Models(cpu=a.cpu)
+    if not M.lmk: print('face106 沒載起來'); return False
+    o = M.lmk.run(None, {M.lmk.get_inputs()[0].name: np.zeros((1, 3, 192, 192), np.float32)})[0]
+    print('face106', o.shape); return o.size >= 212
 
 
 def selftest(a):
@@ -513,7 +578,7 @@ def selftest(a):
     ns = argparse.Namespace(ff=a.ff, src=v, out=o, win='4-9', ctl='', prog='', kf_step=2.0, dense=4.0, cpu=a.cpu, no_audio=False, dur=0, auto_win=True, auto_max=60.0, thumbs='5,12', sing=True)
     scan(ns)
     with open(o, encoding='utf-8') as f: r = json.load(f)
-    ok = len(r['kf']['t']) >= 5 and len(r['dn']) >= 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15 and len(r.get('th') or {}) == 2 and len((r.get('sg') or {}).get('p') or []) >= 2   # V1.0.4 🎤 AST 也要跑得動
+    ok = len(r['kf']['t']) >= 5 and len(r['dn']) >= 1 and len(r['dn'][0]['t']) >= 15 and len(r.get('au', {}).get('rms', [])) >= 15 and len(r.get('th') or {}) == 2 and len((r.get('sg') or {}).get('p') or []) >= 2 and _lmk_ok(a)   # V1.0.4 🎤 AST 也要跑得動；V1.0.5 臉部 106 點載得起來、跑得動
     print(json.dumps({'ok': ok, 'sg': (r.get('sg') or {}).get('p'), 'sg_err': r.get('sg_err'), 'dev': r.get('dev'), 'kf': len(r['kf']['t']), 'dn': len(r['dn'][0]['t']), 'aw': r.get('aw'), 'th': len(r.get('th') or {}), 'au': len(r.get('au', {}).get('rms', [])),
                       'clip': list((r['kf'].get('clip') or {}).keys()), 'secs': r.get('secs')}, ensure_ascii=False))
     return 0 if ok else 1

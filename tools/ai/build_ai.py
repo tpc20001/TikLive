@@ -24,6 +24,8 @@ URLS = {
     # V1.0.4 🎤 聽是不是在唱歌：AST（Audio Spectrogram Transformer，AudioSet 527 類，MIT）
     'audio': 'https://huggingface.co/Xenova/ast-finetuned-audioset-10-10-0.4593/resolve/main/onnx/model.onnx',
     'audio_cfg': 'https://huggingface.co/Xenova/ast-finetuned-audioset-10-10-0.4593/resolve/main/config.json',
+    # V1.0.5 🎤 看嘴巴：insightface buffalo_l 裡的 2d106det（臉部 106 點；SortCut 也用 buffalo_l）
+    'face': 'https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip',
 }
 # 每一類用好幾句話，平均起來比較穩（CLIP 的老招）
 PROMPTS = {
@@ -63,6 +65,8 @@ def models():
     onnx_from_zip(get(URLS['pose']), MD / 'pose.onnx')
     get(URLS['clip'], MD / 'clip.onnx')
     get(URLS['audio'], MD / 'audio.onnx')                                       # V1.0.4 🎤
+    zf = zipfile.ZipFile(io.BytesIO(get(URLS['face']))); fn = [x for x in zf.namelist() if x.endswith('2d106det.onnx')]   # V1.0.5 只拿臉部 106 點
+    assert fn, zf.namelist(); (MD / 'face106.onnx').write_bytes(zf.read(fn[0])); print('  → face106.onnx', (MD / 'face106.onnx').stat().st_size)
     cfg = json.loads(get(URLS['audio_cfg']).decode('utf-8')); lab = {int(k): v for k, v in cfg['id2label'].items()}
     G = {'sing': [i for i, v in lab.items() if any(w in v.lower() for w in ('singing', 'choir', 'rapping', 'chant', 'yodel', 'humming', 'a capella', 'vocal music'))],
          'speech': [i for i, v in lab.items() if v in ('Speech', 'Conversation', 'Narration, monologue', 'Male speech, man speaking', 'Female speech, woman speaking', 'Child speech, kid speaking', 'Laughter')],
