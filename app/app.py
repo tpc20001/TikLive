@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.73"
+APP_VERSION = "1.4.74"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13284,7 +13284,18 @@ class MainWindow(QMainWindow):
             if len(L) >= 10: return {'ok': False, 'message': '唱歌最多 10 位（AI 負擔）：先取消別位'}
             L.append(u)
         CF['sing_users'] = L; self._jh_save('cfg')
-        return {'ok': True, 'message': (f'🎤 @{u} 會找唱歌（從之後轉好字幕的場次開始，也會補最近幾天）' if on else f'@{u} 不找唱歌了'), 'sing': L}
+        if on:                                                                  # V1.4.74 剛勾的：最近幾天的場次重新聽一次（AI 帶 --sing 重看；剪過的不重剪）
+            try:
+                D = self._jh_load('done', {}); SD = self._jh_load('sdone', {}); cut = time.time() - max(1, int(CF.get('days') or 3)) * 86400; n_ = 0
+                for k_, v_ in list(D.items()):
+                    if str(v_.get('u') or '') != u or float(v_.get('t') or 0) < cut: continue
+                    SD.pop(str(k_), None)
+                    try: self._jh_ai_p(int(k_)).unlink(); n_ += 1
+                    except Exception: pass
+                self._jh_save('sdone')
+                if n_: self._jh_log(f'🎤 @{u} 勾了唱歌：最近 {n_} 場排回去讓 AI 重聽')
+            except Exception: pass
+        return {'ok': True, 'message': (f'🎤 @{u} 會找唱歌（最近幾天的場次也會重聽一次）' if on else f'@{u} 不找唱歌了'), 'sing': L}
 
     def _jh_sing_edit(self, id_, act, d=None):
         """V1.4.70 長按歌曲卡：name（改歌名／歌手）、note（備註）、notme（不是主播唱的 → 藏起來、記下來）、undo."""
