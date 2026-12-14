@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.74"
+APP_VERSION = "1.4.75"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -45560,12 +45560,73 @@ exit /b 1
         else:
             c3 = {'pc': '3060', 'dg': '3', 'col': '#ff9f43', 'name': 'TikLive 幫手＋SortCut', 'off': True, 'msg': '沒回應（睡著／關機）' if self._hlp_base() else '還沒設定幫手電腦', 'q': [], 'run': [], 'out': []}
         out['cols'].append(c3)
-        # ── 4080
-        out['cols'].append({'pc': '4080', 'dg': '4', 'col': '#a78bfa', 'name': '公司（外網約 12 MB/s）', 'off': True, 'msg': '還沒接上：等 SortCut／4080 提供狀態', 'q': [], 'run': [], 'out': []})
+        # ── SortCut（V1.4.75 接上 SortCut V0.7.94 的狀態）
+        try: SC = self._sc_status()
+        except Exception: SC = {}
+        def scj(s):
+            R_ = []
+            for j in (s.get('jobs') or [])[:8]:
+                R_.append({'t': f"🗂 {j.get('what') or j.get('app') or 'SortCut'}", 'n': j.get('left'), 'pct': j.get('pct'), 'x': j.get('x'), 'from': j.get('from'), 'to': j.get('to')})
+            return R_
+        s3 = SC.get('3060')
+        if s3:
+            c3['run'] = [x for x in c3['run'] if not str(x.get('t', '')).startswith('🗂 SortCut')] + scj(s3)
+            q_ = s3.get('queue') or {}
+            if q_.get('todo'): c3['q'].append({'t': '🗂 SortCut 舊檔等轉 480p', 'n': q_.get('todo'), 'to': '4080'})
+            if q_.get('ready480'): c3['out'].append({'t': '🗂 480p 等送 4080', 'n': q_.get('ready480'), 'to': '4080'})
+            if c3.get('off'):
+                y = s3.get('sys') or {}; c3.update({'off': False, 'cpu': y.get('cpu'), 'ram': y.get('ram'), 'gpu': y.get('gpu'), 'msg': ''})
+        elif not c3.get('off'):
+            c3['run'] = [x for x in c3['run'] if not str(x.get('t', '')).startswith('🗂 SortCut')] + [{'t': '🗂 SortCut', 'note': '沒開或還沒更新到 V0.7.94'}]
+        s4 = SC.get('4080')
+        if s4:
+            y = s4.get('sys') or {}; sh = s4.get('shared') or {}
+            out['cols'].append({'pc': '4080', 'dg': '4', 'col': '#a78bfa', 'name': '公司（SortCut AI）', 'cpu': y.get('cpu'), 'ram': y.get('ram'), 'gpu': y.get('gpu'),
+                                'cap': sh.get('total'), 'capnote': f"SortCut {s4.get('ver') or ''} · {s4.get('msg') or ''}".strip(' ·'),
+                                'q': [{'t': '🗂 等 AI 分析', 'n': (s4.get('queue') or {}).get('todo')}] if (s4.get('queue') or {}).get('todo') else [],
+                                'run': scj(s4), 'out': [{'t': '文字結果 → 3060（剪片段）'}] if s4.get('jobs') else []})
+        else:
+            out['cols'].append({'pc': '4080', 'dg': '4', 'col': '#a78bfa', 'name': '公司（外網約 12 MB/s）', 'off': True, 'msg': '連不到（關機、SortCut 沒開或還沒更新到 V0.7.94）', 'q': [], 'run': [], 'out': []})
         # 塞車：3060 排隊 ≥3 → 1060 先別急著傳（各線本來就一次只傳一個）
         nw = sum(1 for j in jobs3 if j.get('st') == 'wait')
         out['jam'] = (f'3060 還有 {nw} 個在排隊：1060 先不急著傳（一次只送一個，等它消化）' if nw >= 3 else '')
         return out
+
+    def _sc_status(self):
+        """V1.4.75 SortCut V0.7.94 起 GET :8455/api/griddeck/status 不用登入（只有數字）. 用 tailscale status 找 Tailscale 裡的電腦，
+        問到回 name＝SortCut 的就記下來（10 分鐘重找一次）；狀態每 10 秒最多問一次. 回 {pc: status}."""
+        import urllib.request, ssl
+        C = self.__dict__.setdefault('_sc_c', {'hosts': None, 'ht': 0, 'st': {}, 't': 0})
+        now = time.time()
+        if now - C['t'] < 10 or C.get('busy'): return C['st']
+        C['t'] = now; C['busy'] = True
+        try: return self._sc_status2(C, now)
+        finally: C['busy'] = False
+
+    def _sc_status2(self, C, now):
+        import urllib.request, ssl
+        if C['hosts'] is None or now - C['ht'] > 600:
+            C['ht'] = now; H = []
+            try:
+                ex = self._tailscale_exe()
+                if ex:
+                    r = subprocess.run([ex, 'status', '--json'], capture_output=True, timeout=10, **_no_window_kwargs())
+                    J = json.loads(r.stdout.decode('utf-8', 'replace') or '{}')
+                    for p in list((J.get('Peer') or {}).values()) + [J.get('Self') or {}]:
+                        dn = str(p.get('DNSName') or '').rstrip('.')
+                        if dn and p.get('Online', True): H.append(dn)
+            except Exception: pass
+            C['hosts'] = H; C['cand'] = list(H)
+        ctx = ssl.create_default_context(); out = {}
+        for h in list(C.get('cand') or []):
+            try:
+                rq = urllib.request.Request(f'https://{h}:8455/api/griddeck/status', headers={'User-Agent': 'TikLive'})
+                with urllib.request.urlopen(rq, timeout=3, context=ctx) as r: s = json.loads(r.read().decode('utf-8', 'replace'))
+                if str(s.get('name')) == 'SortCut': out[str(s.get('pc') or h.split('.')[0])] = s
+                else: C['cand'].remove(h)
+            except Exception:
+                if C['hosts'] is not None and now - C['ht'] < 5: C['cand'] = [x for x in C['cand'] if x != h]   # 第一次就連不到的（沒開 SortCut）先不問
+        C['st'] = out; return out
 
     def _kit_cap(self, pc, v):
         if str(pc) == '3060' and self._hlp_base() and not self._hlp_role():
