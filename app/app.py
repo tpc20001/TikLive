@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.91"
+APP_VERSION = "1.4.92"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13480,11 +13480,43 @@ class MainWindow(QMainWindow):
         except Exception: nm_, art_ = best[0], best[1]
         return (nm_, art_, first, 0 if best[2] >= 0.6 else 1)
 
+    def _jh_sing_rename(self, sid, sub, t_end=None):
+        """V1.4.92 使用者：「查到的時候直接換歌名，不要一次查完再一次換」→ 這場還沒查過歌名的唱歌卡，一首一首查，查到一首馬上存（畫面 20 秒更新就看得到）.
+        自己改過歌名（✏）的不動. 回 (查了幾首, 查到幾首)."""
+        S = self._jh_S(); n = got = 0
+        todo = sorted([x for x in self._jh_load('items', {}).values() if x.get('k') == 'sing' and int(x.get('sid') or 0) == int(sid) and not x.get('ed') and not x.get('hid') and int(x.get('nmv') or 0) < 2], key=lambda x: float(x.get('t') or 0))
+        for x in todo:
+            if t_end and time.time() > t_end: break
+            a = float(x.get('t') or 0); b = a + float(x.get('d') or 0)
+            S['sing_msg'] = f'🎤 #{sid} 查歌名 {n + 1}/{len(todo)}'
+            try: nm_, art, tx, unk = self._jh_sing_name(sub, a, b)
+            except Exception: nm_, art, tx, unk = '', '', '', 1
+            n += 1
+            with S['lk']:
+                I = self._jh_load('items', {}); it = I.get(x.get('id'))
+                if not it or it.get('ed'): continue
+                if nm_: it['song'] = nm_; it['art'] = art; got += 1
+                it['unk'] = unk if nm_ else 1; it['nmv'] = 2
+                if tx and not it.get('tx'): it['tx'] = tx
+            self._jh_save('items')
+        S['sing_msg'] = f'🎤 #{sid} 歌名查完：{got}／{n} 首查到' if n else ''
+        if n: self._jh_log(f'🎤 #{sid} 查歌名：{n} 首裡查到 {got} 首')
+        return n, got
+
     def _jh_sing_round(self, S, t_end):
         U = set(self._jh_cfg().get('sing_users') or []); fo = self._jh_focus()
         if not U and not fo: return
         SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
         CC = self._jh_sing_cands(U, SD)
+        if fo and str(fo) in SD:                                                # V1.4.92 已經切好的那場：字幕有了就把還沒查的歌名一首一首補上
+            try: sub_ = self._stt_sub(fo).get('segs') or []
+            except Exception: sub_ = []
+            if sub_: self._jh_sing_rename(fo, sub_, t_end + 1800)
+            else:
+                try:
+                    if fo not in self._stt_busy() and not any(int(x['sid']) == fo for x in _stt_state().get('mq2') or []): self._stt_add([fo], manual=True)
+                except Exception: pass
+                S['sing_msg'] = f'🎯 #{fo} 等字幕轉好再查歌名'
         if fo:                                                                  # V1.4.91 🎯 專注：只做這一場
             CC = []
             if str(fo) not in SD:
@@ -13516,7 +13548,9 @@ class MainWindow(QMainWindow):
                 st, n = 'none', 0
             else:
                 S['cur'] = f'@{u} #{sid} 🎤 找唱歌'; ts_ = time.time()
-                try: st, n = self._jh_do_sing(sid, u, t0, sub, P)
+                try:
+                    st, n = self._jh_do_sing(sid, u, t0, sub, P)
+                    if sub and st != 'wait': self._jh_sing_rename(sid, sub, t_end + 1800)
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
                 if st == 'wait': WT[sid] = time.time() + 1800; continue
             with S['lk']:
@@ -13536,9 +13570,8 @@ class MainWindow(QMainWindow):
                 self.__dict__.setdefault('_sing_dg', {})[int(sid)] = {'min': len(P) * 5 // 60, 'mx': round(mx, 2), 'p90': round(srt[int(len(srt) * 0.9)], 2), 'hi': hi * 5 // 60, 'mu': mh * 5 // 60}   # V1.4.84 給畫面看（找不到時看得出為什麼）
             except Exception: pass
             segs = []
-            for a, b, sc in self._jh_sing_segs(P):
-                nm_, art, tx, unk = self._jh_sing_name(sub, a, b)
-                segs.append((a, b, nm_, art, tx, unk, sc, self._jh_sing_bg(sid, a, b)))
+            for a, b, sc in self._jh_sing_segs(P):                              # V1.4.92 先全部剪好（很快），歌名之後一首一首查、查到一首換一首
+                segs.append((a, b, '', '', '', 1, sc, self._jh_sing_bg(sid, a, b)))
         else: segs = [(a, b, nm_, art, tx, 0, None, None) for a, b, nm_, art, tx in self._jh_sing_find(sub)]   # 還沒有 AI：只收歌詞庫對得上的
         if not segs: return ('done', 0)
         try: rng = self._hist_ranges(sid)
