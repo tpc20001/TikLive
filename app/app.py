@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.85"
+APP_VERSION = "1.4.86"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13441,7 +13441,7 @@ class MainWindow(QMainWindow):
         U = set(self._jh_cfg().get('sing_users') or [])
         if not U: return
         SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
-        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('sdone') if c_[1] in U][:20]:
+        for sid, u, g, t0, te in self._jh_sing_cands(U, SD):                   # V1.4.86 不受「最近 3 天」和評級限制（以前超過 3 天的場次永遠不會找）
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
             try: sub = self._stt_sub(sid).get('segs') or []
@@ -46208,6 +46208,91 @@ exit /b 1
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
                 'catchup': bool(self._stt_catchup_block()), 'pre': max(1, min(8, int(c.get('pre') or 4))), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
 
+    def _jh_sing_cands(self, U, SD):
+        """V1.4.86 唱歌主播各自最近 10 場（已下播 10 分鐘、還沒找過唱歌的），新的先."""
+        out = []
+        for u in U:
+            try: rows = self._web_db('SELECT id, live_start_epoch, started_at, ended_at, status FROM sessions WHERE username=? COLLATE NOCASE AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 10', (u,)) or []
+            except Exception: rows = []
+            for sid, ls, sa, ea, st in rows:
+                if str(sid) in SD or str(st or '').upper() in ('RUNNING', 'LIVE'): continue
+                try: t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
+                except Exception: continue
+                if time.time() - te < 600: continue
+                out.append((int(sid), u, self._jh_grades().get(u, ''), t0, te))
+        out.sort(key=lambda x: -x[4]); return out[:30]
+
+    def _jh_sing_diag_p(self, sid, ext): return self._jh_d() / 'sgdiag' / f'{int(sid)}.{ext}'
+
+    def _jh_sing_force(self, sid):
+        """V1.4.86 🧪 單場強制重跑（ComfyRemote 那邊的診斷建議）：不管天數、評級、做過沒有，一步一步寫證據：
+        ① 有沒有進候選、sdone 記什麼 ② AI 結果有沒有聽唱歌（sg 幾筆、時間範圍）③ 錄影檔名跟 AI 結果檔名對不對得上
+        ④ 每 5 秒分數 CSV ⑤ 抽第 5 分鐘起 60 秒 16kHz 聲音（自己聽）；最後直接重找一次. 背景跑."""
+        sid = int(sid); D = self.__dict__.setdefault('_sing_fx', {})
+        if (D.get(sid) or {}).get('run'): return {'ok': False, 'message': '這場已經在跑了'}
+        R = D[sid] = {'run': 1, 't': round(time.time()), 'av': APP_VERSION, 'steps': []}
+        def say(ok, txt): R['steps'].append([ok, txt])
+        def run():
+            try:
+                rw = self._web_db('SELECT username, live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (sid,)) or []
+                if not rw: say(0, '資料庫找不到這場'); return
+                u, ls, sa, ea = rw[0]; u = str(u)
+                t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp()
+                CF = self._jh_cfg(); SGU = set(CF.get('sing_users') or [])
+                inc = any(c_[0] == sid for c_ in self._jh_cands('sdone')); inn = any(c_[0] == sid for c_ in self._jh_sing_cands({u}, {}))
+                say(1 if u in SGU else 0, f"① @{u}：{'有' if u in SGU else '沒有'}勾唱歌 · 評級 {self._jh_grades().get(u, '（沒評級）') or '（沒評級）'} · 舊的候選（3 天＋評級）{'有' if inc else '沒有 ← 以前就是卡在這'} · 新的候選（最近 10 場）{'有' if inn else '沒有'}")
+                SD = self._jh_load('sdone', {}); sv = SD.get(str(sid))
+                say(1, '① sdone 之前記的：' + (json.dumps(sv, ensure_ascii=False) if sv else '沒有（還沒找過）'))
+                A = self._jh_ai_load(sid)
+                if not A or not A.get('files'): say(0, '② 沒有 AI 結果 → 排 3060 重聽（帶 --sing）'); self._jh_sing_set(u, True); return
+                for nm, F in A['files'].items():
+                    p_ = (F.get('sg') or {}).get('p') or []
+                    say(1 if p_ else 0, f"② AI 結果 {nm}：AI 元件 V{F.get('ver', '?')} · 聽唱歌 {len(p_)} 筆" + (f"（檔內 {p_[0][0]:.0f}～{p_[-1][0]:.0f} 秒）" if p_ else ' ← 沒有聽唱歌'))
+                try: rng = self._hist_ranges(sid) or []
+                except Exception as ex: rng = []; say(0, f'③ 讀錄影時間軸失敗：{ex}')
+                RN = [str(x[2]) for x in rng]
+                say(1 if RN else 0, '③ 錄影檔（時間軸）：' + ('、'.join(RN) or '沒有'))
+                for nm, F in A['files'].items():
+                    if F.get('yt'): say(1, f'③ {nm} 是 YouTube 的，用 YouTube 時間'); continue
+                    say(1 if nm in RN else 0, f"③ {nm} {'對得上' if nm in RN else '對不上 ← 這支的唱歌分數會整段丟掉'}")
+                P = self._jh_sing_ai(sid) or []
+                say(1 if P else 0, f'④ 換成開播後時間的唱歌分數：{len(P)} 筆（每 5 秒一筆 ≈ {len(P) * 5 // 60} 分鐘）')
+                segs = self._jh_sing_segs(P) if P else []
+                if P:
+                    raw = [1 if (s_ >= 0.12 and s_ >= sp * 0.3) or (mu >= 0.35 and s_ >= 0.03) else 0 for t, s_, sp, mu in P]
+                    cp = self._jh_sing_diag_p(sid, 'csv'); cp.parent.mkdir(parents=True, exist_ok=True)
+                    with open(cp, 'w', encoding='utf-8-sig') as f:
+                        f.write('開播後秒數,開播後時間,唱歌,講話,音樂,算唱歌\n')
+                        for (t, s_, sp, mu), on in zip(P, raw): f.write(f'{t:.0f},{int(t // 3600)}:{int(t % 3600 // 60):02d}:{int(t % 60):02d},{s_:.3f},{sp:.3f},{mu:.3f},{on}\n')
+                    R['csv'] = 1
+                    mx = max(p_[1] for p_ in P); mm = max(p_[3] for p_ in P)
+                    say(1, f'④ 唱歌分數最高 {mx:.2f} · 音樂最高 {mm:.2f} · 算唱歌的窗 {sum(raw)}／{len(raw)} · 切出 {len(segs)} 段（CSV 可下載對照）')
+                try:                                                            # ⑤ 抽聲音自己聽
+                    ff = self._experiment_ffmpeg(); fs = [Path(str(p_)) for p_ in (self._vb_index().get(sid) or []) if str(p_).lower().endswith('.mp4')]
+                    fs = [f for f in fs if f.exists()]
+                    if ff and fs:
+                        wp = self._jh_sing_diag_p(sid, 'wav'); wp.parent.mkdir(parents=True, exist_ok=True)
+                        ss = 300 if not rng else max(0.0, 300 - float(rng[0][0]) + float(rng[0][3]))
+                        r_ = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-y', '-ss', f'{ss:.0f}', '-i', str(fs[0]), '-t', '60', '-vn', '-ac', '1', '-ar', '16000', str(wp)], capture_output=True, timeout=120, **_no_window_kwargs())
+                        R['wav'] = 1 if wp.exists() and wp.stat().st_size > 1000 else 0
+                        say(R['wav'], f"⑤ 抽 {fs[0].name} 第 {ss / 60:.0f} 分起 60 秒聲音（16kHz，跟 AI 聽的一樣）" + ('：可以按下面播放' if R['wav'] else f"：沒抽成 {(r_.stderr or b'')[-150:].decode('utf-8', 'replace')}"))
+                    else: say(0, '⑤ 這台沒有這場的 MP4（只剩 YouTube），沒辦法抽聲音')
+                except Exception as ex: say(0, f'⑤ 抽聲音失敗：{ex}')
+                if P:                                                           # 最後：直接重找一次（不管做過沒有）
+                    try: sub = self._stt_sub(sid).get('segs') or []
+                    except Exception: sub = []
+                    t1 = time.time(); st, n = self._jh_do_sing(sid, u, t0, sub, P)
+                    with self._jh_S()['lk']:
+                        SD = self._jh_load('sdone', {}); SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u, 'av': APP_VERSION, 'sec': round(time.time() - t1, 1), 'force': 1}
+                        dg_ = (self.__dict__.get('_sing_dg') or {}).pop(sid, None)
+                        if dg_: SD[str(sid)]['dg'] = dg_
+                    self._jh_save('sdone')
+                    say(1 if n else 0, f'⑥ 重找完：{n} 首（花 {time.time() - t1:.0f} 秒）' + ('' if n else ' ← 切出的段落有，卻 0 首 → 看「唱歌失敗」紀錄' if segs else ''))
+            except Exception as ex: say(0, f'出錯：{ex}')
+            finally: R['run'] = 0; R['end'] = round(time.time()); self._jh_log(f"🧪 #{sid} 唱歌單場強制重跑：" + ' ｜ '.join(x[1] for x in R['steps'])[:900])
+        threading.Thread(target=run, name='TikLiveSingFx', daemon=True).start()
+        return {'ok': True, 'message': f'#{sid} 開始強制重跑（一兩分鐘），結果寫在這場的方框裡'}
+
     def _jh_sing_dbg(self, u):
         """V1.4.85 使用者 12/15（測試用的暫時畫面）：唱歌主播最近 6 場，每場一格：重看要求時間、影片／字幕、看動作、AI 聽歌（哪一版、什麼時候、多久）、找唱歌（哪一版、幾首、分數）、現在排在哪."""
         u = str(u or '').strip().lstrip('@'); CF = self._jh_cfg(); out = []
@@ -46261,6 +46346,8 @@ exit /b 1
                 st.append('⏳ AI 聽完了，等找唱歌' + (f"（{datetime.fromtimestamp(w_).strftime('%H:%M')} 再看）" if w_ > time.time() else '（下一輪）'))
             if sv: st.append(f"✔ 找完：{sv.get('n', 0)} 首")
             r['now'] = '；'.join(st)
+            fx = (self.__dict__.get('_sing_fx') or {}).get(sid)
+            if fx: r['fx'] = {'run': fx.get('run'), 't': fx.get('t'), 'end': fx.get('end'), 'steps': list(fx.get('steps') or []), 'csv': fx.get('csv'), 'wav': fx.get('wav')}
             out.append(r)
         return {'ok': True, 'u': u, 'redo_t': (CF.get('redo_t') or {}).get(u), 'av': APP_VERSION, 'aiv': ((self._hlp_ping() or {}).get('ai') or {}).get('ver') if self._hlp_base() else '', 'sess': out}
 

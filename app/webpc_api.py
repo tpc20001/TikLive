@@ -1012,6 +1012,10 @@ def route(win, sock, method, rest, q, body):
     if name == 'jh/favs' and method == 'GET': _bg(win, sock, win._jh_favs); return True                                  # V1.4.56 ⭐ 最愛（只讀）
     if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
     if name == 'jh/new' and method == 'GET': _bg(win, sock, lambda: win._jh_newlist()); return True                                  # V1.2.86 全部還沒看過的（只讀）
+    if name == 'jh/singfile' and method == 'GET':                          # V1.4.86 🧪 單場診斷的 CSV／聲音（只讀）
+        ext_ = 'wav' if q.get('k') == 'wav' else 'csv'; p_ = win._jh_sing_diag_p(int(q.get('sid', '0') or 0), ext_)
+        if not p_.exists(): win._phone_send(sock, '404 Not Found', 'not found'); return True
+        win._web_send_file(sock, p_, 'audio/wav' if ext_ == 'wav' else 'text/csv; charset=utf-8', dlname=(p_.name if ext_ == 'csv' else '')); return True
     if name == 'jh/singdbg' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_sing_dbg(u_)); return True   # V1.4.85 唱歌測試用的暫時畫面（只讀）
     if name == 'jh/user' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_user(u_)); return True
     if name == 'jh/feat' and method == 'GET': s_ = q.get('sid', '0'); u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_featv(s_, u_)); return True   # V1.2.81 這場的動作曲線（只讀）
@@ -1286,6 +1290,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'vb/clip/cfg': J(dict(win._clip_set_cfg(d.get('cfg') or {}), ok=True)); return True
     if name == 'vb/clip/star': J(win._clip_star(int(d.get('sid') or 0), str(d.get('f') or ''), bool(d.get('on')))); return True
     if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
+    if name == 'jh/singfx': J(win._jh_sing_force(d.get('sid'))); return True                                            # V1.4.86 🧪 唱歌單場強制重跑（要密碼）
     if name == 'jh/airedo': _bg(win, sock, lambda: win._jh_ai_redo_user(d.get('u'))); return True                         # V1.4.50 這位用最新版 AI 重看（要密碼）
     if name == 'jh/trim': J(win._jh_trim(d.get('id'), d.get('a'), d.get('b'))); return True                              # V1.4.48 標出真正在跳的地方（要密碼）
     if name == 'jh/singedit': J(win._jh_sing_edit(d.get('id'), str(d.get('act') or ''), d)); return True                     # V1.4.70 長按歌曲卡（要密碼）
