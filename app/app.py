@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.94"
+APP_VERSION = "1.4.95"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14718,6 +14718,9 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if not CF.get('copy8763'):                                          # V1.4.95 使用者 12/16 01:41：#8763 複製一份到 3060（只做一次）
+                CF['copy8763'] = 1; self._jh_save('cfg')
+                threading.Thread(target=self._hlp_copy_session, args=(8763,), name='TikLiveCopy', daemon=True).start()
             son_ = self._jh_sing_ai_on()                                        # 唱歌 AI 關著：下面那些唱歌的一次性整理都不做
             if son_ and not CF.get('focus91'):                                           # V1.4.91 使用者 12/15 23:58：「更新之後直接開始做 #8763，其餘的 AI 判斷通通暫停」（只做一次；畫面上可以結束）
                 CF['focus91'] = 1; self._jh_save('cfg')
@@ -46888,6 +46891,38 @@ exit /b 1
         except Exception as ex: return {'ok': False, 'message': f'重開不了：{ex}'}
         return {'ok': True, 'message': '叫 3060 重新開機了'}
 
+    def _hlp_copy_session(self, sid):
+        """V1.4.95 使用者 12/16 01:41：把 #8763 複製一份到 3060（另外開專案做唱歌用）→ MP4、字幕（.srt）、唱歌分數 CSV 都傳過去；1060 原檔不動. 背景跑."""
+        S = self.__dict__.setdefault('_hlp_s', {}); sid = int(sid); out = []
+        try:
+            fs = [Path(str(p_)) for p_ in ((self._vb_index() or {}).get(sid) or []) if str(p_).lower().endswith('.mp4')]
+            fs = [f for f in fs if f.exists()]
+            tmp = []
+            try:
+                segs = self._stt_sub(sid).get('segs') or []
+                if segs:
+                    def ts(x): x = max(0.0, float(x)); return f'{int(x // 3600):02d}:{int(x % 3600 // 60):02d}:{int(x % 60):02d},{int(x * 1000 % 1000):03d}'
+                    sp = self._jh_d() / 'sgdiag' / f'{sid}_開播後時間.srt'; sp.parent.mkdir(parents=True, exist_ok=True)
+                    sp.write_text(''.join(f'{i + 1}\n{ts(a)} --> {ts(b)}\n{str(t).strip()}\n\n' for i, (a, b, t, *_r) in enumerate(segs)), encoding='utf-8'); tmp.append(sp)
+            except Exception as ex: self._jh_log(f'📤 #{sid} 字幕沒匯出：{ex}')
+            cp = self._jh_d() / 'sgdiag' / f'{sid}.csv'
+            L = fs + tmp + ([cp] if cp.exists() else [])
+            if not L: self._jh_log(f'📤 #{sid} 這台沒有檔案可以複製'); return
+            for f in L:
+                size = f.stat().st_size; jid = os.urandom(8).hex(); off = 0
+                with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(f, 'rb') as fh:
+                    while off < size:
+                        S['cur'] = f'📤 #{sid} 複製到 3060：{f.name}（{off / 1e9:.2f}／{size / 1e9:.2f} GB）'
+                        b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                        if not r.get('ok'): raise RuntimeError(r.get('message') or '傳不過去')
+                        off = int(r.get('got') or (off + len(b))); fh.seek(off)
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'save', 'fn': f.name, 'label': f'#{sid} 複製'}, timeout=120)
+                out.append(str(r.get('message') or ''))
+                self._jh_log(f'📤 #{sid} {f.name} 複製到 3060：' + (str(r.get('message')) if r.get('ok') else '沒成功 ' + str(r.get('message') or '')))
+            self.__dict__['_hlp_copy_res'] = {'sid': sid, 't': round(time.time()), 'files': out}
+        except Exception as ex: self._jh_log(f'📤 #{sid} 複製到 3060 失敗：{ex}')
+        finally: S['cur'] = ''
+
     def _hlp_push_ffmpeg(self):
         """V1.4.12 3060 沒有 FFmpeg（安裝包裡沒有）→ 把這台的傳過去（約 100 MB，只傳一次）."""
         S = self.__dict__.setdefault('_hlp_s', {})
@@ -47169,6 +47204,17 @@ exit /b 1
             try: self._wd_log('🤝 收到 1060 傳來的 FFmpeg：' + ('可以用了' if ok else '打不開'))
             except Exception: pass
             return {'ok': ok, 'message': 'FFmpeg 裝好了' if ok else 'FFmpeg 打不開'}
+        if kind == 'save':                                                      # V1.4.95 使用者 12/16：把 1060 的影片「複製」一份放到這台（傳過來的就是複本，1060 原檔不動）
+            nm = re.sub(r'[\\/:*?"<>|]+', '_', str(meta.get('fn') or label or f'{jid}.mp4'))[:150]
+            dd = self._hlp_jdir().parent / '複製出來的影片'
+            try:
+                dd.mkdir(parents=True, exist_ok=True); dst = dd / nm
+                if dst.exists(): dst = dd / f'{Path(nm).stem}_{jid[:4]}{Path(nm).suffix}'
+                os.replace(p, dst)
+            except Exception as ex: return {'ok': False, 'message': f'放不進去：{ex}'}
+            try: self._wd_log(f'📥 收到 1060 複製過來的檔案：{dst}')
+            except Exception: pass
+            return {'ok': True, 'message': str(dst)}
         if kind == 'jh':                                                        # V1.4.03 幫別台的精華看動作（影片傳過來，這裡全速看，回傳動作數字）
             ff = self._experiment_ffmpeg()
             if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
