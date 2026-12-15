@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.80"
+APP_VERSION = "1.4.81"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13082,7 +13082,7 @@ class MainWindow(QMainWindow):
     #   跳舞＝整個人在動、下半部（腳、身體）也一直動，持續 40 秒以上；字幕（有的話）講話很多的段落降分。每一場的數字存著，之後調靈敏度不用重掃。
     JH_ALG = 2                                                                   # V1.3.90 跳舞新算法（排除 PK、看坐／站）
     JH_GRADES = ('S', 'A', 'AD', 'AS')
-    AI_WANT = (1, 0, 5)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
+    AI_WANT = (1, 0, 6)                                                        # V1.4.63 3060 的 AI 元件至少要這版（舊了自動更新）：V1.0.3 找人 YOLOX-m、關節點 RTMPose-m
     JH_DGRADES = ('S', 'A', 'AD', 'AS', 'B', 'E', 'N')                         # V1.4.61 使用者 12/13：117 位全部都找跳舞（N＝未分類）；禮物（S）、有趣的話（S／A／AD／AS）照舊
 
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
@@ -14603,10 +14603,29 @@ class MainWindow(QMainWindow):
                 if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), self._hlp_ai_cands(False))
                 CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
             S['ai_ytq'] = len(CY)
-            C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
+            C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
+            if not C:                                                           # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）
+                for _i in range(20):
+                    BT = self._jh_brain_todo()
+                    if not BT or _app_closing() or self._hlp_jh_pending(): break
+                    S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"
+                    try:
+                        if self._jh_brain_one(BT[0]) is None: return
+                    except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
             if True:
+                nb = 0
                 for local, _t, sid, u, fs in C[:200]:
                     if _app_closing(): return
+                    if u not in set(CF.get('sing_users') or []):                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
+                        nb += 1
+                        if nb % 3 == 0:
+                            BT = self._jh_brain_todo()
+                            if BT:
+                                S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"
+                                try:
+                                    if self._jh_brain_one(BT[0]) is None: return
+                                except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}
+                                continue
                     if self._hlp_jh_pending(): S['ai_cur'] = '🤖 先讓新下播的場次做精華（做完再回來補舊的）'; return   # V1.4.57 新的優先
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: return
@@ -14936,6 +14955,67 @@ class MainWindow(QMainWindow):
         L.sort(key=lambda x: -float(x.get('fav') or 0))
         return {'ok': True, 'items': L}
 
+    # ── V1.4.81 🧠 AI 大腦：已經判成跳舞的片段（沒 👎、沒刪）送 3060 每 2 秒一張算 CLIP 圖向量；搜尋時中文字也變成向量來比
+    def _jh_brain_p(self):
+        return self._jh_d() / 'brain.json'
+
+    def _jh_brain(self):
+        B = self.__dict__.get('_jh_brn')
+        if B is None:
+            try: B = json.loads(self._jh_brain_p().read_text(encoding='utf-8'))
+            except Exception: B = {}
+            self.__dict__['_jh_brn'] = B
+        return B
+
+    def _jh_brain_save(self):
+        try:
+            p = self._jh_brain_p(); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(self._jh_brain()), encoding='utf-8'); os.replace(tp, p)
+        except Exception: pass
+
+    def _jh_brain_todo(self):
+        I = self._jh_load('items', {}); B = self._jh_brain(); out = []
+        for x in I.values():
+            if x.get('k') != 'dance' or x.get('hid') or x.get('del') or x['id'] in B: continue
+            f = str(x.get('f') or '')
+            if not f or f.startswith('yt:'): continue
+            out.append((float(x.get('made') or 0), x))
+        out.sort(key=lambda r: -r[0]); return [x for _m, x in out]
+
+    def _jh_brain_one(self, x):
+        """一支片段 → 3060 算向量 → 存. 回 True／False（跳過）／None（幫手出事）."""
+        pth = Path(str(x.get('f')))
+        if not pth.exists(): self._jh_brain()[x['id']] = {'miss': 1}; self._jh_brain_save(); return False
+        size = pth.stat().st_size; jid = self._hlp_fjid('emb', pth, size); off = 0
+        with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:
+            while off < size:
+                b = fh.read(16 << 20)
+                r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
+                off = int(r.get('got') or (off + len(b))); fh.seek(off)
+        r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'emb', 'label': f"🧠 @{x.get('u')} 片段"[:80]}, timeout=60)
+        if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+        res = self._hlp_ai_wait(jid, limit=1800)
+        if res is None: return None
+        if res.get('E'): self._jh_brain()[x['id']] = {'t': res.get('t'), 'E': res['E'], 'v': res.get('ver')}; self._jh_brain_save(); return True
+        self._jh_brain()[x['id']] = {'miss': 1}; self._jh_brain_save(); return False
+
+    def _jh_brain_sim(self, q):
+        """中文字 → 3060 算向量 → 跟每支片段每 2 秒的圖向量比，取最像的那一張. 回 {id: (分數, 第幾秒)}."""
+        import base64, struct as _st
+        if not self._hlp_base(): return {}
+        r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
+        if not r.get('ok') or not r.get('v'): return {}
+        raw = base64.b64decode(r['v']); v = _st.unpack(f'<{len(raw) // 2}e', raw); out = {}
+        for id_, o in self._jh_brain().items():
+            best = (-1.0, 0.0)
+            for k, e in enumerate(o.get('E') or []):
+                try: ee = _st.unpack('<512e', base64.b64decode(e))
+                except Exception: continue
+                s_ = sum(a * b for a, b in zip(v, ee))
+                if s_ > best[0]: best = (s_, (o.get('t') or [0] * 999)[k] if k < len(o.get('t') or []) else k * 2)
+            if best[0] > -1: out[id_] = best
+        return out
+
     def _jh_search(self, q):
         """V1.4.80 🔍 精彩搜尋（第一版：文字）：主播名、歌名、歌手、有趣的話、備註、片段時間裡的字幕. 回所有主播符合的片段（新的在前）."""
         q = str(q or '').strip()
@@ -14946,8 +15026,19 @@ class MainWindow(QMainWindow):
             return t.lower()
         ws = [nz(w) for w in q.split() if w.strip()]
         I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); C = self.__dict__.setdefault('_jh_subc', {}); out = []
+        try: BS = self._jh_brain_sim(q) if self._jh_brain() else {}                 # V1.4.81 🧠 看畫面找
+        except Exception: BS = {}
+        if BS:
+            sc = sorted(s_ for s_, _t in BS.values()); cut_ = max(0.22, sc[int(len(sc) * 0.9)] if len(sc) >= 10 else 0.25)
+            BS = {k: v for k, v in BS.items() if v[0] >= cut_}
+        seen_ids = set()
+        for id_, (s_, tt) in sorted(BS.items(), key=lambda r: -r[1][0])[:120]:
+            x = I.get(id_)
+            if not x or x.get('hid') or x.get('del'): continue
+            d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = self.streamer_names.get(x.get('u'), x.get('u')); d['hit'] = f'🧠 畫面像（{s_:.2f}）'; d['bsc'] = round(s_, 3)
+            out.append(d); seen_ids.add(id_)
         for x in I.values():
-            if x.get('hid') or x.get('del'): continue
+            if x.get('hid') or x.get('del') or x['id'] in seen_ids: continue
             nm = self.streamer_names.get(x.get('u'), x.get('u'))
             base = ' '.join(str(v) for v in (nm, x.get('u'), x.get('song'), x.get('art'), x.get('tx'), x.get('lab'), x.get('note'), x.get('name')) if v)
             sid = int(x.get('sid') or 0); hit = ''
@@ -14962,8 +15053,8 @@ class MainWindow(QMainWindow):
                 k = txt.find(ws[0]); hit = txt[max(0, k - 12):k + 24] if k >= 0 else ''
             d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = nm; d['hit'] = hit
             out.append(d)
-        out.sort(key=lambda d: -float(d.get('made') or 0))
-        return {'ok': True, 'items': out[:400], 'n': len(out)}
+        out.sort(key=lambda d: (-float(d.get('bsc') or 0), -float(d.get('made') or 0)))
+        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain())}
 
     def _jh_del(self, id_):
         """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""
@@ -46602,6 +46693,14 @@ exit /b 1
             J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}, **meta)
             threading.Thread(target=self._hlp_run_jh, args=(jid, mp4, ff), name='TikLiveHelperJh', daemon=True).start()
             return {'ok': True}
+        if kind == 'emb':                                                       # V1.4.81 🧠 片段每 2 秒一張 CLIP 圖向量（AI 大腦）
+            ff = self._experiment_ffmpeg()
+            if not ff or not self._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
+            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            J = self.__dict__.setdefault('_hlp_j', {})
+            J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'emb', 'gb': round(int(size) / 1e9, 3), 'label': str(label or '')[:80]}, **meta)
+            threading.Thread(target=self._hlp_run_emb, args=(jid, mp4, ff), name='TikLiveHelperEmb', daemon=True).start()
+            return {'ok': True}
         if kind == 'ai':                                                        # V1.4.35 🤖 只跑 AI（舊場次：動作看過了）
             ff = self._experiment_ffmpeg()
             if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
@@ -47115,6 +47214,43 @@ exit /b 1
             for f in (out, ctl, prog, Path(str(out) + '.tmp'), Path(str(prog) + '.tmp')):
                 try: f.unlink()
                 except Exception: pass
+
+    def _hlp_run_emb(self, jid, src, ff):
+        J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock())
+        x['step'] = '排隊，等前一支看完'
+        try:
+            with lk:
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '🧠 AI 大腦看片段'
+                r = subprocess.run([str(self._ai_exe()), 'embed', '--ff', str(ff), '--src', str(src), '--every', '2', '--max', '180'], capture_output=True, timeout=1800, **_no_window_kwargs(low_priority=True))
+                L = [l_ for l_ in r.stdout.decode('utf-8', 'replace').strip().splitlines() if l_.startswith('{')]
+                o = json.loads(L[-1]) if L else {}
+                if not o.get('ok'): x['st'] = 'err'; x['msg'] = (o.get('err') or r.stderr.decode('utf-8', 'replace')[-150:] or '沒有結果'); return
+                x['ai_res'] = {'t': o.get('t'), 'E': o.get('E'), 'ver': o.get('ver')}; x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time()
+        except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+        finally:
+            if x.get('st') == 'run': x['st'] = 'err'
+            x.setdefault('end', time.time())
+            try: self._hlp_joblog(x)
+            except Exception: pass
+            try: Path(str(src)).unlink()
+            except Exception: pass
+
+    def _hlp_aitext(self, q):
+        """V1.4.81 🧠 3060：中文字 → 向量（跟片段圖向量同一個空間）."""
+        q = str(q or '').strip()[:100]
+        if not q or not self._ai_exe(): return {'ok': False, 'message': 'AI 元件還沒裝好'}
+        C = self.__dict__.setdefault('_aitext_c', {})
+        if q in C: return C[q]
+        try:
+            r = subprocess.run([str(self._ai_exe()), 'text', '--q', q], capture_output=True, timeout=120, **_no_window_kwargs())
+            L = [l_ for l_ in r.stdout.decode('utf-8', 'replace').strip().splitlines() if l_.startswith('{')]
+            o = json.loads(L[-1]) if L else {'ok': False}
+        except Exception as ex: o = {'ok': False, 'message': str(ex)[:120]}
+        if o.get('ok'):
+            C[q] = {'ok': True, 'v': o.get('v')}
+            if len(C) > 300: C.pop(next(iter(C)))
+        return C.get(q) or o
 
     def _hlp_run_ai(self, jid, src, ff, url=False):
         """kind ai（已經看過動作、只差 AI 的舊場次）／aiurl（YouTube 網址）：排在看動作那條（顯示卡一次一件）."""

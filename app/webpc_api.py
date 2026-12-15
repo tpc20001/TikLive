@@ -1089,6 +1089,7 @@ def route(win, sock, method, rest, q, body):
         n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test_dl(n_) if d.get('dl') else win._jh_ai_test(n_)); return True
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
+    if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
     if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
     if name == 'kit/do':                                                 # V1.4.51 🧰 小工具的按鈕：喚醒、打開 ComfyRemote、幫 3060 更新（要密碼）
         act_ = str(d.get('act') or ''); _bg(win, sock, lambda: win._wel_web_do(act_)); return True
