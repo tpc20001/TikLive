@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.84"
+APP_VERSION = "1.4.85"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13453,17 +13453,18 @@ class MainWindow(QMainWindow):
                     if A0 and A0.get('files') and not any((R0.get('sg') or {}).get('p') for R0 in A0['files'].values()):
                         self._jh_ai_p(sid).unlink()                             # 舊的 AI 結果沒有聽唱歌 → 拿掉，讓 3060 帶 --sing 重看
                 except Exception: pass
-                WT[sid] = time.time() + 1800; S['sing_wait'] = S.get('sing_wait', 0) + 1; continue
+                WT[sid] = time.time() + 300; S['sing_wait'] = S.get('sing_wait', 0) + 1; continue   # V1.4.85 AI 聽完 5 分鐘內就接著找（以前等 30 分）
+            ts_ = time.time()
             if not sub and not P:
                 if time.time() - te < 3 * 86400: WT[sid] = time.time() + 3600; continue
                 st, n = 'none', 0
             else:
-                S['cur'] = f'@{u} #{sid} 🎤 找唱歌'
+                S['cur'] = f'@{u} #{sid} 🎤 找唱歌'; ts_ = time.time()
                 try: st, n = self._jh_do_sing(sid, u, t0, sub, P)
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
                 if st == 'wait': WT[sid] = time.time() + 1800; continue
             with S['lk']:
-                SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u}
+                SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u, 'av': APP_VERSION, 'sec': round(time.time() - ts_, 1)}
                 dg_ = (self.__dict__.get('_sing_dg') or {}).pop(int(sid), None)
                 if dg_: SD[str(sid)]['dg'] = dg_
                 elif not P: SD[str(sid)]['dg'] = {'noai': 1}
@@ -14400,7 +14401,12 @@ class MainWindow(QMainWindow):
                 if rw and str(rw[0][0] or '') == u and self._jh_ai_p(sid).exists(): self._jh_ai_p(sid).unlink(); n += 1
             except Exception: pass
         CF = self._jh_cfg(); P = [x for x in (CF.get('ai_pri') or []) if x != u]
-        CF['ai_pri'] = [u] + P[:9]; self._jh_save('cfg')
+        CF['ai_pri'] = [u] + P[:9]; CF.setdefault('redo_t', {})[u] = round(time.time()); self._jh_save('cfg')
+        try:                                                                    # V1.4.85 唱歌的也重找（以前 AI 重看了，唱歌卻還記著「做過了」不會再找）
+            SD = self._jh_load('sdone', {})
+            for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') == u]: SD.pop(k_, None)
+            self._jh_save('sdone'); self.__dict__.pop('_jh_shc', None); self._jh_S().setdefault('swt', {}).clear()
+        except Exception: pass
         self._jh_log(f'🤖 @{u} 用最新版 AI 重看：{n} 場的舊 AI 結果拿掉、排最前面')
         return {'ok': True, 'message': f'@{u} 排到最前面，3060 醒著就開始用最新版 AI 重看（舊的片段留著，卡片上看得出是哪一版）'}
 
@@ -14759,10 +14765,12 @@ class MainWindow(QMainWindow):
                 r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 #{sid} @{u} {i + 1}/{len(paths)}'[:80],
                                                          'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of), 'sing': self._jh_sing_on(u)}, timeout=60)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
-                S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'
+                S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'; tS_ = time.time()
                 res = self._hlp_ai_wait(jid)
                 if res is None: return None
-                if res: self._jh_ai_put(sid, nm, res); got += 1
+                if res:
+                    if isinstance(res, dict): res['sec'] = round(time.time() - tS_); res['at'] = round(time.time()); res['av'] = APP_VERSION   # V1.4.85 記下 AI 看多久、什麼時候、哪一版程式
+                    self._jh_ai_put(sid, nm, res); got += 1
             except Exception as ex:
                 S['last_err'] = str(ex)[:120]; self._jh_log(f'@{u} #{sid} 🤖 AI 補跑沒成功：{ex}')
                 return None if ('幫手' in str(ex) or '連' in str(ex)) else False
@@ -14817,8 +14825,9 @@ class MainWindow(QMainWindow):
                 if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
             except Exception as ex:
                 S['last_err'] = str(ex)[:120]; return None
-            S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 YouTube {i + 1}/{len(L)}'
+            S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 YouTube {i + 1}/{len(L)}'; tS_ = time.time()
             res = self._hlp_ai_wait(r['id'], limit=5 * 3600)
+            if isinstance(res, dict) and res: res['sec'] = round(time.time() - tS_); res['at'] = round(time.time()); res['av'] = APP_VERSION
             if res is None: return None
             if res:
                 m_ = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
@@ -46198,6 +46207,62 @@ exit /b 1
                 'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
                 'catchup': bool(self._stt_catchup_block()), 'pre': max(1, min(8, int(c.get('pre') or 4))), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
+
+    def _jh_sing_dbg(self, u):
+        """V1.4.85 使用者 12/15（測試用的暫時畫面）：唱歌主播最近 6 場，每場一格：重看要求時間、影片／字幕、看動作、AI 聽歌（哪一版、什麼時候、多久）、找唱歌（哪一版、幾首、分數）、現在排在哪."""
+        u = str(u or '').strip().lstrip('@'); CF = self._jh_cfg(); out = []
+        try: rows = self._web_db('SELECT id, live_start_epoch, started_at, ended_at FROM sessions WHERE username=? COLLATE NOCASE AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 6', (u,)) or []
+        except Exception: rows = []
+        D = self._jh_load('done', {}); SD = self._jh_load('sdone', {}); I = self._jh_load('items', {})
+        try: VB = self._vb_index() or {}
+        except Exception: VB = {}
+        try: YL = self._yt_linkmap() or {}
+        except Exception: YL = {}
+        S = self.__dict__.get('_hlp_s') or {}; now_ = (S.get('ai_now') or {}) if self.__dict__.get('_hlp_al_run') else {}
+        qs = [int(x.get('sid') or 0) for x in (S.get('ai_q') or [])]
+        try: HS = self._jh_sing_hold()
+        except Exception: HS = set()
+        try: JC = {int(c_[0]) for c_ in self._jh_cands()}
+        except Exception: JC = set()
+        SW = self._jh_S().get('swt') or {}
+        for sid, ls, sa, ea in rows:
+            sid = int(sid); r = {'sid': sid}
+            try:
+                t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
+                r.update(t0=round(t0), te=round(te), dur=round(te - t0))
+            except Exception: pass
+            fs = [Path(str(p_)) for p_ in (VB.get(sid) or []) if str(p_).lower().endswith('.mp4')]
+            r['mp4'] = sum(1 for f in fs if f.exists()); r['mp4n'] = len(fs)
+            try: r['gb'] = round(sum(f.stat().st_size for f in fs if f.exists()) / 1e9, 2)
+            except Exception: pass
+            r['yt'] = bool(YL.get(sid))
+            try: r['sub'] = len(self._stt_sub(sid).get('segs') or [])
+            except Exception: r['sub'] = 0
+            dv = D.get(str(sid)) or {}; r['jh'] = {'st': dv.get('st') or ('做完' if dv else ''), 't': dv.get('t'), 'feat': self._jh_feat_ready(sid), 'q': sid in JC}
+            A = self._jh_ai_load(sid)
+            if A:
+                F = []
+                for nm, R in (A.get('files') or {}).items():
+                    sg = (R.get('sg') or {}).get('p') or []
+                    F.append({'nm': str(nm)[-40:], 'ver': R.get('ver') or R.get('v') or '', 'sg': len(sg), 'sgmin': len(sg) * 5 // 60, 'mo': len(R.get('mo') or []), 'dur': R.get('dur'), 'yt': bool(R.get('yt')), 'sec': R.get('sec'), 'at': R.get('at'), 'av': R.get('av') or ''})
+                r['ai'] = {'t': A.get('t'), 'files': F}
+            else: r['ai'] = None
+            sv = SD.get(str(sid))
+            r['sing'] = dict(sv) if sv else None
+            r['songs'] = [{'song': x.get('song') or '', 'art': x.get('art') or '', 't': x.get('t'), 'd': x.get('d'), 'unk': bool(x.get('unk')), 'bg': bool(x.get('bg'))} for x in I.values() if x.get('k') == 'sing' and int(x.get('sid') or 0) == sid and not x.get('del')][:40]
+            st = []
+            if now_.get('sid') == sid: st.append('▶ 3060 正在聽：' + str(S.get('ai_cur') or ''))
+            elif sid in qs: st.append(f'⏳ AI 排隊第 {qs.index(sid) + 2} 個')
+            if sid in HS: st.append('🎤 試驗中（優先）')
+            if r['jh']['q'] and not dv: st.append('⏳ 還在等看動作')
+            if not A and not sv: st.append('⏳ 等 3060 AI 聽')
+            if A and not sv:
+                w_ = float(SW.get(sid) or 0)
+                st.append('⏳ AI 聽完了，等找唱歌' + (f"（{datetime.fromtimestamp(w_).strftime('%H:%M')} 再看）" if w_ > time.time() else '（下一輪）'))
+            if sv: st.append(f"✔ 找完：{sv.get('n', 0)} 首")
+            r['now'] = '；'.join(st)
+            out.append(r)
+        return {'ok': True, 'u': u, 'redo_t': (CF.get('redo_t') or {}).get(u), 'av': APP_VERSION, 'aiv': ((self._hlp_ping() or {}).get('ai') or {}).get('ver') if self._hlp_base() else '', 'sess': out}
 
     def _jh_sing_hold(self):
         """V1.4.83 使用者 12/15：「我要先確認唱歌能不能用，其他先跑了之後又要重跑」→ 唱歌主播最近 3 場還沒做完（看動作或 AI 聽歌）時，

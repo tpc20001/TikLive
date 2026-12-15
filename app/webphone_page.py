@@ -7931,13 +7931,31 @@ const JHG={S:["S","#ffc94d","🎁 禮物精華＋💬 有趣的話＋💃 跳舞
 function jhE(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function jhPhone(){return typeof PAGES==="undefined";}
 function jhAB(){const b=typeof B==="string"?B:"";return typeof imgB==="function"?imgB(b):b;}
+/* V1.4.85 🧪 唱歌測試用的暫時畫面：最近 6 場一場一格 */
+function jhSgDbg(u){const el=document.getElementById("jhSgDbg");if(!el)return;clearTimeout(JH.sdT);
+  jhGet("/api/pc/jh/singdbg?u="+encodeURIComponent(u)).then(r=>{const el2=document.getElementById("jhSgDbg");if(!el2||!r||!r.ok)return;
+    const E=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+    const T=t=>{if(!t)return "—";const x=new Date(t*1000),p=n=>String(n).padStart(2,"0");return `${x.getMonth()+1}/${x.getDate()} ${p(x.getHours())}:${p(x.getMinutes())}`;};
+    const DU=v=>{if(v==null||v==="")return "—";v=Math.round(+v);return v>=3600?`${Math.floor(v/3600)} 時 ${Math.floor(v%3600/60)} 分`:v>=60?`${Math.floor(v/60)} 分 ${v%60} 秒`:v+" 秒";};
+    const jb=document.querySelector("[data-jai]");if(jb&&r.redo_t)jb.textContent=`🤖 已要求重看（${T(r.redo_t)}）`;
+    let h=`<div class="jhSs">🧪 唱歌測試（暫時畫面）<small>最近 ${r.sess.length} 場 · 這台程式 V${E(r.av)} · 3060 AI 元件 ${r.aiv?"V"+E(r.aiv):"—"} · 按重看：${r.redo_t?T(r.redo_t):"沒按過"} · <a href="#" data-sdr="1">🔄 重新整理</a>（20 秒自己更新）</small></div><div class="jhSdG">`;
+    for(const x of r.sess){const sv=x.sing,A=x.ai,c=sv?(sv.n>0?"ok":"no"):"wait";
+      h+=`<div class="jhSd ${c}"><b>#${x.sid}</b> <small>開播 ${T(x.t0)} · 長 ${DU(x.dur)}</small>
+<p>📁 影片：這台 ${x.mp4}/${x.mp4n} 支${x.gb!=null?`（${x.gb} GB）`:""} · YouTube ${x.yt?"有":"沒有"} · 字幕 ${x.sub} 句</p>
+<p>💃 看動作：${x.jh.st?`${x.jh.st==="done"?"做完":x.jh.st==="none"?"做完（沒有跳舞）":E(x.jh.st)}（${T(x.jh.t)}）`:(x.jh.q?"排隊中":"—")}${x.jh.feat?" · 動作數字有了":""}</p>
+<p>🤖 AI 聽歌：${A?`完成 ${T(A.t)}`+A.files.map(f=>`<br>　· ${E(f.nm)}：AI 元件 V${E(f.ver||"?")}${f.av?` · 程式 V${E(f.av)}`:""}${f.at?` · ${T(f.at)} 完成`:""}${f.sec?` · 花 ${DU(f.sec)}`:""} · 唱歌資料 ${f.sgmin} 分${f.sg?"":" ⚠ 沒有聽唱歌"}${f.mo?` · 嘴型 ${f.mo} 點`:""}${f.yt?" · ▶YouTube":""}`).join(""):"還沒有"}</p>
+<p>🎤 找唱歌：${sv?`${sv.st==="done"?"做完":E(sv.st)} ${T(sv.t)}${sv.av?` · 程式 V${E(sv.av)}`:" · 程式版本沒記（V1.4.85 以前）"}${sv.sec!=null?` · 花 ${DU(sv.sec)}`:""} → <b>${sv.n||0} 首</b>`+(sv.dg?(sv.dg.noai?"<br>　· 沒有 AI 聽歌結果":`<br>　· 聽了 ${sv.dg.min} 分 · 唱歌分數最高 ${sv.dg.mx} · 九成在 ${sv.dg.p90} 以下 · 像唱歌 ${sv.dg.hi} 分 · 有伴奏 ${sv.dg.mu} 分`):""):"還沒找"}</p>
+${x.songs.length?`<p>🎵 ${x.songs.map(z=>`${z.unk?"❓":"✔"}${z.bg?"🎧":""} ${E(z.song||"未知")}${z.art?" / "+E(z.art):""}（${DU(z.d)}）`).join("、")}</p>`:""}
+<p class="jhSdN">現在：${E(x.now||"—")}</p></div>`;}
+    el2.innerHTML=h+"</div>";const rb=el2.querySelector("[data-sdr]");if(rb)rb.onclick=e=>{e.preventDefault();jhSgDbg(u);};
+    JH.sdT=setTimeout(()=>{if(!document.hidden&&document.getElementById("jhSgDbg"))jhSgDbg(u);},20000);}).catch(()=>{});}
 async function jhGet(p){const r=await fetch((typeof B==="string"?B:"")+p,{cache:"no-store"});return r.json();}
 async function jhPost(p,d){try{if(typeof rvPost==="function")return await rvPost(p,d);}catch(e){}return null;}
 function jhT(s){s=Math.max(0,Math.round(+s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0");}
 function jhCss(){if(document.getElementById("jhCss"))return;const st=document.createElement("style");st.id="jhCss";st.textContent=`
 .jhW{max-width:1400px;margin:0 auto}.jhTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}.jhTop b{font-size:17px}.jhGrow{flex:1}
 .jhBtn{border:1px solid rgba(140,150,165,.35);background:rgba(140,150,165,.12);color:inherit;border-radius:10px;padding:6px 12px;font-size:14px;cursor:pointer}.jhBtn.on{background:#2f7cf6;border-color:#2f7cf6;color:#fff}
-.jhSt{font-size:12.5px;opacity:.75;margin:2px 0 10px}.jhGH{display:flex;align-items:center;gap:8px;margin:14px 2px 8px;font-size:14px}.jhGH i{font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px}.jhGH small{opacity:.65}
+.jhSt{font-size:12.5px;opacity:.75;margin:2px 0 10px}.jhSgDbg{margin:6px 0 14px}.jhSdG{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}.jhSd{border:2px solid #f59e0b;border-radius:12px;padding:10px 12px;font-size:13.5px;background:rgba(150,160,175,.06);line-height:1.5}.jhSd.ok{border-color:#22c55e}.jhSd.no{border-color:#ef4444}.jhSd b{font-size:16px}.jhSd p{margin:5px 0}.jhSd .jhSdN{font-weight:600;color:#c084fc}.jhGH{display:flex;align-items:center;gap:8px;margin:14px 2px 8px;font-size:14px}.jhGH i{font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px}.jhGH small{opacity:.65}
 .jhGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
 .jhC{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:12px;background:rgba(140,150,165,.08);border:2px solid transparent;color:inherit;cursor:pointer;min-width:0;font:inherit}
 .jhC.nw{border-color:rgba(255,201,77,.55)}.jhC.zero{opacity:.45}
@@ -8060,9 +8078,10 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
   /* V1.4.69 🎤 上面的打勾：只看跳舞／只看唱歌／兩個都看 */
   const hasSg=!!(d.sing||all.some(x=>x.k==="sing"));JH.md=JH.md||{d:true,s:true};const MD={d:JH.md.d||!hasSg,s:hasSg&&JH.md.s};
   h+=`<div class="jhMd"><button class="${MD.d?"on":""}" data-ja="mdd">💃 跳舞</button>${hasSg?`<button class="sg ${MD.s?"on":""}" data-ja="mds">🎤 唱歌</button>`:""}<span class="jhGrow"></span><button data-ja="sgset" title="這位要不要找唱歌（最多 10 位）">${d.sing?"🎤 找唱歌：開":"🎤 找唱歌：關"}</button></div>`;
+  if(d.sing&&!JH.us){h+=`<div id="jhSgDbg" class="jhSgDbg"><div class="jhSt">🧪 唱歌測試（暫時畫面）讀取中…</div></div>`;setTimeout(()=>jhSgDbg(d.u),0);}   /* V1.4.85 使用者 12/15：測試用，每場一格全部寫出來 */
   if(MD.s&&!JH.us){const SR=(d.sessions||[]).map(s=>({s,L:s.items.filter(x=>x.k==="sing")})).filter(o=>o.L.length);
     h+=`<div style="display:flex;justify-content:flex-end;margin:-4px 0 2px"><button class="jhBtn" data-ja="sghelp" style="padding:2px 10px;font-size:12px">ⓘ 圖示說明</button></div>`;
-    if(!SR.length)h+=`<div class="jhSt">🎤 還沒找到唱歌：要等 3060 的 AI 把這位的場次聽完（3060 要醒著、AI 元件 V1.0.5）；聽完會一首一首出現，查不到歌名的標 ❓。</div>`;
+    if(!SR.length)h+=`<div class="jhSt">🎤 還沒找到唱歌：要等 3060 的 AI 把這位的場次聽完（3060 要醒著、AI 元件 V1.0.5 以上）；聽完會一首一首出現，查不到歌名的標 ❓。</div>`;
     if(d.sgd&&d.sgd.length)h+=`<div class="jhSt" style="opacity:.8;font-size:13px">🎤 最近聽過的場次（找不到時看這裡）：${d.sgd.map(z=>`#${z.sid} `+(z.noai?"還沒有 AI 聽歌結果":`聽了 ${z.min||0} 分 · 唱歌分數最高 ${z.mx} · 九成在 ${z.p90} 以下 · 像唱歌 ${z.hi||0} 分 · 有伴奏 ${z.mu||0} 分`)+` → ${z.n} 首`).join("；")}</div>`;
     for(const o of SR){const t=o.s.t0?new Date(o.s.t0*1000):null;h+=`<div class="jhSR"><b>🎤 ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+o.s.sid} · ${o.L.length} 首</b><div class="jhSRw">${o.L.map((x,i)=>`<button class="jhSRc${x.seen?"":" nw"}" data-jsg="${o.s.sid}:${i}" data-sgid="${x.id}"><i class="jhSI">${jhSgIc(x)}</i><b>${jhE(x.song||"未知歌曲")}</b><small>${jhE(x.art||"")}${x.art?" · ":""}${jhT(x.d)}${x.fav?" · ⭐":""}</small>${x.note?`<small>📝 ${jhE(x.note)}</small>`:""}</button>`).join("")}</div></div>`;}
     if(!MD.d){R.innerHTML=h+`</div>`;return;}}
@@ -8104,7 +8123,7 @@ function jhTrimUi(V){const x=JH.L[JH.i];if(!x)return;let p=V.querySelector(".jhT
 function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jhl],[data-jub],[data-jai],[data-jss],[data-jsp],[data-jfv],[data-jsg]");if(!b)return;
   if(b.dataset.jsg){const [sid,i]=b.dataset.jsg.split(":");const s=((JH.ud&&JH.ud.sessions)||[]).find(x=>String(x.sid)===sid);if(s){JH.L=s.items.filter(x=>x.k==="sing");jhOpen(+i);}return;}
   if(b.dataset.jfv!=null){JH.L=jhFavL();jhOpen(+b.dataset.jfv);return;}
-  if(b.dataset.jai){if(!JH.u||!confirm(`@${JH.u} 的場次全部用最新版 AI 重看？（舊的片段留著，卡片上會寫是哪一版）`))return;b.disabled=true;jhPost("/api/pc/jh/airedo",{u:JH.u}).then(r=>{if(typeof toast==="function")toast((r&&r.message)||"");b.textContent="🤖 排好了";});return;}
+  if(b.dataset.jai){if(!JH.u||!confirm(`@${JH.u} 的場次全部用最新版 AI 重看？（舊的片段留著，卡片上會寫是哪一版）`))return;b.disabled=true;jhPost("/api/pc/jh/airedo",{u:JH.u}).then(r=>{if(typeof toast==="function")toast((r&&r.message)||"");const n_=new Date();b.textContent=`✔ 已要求重看（${n_.getHours()}:${String(n_.getMinutes()).padStart(2,"0")}）· 3060 排最前面，進度看下面每一格`;b.disabled=false;if(JH.u)setTimeout(()=>jhSgDbg(JH.u),800);});return;}
   if(b.dataset.jhl!=null){const L=JH.hlL||[];if(L.length&&typeof hlQStart==="function")hlQStart(L,+b.dataset.jhl,(JH.hl||{}).lab);return;}   /* V1.4.00 精選段落：從這段開始連續看 */
   if(b.dataset.jub){if(typeof hlBlockPost==="function")hlBlockPost("u",b.dataset.jub,false).then(j=>{if(typeof toast==="function")toast((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||""));jhLoad(true);});return;}
   if(b.dataset.jsp){const SS=((JH.ud&&JH.ud.sessions)||[]).filter(s=>jhSPieces(s).length||s.items.some(x=>x.ytv));const i=SS.findIndex(s=>String(s.sid)===b.dataset.jsp);if(i>=0)jhSOpen(SS,i,0);return;}
