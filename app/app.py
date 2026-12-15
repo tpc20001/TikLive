@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.87"
+APP_VERSION = "1.4.88"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -46241,15 +46241,14 @@ exit /b 1
             except Exception: rows = []
             for sid, ea in rows:
                 sid = int(sid)
-                if str(sid) in nohlp: continue
+                if str(sid) in nohlp or ((self.__dict__.get('_sing_fx') or {}).get(sid) or {}).get('ai_run'): continue   # 強制重跑正在直接聽的不要重複
                 try:
                     if time.time() - datetime.fromisoformat(str(ea)).timestamp() < 600: continue
                 except Exception: pass
                 A = self._jh_ai_load(sid)
                 if A and A.get('files') and any((F.get('sg') or {}).get('p') for F in A['files'].values()): continue   # 已經聽過唱歌了
                 fs = [Path(str(p_)) for p_ in (VB.get(sid) or []) if str(p_).lower().endswith('.mp4')]
-                if fs and all(f.exists() for f in fs): out.append((True, float(sid), sid, u, fs))
-                elif YL.get(sid): out.append((False, float(sid), sid, u, []))
+                if fs and all(f.exists() for f in fs): out.append((True, float(sid), sid, u, fs))   # V1.4.88 使用者：先只做這台有 MP4 的（不讀 YouTube）
         return out
 
     def _jh_sing_diag_p(self, sid, ext): return self._jh_d() / 'sgdiag' / f'{int(sid)}.{ext}'
@@ -46274,10 +46273,24 @@ exit /b 1
                 SD = self._jh_load('sdone', {}); sv = SD.get(str(sid))
                 say(1, '① sdone 之前記的：' + (json.dumps(sv, ensure_ascii=False) if sv else '沒有（還沒找過）'))
                 A = self._jh_ai_load(sid)
-                if not A or not A.get('files'): say(0, '② 沒有 AI 結果 → 排 3060 重聽（帶 --sing）'); self._jh_sing_set(u, True); return
+                hs_ = bool(A and A.get('files') and any((F.get('sg') or {}).get('p') for F in A['files'].values()))
+                if not hs_:
+                    fs0 = [Path(str(p_)) for p_ in (self._vb_index().get(sid) or []) if str(p_).lower().endswith('.mp4')]
+                    if not (fs0 and all(f.exists() for f in fs0)): say(0, '② 沒有聽唱歌的 AI 結果，這台也沒有 MP4 → 沒辦法馬上聽'); return
+                    if not self._hlp_base(): say(0, '② 沒有設定 3060 幫手'); return
+                    if u not in SGU: self._jh_sing_set(u, True)
+                    say(1, f'② 沒有聽唱歌的 AI 結果 → 現在直接把 {len(fs0)} 支 MP4 傳給 3060 聽（不排隊；一支大概 5～15 分鐘）')
+                    R['ai_run'] = 1; t_ = time.time()
+                    try:
+                        self._jh_ai_p(sid).unlink()
+                    except Exception: pass
+                    ok_ = self._hlp_remote_ai(fs0, sid, u); R['ai_run'] = 0
+                    say(1 if ok_ else 0, f"② 3060 聽完：{'成功' if ok_ else ('3060 出事（睡著／斷線）' if ok_ is None else '沒成功')}（花 {(time.time() - t_) / 60:.1f} 分）")
+                    A = self._jh_ai_load(sid)
+                    if not A: return
                 for nm, F in A['files'].items():
                     p_ = (F.get('sg') or {}).get('p') or []
-                    say(1 if p_ else 0, f"② AI 結果 {nm}：AI 元件 V{F.get('ver', '?')} · 聽唱歌 {len(p_)} 筆" + (f"（檔內 {p_[0][0]:.0f}～{p_[-1][0]:.0f} 秒）" if p_ else ' ← 沒有聽唱歌'))
+                    say(1 if p_ else 0, f"② AI 結果 {nm}：AI 元件 V{F.get('ver', '?')} · 程式 V{F.get('av') or '?'} · 聽唱歌 {len(p_)} 筆" + (f"（檔內 {p_[0][0]:.0f}～{p_[-1][0]:.0f} 秒）" if p_ else ' ← 沒有聽唱歌') + (f" · 錯誤：{F.get('sg_err')}" if F.get('sg_err') else '') + (f" · 嘴型錯誤：{F.get('mo_err')}" if F.get('mo_err') else ''))
                 try: rng = self._hist_ranges(sid) or []
                 except Exception as ex: rng = []; say(0, f'③ 讀錄影時間軸失敗：{ex}')
                 RN = [str(x[2]) for x in rng]
@@ -46964,8 +46977,10 @@ exit /b 1
 
     def _hlp_start(self, jid, size, kind='stt', label='', meta=None):
         win_ = str((meta or {}).get('win') or '')[:4000]
+        sg_ = (meta or {}).get('sing')
         meta = {k: str(v)[:120] for k, v in (meta or {}).items() if k in ('who', 'fn', 'sid', 'ai') and v not in (None, '')}
         if win_: meta['win'] = win_
+        if sg_ and str(sg_).lower() not in ('0', 'false', 'none', ''): meta['sing'] = '1'   # V1.4.88 🎤 大錯：以前這裡把「要聽唱歌」丟掉 → 這台的影片傳過來從來沒聽過唱歌
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
@@ -47581,7 +47596,8 @@ exit /b 1
         url = str(d.get('url') or '')
         if not re.match(r'^https://[a-z0-9.-]+\.(googlevideo|youtube)\.com/', url): return {'ok': False, 'message': '只收 YouTube 的網址'}
         jid = os.urandom(8).hex(); J = self.__dict__.setdefault('_hlp_j', {})
-        meta = {k: str(v)[:120] for k, v in d.items() if k in ('who', 'fn', 'sid', 'sing') and v not in (None, '')}
+        meta = {k: str(v)[:120] for k, v in d.items() if k in ('who', 'fn', 'sid') and v not in (None, '')}
+        if d.get('sing') and str(d.get('sing')).lower() not in ('0', 'false', 'none', ''): meta['sing'] = '1'   # V1.4.88 以前 False 變成字串 'False' 也算要聽
         J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'aiurl', 'label': str(d.get('label') or '')[:80], 'dur': float(d.get('dur') or 0)}, **meta)
         threading.Thread(target=self._hlp_run_ai, args=(jid, url, ff, True), name='TikLiveHelperAiUrl', daemon=True).start()
         return {'ok': True, 'id': jid}
