@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.81"
+APP_VERSION = "1.4.82"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13576,7 +13576,8 @@ class MainWindow(QMainWindow):
                 if time.time() - te < 600: continue
                 g = G.get(u, '')
                 if dk != 'done' or g == 'S' or cfg.get('a_on', True): out.append((int(sid), str(u), g, t0, te))
-        out.sort(key=lambda x: -x[4])
+        SGU = set(cfg.get('sing_users') or [])                                  # V1.4.82 使用者 12/15：勾唱歌的主播插隊（看動作也排最前面，才接得到 AI 聽歌）
+        out.sort(key=lambda x: (x[1] not in SGU, -x[4]))
         return out
 
     def _jh_outdir(self, u, sid, t0):
@@ -14569,7 +14570,7 @@ class MainWindow(QMainWindow):
     def _hlp_ai_lane(self):
         """V1.4.35 🤖 1060 這邊的 AI 補跑線：3060 醒著、裝好 AI 元件 → 一場一場把還在這台的 MP4 傳過去只跑 AI（一次只傳一個，跟精華線共用）；
         做完了換 YouTube 上的舊場次（只傳網址，3060 邊讀邊看）."""
-        S = self.__dict__.setdefault('_hlp_s', {})
+        S = self.__dict__.setdefault('_hlp_s', {}); S['ai_why'] = ''
         try:
             CF = self._jh_cfg()
             if int(CF.get('sing_pri_v') or 0) < 2:                              # V1.4.78 之前用字幕硬找、找不到就記成做完的場次 → 重來（這次等 AI）
@@ -14595,7 +14596,7 @@ class MainWindow(QMainWindow):
                     S['ai_upd_t'] = time.time()
                     try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log(f"🤖 3060 的 AI 元件 V{I0.get('ver') or '?'} 太舊 → 自動更新到最新版")
                     except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
-                S['ai_cur'] = '🤖 3060 的 AI 元件更新中（好了自動接著看）'; return
+                S['ai_cur'] = S['ai_why'] = '⏳ 3060 的 AI 元件更新中（好了自動接著看）'; return
             CL = self._hlp_ai_cands(True)
             CY = []
             if self._jh_cfg().get('ai_yt', True) is not False:                  # V1.4.59 YouTube 清單一天整理一次（使用者：一天找一次有沒有漏掉新的就好）；新上傳的那天會排到最前面
@@ -14604,6 +14605,12 @@ class MainWindow(QMainWindow):
                 CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
+            SGU = set(CF.get('sing_users') or [])
+            if SGU: C.sort(key=lambda r: r[3] not in SGU)                       # V1.4.82 唱歌的主播（這台的、YouTube 的）都排最前面
+            def _q(i0):                                                         # V1.4.82 使用者 12/15：狀態列寫正在處理誰＋後面 3 個排隊
+                S['ai_q'] = [{'sid': r[2], 'u': r[3], 'sing': r[3] in SGU, 'src': '這台' if r[0] else 'YouTube'} for r in C[i0:i0 + 3]]
+                S['ai_qn'] = max(0, len(C) - i0)
+            _q(0); S['ai_now'] = None
             if not C:                                                           # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）
                 for _i in range(20):
                     BT = self._jh_brain_todo()
@@ -14613,30 +14620,38 @@ class MainWindow(QMainWindow):
                         if self._jh_brain_one(BT[0]) is None: return
                     except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
             if True:
-                nb = 0
-                for local, _t, sid, u, fs in C[:200]:
+                nb = 0; tchk = time.time(); Csid = {r[2] for r in C}
+                for i_, (local, _t, sid, u, fs) in enumerate(C[:200]):
                     if _app_closing(): return
-                    if u not in set(CF.get('sing_users') or []):                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
+                    if SGU and time.time() - tchk > 300:                        # V1.4.82 跑很久的這一輪中間有唱歌主播的新場次好了 → 重新排（下一分鐘它排最前面）
+                        tchk = time.time()
+                        try:
+                            if any(r[2] in SGU and r[1] not in Csid for r in self._hlp_ai_cands(True)): return
+                        except Exception: pass
+                    _q(i_ + 1); S['ai_now'] = {'sid': sid, 'u': u, 'sing': u in SGU, 'src': '這台' if local else 'YouTube'}
+                    if u not in SGU:                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
                         nb += 1
                         if nb % 3 == 0:
                             BT = self._jh_brain_todo()
                             if BT:
-                                S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"
+                                S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"; _q(i_); S['ai_now'] = {'brain': 1, 'n': len(BT)}
                                 try:
                                     if self._jh_brain_one(BT[0]) is None: return
                                 except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}
                                 continue
-                    if self._hlp_jh_pending(): S['ai_cur'] = '🤖 先讓新下播的場次做精華（做完再回來補舊的）'; return   # V1.4.57 新的優先
+                    if u not in SGU and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
+                    S['ai_cur'] = f"#{sid} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
                     info = self._hlp_ping()
-                    if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: return
+                    if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: S['ai_why'] = '⏸ 3060 沒回應或 AI 元件不能用'; return
                     if local: ok = self._hlp_remote_ai(fs, sid, u)
                     else: ok = self._hlp_ai_yt(sid, u)
                     if ok:
                         self._jh_ai_apply(sid, rescore=True)
                         if not local: self._jh_ai_yt_items(sid, u)
-                    elif ok is None: return                                     # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
+                    elif ok is None: S['ai_why'] = '⏸ 3060 那邊出事（睡著／斷線），一分鐘後再試'; return   # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
+            S['ai_now'] = None; S['ai_q'] = []; S['ai_qn'] = 0
         finally:
-            S['ai_cur'] = ''; self.__dict__['_hlp_al_run'] = False
+            S['ai_cur'] = ''; S['ai_now'] = None; S['ai_t'] = time.time(); self.__dict__['_hlp_al_run'] = False
 
     def _jh_feat_ready(self, sid):
         """V1.4.61 這場的動作數字（3060 看好的或這台看好的）已經有了."""
@@ -46138,10 +46153,26 @@ exit /b 1
         try: back = int(st.get('back_n') or 0)
         except Exception: back = 0
         return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
+                'ai': self._hlp_ai_stat(),
                 'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
                 'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
                 'catchup': bool(self._stt_catchup_block()), 'pre': max(1, min(8, int(c.get('pre') or 4))), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
+
+    def _hlp_ai_stat(self):
+        """V1.4.82 使用者 12/15：AI 補跑線（🎤 唱歌插隊／🤖 舊場次／🧠 大腦）正在處理誰、在幹嘛、後面 3 個排隊."""
+        S = self.__dict__.get('_hlp_s') or {}; run = bool(self.__dict__.get('_hlp_al_run'))
+        o = {'run': run, 'cur': str(S.get('ai_cur') or '') if run else '', 'now': S.get('ai_now') if run else None, 'q': list(S.get('ai_q') or []), 'qn': int(S.get('ai_qn') or 0),
+             'why': str(S.get('ai_why') or ''), 'sing': list(self._jh_cfg().get('sing_users') or [])}
+        try:
+            I = (self.__dict__.get('_hlp_pc') or (0, None))[1] or {}; a = I.get('ai') or {}
+            if a.get('inst') == 'run': o['inst'] = f"⏳ 3060 正在下載新版 AI 元件 {a.get('pct') or 0}%（{a.get('msg') or ''}）——好了自動接著做"
+            elif a and not a.get('ok'): o['inst'] = '⚠ 3060 的 AI 元件還不能用：' + str(a.get('err') or a.get('msg') or '等它自己裝')
+        except Exception: pass
+        NM = getattr(self, 'streamer_names', {}) or {}
+        for x in ([o['now']] if o['now'] else []) + o['q']:
+            if x.get('u'): x['nm'] = NM.get(x['u']) or x['u']
+        return o
 
     def _hlp_me(self):
         """V1.4.12 1060 自己的狀態（1060 的網頁按「🤝 幫手」看的兩欄畫面用）."""

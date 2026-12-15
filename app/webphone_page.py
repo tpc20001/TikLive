@@ -3954,6 +3954,12 @@ function hlvBoard(M,H,mMiss,selfIs3060,hMiss){M=M||{};const ew=s=>String(s==null
   let mb=mMiss?`<p class="hlvMiss">${ew(mMiss)}</p>`:`<table class="hlvT">${row("🎙 轉字幕（1060 自己）",ln.length?ln.map(x=>`#${x.sid} ${ew(x.name)} ${Math.round(x.pct||0)}%`).join("<br>"):(M.catchup?"停著：清倉模式（C／I 槽還有東西要搬）":"沒在轉"))}
 ${row("⏳ 轉字幕排隊",`${M.stt_q||0} 場`+(M.stt_back?`（還有 ${M.stt_back} 場等著補轉）`:""))}
 ${row("💃 精華",`${ew(M.jh_cur||(M.jh_on===false?"已暫停":"沒在做"))}${M.jh_pz?`（先停：${ew(M.jh_pz)}）`:""} · 還有 ${M.jh_q||0} 場`)}
+${(()=>{const A=M.ai;if(!A)return "";const who=x=>x.brain?`🧠 大腦看片段（還有 ${x.n||0} 支）`:`${x.sing?"🎤":"🤖"} #${x.sid} ${ew(x.nm||x.u)}${x.src==="YouTube"?" ▶YT":""}`;
+  let v=A.inst?`<span style="color:#ffb454">${ew(A.inst)}</span><br>`:"";
+  v+=A.now?`<b>① 正在做</b>：${who(A.now)}<br><small>${ew(A.cur||"")}</small>`:(A.run?`<b>跑著</b>：${ew(A.cur||"準備中")}`:`沒在跑${A.why?"："+ew(A.why):"（排隊空的或等下一分鐘）"}`);
+  (A.q||[]).slice(0,3).forEach((x,i)=>{v+=`<br>${"②③④"[i]} 排隊：${who(x)}${x.sing?" <b>插隊</b>":""}`;});
+  if(A.qn>3)v+=`<br><small>…後面還有 ${A.qn-3} 場</small>`;
+  return row("🎤🤖 AI 補跑（唱歌插隊）",v,"");})()}
 ${row("🤝 交給 3060",M.h_cur?`<b>執行中</b>：${ew(M.h_cur)}`:(lh.length?lh.map(x=>`🎙 #${x.sid} ${ew(x.name)} ${Math.round(x.pct||0)}%`).join("<br>"):"現在沒有在傳"))}
 ${row("🎙 3060 轉字幕線",M.lane_stt?"<b>跑著</b>":"沒跑："+ew(M.why_stt||"—"),M.lane_stt?"ok":"no")}
 ${row("💃 3060 精華線",M.lane_jh?"<b>跑著</b>":"沒跑："+ew(M.why_jh||"—"),M.lane_jh?"ok":"no")}
