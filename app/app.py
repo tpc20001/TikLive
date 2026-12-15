@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.86"
+APP_VERSION = "1.4.87"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14646,6 +14646,10 @@ class MainWindow(QMainWindow):
                 CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
+            try:                                                                # V1.4.87 唱歌主播的直接查、排最前面（不等一天一次的清單）
+                SC_ = self._hlp_ai_sing_cands(); ss_ = {r[2] for r in SC_}
+                C = SC_ + [r for r in C if r[2] not in ss_]
+            except Exception as ex: self._jh_log(f'🎤 唱歌場次排不進 AI：{ex}')
             SGU = set(CF.get('sing_users') or [])
             if SGU: C.sort(key=lambda r: r[3] not in SGU)
             HS = self._jh_sing_hold()
@@ -14668,10 +14672,10 @@ class MainWindow(QMainWindow):
                 nb = 0; tchk = time.time(); Csid = {r[2] for r in C}
                 for i_, (local, _t, sid, u, fs) in enumerate(C[:200]):
                     if _app_closing(): return
-                    if SGU and time.time() - tchk > 300:                        # V1.4.82 跑很久的這一輪中間有唱歌主播的新場次好了 → 重新排（下一分鐘它排最前面）
+                    if SGU and time.time() - tchk > 60:                         # V1.4.82 跑很久的這一輪中間有唱歌主播的新場次好了 → 重新排（下一分鐘它排最前面）
                         tchk = time.time()
                         try:
-                            if any(r[2] in SGU and r[1] not in Csid for r in self._hlp_ai_cands(True)): return
+                            if any(r[2] not in Csid for r in self._hlp_ai_sing_cands()): self.__dict__.pop('_jh_shc', None); return
                         except Exception: pass
                     _q(i_ + 1); S['ai_now'] = {'sid': sid, 'u': u, 'sing': u in SGU, 'src': '這台' if local else 'YouTube'}
                     if u not in SGU:                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
@@ -46222,6 +46226,32 @@ exit /b 1
                 out.append((int(sid), u, self._jh_grades().get(u, ''), t0, te))
         out.sort(key=lambda x: -x[4]); return out[:30]
 
+    def _hlp_ai_sing_cands(self):
+        """V1.4.87 使用者 12/15：按了重看／強制重跑的唱歌主播場次要馬上插隊. 以前 YouTube 那份清單一天才整理一次 → 剛拿掉 AI 結果的場次要等到明天才排得到.
+        現在每次都直接查：唱歌主播各自最近 6 場，沒有 AI 結果（或舊結果沒聽唱歌）的 → [(local, t, sid, u, fs)]，這台有 MP4 用這台的，不然用 YouTube."""
+        SGU = list(self._jh_cfg().get('sing_users') or []); out = []
+        if not SGU: return out
+        try: VB = self._vb_index() or {}
+        except Exception: VB = {}
+        try: YL = self._yt_linkmap() or {}
+        except Exception: YL = {}
+        nohlp = self._jh_S().get('nohlp', set())
+        for u in SGU:
+            try: rows = self._web_db('SELECT id, ended_at FROM sessions WHERE username=? COLLATE NOCASE AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 6', (u,)) or []
+            except Exception: rows = []
+            for sid, ea in rows:
+                sid = int(sid)
+                if str(sid) in nohlp: continue
+                try:
+                    if time.time() - datetime.fromisoformat(str(ea)).timestamp() < 600: continue
+                except Exception: pass
+                A = self._jh_ai_load(sid)
+                if A and A.get('files') and any((F.get('sg') or {}).get('p') for F in A['files'].values()): continue   # 已經聽過唱歌了
+                fs = [Path(str(p_)) for p_ in (VB.get(sid) or []) if str(p_).lower().endswith('.mp4')]
+                if fs and all(f.exists() for f in fs): out.append((True, float(sid), sid, u, fs))
+                elif YL.get(sid): out.append((False, float(sid), sid, u, []))
+        return out
+
     def _jh_sing_diag_p(self, sid, ext): return self._jh_d() / 'sgdiag' / f'{int(sid)}.{ext}'
 
     def _jh_sing_force(self, sid):
@@ -46360,10 +46390,7 @@ exit /b 1
         try:
             SGU = list(self._jh_cfg().get('sing_users') or [])
             if SGU:
-                rows = self._web_db(f"SELECT id FROM sessions WHERE ended_at IS NOT NULL AND username COLLATE NOCASE IN ({','.join('?' * len(SGU))}) ORDER BY id DESC LIMIT 3", tuple(SGU)) or []
-                top = {int(r[0]) for r in rows}
-                pend = {int(x[0]) for x in self._jh_cands() if x[1] in SGU} | {int(r[1]) for r in self._hlp_ai_cands(True) if r[2] in SGU}
-                H = top & pend
+                H = {int(r[2]) for r in self._hlp_ai_sing_cands()}              # V1.4.87 唱歌主播最近 6 場還沒聽唱歌的（不用先看完動作）
             CF = self._jh_cfg()                                                 # 最多擋 4 小時（萬一那幾場一直做不成，不能讓整條線永遠停著）
             if H:
                 t0 = float(CF.get('sing_hold_t') or 0)
