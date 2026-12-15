@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.89"
+APP_VERSION = "1.4.90"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13392,14 +13392,19 @@ class MainWindow(QMainWindow):
         return 1 if sd < 0.012 and m < 0.08 else 0
 
     @staticmethod
-    def _jh_sing_segs(P, thr=0.35, gap=15.0, minlen=50.0):
-        """每 5 秒一窗（看 10 秒）的唱歌機率 → 一首一首 [(開始, 結束, 平均唱歌機率)]：換氣、間奏 ≤ 15 秒不斷.
-        V1.4.84 使用者 12/15：巫娜每場唱 20 首以上卻一首都沒找到 → 直播壓縮過的聲音「唱歌」分數常常偏低；
-        改成：唱歌 ≥ 0.12，或伴奏音樂 ≥ 0.35 而且有一點人聲（唱歌 ≥ 0.03）也算；前後 3 窗取中間值去掉跳動；太長（> 7 分）的從音樂最低的地方切開."""
+    def _jh_sing_raw(P):
+        """V1.4.90 每 5 秒一窗算不算在唱（使用者 12/15 給的巫娜 #8763 真實分數調的）：
+        她整場都開背景音樂（講話時音樂也有 0.5），唱歌時是「伴奏大（≥0.6）＋講話很低（≤0.3）」，AST 的「唱歌」分數只有 0.1～0.25.
+        → 主要看「伴奏大、沒在講話」；唱歌分數 ≥0.2 時伴奏 ≥0.45 也算."""
+        return [1 if (mu >= 0.6 and sp <= 0.3) or (s_ >= 0.2 and sp <= 0.35 and mu >= 0.45) else 0 for t, s_, sp, mu in P]
+
+    @staticmethod
+    def _jh_sing_segs(P, thr=0.35, gap=30.0, minlen=60.0):
+        """→ 一首一首 [(開始, 結束, 平均唱歌機率)]：前後 5 窗多數決去跳動；中間停 ≤ 30 秒（講一兩句、間奏）不斷；≥ 60 秒才算一首；
+        太長（> 6.5 分）的從音樂最弱的地方切開. #8763 實測 2.9 小時切出 16 首（3～5 分一首）."""
         if not P: return []
-        n = len(P); raw = []
-        for t, s_, sp, mu in P: raw.append(1 if (s_ >= 0.12 and s_ >= sp * 0.3) or (mu >= 0.35 and s_ >= 0.03) else 0)   # 使用者：先寧可多抓、不要漏
-        sm = [sorted(raw[max(0, i - 1):i + 2])[len(raw[max(0, i - 1):i + 2]) // 2] for i in range(n)]
+        raw = MainWindow._jh_sing_raw(P); n = len(raw)
+        sm = [1 if sum(raw[max(0, i - 2):i + 3]) * 2 > len(raw[max(0, i - 2):i + 3]) else 0 for i in range(n)]
         out = []; cur = None
         for (t, s_, sp, mu), on in zip(P, sm):
             if on:
@@ -13410,8 +13415,8 @@ class MainWindow(QMainWindow):
         if cur: out.append(cur)
         R = []
         def split(a, b, v):
-            if b - a <= 420: R.append((a, b, v)); return
-            W = [(mu, t) for t, s_, sp, mu in P if a + 90 <= t <= b - 90]       # 兩首接著唱：從中間音樂最弱的地方切
+            if b - a <= 390: R.append((a, b, v)); return
+            W = [(mu, t) for t, s_, sp, mu in P if a + 90 <= t <= b - 90]
             if not W: R.append((a, b, v)); return
             c = min(W)[1]; split(a, c, v); split(c + 5, b, v)
         for a, b, v in out: split(a, b, v)
@@ -14610,6 +14615,14 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {}); S['ai_why'] = ''
         try:
             CF = self._jh_cfg()
+            if int(CF.get('sing_pri_v') or 0) == 3:                             # V1.4.90 用 #8763 真實分數調的新切歌 → 唱歌主播全部重找；舊規則切的唱歌片段藏起來（檔案留著；按過 👍／⭐ 的不動）
+                SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or []); I_ = self._jh_load('items', {})
+                with self._jh_S()['lk']:
+                    for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_]: SD.pop(k_, None)
+                    for x_ in I_.values():
+                        if x_.get('k') == 'sing' and x_.get('u') in SGU_ and not x_.get('hid') and not x_.get('fav') and int(x_.get('fb') or 0) <= 0: x_['hid'] = 5; x_['key'] = 'old_' + str(x_.get('key') or '')
+                self._jh_save('sdone'); self._jh_save('items'); CF['sing_pri_v'] = 4; self._jh_save('cfg')
+                self._jh_log('🎤 新切歌方法（看伴奏＋沒在講話）：唱歌主播全部重找，舊的唱歌片段藏起來')
             if 2 <= int(CF.get('sing_pri_v') or 0) < 3:                         # V1.4.84 新切歌方法 → 之前 0 首的場次重找（AI 結果還在，不用重聽）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
                 for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
@@ -14619,7 +14632,7 @@ class MainWindow(QMainWindow):
                 for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
                 self._jh_save('sdone'); CF['sing_pri_v'] = 0
             if int(CF.get('sing_pri_v') or 0) < 1:                              # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
-                CF['sing_pri_v'] = 3; self._jh_save('cfg')
+                CF['sing_pri_v'] = 4; self._jh_save('cfg')
                 for su in list(CF.get('sing_users') or []):
                     try: self._jh_sing_set(su, True)
                     except Exception: pass
@@ -46302,7 +46315,7 @@ exit /b 1
                 say(1 if P else 0, f'④ 換成開播後時間的唱歌分數：{len(P)} 筆（每 5 秒一筆 ≈ {len(P) * 5 // 60} 分鐘）')
                 segs = self._jh_sing_segs(P) if P else []
                 if P:
-                    raw = [1 if (s_ >= 0.12 and s_ >= sp * 0.3) or (mu >= 0.35 and s_ >= 0.03) else 0 for t, s_, sp, mu in P]
+                    raw = self._jh_sing_raw(P)
                     cp = self._jh_sing_diag_p(sid, 'csv'); cp.parent.mkdir(parents=True, exist_ok=True)
                     with open(cp, 'w', encoding='utf-8-sig') as f:
                         f.write('開播後秒數,開播後時間,唱歌,講話,音樂,算唱歌\n')
