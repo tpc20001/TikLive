@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.79"
+APP_VERSION = "1.4.80"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14936,6 +14936,35 @@ class MainWindow(QMainWindow):
         L.sort(key=lambda x: -float(x.get('fav') or 0))
         return {'ok': True, 'items': L}
 
+    def _jh_search(self, q):
+        """V1.4.80 🔍 精彩搜尋（第一版：文字）：主播名、歌名、歌手、有趣的話、備註、片段時間裡的字幕. 回所有主播符合的片段（新的在前）."""
+        q = str(q or '').strip()
+        if not q: return {'ok': True, 'items': []}
+        def nz(t):
+            try: t = _s2tw(str(t or ''))
+            except Exception: t = str(t or '')
+            return t.lower()
+        ws = [nz(w) for w in q.split() if w.strip()]
+        I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); C = self.__dict__.setdefault('_jh_subc', {}); out = []
+        for x in I.values():
+            if x.get('hid') or x.get('del'): continue
+            nm = self.streamer_names.get(x.get('u'), x.get('u'))
+            base = ' '.join(str(v) for v in (nm, x.get('u'), x.get('song'), x.get('art'), x.get('tx'), x.get('lab'), x.get('note'), x.get('name')) if v)
+            sid = int(x.get('sid') or 0); hit = ''
+            if not all(w in nz(base) for w in ws):
+                if sid not in C:
+                    try: C[sid] = [(float(a), float(b), nz(t)) for a, b, t, *_ in (self._stt_sub(sid).get('segs') or [])]
+                    except Exception: C[sid] = []
+                    if len(C) > 3000: C.clear()
+                t0 = float(x.get('t') or 0); t1 = t0 + float(x.get('d') or 0)
+                txt = ' '.join(t for a, b, t in C[sid] if b >= t0 - 1 and a <= t1 + 1)
+                if not (txt and all(w in nz(base) + ' ' + txt for w in ws)): continue
+                k = txt.find(ws[0]); hit = txt[max(0, k - 12):k + 24] if k >= 0 else ''
+            d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = nm; d['hit'] = hit
+            out.append(d)
+        out.sort(key=lambda d: -float(d.get('made') or 0))
+        return {'ok': True, 'items': out[:400], 'n': len(out)}
+
     def _jh_del(self, id_):
         """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""
         S = self._jh_S(); id_ = str(id_ or '')
@@ -14968,8 +14997,8 @@ class MainWindow(QMainWindow):
             except Exception: pass
         return {'ok': True, 'message': '⭐ 加到最愛' if v else '已取消最愛', 'fav': v, 'fb': int(it.get('fb') or 0)}
 
-    def _jh_fb(self, id_, v):
-        """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消."""
+    def _jh_fb(self, id_, v, why=''):
+        """POST jh/fb：👍＝對／👎＝不是跳舞（藏起來、這位主播的靈敏度降一點）；v＝0 取消. V1.4.80 why＝👎 的原因（坐著晃、特效、不是跳舞、不是主播、鏡頭、其他）."""
         try: self._jh_ai_retrain_soon()                                         # V1.4.35 🤖 學你的口味
         except Exception: pass
         S = self._jh_S(); id_ = str(id_ or '')
@@ -14977,7 +15006,9 @@ class MainWindow(QMainWindow):
             I = self._jh_load('items', {}); it = I.get(id_)
             if not it: return {'ok': False, 'message': '找不到這一段'}
             old = int(it.get('fb') or 0); v = 1 if v and int(v) > 0 else (-1 if v and int(v) < 0 else 0); it['fb'] = v
-            if v < 0: it['hid'] = 1
+            if v < 0:
+                it['hid'] = 1
+                if why: it['fbr'] = str(why)[:20]
             elif 'hid' in it and it.get('hid') == 1 and old < 0: it.pop('hid', None)
         self._jh_save('items'); msg = '已記下'
         if it.get('k') == 'talk' and v != old and it.get('cat'):                 # V1.3.05 字幕片段：同一類 👎 比 👍 多 3 次以上 → 這類以後不剪

@@ -7968,7 +7968,7 @@ function jhMount(root){jhCss();JH.root=root;{const e=document.getElementById("nf
   if(jhPhone()){const m=(location.hash||"").match(/^#fxh\/(.+)$/);JH.u=m?decodeURIComponent(m[1]):"";}
   if(JH.go){JH.u=JH.go;JH.go="";}
   if(JH.u==="__old"){jhOld();return;}
-  root.onclick=jhClick;root.oncontextmenu=jhCtx;jhDraw();jhLoad();}
+  root.onclick=jhClick;root.oncontextmenu=jhCtx;root.onsubmit=e=>{const f=e.target.closest(".jhSrch");if(!f)return;e.preventDefault();jhSearch(f.q.value.trim());};jhDraw();jhLoad();}
 /* V1.4.69 🎤 長按主播（電腦按右鍵）：勾「唱歌」（最多 10 位）；跳舞全部主播都有 */
 /* V1.4.70 歌曲卡圖示：✔ 歌詞庫對到、❓ 未知歌曲、🎧 背景原唱、✏ 你改過 */
 function jhSgIc(x){return x.ed?"✏":x.bg?"🎧":(x.song&&x.sc!==0)?(x.unk?"❓":"✔"):"❓";}
@@ -8019,6 +8019,7 @@ function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();if(JH
 <div class="jhSt">${jhStatus(d)}</div>`+jhHlPanel();
   if(!d){R.innerHTML=h+"</div>";return;}
   const HM=jhHlByU(),seenU={};
+  h+=`<form class="jhSrch" style="display:flex;gap:6px;margin:6px 0"><input name="q" placeholder="🔍 搜尋精彩：主播、歌名、講到的話…（空白＝全部）" value="${jhE(JH.sq||"")}" style="flex:1;min-width:0;padding:8px 12px;border-radius:12px;border:1px solid rgba(140,150,165,.4);background:transparent;color:inherit;font:inherit"><button class="jhBtn">搜尋</button></form>`;   /* V1.4.80 */
   h+=`<div class="jhGrid" style="margin:8px 0 4px"><button class="jhC jhFavC" data-ja="favs"><span class="jhAv"><i style="background:linear-gradient(135deg,#ffd166,#ff8a3d);color:#3a2300">⭐</i></span><span class="jhNm">最愛</span><small>${d.favn?d.favn+" 段":"還沒有"}</small></button></div>`;   /* V1.4.56 */
   for(const g of d.groups||[]){(g.rows||[]).forEach(r=>{seenU[r.u]=1;});const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);
     h+=`<div class="jhGH"><i style="background:${G[1]}">${G[0]}</i><span>${G[2]}</span><small>${(g.rows||[]).length} 位${nw?` · 新的 ${nw} 支`:""}</small></div>`;
@@ -8027,12 +8028,14 @@ function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();if(JH
     h+=`<div class="jhGH"><i style="background:#ffd27a">✨</i><span>其他等級、有精選跳舞的主播</span><small>${ex.length} 位</small></div><div class="jhGrid">${ex.map(u=>{const L=HM[u],nn=L.filter(x=>!x.seen).length;return `<button class="jhC${nn?" nw":""}" data-ju="${jhE(u)}">${jhAvHtml(u,L[0].name,false,nn)}<span class="jhNm">${jhE(L[0].name||u)}</span><small class="jhHn">✨ ${L.length} 段</small></button>`;}).join("")}</div>`;}}
   R.innerHTML=h+`<div class="jhSt" style="margin-top:14px">S：主播下播後，用手機錄屏那邊的影片，把 ${(d.cfg||{}).s_min||100} 鑽以上的禮物前後剪下來（12 秒內連著送的併成一段）。A／AD／AS：不看禮物，找「站起來、全身在動」的段落整段剪下來（至少 ${(d.cfg||{}).min_len||40} 秒，不限長度）。錄影優先：電腦忙、搬檔中、C 槽吃緊就先等。</div></div>`;}
 /* V1.4.56 ⭐ 最愛：所有主播的最愛片段放一起（不分等級）；預設最近加的在前面，可改成照直播時間 */
+/* V1.4.80 🔍 搜尋結果＝跟 ⭐ 最愛一樣的一格一格（借用最愛的畫面） */
+async function jhSearch(q){JH.sq=q;if(!q){JH.fv=null;jhDraw();return;}JH.fv={L:null,q};jhFavDraw();const j=await jhGet("/api/pc/jh/search?q="+encodeURIComponent(q));if(!JH.fv||JH.fv.q!==q)return;JH.fv.L=(j&&j.ok&&j.items)||[];jhFavDraw();}
 async function jhFavs(){JH.fv={L:null};jhFavDraw();const j=await jhGet("/api/pc/jh/favs");if(!JH.fv)return;JH.fv.L=(j&&j.ok&&j.items)||[];jhFavDraw();}
 function jhFavL(){const L=((JH.fv&&JH.fv.L)||[]).slice();if(JH.fvs==="t")L.sort((a,b)=>((+b.t0||0)+(+b.t||0))-((+a.t0||0)+(+a.t||0)));return L;}
 function jhFavDraw(){const R=JH.root;if(!R||!JH.fv)return;const L=jhFavL();
-  let h=`<div class="jhW"><div class="jhTop"><button class="jhBtn" data-ja="favback">←</button><b>⭐ 最愛</b><small style="opacity:.7">${JH.fv.L?L.length+" 段":"讀取中…"}</small><span class="jhGrow"></span><button class="jhBtn" data-ja="favsort">${JH.fvs==="t"?"排序：直播時間（新→舊）":"排序：最近加的在前"}</button>${L.length?`<button class="jhBtn on" data-ja="favall">▶ 全部連播</button>`:""}</div>`;
-  if(JH.fv.L&&!L.length)h+=`<div class="jhSt">還沒有最愛：看精華時按 ☆，那一段就會放到這裡。</div>`;
-  h+=`<div class="jhCl">`+L.map((x,k)=>{const t=x.t0?new Date(((+x.t0)+(+x.t||0))*1000):null;return `<button class="jhK" data-jfv="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">⭐ ${jhE(x.name||x.u||"")}</span><span class="tx" style="display:block;padding:4px 8px;font-size:12px">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:""} · ${jhT(x.trim?x.trim[1]-x.trim[0]:x.d)}</span></button>`;}).join("")+`</div></div>`;
+  const SQ=JH.fv.q;let h=`<div class="jhW"><div class="jhTop"><button class="jhBtn" data-ja="favback">←</button><b>${SQ?"🔍 「"+jhE(SQ)+"」":"⭐ 最愛"}</b><small style="opacity:.7">${JH.fv.L?L.length+" 段":"讀取中…"}</small><span class="jhGrow"></span><button class="jhBtn" data-ja="favsort">${JH.fvs==="t"?"排序：直播時間（新→舊）":"排序：最近加的在前"}</button>${L.length?`<button class="jhBtn on" data-ja="favall">▶ 全部連播</button>`:""}</div>`;
+  if(JH.fv.L&&!L.length)h+=SQ?`<div class="jhSt">找不到「${jhE(SQ)}」。目前搜的是主播名、歌名、有趣的話、備註和片段裡的字幕；用 AI 看畫面找（例如「穿白衣服」）下一版加。</div>`:`<div class="jhSt">還沒有最愛：看精華時按 ☆，那一段就會放到這裡。</div>`;
+  h+=`<div class="jhCl">`+L.map((x,k)=>{const t=x.t0?new Date(((+x.t0)+(+x.t||0))*1000):null;return `<button class="jhK" data-jfv="${k}"><img class="th" loading="lazy" alt="" src="${jhAB()}/api/pc/jh/th?id=${x.id}" onerror="this.style.visibility='hidden'"><span class="tg">${SQ?"":"⭐ "}${jhE(x.name||x.u||"")}${x.song?" · 🎤"+jhE(x.song):""}</span>${x.hit?`<small style="display:block;padding:0 8px;opacity:.7;font-size:11px">…${jhE(x.hit)}…</small>`:""}<span class="tx" style="display:block;padding:4px 8px;font-size:12px">${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:""} · ${jhT(x.trim?x.trim[1]-x.trim[0]:x.d)}</span></button>`;}).join("")+`</div></div>`;
   R.innerHTML=h;}
 function jhDrawUser(){const R=JH.root,d=JH.ud,u=JH.u;const name=d?d.name:u,g=d?d.g:"";const G=JHG[g]||[g,"#888",""];
   let all=[];(d&&d.sessions||[]).forEach(s=>s.items.forEach(x=>all.push(x)));JH.L=all;const nw=all.filter(x=>!x.seen).length;
@@ -8107,7 +8110,7 @@ function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[dat
   if(a==="sghelp"){jhPopAt(b,`<b style="display:block;margin-bottom:6px">🎤 歌曲卡圖示</b>✔ 歌詞庫對到歌名<br>❓ 有在唱，但查不到歌名（可長按補）<br>🎧 可能是背景放原唱，不是主播唱<br>✏ 你改過歌名<br>📝 有備註　⭐ 最愛<br><small style="opacity:.7">長按（電腦右鍵）歌曲卡：改歌名、備註、最愛、複製、標不是主播唱的</small>`);return;}
   if(a==="mdd"||a==="mds"){JH.md=JH.md||{d:true,s:true};const k=a==="mdd"?"d":"s";JH.md[k]=!JH.md[k];if(!JH.md.d&&!JH.md.s)JH.md[k==="d"?"s":"d"]=true;jhDraw();return;}
   if(a==="sgset"){const on=!(JH.ud&&JH.ud.sing);jhPost("/api/pc/jh/sing",{u:JH.u,on}).then(j=>{if(j&&j.ok&&JH.ud)JH.ud.sing=on;if(typeof toast==="function")toast((j&&j.message)||"");jhDraw();});return;}
-  if(a==="favs"){jhFavs();return;}if(a==="favback"){JH.fv=null;jhDraw();return;}if(a==="favsort"){JH.fvs=JH.fvs==="t"?"":"t";jhFavDraw();return;}if(a==="favall"){const L=jhFavL();if(L.length){JH.L=L;JH.auto=true;jhOpen(0);}return;}
+  if(a==="favs"){jhFavs();return;}if(a==="favback"){JH.fv=null;JH.sq="";jhDraw();return;}if(a==="favsort"){JH.fvs=JH.fvs==="t"?"":"t";jhFavDraw();return;}if(a==="favall"){const L=jhFavL();if(L.length){JH.L=L;JH.auto=true;jhOpen(0);}return;}
   if(a==="back"){JH.us="";if(jhPhone())location.hash="#fxh";else{JH.u="";JH.ud=null;jhDraw();jhLoad(true);}}
   else if(a==="old"){if(jhPhone())location.hash="#fxh/__old";else{JH.u="__old";jhOld();}}
   else if(a==="playall"){jhOpen(0);}
@@ -8156,8 +8159,9 @@ function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.l
     else if(k==="del"){const x=JH.L[JH.i];if(!x)return;if(!confirm("刪掉這一段？\n判斷沒錯、只是不想留用這個（不算 👎，AI 不會變嚴）。\n片段檔會刪掉，不能復原。"))return;
       jhPost("/api/pc/jh/del",{id:x.id}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});JH.L.splice(JH.i,1);((JH.ud&&JH.ud.sessions)||[]).forEach(s=>{s.items=s.items.filter(y=>y!==x);});if(JH.L.length)jhOpen(Math.min(JH.i,JH.L.length-1));else jhClose();}
     else if(k==="fv"){const x=JH.L[JH.i];if(!x)return;const v=x.fav?0:1;x.fav=v?1:0;if(v&&!x.fb)x.fb=1;jhFbBtn(V,x);jhPost("/api/pc/jh/fav",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});}
-    else if(k==="up"||k==="dn"){const x=JH.L[JH.i];if(!x)return;const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);x.fb=v;
-      jhPost("/api/pc/jh/fb",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});jhFbBtn(V,x);if(v<0){JH.L.splice(JH.i,1);if(!JH.L.length){jhClose();jhLoad(true);}else jhOpen(Math.min(JH.i,JH.L.length-1));}}};
+    else if(k==="up"||k==="dn"){const x=JH.L[JH.i];if(!x)return;const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);
+      if(v<0&&!b.dataset.why){jhWhy(b,w=>{b.dataset.why=w;b.click();delete b.dataset.why;});return;}x.fb=v;
+      jhPost("/api/pc/jh/fb",{id:x.id,v,why:b.dataset.why||""}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});jhFbBtn(V,x);if(v<0){JH.L.splice(JH.i,1);if(!JH.L.length){jhClose();jhLoad(true);}else jhOpen(Math.min(JH.i,JH.L.length-1));}}};
     let sy=0;V.addEventListener("touchstart",e=>{sy=e.touches[0].clientY;},{passive:true});V.addEventListener("touchend",e=>{const dy=e.changedTouches[0].clientY-sy;if(Math.abs(dy)>90&&e.target.tagName!=="BUTTON"){jhOpen(JH.i+(dy<0?1:-1));}},{passive:true});
     if(jhPhone()){try{history.pushState({jhv:1},"");}catch(e){}window.addEventListener("popstate",jhPop);}}
   const x=L[JH.i],vd=V.querySelector("video");let yf=V.querySelector("iframe.jhYt");if(yf)yf.remove();
@@ -8205,7 +8209,9 @@ function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length
         jhPost("/api/pc/jh/del",{id:x.id}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);
         if(jhSPieces(s2).length)jhSOpen(S.SS,S.si,g);else if(S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);else jhClose();}
       else if(k==="fv"&&x){const v=x.fav?0:1;x.fav=v?1:0;if(v&&!x.fb)x.fb=1;jhSFb();jhPost("/api/pc/jh/fav",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});}
-      else if((k==="up"||k==="dn")&&x){const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);x.fb=v;jhPost("/api/pc/jh/fb",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});
+      else if((k==="up"||k==="dn")&&x){const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);
+        if(v<0&&!b.dataset.why){jhWhy(b,w=>{b.dataset.why=w;b.click();delete b.dataset.why;});return;}
+        x.fb=v;jhPost("/api/pc/jh/fb",{id:x.id,v,why:b.dataset.why||""}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});
         if(v<0){const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);jhSOpen(S.SS,S.si,g);}else jhSFb();}};
     const tr=V.querySelector(".jsTr"),bub=V.querySelector(".jsBub");let td=null;   /* V1.4.56 按住進度條拖：上面泡泡寫「第幾段・幾秒」，放開才跳；滑鼠移過去也會顯示 */
     const at=e=>{const S=JH.S,r=tr.getBoundingClientRect(),f=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),[z0,z1]=jhSRange();return [f,z0+f*(z1-z0)];};
@@ -8257,6 +8263,14 @@ function jhSSwipe(V){const G=V.querySelector(".jsG"),box=V.querySelector(".vbSwp
   const end=()=>{const w=g;g=null;if(w)box.style.display="none";return w;};
   G.addEventListener("pointerup",e=>{if(!g||e.pointerId!==g.id)return;const w=end();if(!w.on){if(vd.paused)vd.play().catch(()=>{});else vd.pause();return;}jhSGo(w.base+w.acc,w.play);});
   G.addEventListener("pointercancel",()=>{const w=end();if(w&&w.on&&w.play)vd.play().catch(()=>{});});}
+/* V1.4.80 👎 先問原因（點一下就好、不用打字）；判斷沒錯只是不想留 → 用 🗑 */
+function jhWhy(btn,cb){document.querySelectorAll(".jhWhy").forEach(x=>x.remove());const P=document.createElement("div");P.className="jhWhy";
+  P.style.cssText="position:fixed;z-index:2147483600;left:50%;bottom:90px;transform:translateX(-50%);background:#1c2230;color:#fff;border:1px solid #3a4560;border-radius:14px;padding:10px;box-shadow:0 8px 30px #000a;width:min(92vw,420px)";
+  const O=[["seat","🪑 坐著晃，不是跳"],["fx","✨ 特效／濾鏡在動"],["notdance","🙅 不是跳舞（別的動作）"],["notme","👥 不是主播本人"],["cam","📺 鏡頭晃、畫面切換"],["other","❔ 其他原因"]];
+  P.innerHTML=`<b style="display:block;margin:0 0 6px">👎 哪裡判斷錯了？</b><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${O.map(o=>`<button data-w="${o[0]}" style="padding:9px 8px;border-radius:10px;border:1px solid #3a4560;background:#252d3d;color:#fff;font:inherit;text-align:left">${o[1]}</button>`).join("")}</div>
+  <div style="display:flex;gap:6px;margin-top:8px"><button data-w="del" style="flex:1;padding:8px;border-radius:10px;border:1px solid #6b7280;background:transparent;color:#fff;font:inherit">判斷沒錯，只是不想留 → 🗑 刪除</button><button data-w="x" style="padding:8px 12px;border-radius:10px;border:1px solid #6b7280;background:transparent;color:#fff;font:inherit">取消</button></div>`;
+  document.body.appendChild(P);P.onclick=e=>{const b=e.target.closest("[data-w]");if(!b)return;const w=b.dataset.w;P.remove();if(w==="x")return;
+    if(w==="del"){const V=btn.closest("#jhV");const d=V&&V.querySelector('[data-jv="del"]');if(d)d.click();return;}cb(w);};}
 function jhFbBtn(V,x){{const f=V.querySelector('[data-jv="fv"]');if(f){f.textContent=x.fav?"⭐":"☆";f.classList.toggle("on",!!x.fav);}}const d=x.k==="dance"||x.k==="talk";V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});const u=V.querySelector('[data-jv="up"]'),n=V.querySelector('[data-jv="dn"]');if(u)u.classList.toggle("on",x.fb>0);if(n)n.classList.toggle("on",x.fb<0);}
 function jhPop(){if(document.getElementById("jhV"))jhClose(true);}
 function jhClose(fromPop){const V=document.getElementById("jhV");JH.S=null;document.removeEventListener("keydown",jhSKey,true);if(V){try{V.querySelector("video").pause();}catch(e){}V.remove();}document.body.classList.remove("jhvOn");window.removeEventListener("popstate",jhPop);
