@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.92"
+APP_VERSION = "1.4.93"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13448,6 +13448,7 @@ class MainWindow(QMainWindow):
         L = [(float(x[0]), float(x[1]), str(x[2])) for x in (sub or []) if a - 2 <= float(x[0]) <= b + 2 and str(x[2]).strip()]
         first = L[0][2][:40] if L else ''
         Z = [z for z in (self._jh_sing_norm(x[2]) for x in L) if len(z) >= 4]
+        self.__dict__['_sing_last'] = {'n': len(Z), 'nc': 0, 'bn': '', 'bs': 0}   # V1.4.93 查歌名的證據（這段字幕幾句、找到幾個候選、最像哪首幾成）
         if len(Z) < 2: return ('', '', first, 1)
         cand = sorted({x[2].strip() for x in L if len(self._jh_sing_norm(x[2])) >= 5}, key=lambda s_: -len(s_))
         C = {}; CH = self.__dict__.setdefault('_sing_qc', {})
@@ -13475,6 +13476,7 @@ class MainWindow(QMainWindow):
             sc = hit / len(Z)
             if best is None or sc > best[2]: best = (nm, art, sc)
         if len(CH) > 3000: CH.clear()
+        self.__dict__['_sing_last'] = {'n': len(Z), 'nc': len(C), 'bn': (best[0] + ' / ' + best[1]) if best else '', 'bs': round(best[2], 2) if best else 0, 'q': [q[:20] for q in cand[:2]]}
         if not best or best[2] < 0.3: return ('', '', first, 1)
         try: nm_, art_ = _s2tw(best[0]), _s2tw(best[1])                        # 網易雲是簡體 → 轉繁體顯示
         except Exception: nm_, art_ = best[0], best[1]
@@ -13496,7 +13498,7 @@ class MainWindow(QMainWindow):
                 I = self._jh_load('items', {}); it = I.get(x.get('id'))
                 if not it or it.get('ed'): continue
                 if nm_: it['song'] = nm_; it['art'] = art; got += 1
-                it['unk'] = unk if nm_ else 1; it['nmv'] = 2
+                it['unk'] = unk if nm_ else 1; it['nmv'] = 2; it['nd'] = dict(self.__dict__.get('_sing_last') or {})
                 if tx and not it.get('tx'): it['tx'] = tx
             self._jh_save('items')
         S['sing_msg'] = f'🎤 #{sid} 歌名查完：{got}／{n} 首查到' if n else ''
@@ -13550,7 +13552,7 @@ class MainWindow(QMainWindow):
                 S['cur'] = f'@{u} #{sid} 🎤 找唱歌'; ts_ = time.time()
                 try:
                     st, n = self._jh_do_sing(sid, u, t0, sub, P)
-                    if sub and st != 'wait': self._jh_sing_rename(sid, sub, t_end + 1800)
+                    if sub: self._jh_sing_rename(sid, sub, t_end + 1800)      # V1.4.93 剪到一半被叫停也先把剪好的查歌名（查歌名不用碰硬碟）
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
                 if st == 'wait': WT[sid] = time.time() + 1800; continue
             with S['lk']:
@@ -46473,12 +46475,18 @@ exit /b 1
                     if st == 'wait':                                            # V1.4.89 剪到一半被叫停（電腦忙／空間不夠）→ 不記成做完，下一輪接著剪
                         try: why_ = self._jh_why_not() or '硬碟空間不夠'
                         except Exception: why_ = '?'
-                        say(0, f'⑥ 剪了 {n} 首先停：{why_}（不記成做完，等一下自己接著剪）'); return
+                        say(0, f'⑥ 剪了 {n} 首先停：{why_}（不記成做完，等一下自己接著剪）')
+                        if sub:
+                            say(1, f'⑦ 先幫剪好的查歌名（字幕 {len(sub)} 句）'); nq_, ng_ = self._jh_sing_rename(sid, sub); say(1 if ng_ else 0, f'⑦ 查了 {nq_} 首，查到 {ng_} 首')
+                        else: say(0, '⑦ 這場還沒有字幕 → 沒辦法查歌名（已排全速轉字幕）')
+                        return
                     with self._jh_S()['lk']:
                         SD = self._jh_load('sdone', {}); SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u, 'av': APP_VERSION, 'sec': round(time.time() - t1, 1), 'force': 1}
                         dg_ = (self.__dict__.get('_sing_dg') or {}).pop(sid, None)
                         if dg_: SD[str(sid)]['dg'] = dg_
                     self._jh_save('sdone')
+                    if sub: nq_, ng_ = self._jh_sing_rename(sid, sub); say(1 if ng_ else 0, f'⑦ 查歌名：字幕 {len(sub)} 句，查了 {nq_} 首、查到 {ng_} 首')
+                    else: say(0, '⑦ 這場還沒有字幕 → 沒辦法查歌名')
                     say(1 if n else 0, f'⑥ 重找完：{n} 首（花 {time.time() - t1:.0f} 秒）' + ('' if n else ' ← 切出的段落有，卻 0 首 → 看「唱歌失敗」紀錄' if segs else ''))
             except Exception as ex: say(0, f'出錯：{ex}')
             finally: R['run'] = 0; R['end'] = round(time.time()); self._jh_log(f"🧪 #{sid} 唱歌單場強制重跑：" + ' ｜ '.join(x[1] for x in R['steps'])[:900])
@@ -46526,7 +46534,7 @@ exit /b 1
             else: r['ai'] = None
             sv = SD.get(str(sid))
             r['sing'] = dict(sv) if sv else None
-            r['songs'] = [{'song': x.get('song') or '', 'art': x.get('art') or '', 't': x.get('t'), 'd': x.get('d'), 'unk': bool(x.get('unk')), 'bg': bool(x.get('bg'))} for x in I.values() if x.get('k') == 'sing' and int(x.get('sid') or 0) == sid and not x.get('del')][:40]
+            r['songs'] = [{'song': x.get('song') or '', 'art': x.get('art') or '', 't': x.get('t'), 'd': x.get('d'), 'unk': bool(x.get('unk')), 'bg': bool(x.get('bg')), 'nd': x.get('nd'), 'ed': bool(x.get('ed'))} for x in I.values() if x.get('k') == 'sing' and int(x.get('sid') or 0) == sid and not x.get('del') and not x.get('hid')][:60]
             st = []
             if now_.get('sid') == sid: st.append('▶ 3060 正在聽：' + str(S.get('ai_cur') or ''))
             elif sid in qs: st.append(f'⏳ AI 排隊第 {qs.index(sid) + 2} 個')
