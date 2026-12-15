@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.76"
+APP_VERSION = "1.4.77"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13285,6 +13285,7 @@ class MainWindow(QMainWindow):
             L.append(u)
         CF['sing_users'] = L; self._jh_save('cfg')
         if on:                                                                  # V1.4.74 剛勾的：最近幾天的場次重新聽一次（AI 帶 --sing 重看；剪過的不重剪）
+            CF['ai_pri'] = [u] + [x for x in (CF.get('ai_pri') or []) if x != u][:9]   # V1.4.77 唱歌的主播排最前面先做
             try:
                 D = self._jh_load('done', {}); SD = self._jh_load('sdone', {}); cut = time.time() - max(1, int(CF.get('days') or 3)) * 86400; n_ = 0
                 for k_, v_ in list(D.items()):
@@ -14548,6 +14549,11 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {})
         try:
             CF = self._jh_cfg()
+            if int(CF.get('sing_pri_v') or 0) < 1:                              # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
+                CF['sing_pri_v'] = 1; self._jh_save('cfg')
+                for su in list(CF.get('sing_users') or []):
+                    try: self._jh_sing_set(su, True)
+                    except Exception: pass
             if not CF.get('redo8179'):                                          # V1.4.50 使用者 12/12：「直播場次 8179 這位主播的所有場次」用新版 AI 重看（只做一次）
                 try:
                     u0 = str((self._web_db('SELECT username FROM sessions WHERE id=?', (8179,)) or [['']])[0][0] or '')
