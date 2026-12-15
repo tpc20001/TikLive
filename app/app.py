@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.77"
+APP_VERSION = "1.4.78"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13434,8 +13434,13 @@ class MainWindow(QMainWindow):
             try: sub = self._stt_sub(sid).get('segs') or []
             except Exception: sub = []
             P = self._jh_sing_ai(sid)                                           # V1.4.72 以 AI 為主、字幕只當參考
-            if not P and self._hlp_base() and time.time() - te < 2 * 86400:   # 3060 的 AI 還沒看完這場 → 等
-                WT[sid] = time.time() + 1800; continue
+            if not P and self._hlp_base():                                      # V1.4.78 沒有 AI 唱歌結果就不判斷（以前超過 2 天會改用字幕硬找 → 找不到就記成做完了）
+                try:
+                    A0 = self._jh_ai_load(sid)
+                    if A0 and A0.get('files') and not any((R0.get('sg') or {}).get('p') for R0 in A0['files'].values()):
+                        self._jh_ai_p(sid).unlink()                             # 舊的 AI 結果沒有聽唱歌 → 拿掉，讓 3060 帶 --sing 重看
+                except Exception: pass
+                WT[sid] = time.time() + 1800; S['sing_wait'] = S.get('sing_wait', 0) + 1; continue
             if not sub and not P:
                 if time.time() - te < 3 * 86400: WT[sid] = time.time() + 3600; continue
                 st, n = 'none', 0
@@ -13450,6 +13455,10 @@ class MainWindow(QMainWindow):
 
     def _jh_do_sing(self, sid, u, t0, sub, P=None):
         if P:                                                                   # V1.4.72 AI 切歌、字幕查歌名（兩句以上一致才 ✔）
+            try:
+                mx = max(p_[1] for p_ in P); hi = sum(1 for p_ in P if p_[1] >= 0.35)
+                self._jh_log(f'🎤 #{sid} @{u}：AI 聽了 {len(P) * 5 // 60} 分鐘，唱歌機率最高 {mx:.2f}、超過門檻 {hi * 5 // 60} 分鐘')
+            except Exception: pass
             segs = []
             for a, b, sc in self._jh_sing_segs(P):
                 nm_, art, tx, unk = self._jh_sing_name(sub, a, b)
@@ -13459,8 +13468,21 @@ class MainWindow(QMainWindow):
         try: rng = self._hist_ranges(sid)
         except Exception: rng = []
         files = {Path(str(p)).name: Path(str(p)) for p in (self._vb_index().get(int(sid)) or [])}
-        if not rng or any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng): return ('none', 0)
-        ff = self._experiment_ffmpeg(); n = 0; od = None; have = self._jh_keys(sid)
+        have = self._jh_keys(sid)
+        if not rng or any(nm not in files or not str(nm).lower().endswith('.mp4') for _a, _b, nm, _o in rng):
+            n = 0                                                               # V1.4.78 原檔刪了：用 YouTube 那支的時間（點了從 YouTube 那一秒播）
+            A0 = self._jh_ai_load(sid) or {}
+            for a, b, nm_, art, tx, unk, aisc, bg in segs:
+                if f's{int(a)}' in have: n += 1; continue
+                for R0 in (A0.get('files') or {}).values():
+                    y_ = R0.get('yt') or {}; ra = float(y_.get('ra') or 0)
+                    if y_.get('vid') and ra - 1 <= a <= ra + float(R0.get('dur') or 0):
+                        s0 = max(0, int(a - ra))
+                        self._jh_add({'k': 'sing', 'u': u, 'sid': int(sid), 't': round(a, 1), 'd': round(b - a, 1), 'f': f"yt:{y_['vid']}@{s0}", 'song': nm_, 'art': art, 'tx': tx, 'unk': unk, 'aisg': aisc,
+                                      'bg': 1 if bg else 0, 'key': f's{int(a)}', 'src': 'yt', 'ytv': {'id': y_['vid'], 's': s0, 'e': s0 + int(b - a) + 1}}); n += 1
+                        break
+            return ('done' if n or not segs else 'none', n)
+        ff = self._experiment_ffmpeg(); n = 0; od = None
         for a, b, nm_, art, tx, unk, aisc, bg in segs:
             if f's{int(a)}' in have: n += 1; continue
             if self._jh_why_not(): return ('wait', n)
@@ -14519,10 +14541,11 @@ class MainWindow(QMainWindow):
         D = self._jh_load('done', {}); S = self._jh_S(); nohlp = S.get('nohlp', set()); out = []
         try: VB = self._vb_index() or {}
         except Exception: VB = {}
+        SGU = set(self._jh_cfg().get('sing_users') or [])                         # V1.4.78 勾唱歌的主播不管哪一級都要讓 AI 聽（那位 AS 之前被擋掉）
         for k, v in D.items():
             try: sid = int(k)
             except Exception: continue
-            if v.get('g') not in ('S', 'A', 'AD') or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue   # V1.4.59 使用者 12/13：快被刪的 S／A／AD 都補（其他等級不用）
+            if (v.get('g') not in ('S', 'A', 'AD') and str(v.get('u') or '') not in SGU) or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue   # V1.4.59 使用者 12/13：快被刪的 S／A／AD 都補（其他等級不用）
             if self._jh_ai_p(sid).exists(): continue                          # V1.4.40 使用者：以前的 AD 全部拿來給 AI 看（不限 30 天，影片還在就補）
             fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
             has = bool(fs) and all(f.exists() for f in fs)
@@ -14549,8 +14572,12 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {})
         try:
             CF = self._jh_cfg()
+            if int(CF.get('sing_pri_v') or 0) < 2:                              # V1.4.78 之前用字幕硬找、找不到就記成做完的場次 → 重來（這次等 AI）
+                SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
+                for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
+                self._jh_save('sdone'); CF['sing_pri_v'] = 0
             if int(CF.get('sing_pri_v') or 0) < 1:                              # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
-                CF['sing_pri_v'] = 1; self._jh_save('cfg')
+                CF['sing_pri_v'] = 2; self._jh_save('cfg')
                 for su in list(CF.get('sing_users') or []):
                     try: self._jh_sing_set(su, True)
                     except Exception: pass
