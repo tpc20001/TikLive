@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.75"
+APP_VERSION = "1.4.76"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -44082,7 +44082,18 @@ $r | ConvertTo-Json -Depth 4 -Compress
                 except Exception: pass
         try: self._ui_call.emit(self._cu_paint)
         except Exception: pass
+        if R.get('newer') and not R.get('skipped') and not R.get('need_shell') and self._cu_auto() and not manual:   # V1.4.76 使用者 12/15：完整版也自動套用熱更新（不換 EXE、不中斷錄影）
+            try:
+                rr = self._cu_update(False)
+                self._wd_log(f"☁ 自動熱更新到 V{R['info']['version']}：{rr.get('message', '')}")
+            except Exception as ex:
+                try: self._wd_log(f'☁ 自動熱更新沒成功：{ex}')
+                except Exception: pass
         return R
+
+    def _cu_auto(self):
+        try: return self.cfg('upd.auto_apply') is not False
+        except Exception: return True
 
     def _cu_loop(self):
         st = self._cu_state()
@@ -44096,7 +44107,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                         if self.cfg('upd.cloud_on'): self._cu_check()
                     except Exception: pass
                     t0 = time.time()
-                    while time.time() - t0 < 6 * 3600 and not _app_closing(): time.sleep(20)
+                    while time.time() - t0 < (1800 if self._cu_auto() else 6 * 3600) and not _app_closing(): time.sleep(20)   # V1.4.76 自動套用時每 30 分鐘看一次
             finally: st['loop'] = False
         threading.Thread(target=run_, name='TikLiveCloudUpd', daemon=True).start()
 
