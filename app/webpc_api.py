@@ -1290,6 +1290,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'vb/clip/cfg': J(dict(win._clip_set_cfg(d.get('cfg') or {}), ok=True)); return True
     if name == 'vb/clip/star': J(win._clip_star(int(d.get('sid') or 0), str(d.get('f') or ''), bool(d.get('on')))); return True
     if name == 'jh/seen': ids_, on_ = list(d.get('ids') or []), d.get('on', True) is not False; _bg(win, sock, lambda: win._jh_seen_set(ids_, on_)); return True   # V1.2.80 看過了（要密碼）
+    if name == 'jh/focus': J(win._jh_focus_set(d.get('sid') or 0)); return True                                       # V1.4.91 🎯 專注模式開／關（要密碼）
     if name == 'jh/singfx': J(win._jh_sing_force(d.get('sid'))); return True                                            # V1.4.86 🧪 唱歌單場強制重跑（要密碼）
     if name == 'jh/airedo': _bg(win, sock, lambda: win._jh_ai_redo_user(d.get('u'))); return True                         # V1.4.50 這位用最新版 AI 重看（要密碼）
     if name == 'jh/trim': J(win._jh_trim(d.get('id'), d.get('a'), d.get('b'))); return True                              # V1.4.48 標出真正在跳的地方（要密碼）

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.90"
+APP_VERSION = "1.4.91"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13422,31 +13422,77 @@ class MainWindow(QMainWindow):
         for a, b, v in out: split(a, b, v)
         return [(round(a, 1), round(b, 1), round(sum(v) / len(v), 3)) for a, b, v in R if b - a >= minlen]
 
+    def _jh_sing_ne(self, q):
+        """V1.4.91 網易雲音樂用歌詞搜歌（中文歌比 lrclib 多很多；免費、不用帳號；1 秒最多 1 次）→ [(歌名, 歌手, 歌詞)]."""
+        import urllib.request, urllib.parse
+        S = self.__dict__.setdefault('_sing_s2', {}); w = 1.1 - (time.time() - float(S.get('t') or 0))
+        if w > 0: time.sleep(w)
+        S['t'] = time.time(); H = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://music.163.com/'}
+        rq = urllib.request.Request('https://music.163.com/api/search/get/web', data=urllib.parse.urlencode({'s': q, 'type': 1006, 'limit': 5, 'offset': 0}).encode(), headers=H)
+        with urllib.request.urlopen(rq, timeout=15) as r: J = json.loads(r.read().decode('utf-8', 'replace'))
+        out = []
+        for x in ((J or {}).get('result') or {}).get('songs') or []:
+            try:
+                time.sleep(0.6)
+                with urllib.request.urlopen(urllib.request.Request(f"https://music.163.com/api/song/lyric?id={int(x['id'])}&lv=1", headers=H), timeout=15) as r2: L2 = json.loads(r2.read().decode('utf-8', 'replace'))
+                ly = re.sub(r'\[[^\]]*\]', '', str(((L2 or {}).get('lrc') or {}).get('lyric') or ''))
+                if ly.strip(): out.append((str(x.get('name') or ''), '、'.join(str(a_.get('name') or '') for a_ in (x.get('artists') or [])[:2]), ly))
+            except Exception: continue
+            if len(out) >= 3: break
+        return out
+
     def _jh_sing_name(self, sub, a, b):
-        """這一段的字幕（只當參考）拿 2～3 句去查歌名；兩句以上查到同一首 → (歌名, 歌手, 第一句, 0)；只有一句 → (…, 1＝❓)；都沒有 → ('', '', 第一句, 1)."""
+        """V1.4.91 這一段的字幕 → 歌名. 使用者：字幕會聽錯，六七成的句子對得上歌詞就算. 
+        拿最長的 4 句去 lrclib、2 句去網易雲用歌詞搜歌 → 每個候選的歌詞跟這段每一句比（兩個字一組，一句有一半以上的詞組在歌詞裡＝這句對上）；
+        對上 ≥ 60% → ✔；30～60% → 先寫歌名但標 ❓；更少 → 未知. 回 (歌名, 歌手, 第一句, 0＝✔／1＝❓)."""
         L = [(float(x[0]), float(x[1]), str(x[2])) for x in (sub or []) if a - 2 <= float(x[0]) <= b + 2 and str(x[2]).strip()]
         first = L[0][2][:40] if L else ''
-        if len(L) < 3: return ('', '', first, 1)
-        cand = sorted({x[2].strip() for x in L if len(self._jh_sing_norm(x[2])) >= 6}, key=lambda s_: -len(s_))[:3]
-        votes = Counter(); info = {}
-        for q in cand:
-            try: R = self._jh_sing_lookup(q[:60])
-            except Exception: R = []
-            best = None
-            for nm, art, ly in R:
-                LY = self._jh_sing_norm(ly)
-                hit = sum(1 for x in L if (lambda z: len(z) >= 5 and any(z[k:k + 5] in LY for k in range(0, len(z) - 4, 2)))(self._jh_sing_norm(x[2])))
-                if hit >= 2 and (best is None or hit > best[2]): best = (nm, art, hit)
-            if best: k_ = self._jh_sing_norm(best[0]); votes[k_] += 1; info[k_] = best
-        if not votes: return ('', '', first, 1)
-        k_, n_ = votes.most_common(1)[0]; nm, art, _h = info[k_]
-        return (nm, art, first, 0 if n_ >= 2 else 1)
+        Z = [z for z in (self._jh_sing_norm(x[2]) for x in L) if len(z) >= 4]
+        if len(Z) < 2: return ('', '', first, 1)
+        cand = sorted({x[2].strip() for x in L if len(self._jh_sing_norm(x[2])) >= 5}, key=lambda s_: -len(s_))
+        C = {}; CH = self.__dict__.setdefault('_sing_qc', {})
+        def add(R):
+            for nm, art, ly in R or []:
+                k_ = self._jh_sing_norm(nm) + '|' + self._jh_sing_norm(art)
+                if k_ not in C: C[k_] = (nm, art, ly)
+        for q in cand[:4]:
+            k = 'l:' + q[:60]
+            if k not in CH:
+                try: CH[k] = self._jh_sing_lookup(q[:60])
+                except Exception: CH[k] = []
+            add(CH[k])
+        for q in cand[:2]:
+            k = 'n:' + q[:60]
+            if k not in CH:
+                try: CH[k] = self._jh_sing_ne(q[:60])
+                except Exception: CH[k] = []
+            add(CH[k])
+        best = None
+        for nm, art, ly in C.values():
+            LY = self._jh_sing_norm(ly); BG = {LY[k:k + 2] for k in range(len(LY) - 1)}
+            if not BG: continue
+            hit = sum(1 for z in Z if sum(1 for k in range(len(z) - 1) if z[k:k + 2] in BG) * 2 >= len(z) - 1)
+            sc = hit / len(Z)
+            if best is None or sc > best[2]: best = (nm, art, sc)
+        if len(CH) > 3000: CH.clear()
+        if not best or best[2] < 0.3: return ('', '', first, 1)
+        try: nm_, art_ = _s2tw(best[0]), _s2tw(best[1])                        # 網易雲是簡體 → 轉繁體顯示
+        except Exception: nm_, art_ = best[0], best[1]
+        return (nm_, art_, first, 0 if best[2] >= 0.6 else 1)
 
     def _jh_sing_round(self, S, t_end):
-        U = set(self._jh_cfg().get('sing_users') or [])
-        if not U: return
+        U = set(self._jh_cfg().get('sing_users') or []); fo = self._jh_focus()
+        if not U and not fo: return
         SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
-        for sid, u, g, t0, te in self._jh_sing_cands(U, SD):                   # V1.4.86 不受「最近 3 天」和評級限制（以前超過 3 天的場次永遠不會找）
+        CC = self._jh_sing_cands(U, SD)
+        if fo:                                                                  # V1.4.91 🎯 專注：只做這一場
+            CC = []
+            if str(fo) not in SD:
+                try:
+                    u0, ls, sa, ea = (self._web_db('SELECT username, live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (fo,)) or [[None] * 4])[0]
+                    t0_ = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); CC = [(fo, str(u0), '', t0_, datetime.fromisoformat(str(ea)).timestamp())]
+                except Exception: CC = []
+        for sid, u, g, t0, te in CC:                   # V1.4.86 不受「最近 3 天」和評級限制（以前超過 3 天的場次永遠不會找）
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
             try: sub = self._stt_sub(sid).get('segs') or []
@@ -13460,6 +13506,11 @@ class MainWindow(QMainWindow):
                 except Exception: pass
                 WT[sid] = time.time() + 300; S['sing_wait'] = S.get('sing_wait', 0) + 1; continue   # V1.4.85 AI 聽完 5 分鐘內就接著找（以前等 30 分）
             ts_ = time.time()
+            if P and not sub and sid == fo:                                     # V1.4.91 🎯 專注那場：等字幕轉好再找（歌名要用），不先記成做完
+                try:
+                    if sid not in self._stt_busy() and not any(int(x['sid']) == sid for x in _stt_state().get('mq2') or []): self._stt_add([sid], manual=True)
+                except Exception: pass
+                S['sing_msg'] = f'🎯 #{sid} 等字幕轉好再查歌名'; WT[sid] = time.time() + 120; continue
             if not sub and not P:
                 if time.time() - te < 3 * 86400: WT[sid] = time.time() + 3600; continue
                 st, n = 'none', 0
@@ -14115,6 +14166,10 @@ class MainWindow(QMainWindow):
                     CF_['dv4'] = 1
                 self._jh_save('items'); self._jh_save('done'); self._jh_save('cfg')
                 self._jh_log(f'跳舞改新算法（排除 PK、看是不是站起來）：舊的跳舞片段藏起來，AD {len(rs)} 場重看')
+            if self._jh_focus():                                                # V1.4.91 🎯 專注模式：只找那一場的唱歌，別的精華先停
+                try: self._jh_sing_round(S, t_end)
+                except Exception as ex: self._jh_log(f'🎤 唱歌這輪出錯：{ex}')
+                S['msg'] = f'🎯 專注 #{self._jh_focus()}：別的精華先停'; return
             try: self._jh_talk_round(S, t_end)                                   # V1.3.05 字幕裡有趣的話（S／A／AD／AS）
             except Exception as ex: self._jh_log(f'字幕片段失敗：{ex}')
             I0 = self._jh_load('items', {}); nsz = 0                             # V1.2.91 舊的補上檔案大小（首頁寫共佔多少）
@@ -14615,6 +14670,10 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {}); S['ai_why'] = ''
         try:
             CF = self._jh_cfg()
+            if not CF.get('focus91'):                                           # V1.4.91 使用者 12/15 23:58：「更新之後直接開始做 #8763，其餘的 AI 判斷通通暫停」（只做一次；畫面上可以結束）
+                CF['focus91'] = 1; self._jh_save('cfg')
+                try: self._jh_focus_set(8763)
+                except Exception as ex: self._jh_log(f'🎯 專注 #8763 沒開成：{ex}')
             if int(CF.get('sing_pri_v') or 0) == 3:                             # V1.4.90 用 #8763 真實分數調的新切歌 → 唱歌主播全部重找；舊規則切的唱歌片段藏起來（檔案留著；按過 👍／⭐ 的不動）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or []); I_ = self._jh_load('items', {})
                 with self._jh_S()['lk']:
@@ -14668,12 +14727,12 @@ class MainWindow(QMainWindow):
             HS = self._jh_sing_hold()
             if HS:                                                              # V1.4.83 唱歌試驗中：只聽那幾場，別的（含大腦）先停
                 C = [r for r in C if r[2] in HS]
-                if not C: S['ai_cur'] = S['ai_why'] = '🎤 唱歌試驗：等那幾場先看完動作'; S['ai_q'] = []; S['ai_qn'] = 0; return                       # V1.4.82 唱歌的主播（這台的、YouTube 的）都排最前面
+                if not C: S['ai_cur'] = S['ai_why'] = (f'🎯 專注 #{self._jh_focus()}：AI 已經聽過了，別的先停' if self._jh_focus() else '🎤 唱歌試驗：等那幾場先看完動作'); S['ai_q'] = []; S['ai_qn'] = 0; return                       # V1.4.82 唱歌的主播（這台的、YouTube 的）都排最前面
             def _q(i0):                                                         # V1.4.82 使用者 12/15：狀態列寫正在處理誰＋後面 3 個排隊
                 S['ai_q'] = [{'sid': r[2], 'u': r[3], 'sing': r[3] in SGU, 'src': '這台' if r[0] else 'YouTube'} for r in C[i0:i0 + 3]]
                 S['ai_qn'] = max(0, len(C) - i0)
             _q(0); S['ai_now'] = None
-            if not C:                                                           # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）
+            if not C and not self._jh_focus():                                  # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）；V1.4.91 專注時不做
                 for _i in range(20):
                     BT = self._jh_brain_todo()
                     if not BT or _app_closing() or self._hlp_jh_pending(): break
@@ -46239,10 +46298,50 @@ exit /b 1
                 out.append((int(sid), u, self._jh_grades().get(u, ''), t0, te))
         out.sort(key=lambda x: -x[4]); return out[:30]
 
+    def _jh_focus(self):
+        """V1.4.91 🎯 使用者 12/15 深夜：「只用 #8763 這一場跑，其他所有 AI 判斷通通暫停，做到一半的也取消」→ 專注的場次（0＝沒有）."""
+        try: return int(self._jh_cfg().get('focus') or 0)
+        except Exception: return 0
+
+    def _jh_focus_set(self, sid):
+        """開／關專注模式（sid＝0 關）. 開的時候：3060 上別場的 AI／看動作工作取消、這場沒字幕就馬上轉（全速）、唱歌重找."""
+        sid = int(sid or 0); CF = self._jh_cfg(); CF['focus'] = sid; self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None)
+        if not sid: self._jh_log('🎯 結束專注模式：其他 AI 判斷恢復'); return {'ok': True, 'message': '結束專注，其他場次恢復'}
+        def run():
+            n = 0
+            try:
+                I = self._hlp_ping(fresh=True) or {}
+                for j in I.get('jobs') or []:
+                    m_ = re.search(r'#(\d+)', str(j.get('label') or ''))
+                    if j.get('k') in ('ai', 'aiurl', 'jh', 'emb') and j.get('st') in ('wait', 'run') and not (m_ and int(m_.group(1)) == sid):
+                        try: self._hlp_http('helper/cancel', data={'id': j.get('jid')}, timeout=15); n += 1
+                        except Exception: pass
+            except Exception: pass
+            try:
+                if not (self._stt_sub(sid).get('segs') or []): self._stt_add([sid], manual=True); self._jh_log(f'🎯 #{sid} 還沒有字幕 → 全速轉字幕（唱歌查歌名要用）')
+            except Exception as ex: self._jh_log(f'🎯 #{sid} 排轉字幕失敗：{ex}')
+            try:
+                with self._jh_S()['lk']: self._jh_load('sdone', {}).pop(str(sid), None)
+                self._jh_save('sdone'); self._jh_S().setdefault('swt', {}).pop(sid, None)
+            except Exception: pass
+            self._jh_log(f'🎯 專注模式：只做 #{sid}，其他 AI 判斷暫停（取消 3060 上 {n} 個別場的工作）')
+        threading.Thread(target=run, name='TikLiveFocus', daemon=True).start()
+        return {'ok': True, 'message': f'🎯 只做 #{sid}，其他 AI 判斷暫停'}
+
     def _hlp_ai_sing_cands(self):
         """V1.4.87 使用者 12/15：按了重看／強制重跑的唱歌主播場次要馬上插隊. 以前 YouTube 那份清單一天才整理一次 → 剛拿掉 AI 結果的場次要等到明天才排得到.
         現在每次都直接查：唱歌主播各自最近 6 場，沒有 AI 結果（或舊結果沒聽唱歌）的 → [(local, t, sid, u, fs)]，這台有 MP4 用這台的，不然用 YouTube."""
         SGU = list(self._jh_cfg().get('sing_users') or []); out = []
+        fo = self._jh_focus()
+        if fo:                                                                  # V1.4.91 🎯 專注：只看這一場（還沒聽唱歌才排）
+            A = self._jh_ai_load(fo)
+            if A and A.get('files') and any((F.get('sg') or {}).get('p') for F in A['files'].values()): return out
+            try:
+                u0 = str((self._web_db('SELECT username FROM sessions WHERE id=?', (fo,)) or [['']])[0][0] or '')
+                fs = [Path(str(p_)) for p_ in ((self._vb_index() or {}).get(fo) or []) if str(p_).lower().endswith('.mp4')]
+                if u0 and fs and all(f.exists() for f in fs): out.append((True, float(fo), fo, u0, fs))
+            except Exception: pass
+            return out
         if not SGU: return out
         try: VB = self._vb_index() or {}
         except Exception: VB = {}
@@ -46409,11 +46508,13 @@ exit /b 1
             fx = (self.__dict__.get('_sing_fx') or {}).get(sid)
             if fx: r['fx'] = {'run': fx.get('run'), 't': fx.get('t'), 'end': fx.get('end'), 'steps': list(fx.get('steps') or []), 'csv': fx.get('csv'), 'wav': fx.get('wav')}
             out.append(r)
-        return {'ok': True, 'u': u, 'redo_t': (CF.get('redo_t') or {}).get(u), 'av': APP_VERSION, 'aiv': ((self._hlp_ping() or {}).get('ai') or {}).get('ver') if self._hlp_base() else '', 'sess': out}
+        return {'ok': True, 'u': u, 'focus': self._jh_focus(), 'smsg': str(self._jh_S().get('sing_msg') or ''), 'redo_t': (CF.get('redo_t') or {}).get(u), 'av': APP_VERSION, 'aiv': ((self._hlp_ping() or {}).get('ai') or {}).get('ver') if self._hlp_base() else '', 'sess': out}
 
     def _jh_sing_hold(self):
         """V1.4.83 使用者 12/15：「我要先確認唱歌能不能用，其他先跑了之後又要重跑」→ 唱歌主播最近 3 場還沒做完（看動作或 AI 聽歌）時，
         3060 只做這幾場、別的先停（錄影照常）. 回還沒做完的 sid set（空＝沒有擋）. 1 分鐘快取."""
+        fo = self._jh_focus()
+        if fo: return {fo}                                                      # V1.4.91 🎯 專注模式：只做這一場
         c = self.__dict__.get('_jh_shc')
         if c and time.time() - c[0] < 60: return c[1]
         H = set()
