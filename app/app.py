@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.88"
+APP_VERSION = "1.4.89"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -46325,6 +46325,10 @@ exit /b 1
                     try: sub = self._stt_sub(sid).get('segs') or []
                     except Exception: sub = []
                     t1 = time.time(); st, n = self._jh_do_sing(sid, u, t0, sub, P)
+                    if st == 'wait':                                            # V1.4.89 剪到一半被叫停（電腦忙／空間不夠）→ 不記成做完，下一輪接著剪
+                        try: why_ = self._jh_why_not() or '硬碟空間不夠'
+                        except Exception: why_ = '?'
+                        say(0, f'⑥ 剪了 {n} 首先停：{why_}（不記成做完，等一下自己接著剪）'); return
                     with self._jh_S()['lk']:
                         SD = self._jh_load('sdone', {}); SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u, 'av': APP_VERSION, 'sec': round(time.time() - t1, 1), 'force': 1}
                         dg_ = (self.__dict__.get('_sing_dg') or {}).pop(sid, None)
