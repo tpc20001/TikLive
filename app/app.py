@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.97"
+APP_VERSION = "1.4.98"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14785,6 +14785,13 @@ class MainWindow(QMainWindow):
                 S['ai_qn'] = max(0, len(C) - i0)
             _q(0); S['ai_now'] = None
             if not C and not self._jh_focus():                                  # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）；V1.4.91 專注時不做
+                for _i in range(20):                                            # V1.4.98 ✂ 初剪片段先
+                    ET_ = self._jh_ed_todo()
+                    if not ET_ or _app_closing() or self._hlp_jh_pending(): break
+                    S['ai_now'] = {'edit': 1, 'n': len(ET_)}
+                    try:
+                        if self._jh_ed_one(ET_[0]) is None: return
+                    except Exception as ex: self._jh_log(f'✂ 初剪這支沒成功：{ex}'); break
                 for _i in range(20):
                     BT = self._jh_brain_todo()
                     if not BT or _app_closing() or self._hlp_jh_pending(): break
@@ -14805,6 +14812,13 @@ class MainWindow(QMainWindow):
                     if u not in SGU:                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
                         nb += 1
                         if nb % 3 == 0:
+                            ET_ = self._jh_ed_todo() if not self._jh_focus() else []
+                            if ET_:                                             # V1.4.98 ✂ 初剪片段給 AI 再剪一刀（跟大腦同一格、先做這個；每做 2 場監控才插 1 支）
+                                S['ai_now'] = {'edit': 1, 'n': len(ET_)}; _q(i_)
+                                try:
+                                    if self._jh_ed_one(ET_[0]) is None: return
+                                except Exception as ex: self._jh_log(f'✂ 初剪這支沒成功：{ex}')
+                                continue
                             BT = self._jh_brain_todo()
                             if BT:
                                 S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"; _q(i_); S['ai_now'] = {'brain': 1, 'n': len(BT)}
@@ -46416,6 +46430,103 @@ exit /b 1
                 fs = [Path(str(p_)) for p_ in (VB.get(sid) or []) if str(p_).lower().endswith('.mp4')]
                 if fs and all(f.exists() for f in fs): out.append((True, float(sid), sid, u, fs))   # V1.4.88 使用者：先只做這台有 MP4 的（不讀 YouTube）
         return out
+
+    def _jh_ed_p(self): return self._jh_d() / 'edai.json'
+
+    def _jh_ed_todo(self):
+        """V1.4.98 使用者 12/16 02:00：「初剪」做出來的片段交給 AI 再剪一刀（只留真的在跳的）、放進精彩；原檔搬到影片庫那顆硬碟最外層的 delete（使用者自己看過再刪）.
+        → 影片庫 ALL_EDIT 裡還沒做過的初剪片段（一節一節的，不含「全部合併」那支），新的先. 回 [dict(path, sid, u, t0, eid, i)]."""
+        c = self.__dict__.get('_jh_edc')
+        if c and time.time() - c[0] < 600: return c[1]
+        D = self._jh_load_any(self._jh_ed_p(), {}); out = []
+        lib = (self.video_root() / self.EDIT_LIB).resolve()
+        try: M = self._edit_scan(fresh=True) or {}
+        except Exception: M = {}
+        for sid, L in M.items():
+            if not sid: continue
+            for pr in L:
+                for x in pr.get('files') or []:
+                    if x.get('kind') == 'all': continue
+                    for d in pr.get('dirs') or []:
+                        f = Path(d) / str(x.get('f') or '')
+                        try:
+                            if not f.exists() or lib not in f.resolve().parents: continue   # 還在 SSD（沒搬到影片庫）的先不做
+                        except Exception: continue
+                        if str(f) in D: continue
+                        out.append({'path': str(f), 'sid': int(sid), 'eid': pr.get('id'), 'i': int(x.get('i') or 0), 't': float(pr.get('t') or 0), 'dir': d}); break
+        out.sort(key=lambda r: -r['t'])
+        self.__dict__['_jh_edc'] = (time.time(), out); return out
+
+    def _jh_load_any(self, p, d):
+        try: return json.loads(Path(p).read_text(encoding='utf-8'))
+        except Exception: return d
+
+    def _jh_ed_one(self, x):
+        """一支初剪片段：傳 3060 整支看（每秒 4 張手腳）→ 找真的在跳的幾段 → 剪成新片段放進精彩（✂ 初剪再剪）→ 有剪出來才把原檔搬到 delete.
+        回 True／False（這支不行，記下來不再試）／None（幫手出事）."""
+        f = Path(x['path']); D = self._jh_load_any(self._jh_ed_p(), {}); S = self.__dict__.setdefault('_hlp_s', {})
+        def mark(st, **kw):
+            D2 = self._jh_load_any(self._jh_ed_p(), {}); D2[str(f)] = dict({'st': st, 't': round(time.time()), 'sid': x['sid']}, **kw)
+            p_ = self._jh_ed_p(); tp = p_.with_suffix('.tmp'); tp.write_text(json.dumps(D2, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p_)
+            self.__dict__.pop('_jh_edc', None)
+        ff = self._experiment_ffmpeg()
+        if not ff or not f.exists(): mark('miss'); return False
+        try: meta = json.loads((Path(x['dir']) / 'project.json').read_text(encoding='utf-8'))
+        except Exception: meta = {}
+        sid = int(x['sid']); u = str(meta.get('u') or '')
+        if not u:
+            try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
+            except Exception: u = ''
+        sg = None; segs = meta.get('segs') or []
+        if 1 <= x['i'] <= len(segs): sg = segs[x['i'] - 1]
+        t_base = 0.0; t0 = time.time()                                          # 這支片段在這場的開播後第幾秒（找不到就 0）
+        try:
+            rw = self._web_db('SELECT live_start_epoch, started_at FROM sessions WHERE id=?', (sid,)) or []
+            if rw: t0 = float(rw[0][0]) if rw[0][0] else datetime.fromisoformat(str(rw[0][1])).timestamp()
+            if sg:
+                for ra, rb, nm, off in self._hist_ranges(sid) or []:
+                    if nm == sg.get('n'): t_base = float(ra) + float(sg.get('a') or 0) - float(off); break
+        except Exception: pass
+        size = f.stat().st_size; jid = os.urandom(8).hex(); off = 0
+        S['ai_cur'] = f'#{sid} @{u} ✂ 初剪片段給 AI 再剪一刀（{size / 1e6:.0f} MB）'
+        try:
+            with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(f, 'rb') as fh:
+                while off < size:
+                    b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                    if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
+                    off = int(r.get('got') or (off + len(b))); fh.seek(off)
+            r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'✂ #{sid} @{u} 初剪'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f.name[:100], 'sid': str(sid), 'win': '0-36000'}, timeout=60)
+            if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+            res = self._hlp_ai_wait(jid, limit=3600)
+        except Exception as ex:
+            self._jh_log(f'✂ #{sid} 初剪片段給 AI 沒成功：{ex}'); return None if ('幫手' in str(ex) or '連' in str(ex)) else False
+        if res is None: return None
+        if not res: mark('noai'); return False
+        TL = self._jh_ai_tl(0, {'files': {f.name: dict(res, yt={'ra': 0})}})
+        dur = float(res.get('dur') or 0) or 36000.0
+        W = [(a, b) for a, b in (self._jh_ai_refine(TL, 0.0, dur) if TL else []) if b - a >= 8]
+        if not W: mark('none'); self._jh_log(f'✂ #{sid} {f.name}：AI 沒看到明顯在跳的段落 → 原檔留著'); return True
+        od = self._jh_outdir(u or 'x', sid, t0); n = 0
+        for a, b in W:
+            out = od / f"{datetime.fromtimestamp(t0 + t_base + a).strftime('%H%M%S')}_初剪再剪_{int(round(b - a))}秒.mp4"
+            ok, st, out = self._jh_cut(ff, f, a, b, out)
+            if not ok: continue
+            it_ = {'k': 'dance', 'u': u, 'sid': sid, 't': round(t_base + st, 1), 'd': round(b - st, 1), 'f': str(out), 'sc': 1.0, 'key': f'e{int(t_base + a)}', 'src': 'edit'}
+            try:
+                ai_ = self._jh_ai_judge(0, st, b, TL)
+                if ai_: it_['ai'] = ai_
+            except Exception: pass
+            self._jh_add(it_); n += 1
+        if not n: mark('cutfail'); return False
+        try:                                                                    # 原檔搬到影片庫那顆硬碟最外層 delete\（同一顆，搬很快；使用者看過再刪）
+            dd = Path(Path(str(f)).anchor) / 'delete' / Path(x['dir']).name; dd.mkdir(parents=True, exist_ok=True)
+            dst = dd / f.name
+            if dst.exists(): dst = dd / f'{f.stem}_{int(time.time())}{f.suffix}'
+            os.replace(str(f), str(dst)); mv = str(dst)
+        except Exception as ex: mv = ''; self._jh_log(f'✂ #{sid} 原檔搬到 delete 失敗：{ex}')
+        mark('done', n=n, mv=mv); self.__dict__.get('_edit_sc', {}).update(t=0)
+        self._jh_log(f'✂ #{sid} {f.name}：AI 再剪出 {n} 段放進精彩' + (f'；原檔搬到 {mv}' if mv else ''))
+        return True
 
     def _jh_sing_diag_p(self, sid, ext): return self._jh_d() / 'sgdiag' / f'{int(sid)}.{ext}'
 
