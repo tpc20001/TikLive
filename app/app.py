@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.78"
+APP_VERSION = "1.4.79"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14935,6 +14935,22 @@ class MainWindow(QMainWindow):
             x.pop('f', None); x['seen'] = x['id'] in SN; x['name'] = self.streamer_names.get(x.get('u'), x.get('u')); x['t0'] = t0.get(int(x.get('sid') or 0), 0)
         L.sort(key=lambda x: -float(x.get('fav') or 0))
         return {'ok': True, 'items': L}
+
+    def _jh_del(self, id_):
+        """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""
+        S = self._jh_S(); id_ = str(id_ or '')
+        with S['lk']:
+            I = self._jh_load('items', {}); it = I.get(id_)
+            if not it: return {'ok': False, 'message': '找不到這一段'}
+            f = str(it.get('f') or ''); it['hid'] = 9; it['del'] = round(time.time()); it.pop('fav', None)
+        self._jh_save('items')
+        gone = ''
+        if f and not f.startswith('yt:'):
+            try: Path(f).unlink(); gone = '，檔案刪掉了'
+            except FileNotFoundError: gone = ''
+            except Exception as ex: gone = f'，檔案刪不掉（{ex}）'
+        self._jh_log(f"🗑 刪除精華 {it.get('k')} @{it.get('u')} #{it.get('sid')}（不算 👎）{gone}")
+        return {'ok': True, 'message': '🗑 刪掉了（不算 👎，AI 不會因此變嚴）' + gone}
 
     def _jh_fav(self, id_, v):
         """V1.4.56 POST jh/fav：⭐ 最愛（使用者 12/13：一場八段裡最喜歡的那一段）. 打星也當 👍（AI 學口味）；取消星不動 👍."""
