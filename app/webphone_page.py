@@ -8063,6 +8063,7 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
   if(MD.s&&!JH.us){const SR=(d.sessions||[]).map(s=>({s,L:s.items.filter(x=>x.k==="sing")})).filter(o=>o.L.length);
     h+=`<div style="display:flex;justify-content:flex-end;margin:-4px 0 2px"><button class="jhBtn" data-ja="sghelp" style="padding:2px 10px;font-size:12px">ⓘ 圖示說明</button></div>`;
     if(!SR.length)h+=`<div class="jhSt">🎤 還沒找到唱歌：要等 3060 的 AI 把這位的場次聽完（3060 要醒著、AI 元件 V1.0.5）；聽完會一首一首出現，查不到歌名的標 ❓。</div>`;
+    if(d.sgd&&d.sgd.length)h+=`<div class="jhSt" style="opacity:.8;font-size:13px">🎤 最近聽過的場次（找不到時看這裡）：${d.sgd.map(z=>`#${z.sid} `+(z.noai?"還沒有 AI 聽歌結果":`聽了 ${z.min||0} 分 · 唱歌分數最高 ${z.mx} · 九成在 ${z.p90} 以下 · 像唱歌 ${z.hi||0} 分 · 有伴奏 ${z.mu||0} 分`)+` → ${z.n} 首`).join("；")}</div>`;
     for(const o of SR){const t=o.s.t0?new Date(o.s.t0*1000):null;h+=`<div class="jhSR"><b>🎤 ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+o.s.sid} · ${o.L.length} 首</b><div class="jhSRw">${o.L.map((x,i)=>`<button class="jhSRc${x.seen?"":" nw"}" data-jsg="${o.s.sid}:${i}" data-sgid="${x.id}"><i class="jhSI">${jhSgIc(x)}</i><b>${jhE(x.song||"未知歌曲")}</b><small>${jhE(x.art||"")}${x.art?" · ":""}${jhT(x.d)}${x.fav?" · ⭐":""}</small>${x.note?`<small>📝 ${jhE(x.note)}</small>`:""}</button>`).join("")}</div></div>`;}
     if(!MD.d){R.innerHTML=h+`</div>`;return;}}
   if(!MD.d&&!JH.us){R.innerHTML=h+`</div>`;return;}

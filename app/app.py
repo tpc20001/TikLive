@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.83"
+APP_VERSION = "1.4.84"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13392,17 +13392,30 @@ class MainWindow(QMainWindow):
         return 1 if sd < 0.012 and m < 0.08 else 0
 
     @staticmethod
-    def _jh_sing_segs(P, thr=0.35, gap=10.0, minlen=45.0):
-        """每 5 秒一窗（看 10 秒）的唱歌機率 → 一首一首 [(開始, 結束, 平均唱歌機率)]：換氣、間奏 ≤ 10 秒不斷."""
+    def _jh_sing_segs(P, thr=0.35, gap=15.0, minlen=50.0):
+        """每 5 秒一窗（看 10 秒）的唱歌機率 → 一首一首 [(開始, 結束, 平均唱歌機率)]：換氣、間奏 ≤ 15 秒不斷.
+        V1.4.84 使用者 12/15：巫娜每場唱 20 首以上卻一首都沒找到 → 直播壓縮過的聲音「唱歌」分數常常偏低；
+        改成：唱歌 ≥ 0.12，或伴奏音樂 ≥ 0.35 而且有一點人聲（唱歌 ≥ 0.03）也算；前後 3 窗取中間值去掉跳動；太長（> 7 分）的從音樂最低的地方切開."""
+        if not P: return []
+        n = len(P); raw = []
+        for t, s_, sp, mu in P: raw.append(1 if (s_ >= 0.12 and s_ >= sp * 0.3) or (mu >= 0.35 and s_ >= 0.03) else 0)   # 使用者：先寧可多抓、不要漏
+        sm = [sorted(raw[max(0, i - 1):i + 2])[len(raw[max(0, i - 1):i + 2]) // 2] for i in range(n)]
         out = []; cur = None
-        for t, s_, sp, mu in P:
-            if s_ >= thr and s_ >= sp * 0.6:
+        for (t, s_, sp, mu), on in zip(P, sm):
+            if on:
                 if cur and t - cur[1] <= gap: cur[1] = t + 10.24; cur[2].append(s_)
                 else:
                     if cur: out.append(cur)
                     cur = [t, t + 10.24, [s_]]
         if cur: out.append(cur)
-        return [(round(a, 1), round(b, 1), round(sum(v) / len(v), 3)) for a, b, v in out if b - a >= minlen]
+        R = []
+        def split(a, b, v):
+            if b - a <= 420: R.append((a, b, v)); return
+            W = [(mu, t) for t, s_, sp, mu in P if a + 90 <= t <= b - 90]       # 兩首接著唱：從中間音樂最弱的地方切
+            if not W: R.append((a, b, v)); return
+            c = min(W)[1]; split(a, c, v); split(c + 5, b, v)
+        for a, b, v in out: split(a, b, v)
+        return [(round(a, 1), round(b, 1), round(sum(v) / len(v), 3)) for a, b, v in R if b - a >= minlen]
 
     def _jh_sing_name(self, sub, a, b):
         """這一段的字幕（只當參考）拿 2～3 句去查歌名；兩句以上查到同一首 → (歌名, 歌手, 第一句, 0)；只有一句 → (…, 1＝❓)；都沒有 → ('', '', 第一句, 1)."""
@@ -13449,15 +13462,21 @@ class MainWindow(QMainWindow):
                 try: st, n = self._jh_do_sing(sid, u, t0, sub, P)
                 except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} @{u} 唱歌失敗：{ex}')
                 if st == 'wait': WT[sid] = time.time() + 1800; continue
-            with S['lk']: SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u}
+            with S['lk']:
+                SD[str(sid)] = {'st': st, 'n': n, 't': round(time.time()), 'u': u}
+                dg_ = (self.__dict__.get('_sing_dg') or {}).pop(int(sid), None)
+                if dg_: SD[str(sid)]['dg'] = dg_
+                elif not P: SD[str(sid)]['dg'] = {'noai': 1}
             self._jh_save('sdone')
             if n: self._jh_log(f'@{u} #{sid}：🎤 唱歌 {n} 首')
 
     def _jh_do_sing(self, sid, u, t0, sub, P=None):
         if P:                                                                   # V1.4.72 AI 切歌、字幕查歌名（兩句以上一致才 ✔）
             try:
-                mx = max(p_[1] for p_ in P); hi = sum(1 for p_ in P if p_[1] >= 0.35)
-                self._jh_log(f'🎤 #{sid} @{u}：AI 聽了 {len(P) * 5 // 60} 分鐘，唱歌機率最高 {mx:.2f}、超過門檻 {hi * 5 // 60} 分鐘')
+                mx = max(p_[1] for p_ in P); hi = sum(1 for p_ in P if p_[1] >= 0.2); mh = sum(1 for p_ in P if p_[3] >= 0.5)
+                self._jh_log(f'🎤 #{sid} @{u}：AI 聽了 {len(P) * 5 // 60} 分鐘，唱歌機率最高 {mx:.2f}、唱歌 ≥0.2 有 {hi * 5 // 60} 分鐘、音樂 ≥0.5 有 {mh * 5 // 60} 分鐘')
+                srt = sorted(p_[1] for p_ in P)
+                self.__dict__.setdefault('_sing_dg', {})[int(sid)] = {'min': len(P) * 5 // 60, 'mx': round(mx, 2), 'p90': round(srt[int(len(srt) * 0.9)], 2), 'hi': hi * 5 // 60, 'mu': mh * 5 // 60}   # V1.4.84 給畫面看（找不到時看得出為什麼）
             except Exception: pass
             segs = []
             for a, b, sc in self._jh_sing_segs(P):
@@ -14561,8 +14580,20 @@ class MainWindow(QMainWindow):
                 try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
                 except Exception: u = ''
                 if u: out.append((float(sid), sid, u, []))                     # V1.4.59 使用者：YouTube 上的全部都補（最新的往回）
-        if local: out.sort(key=lambda r: r[1])                                  # V1.4.58 使用者 12/13：這台的舊 AD 從最舊的先（快被刪的先抓；來不及就算了，YouTube 上還有）
-        else: out.sort(reverse=True)
+        if local:                                                               # V1.4.84 使用者 12/15：① 剛監控完的（1 天內，新的先）② 快到 7 天要刪的（最舊先）
+            nw = time.time() - 86400
+            def mt_(r):
+                try: return max(f.stat().st_mtime for f in r[3])
+                except Exception: return 0
+            out.sort(key=lambda r: (0, -r[1]) if mt_(r) >= nw else (1, r[1]))
+        else:                                                                   # ③ 一般（YouTube）：每位主播輪流一場（各自新的先），不要一次做完同一位，對別人不公平
+            out.sort(reverse=True); byu = {}
+            for r in out: byu.setdefault(r[2], []).append(r)
+            rr = []; L_ = list(byu.values())
+            while L_:
+                for q_ in L_: rr.append(q_.pop(0))
+                L_ = [q_ for q_ in L_ if q_]
+            out = rr
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
         if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
         return out
@@ -14573,12 +14604,16 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {}); S['ai_why'] = ''
         try:
             CF = self._jh_cfg()
+            if 2 <= int(CF.get('sing_pri_v') or 0) < 3:                         # V1.4.84 新切歌方法 → 之前 0 首的場次重找（AI 結果還在，不用重聽）
+                SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
+                for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
+                self._jh_save('sdone'); CF['sing_pri_v'] = 3; self._jh_save('cfg')
             if int(CF.get('sing_pri_v') or 0) < 2:                              # V1.4.78 之前用字幕硬找、找不到就記成做完的場次 → 重來（這次等 AI）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
                 for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
                 self._jh_save('sdone'); CF['sing_pri_v'] = 0
             if int(CF.get('sing_pri_v') or 0) < 1:                              # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
-                CF['sing_pri_v'] = 2; self._jh_save('cfg')
+                CF['sing_pri_v'] = 3; self._jh_save('cfg')
                 for su in list(CF.get('sing_users') or []):
                     try: self._jh_sing_set(su, True)
                     except Exception: pass
@@ -15251,7 +15286,8 @@ class MainWindow(QMainWindow):
             except Exception: pass
         st_ = Counter(v.get('st') for k, v in D.items() if v.get('u') == u or (not v.get('u') and k in mine))   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
         return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in (cfg.get('sing_users') or []),
-                'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0)}
+                'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0),
+                'sgd': (lambda SD_: sorted([dict(v_.get('dg') or {}, sid=int(k_), n=int(v_.get('n') or 0)) for k_, v_ in SD_.items() if v_.get('u') == u and str(k_).isdigit()], key=lambda d_: -d_['sid'])[:6])(self._jh_load('sdone', {}))}   # V1.4.84 🎤 每場聽了多久、唱歌分數（找不到時看得出為什麼）
 
     def _jh_newlist(self):
         """V1.2.86 GET jh/new：全部還沒看過的（新的場次先、同一場照時間），首頁「▶ 看全部新的」."""
