@@ -2435,7 +2435,7 @@ function drawHist(onlyU){
   const rows=L.filter(s=>catFilterOk(s.u)&&(!onlyU||s.u===onlyU)&&(onlyU||!sel.size||sel.has(s.u))&&(!q||s.name.toLowerCase().includes(q)||s.u.toLowerCase().includes(q)||String(s.id).includes(q))).sort(HSORT[S.hsort][1]);
   const group=S.hgroup&&!onlyU,byDay=!group&&(S.hsort==="new"||S.hsort==="old");
   const LT=!!+UI.liveTop;                                   // V0.5.59 live sessions first
-  if(group){const ord=rosterOrder();rows.sort((a,b)=>(ord(a.u)-ord(b.u))||a.u.localeCompare(b.u)||(LT?(b.live?1:0)-(a.live?1:0):0)||HSORT[S.hsort][1](a,b));}
+  if(group){const ord=rosterOrder();rows.sort((a,b)=>(ord(a.u)-ord(b.u))||a.u.localeCompare(b.u,undefined,{numeric:true})||(LT?(b.live?1:0)-(a.live?1:0):0)||HSORT[S.hsort][1](a,b));}
   else if(LT){const lv=rows.filter(s=>s.live);if(lv.length){const rest=rows.filter(s=>!s.live);rows.length=0;rows.push(...lv,...rest);}}
   let liveHdr=false;
   const sum=rows.reduce((a,s)=>(a.d+=s.diamonds,a.c+=s.comments,a),{d:0,c:0});
@@ -3206,7 +3206,7 @@ function hpfDraw(el){const j=HPF.d;HPF.DE=[];const E=HPF.DE;   /* V1.3.46 畫面
   const AS=(j.asked||[]).length?`<div class="pfAsk">❓ 觀眾最常問：${j.asked.map((x,qi)=>`${esc(x[0].split(" ")[1]||x[0])} ${x[1]} 次${x[2]?"":(x[3]||[]).length?`（還沒找到答案 <button class="pfAll" data-pfo="q:${qi}" title="列出觀眾問的那幾刻，點 ▶ 聽主播怎麼回">${HPF.open["q:"+qi]?"收起":"▶ 自己聽"}</button>）`:"（還沒找到答案）"}`).join("、")}
     ${j.asked.map((x,qi)=>!x[2]&&HPF.open["q:"+qi]&&(x[3]||[]).length?`<div class="pfVv"><div class="pfVh">${esc(x[0])}：觀眾問的那幾刻 <small>聽到答案按 ✏ 填</small></div>${x[3].map(e=>hpfEv(e,add(e))).join("")}</div>`:"").join("")}</div>`:"";   /* V1.3.15；V1.3.35 還沒找到答案 → 列出問的那幾刻 */
   if(HPF.tl){const L=[];cats.forEach(c=>(c.vals||[]).forEach(v=>(v.ev||[]).forEach(e=>L.push([c.lab.split(" ")[0]+" "+v.v,e]))));   /* V1.3.34 時間軸：每一類的證據照日期排在一起 */
-    L.sort((a,b)=>String(b[1].start||"").localeCompare(String(a[1].start||""))||(a[1].t-b[1].t));let lastD="";
+    L.sort((a,b)=>String(b[1].start||"").localeCompare(String(a[1].start||""),undefined,{numeric:true})||(a[1].t-b[1].t));let lastD="";
     const T=L.map(([lb,e])=>{const d=String(e.start||"").slice(0,10);const h=d!==lastD?`<div class="pfTd">${esc(d||"（不知道日期）")}</div>`:"";lastD=d;return h+`<div class="pfTl"><b>${esc(lb)}</b>${hpfEv(e,add(e))}</div>`;}).join("");
     el.innerHTML=head+AS+(T||'<div class="sbkE">還沒有證據</div>');return;}
   el.innerHTML=head+AS+(C||`<div class="sbkE">${j.subs?"還沒找到（字幕和留言裡沒有講到這些）":"這位還沒有轉好的字幕：字幕轉好之後會自動整理"}</div>`)+Fh;}
@@ -3280,7 +3280,7 @@ function hpfTabDraw(keep){const o=document.getElementById("hpfTab"),j=HPT.j;if(!
   let R=j.rows.slice();if(HPT.f==="bd")R=R.filter(r=>r.bd!=null&&r.bd<=30);else if(HPT.f==="live")R=R.filter(r=>r.live);else if(HPT.f==="gap")R=R.filter(r=>main.some(c=>!r.pf[c]));   /* V1.3.81 快速篩選 */
   if(HPT.q)R=R.filter(r=>(r.name+" "+r.u+" "+Object.values(r.pf).map(x=>x[0]).join(" ")).toLowerCase().includes(HPT.q));
   const key=r=>HPT.s==="name"?(r.live?"0":"1")+String(r.name):HPT.s==="bd"?(r.bd==null?999:r.bd):HPT.s==="n"?-Object.keys(r.pf).length:(()=>{const v=(r.pf[HPT.s]||[""])[0];if(!v)return null;const n=num(v);return HPT.s==="bday"?(()=>{const p=String(v).split("/");return (+p[0])*40+(+p[1]||0);})():isNaN(n)?String(v):n;})();
-  R.sort((a,b)=>{const x=key(a),y=key(b);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y)))*HPT.d;});
+  R.sort((a,b)=>{const x=key(a),y=key(b);if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),undefined,{numeric:true}))*HPT.d;});
   const th=(k,l)=>`<th data-hps="${k}" class="${HPT.s===k?"on":""}">${l}${HPT.s===k?(HPT.d>0?" ▲":" ▼"):""}</th>`;
   const cell=x=>x?`<span class="${x[1]===2?"ok":x[1]===1?"man":x[2]<=1?"weak":""}">${esc(x[0])}</span>`:"";
   const body=R.map(r=>`<tr data-hpu="${esc(r.u)}"><td><b>${r.live?'<i class="hptLive">LIVE</i> ':""}${esc(r.name||r.u)}</b><small>@${esc(r.u)}</small></td>${main.map(c=>`<td${r.pf[c]&&r.pf[c][1]!==1&&r.pf[c][2]?` data-hpc="${c}" title="點這格：開小視窗看主播怎麼講的"`:""}>${cell(r.pf[c])}${c==="bday"&&r.bd!=null&&r.bd<=30?`<i class="pfSoon"> ${r.bd===0?"🎉今天":"再"+r.bd+"天"}</i>`:""}</td>`).join("")}<td class="hptO">${Object.keys(r.pf).filter(c=>!main.includes(c)).map(c=>`${esc(LB[c].split(" ")[0])} ${cell(r.pf[c])}`).join(" · ")}</td></tr>`).join("");
@@ -5449,7 +5449,7 @@ async function vbCutOpen(){const r=VB.R[VB.i];if(!r)return;if(!r.nf){vbToast("�
   const cfg=await vbCfgLoad();if(VB.gsid!==r.sid||!VB.gall)await vbGLoad(r.sid);const A=VB.gall||[];const per=(cfg.per||{})[r.u];
   const W={pre:per?per[0]:cfg.pre,post:per?per[1]:cfg.post,min:cfg.min||0,names:new Set(cfg.names||[]),auto:cfg.auto!==false,room:!!per,gwin:Object.assign({},cfg.gwin||{})};
   const by={};for(const g of A){const x=by[g[2]]||(by[g[2]]={n:0,unit:0,dia:0});x.n++;x.dia+=g[4];x.unit=Math.max(x.unit,Math.round(g[4]/Math.max(1,g[3])));}
-  const names=[...new Set([...Object.keys(by),...W.names])].sort((a,b)=>((by[b]||{}).unit||0)-((by[a]||{}).unit||0)||a.localeCompare(b));
+  const names=[...new Set([...Object.keys(by),...W.names])].sort((a,b)=>((by[b]||{}).unit||0)-((by[a]||{}).unit||0)||a.localeCompare(b,undefined,{numeric:true}));
   let ov=document.getElementById("saOv");if(ov)ov.remove();ov=document.createElement("div");ov.id="saOv";
   const plan=()=>{const pk=A.filter(g=>(W.names.has(g[2])||(W.min>0&&g[4]>=W.min))&&g[5]!=null&&g[6]!=null).sort((a,b)=>a[5]-b[5]||a[6]-b[6]);let n=0,last=null;
     for(const g of pk){const gw=W.gwin[g[2]],pr=gw?gw[0]:W.pre,po=gw?gw[1]:W.post,a=Math.max(0,g[6]-pr),b=g[6]+po;if(last&&last.k===g[5]&&a<=last.b&&b-last.a<=180)last.b=Math.max(last.b,b);else{last={k:g[5],a,b};n++;}}return [pk.length,n];};
@@ -6811,19 +6811,19 @@ function sysfDraw(){const ov=document.getElementById("sysfOv");if(!ov)return;con
   const tot=Object.values(R.cats||{}).reduce((a,v)=>a+(+v[0]||0),0);
   let h=top+st+`<div class="sysfSum">掃描時間 ${sysfD(R.t)}（花 ${Math.round(R.secs)} 秒）· 找到 ${R.n} 個檔 ${sysfB(R.b)}${R.sys?` · 圖上的系統檔案 ${sysfB(R.sys)}`:""}<br><small>系統檔案＝這顆硬碟已用空間裡，扣掉「有場次紀錄的 MP4」、「冗餘 14 天+」、「暫存（只錄聲音 5 天的 MP4${R.tmp!=null?` ${sysfB(R.tmp)}`:""}，容量圖藍色那層）」之外的全部；只錄聲音主播的其他檔（錄音、FLV、截圖）在「🎧 只錄聲音主播的檔」</small></div>`;
   if(SYSF.tab==="cat"){
-    if(SYSF.k){const L=sysfSort((R.ctop||{})[SYSF.k]||[],f=>f.s);if(SYSF.o==="name")L.sort((a,b)=>String(a.p).localeCompare(String(b.p)));const c=SYSF.cat[SYSF.k]||[SYSF.k,""],cv=(R.cats||{})[SYSF.k]||[0,0];
+    if(SYSF.k){const L=sysfSort((R.ctop||{})[SYSF.k]||[],f=>f.s);if(SYSF.o==="name")L.sort((a,b)=>String(a.p).localeCompare(String(b.p),undefined,{numeric:true}));const c=SYSF.cat[SYSF.k]||[SYSF.k,""],cv=(R.cats||{})[SYSF.k]||[0,0];
       h+=`<div class="sysfCrumb"><button data-back="1">◀ 全部類型</button><b>${sysfE(c[0])}</b> ${sysfB(cv[0])} · ${cv[1]} 個</div><div class="sysfNote">${sysfE(c[1])}</div>${L.length?`<div class="sysfNote">最大的 ${L.length} 個：</div>`+L.map(sysfFile).join(""):`<div class="sysfMsg">沒有個別檔案可以列（這一類是算出來的）</div>`}`;}
-    else{let L=Object.entries(R.cats||{}).map(([k,v])=>({k,s:+v[0]||0,n:+v[1]||0}));sysfSort(L,x=>x.s);if(SYSF.o==="name")L.sort((a,b)=>(SYSF.cat[a.k]||[a.k])[0].localeCompare((SYSF.cat[b.k]||[b.k])[0]));
+    else{let L=Object.entries(R.cats||{}).map(([k,v])=>({k,s:+v[0]||0,n:+v[1]||0}));sysfSort(L,x=>x.s);if(SYSF.o==="name")L.sort((a,b)=>(SYSF.cat[a.k]||[a.k])[0].localeCompare((SYSF.cat[b.k]||[b.k])[0],undefined,{numeric:true}));
       h+=L.map(x=>{const c=SYSF.cat[x.k]||[x.k,""],pc=tot?x.s/tot*100:0;return `<div class="sysfRow" data-k="${x.k}"><div class="sysfRt"><b>${sysfE(c[0])}</b><span>${sysfB(x.s)}</span></div><div class="sysfP"><i style="width:${pc.toFixed(1)}%"></i></div><small>${pc.toFixed(1)}%${x.n?` · ${x.n} 個檔`:""} · ${sysfE(c[1])}</small></div>`;}).join("");}}
   else if(SYSF.tab==="dir"){const D=R.dirs||{},cur=SYSF.path,dep=cur?cur.split("/").length:0;
     const kids=Object.keys(D).filter(k=>cur?(k.startsWith(cur+"/")&&k.split("/").length===dep+1):!Object.keys(D).some(o=>o!==k&&k.startsWith(o+"/")));
-    let L=kids.map(k=>({k,...D[k]}));sysfSort(L,x=>x.s);if(SYSF.o==="name")L.sort((a,b)=>a.k.localeCompare(b.k));const base=cur?D[cur]:null;
+    let L=kids.map(k=>({k,...D[k]}));sysfSort(L,x=>x.s);if(SYSF.o==="name")L.sort((a,b)=>a.k.localeCompare(b.k,undefined,{numeric:true}));const base=cur?D[cur]:null;
     h+=cur?`<div class="sysfCrumb"><button data-up="1">◀ 上一層</button><b>${sysfE(cur)}</b> ${sysfB(base&&base.s)} · ${base?base.n:0} 個</div>`:"";
     h+=L.map(x=>{const nm=x.k.split("/").pop(),pc=(base?base.s:tot)?x.s/(base?base.s:tot)*100:0,cs=Object.entries(x.c||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`${(SYSF.cat[k]||[k])[0]} ${sysfB(v)}`).join("、");
       return `<div class="sysfRow" data-dir="${sysfE(x.k)}"><div class="sysfRt"><b>📁 ${sysfE(nm)}</b><span>${sysfB(x.s)}</span></div><div class="sysfP"><i style="width:${pc.toFixed(1)}%"></i></div><small>${pc.toFixed(1)}% · ${x.n} 個檔 · ${cs}</small></div>`;}).join("");
-    if(base&&base.top&&base.top.length){let F=sysfSort(base.top.slice(),f=>f.s);if(SYSF.o==="name")F.sort((a,b)=>String(a.p).localeCompare(String(b.p)));h+=`<div class="sysfNote">這個資料夾（含裡面）最大的 ${F.length} 個檔：</div>`+F.map(sysfFile).join("");}
+    if(base&&base.top&&base.top.length){let F=sysfSort(base.top.slice(),f=>f.s);if(SYSF.o==="name")F.sort((a,b)=>String(a.p).localeCompare(String(b.p),undefined,{numeric:true}));h+=`<div class="sysfNote">這個資料夾（含裡面）最大的 ${F.length} 個檔：</div>`+F.map(sysfFile).join("");}
     if(!cur&&!L.length)h+=`<div class="sysfMsg">沒有資料夾</div>`;}
-  else{let F=sysfSort((R.top||[]).slice(),f=>f.s);if(SYSF.o==="name")F.sort((a,b)=>String(a.p).localeCompare(String(b.p)));h+=`<div class="sysfNote">整顆硬碟「系統檔案」裡最大的 ${F.length} 個檔：</div>`+F.map(sysfFile).join("");}
+  else{let F=sysfSort((R.top||[]).slice(),f=>f.s);if(SYSF.o==="name")F.sort((a,b)=>String(a.p).localeCompare(String(b.p),undefined,{numeric:true}));h+=`<div class="sysfNote">整顆硬碟「系統檔案」裡最大的 ${F.length} 個檔：</div>`+F.map(sysfFile).join("");}
   if(R.skip&&R.skip.length)h+=`<div class="sysfNote">讀不到的資料夾（權限／Windows 保留）：${R.skip.slice(0,8).map(sysfE).join("、")}${R.skip.length>8?"…":""}</div>`;
   C.innerHTML=h;}
 async function sysfClick(e){const ov=document.getElementById("sysfOv"),t=e.target;if(t===ov||t.closest("[data-sx]")){clearTimeout(SYSF.t);ov.remove();return;}
@@ -8968,7 +8968,7 @@ function rvRows(){const j=RV.L;if(!j)return [];if(RV.ed){const m={};(j.rows||[])
   if(RV.f!=="all")r=r.filter(x=>RV.f==="none"?!x.g:x.g===RV.f);
   if(q)r=r.filter(x=>((x.name||"")+" "+x.u+" "+(x.pf||"")).toLowerCase().includes(q));   /* V1.3.24 也搜主播資料 */
   if(RV.sort==="lv"){const O={};RVGK.forEach((k,i)=>O[k]=i);r.sort((a,b)=>((O[a.g]??99)-(O[b.g]??99))||((b.live?1:0)-(a.live?1:0))||((b.lt||0)-(a.lt||0)));}   /* V1.1.03 同等級：直播中→最近開播→最久沒開 */   /* TK_V1.0.86 依依等級排（照等級設定的順序）→未分類（同等級照名單順序） */
-  else if(RV.sort==="n")r.sort((a,b)=>b.n-a.n);else if(RV.sort==="mp4")r.sort((a,b)=>b.mp4-a.mp4);else if(RV.sort==="last")r.sort((a,b)=>(b.last||"").localeCompare(a.last||""));else if(RV.sort==="hl")r.sort((a,b)=>((b.hl&&b.hl[1]?b.hl[0]/b.hl[1]:-1)-(a.hl&&a.hl[1]?a.hl[0]/a.hl[1]:-1)));
+  else if(RV.sort==="n")r.sort((a,b)=>b.n-a.n);else if(RV.sort==="mp4")r.sort((a,b)=>b.mp4-a.mp4);else if(RV.sort==="last")r.sort((a,b)=>(b.last||"").localeCompare(a.last||"",undefined,{numeric:true}));else if(RV.sort==="hl")r.sort((a,b)=>((b.hl&&b.hl[1]?b.hl[0]/b.hl[1]:-1)-(a.hl&&a.hl[1]?a.hl[0]/a.hl[1]:-1)));
   if(RV.rev)r.reverse();   /* V0.8.15 倒過來（從最後一位開始看） */
   {const O={};RVGK.forEach((k,i)=>O[k]=i);const pz=r.filter(x=>x.pz).sort((a,b)=>((O[a.g]??99)-(O[b.g]??99))||((b.lt||0)-(a.lt||0)));if(pz.length)r=r.filter(x=>!x.pz).concat(pz);}   /* V1.1.62 封存的收到最下面，照等級排 */
   return r;}
@@ -9427,7 +9427,7 @@ async function tkdLoad(){let d=null;const s0=TKD.src;try{d=await (await fetch(tk
   if(!TKD.root||!TKD.root.isConnected)return;if(!d||!d.ok){TKD.root.innerHTML='<div class="tkdEmpty">讀取失敗</div>';return;}TKD.d=d;tkdDraw();}
 function tkdRows(){const d=TKD.d;if(!d)return [];const q=TKD.q.trim().toLowerCase(),now=Date.now()/1000,P={d1:86400,d7:7*86400,d30:30*86400}[TKD.per]||0,day0=new Date(new Date().toDateString()).getTime()/1000;
   let L=d.items.filter(x=>(!TKD.u||x.u===TKD.u)&&(!TKD.ty||(x.k||"v")===TKD.ty)&&(!TKD.per||(TKD.per==="d0"?tkdDl(x)>=day0:tkdDl(x)>=now-P))&&(!q||x.f.toLowerCase().includes(q)||x.u.toLowerCase().includes(q)));
-  const o=TKD.o;L.sort(o==="dl"?(a,b)=>tkdDl(b)-tkdDl(a)||a.f.localeCompare(b.f):o==="dlo"?(a,b)=>tkdDl(a)-tkdDl(b)||a.f.localeCompare(b.f):o==="old"?(a,b)=>a.t-b.t||a.f.localeCompare(b.f):o==="big"?(a,b)=>b.mb-a.mb:o==="small"?(a,b)=>a.mb-b.mb:o==="long"?(a,b)=>b.d-a.d:o==="user"?(a,b)=>a.u.localeCompare(b.u)||b.t-a.t:(a,b)=>b.t-a.t||a.f.localeCompare(b.f));return L;}
+  const o=TKD.o;L.sort(o==="dl"?(a,b)=>tkdDl(b)-tkdDl(a)||a.f.localeCompare(b.f,undefined,{numeric:true}):o==="dlo"?(a,b)=>tkdDl(a)-tkdDl(b)||a.f.localeCompare(b.f,undefined,{numeric:true}):o==="old"?(a,b)=>a.t-b.t||a.f.localeCompare(b.f,undefined,{numeric:true}):o==="big"?(a,b)=>b.mb-a.mb:o==="small"?(a,b)=>a.mb-b.mb:o==="long"?(a,b)=>b.d-a.d:o==="user"?(a,b)=>a.u.localeCompare(b.u,undefined,{numeric:true})||b.t-a.t:(a,b)=>b.t-a.t||a.f.localeCompare(b.f,undefined,{numeric:true}));return L;}
 /* TK_V1.0.82 存到手機：一個一個觸發下載（間隔 0.8 秒，Chrome 第一次會問「允許下載多個檔案」） */
 async function tkdSave(list){let n=0;for(const [f,src] of list){const a=document.createElement("a");a.href=tkdF(f,true,src);a.download=f;a.rel="noopener";a.style.display="none";document.body.appendChild(a);a.click();a.remove();n++;tkdGotAdd(src+"/"+f);await new Promise(r=>setTimeout(r,800));}return n;}
 function tkdGot(){try{return JSON.parse(localStorage.getItem("tkd_got")||"[]");}catch(e){return [];}}
@@ -9899,7 +9899,7 @@ async function clpMount(root,opt){CLP.root=root;CLP.hu=(opt&&opt.u)?String(opt.u
 function clpDraw(){const F=CLP.F,d=CLP.d;if(!d||!CLP.root)return;const q=F.q.toLowerCase();
   let L=d.items.filter(x=>(!CLP.hu||String(x.u||"").toLowerCase()===CLP.hu)&&(!q||String(x.name||"").toLowerCase().includes(q)||String(x.u||"").toLowerCase().includes(q)||String(x.pname||"").toLowerCase().includes(q)||String(x.sid)===q.replace(/^#0*/,""))
     &&(F.cat==="*"||(x.cat||"")===F.cat)&&(!F.g.length||F.g.includes(x.g||"-"))&&(!F.k||(F.k==="all"?x.kind==="all":x.kind!=="all")));
-  const o=F.o;L.sort(o==="old"?(a,b)=>a.t-b.t:o==="big"?(a,b)=>b.sz-a.sz:o==="small"?(a,b)=>a.sz-b.sz:o==="long"?(a,b)=>(b.dur||0)-(a.dur||0):o==="name"?(a,b)=>String(a.name).localeCompare(String(b.name))||b.t-a.t:(a,b)=>b.t-a.t);
+  const o=F.o;L.sort(o==="old"?(a,b)=>a.t-b.t:o==="big"?(a,b)=>b.sz-a.sz:o==="small"?(a,b)=>a.sz-b.sz:o==="long"?(a,b)=>(b.dur||0)-(a.dur||0):o==="name"?(a,b)=>String(a.name).localeCompare(String(b.name),undefined,{numeric:true})||b.t-a.t:(a,b)=>b.t-a.t);
   CLP.L=L;CLP.n=0;const sz=L.reduce((a,x)=>a+(x.sz||0),0);CLP.root.querySelector("#clpCnt").textContent=`${L.length} 支${L.length!==d.items.length?`（共 ${d.items.length}）`:""} · ${clpGB(sz)}`;
   const g=CLP.root.querySelector("#clpG");g.innerHTML="";clpMore();}
 function clpMore(){const g=CLP.root&&CLP.root.querySelector("#clpG");if(!g)return;const old=g.querySelector(".clpMore");if(old)old.remove();const to=Math.min(CLP.L.length,CLP.n+120),H=[];

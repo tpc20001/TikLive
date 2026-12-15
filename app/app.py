@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.96"
+APP_VERSION = "1.4.97"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -4510,7 +4510,7 @@ class MainWindow(QMainWindow):
         lane = getattr(QApplication.instance(), '_tlm_hdd_lane', None)
         if lane is not None and getattr(lane, 'cur', None): return
         st = self._clip_state()
-        for d in sorted(root.iterdir()):
+        for d in sorted(root.iterdir(), key=lambda d: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', d.name)]):   # V1.4.97 場次 10000 以後也照數字排（不會排到 9999 前面）
             m = re.match(r'^session_(\d+)_', d.name)
             if not m or not d.is_dir(): continue
             sid = int(m.group(1))
@@ -4796,7 +4796,7 @@ class MainWindow(QMainWindow):
         lane = getattr(QApplication.instance(), '_tlm_hdd_lane', None)
         if lane is not None and getattr(lane, 'cur', None): return
         st = self._split_state()
-        for d in sorted(root.iterdir()):
+        for d in sorted(root.iterdir(), key=lambda d: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', d.name)]):   # V1.4.97 場次 10000 以後也照數字排（不會排到 9999 前面）
             if not d.is_dir(): continue
             if st.get('running') and d.name.startswith(str(st.get('pid')) + '_'): continue
             files = [f for f in d.iterdir() if f.is_file()]
@@ -6895,7 +6895,7 @@ class MainWindow(QMainWindow):
         lane = getattr(QApplication.instance(), '_tlm_hdd_lane', None)
         if lane is not None and getattr(lane, 'cur', None): return
         st = self._edit_state(); cur = (st.get('cur') or {}).get('eid'); queued = {j['eid'] for j in st['q']}
-        for d in sorted(root.iterdir()):
+        for d in sorted(root.iterdir(), key=lambda d: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', d.name)]):   # V1.4.97 場次 10000 以後也照數字排（不會排到 9999 前面）
             mm = self._EDIT_DIR_RE.search(d.name) if d.is_dir() else None
             if not mm or mm.group(2) == cur or mm.group(2) in queued: continue
             files = [f for f in d.iterdir() if f.is_file()]
@@ -16341,7 +16341,7 @@ class MainWindow(QMainWindow):
                 except Exception: pass
             for sid in sorted(set(int(x) for x in sids)):
                 if sid in busy: continue
-                fs = sorted(vi.get(sid) or [], key=lambda p: p.name)
+                fs = sorted(vi.get(sid) or [], key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)])
                 if all((sid, p.name) in have for p in fs): continue             # V0.7.42.016 都排過了：不用再查（查檔案長度很慢）
                 try: L0m = {nm: float(a) - float(off) for a, _b, nm, off in self._hist_ranges(sid)}    # V0.7.42.006 這個檔的第 0 秒＝開播第幾秒（MP4 刪掉後用 YouTube 跳到對的時間）
                 except Exception: L0m = {}
@@ -18957,7 +18957,7 @@ try { NLConnect | Out-Null; Unset
         lane = getattr(QApplication.instance(), '_tlm_hdd_lane', None)
         if lane is not None and getattr(lane, 'cur', None): return                  # 影片庫硬碟正在搬大檔：快照晚點再搬
         busy = self._busy_session_ids()
-        for d in sorted(root.iterdir()):
+        for d in sorted(root.iterdir(), key=lambda d: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', d.name)]):   # V1.4.97 場次 10000 以後也照數字排（不會排到 9999 前面）
             m = re.match(r'^session_(\d+)_', d.name)
             if not m or not d.is_dir(): continue
             sid = int(m.group(1))
@@ -28613,7 +28613,7 @@ try { NLConnect | Out-Null; Unset
                     d = Path(r['src']); ff = self._experiment_ffmpeg()
                     if not ff: raise RuntimeError('找不到 ffmpeg')
                     if any(str(Path(r0.get('dir', ''))) == str(d) for r0 in list(getattr(self, 'experiment_recorders', {}).values())): raise RuntimeError('開始錄音了')
-                    tss = sorted((f for f in d.glob('*.ts') if f.stat().st_size > 0), key=lambda f: f.name); outs = []
+                    tss = sorted((f for f in d.glob('*.ts') if f.stat().st_size > 0), key=lambda f: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', f.name)]); outs = []
                     for n, ts in enumerate(tss, 1):
                         if stop and stop(): break
                         out = d / (f'{d.name}.m4a' if n == 1 else f'{d.name}_p{n}.m4a')
@@ -28715,7 +28715,7 @@ try { NLConnect | Out-Null; Unset
         for d in self._lib_json_dirs():
             p = d / '_整理紀錄'
             if p.is_dir(): out += [x for x in p.glob('重整_*.json') if not x.stem.endswith('_已還原')]
-        return sorted(out, key=lambda p: p.name)
+        return sorted(out, key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)])
 
     TIDY_COLS = ['', '類型', '主播', '場次', '原本', '整理後', '說明']
     TIDY_ALIGN = {'left': Qt.AlignLeft | Qt.AlignVCenter, 'center': Qt.AlignCenter, 'right': Qt.AlignRight | Qt.AlignVCenter}
@@ -48819,7 +48819,7 @@ exit /b 1
                     if mm:
                         for nm, _z in fl: m_.setdefault(int(mm.group(1)), []).append(Path(dp) / nm)
                 for k, L in (d_.get('lib') or {}).items(): m_.setdefault(int(k), []).extend(Path(x) for x in L)
-                c.update(m={k: sorted(set(v), key=lambda p: p.name) for k, v in m_.items()}, dirs=d_.get('dirs') or {}, sz=d_.get('sz') or {}, t=time.time() - 59, saved=True)
+                c.update(m={k: sorted(set(v), key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)]) for k, v in m_.items()}, dirs=d_.get('dirs') or {}, sz=d_.get('sz') or {}, t=time.time() - 59, saved=True)
                 return c['m']
             except Exception: pass
         if not fresh and time.time() - c['t'] < 60: return c['m']
@@ -48934,7 +48934,7 @@ exit /b 1
                             if z and f_.lower().endswith(VX):
                                 pp = Path(lroot) / f_; m.setdefault(int(sid), set()).add(pp); SZ[str(pp)] = z
         except Exception: pass
-        m = {k: sorted(v, key=lambda p: p.name) for k, v in m.items()}
+        m = {k: sorted(v, key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)]) for k, v in m.items()}
         reset = t_before > 0 and float(c.get('t') or 0) == 0
         c.update(t=0 if reset else time.time(), m=m, dirs=D1, sz=SZ)
         try: self._vbl_stage(f'影片資料夾列好了：{len(m)} 場（{nd} 個資料夾，重看 {nre} 個）')
