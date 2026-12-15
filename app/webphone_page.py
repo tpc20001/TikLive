@@ -8079,7 +8079,7 @@ ${all.length?`<button class="jhBtn" data-ja="playall">▶ 從最新一場連播<
   /* V1.4.50 使用者：每場一整條（粉紅那條）有點難看 → 先一格一格的場次小卡，點進去才看這場的片段 */
   /* V1.4.69 🎤 上面的打勾：只看跳舞／只看唱歌／兩個都看 */
   const hasSg=!!(d.sing||all.some(x=>x.k==="sing"));JH.md=JH.md||{d:true,s:true};const MD={d:JH.md.d||!hasSg,s:hasSg&&JH.md.s};
-  h+=`<div class="jhMd"><button class="${MD.d?"on":""}" data-ja="mdd">💃 跳舞</button>${hasSg?`<button class="sg ${MD.s?"on":""}" data-ja="mds">🎤 唱歌</button>`:""}<span class="jhGrow"></span><button data-ja="sgset" title="這位要不要找唱歌（最多 10 位）">${d.sing?"🎤 找唱歌：開":"🎤 找唱歌：關"}</button></div>`;
+  if(hasSg||d.sgai!==false)h+=`<div class="jhMd"><button class="${MD.d?"on":""}" data-ja="mdd">💃 跳舞</button>${hasSg?`<button class="sg ${MD.s?"on":""}" data-ja="mds">🎤 唱歌</button>`:""}<span class="jhGrow"></span>${d.sgai===false?"":`<button data-ja="sgset" title="這位要不要找唱歌（最多 10 位）">${d.sing?"🎤 找唱歌：開":"🎤 找唱歌：關"}</button>`}</div>`;
   if(d.sing&&!JH.us){h+=`<div id="jhSgDbg" class="jhSgDbg"><div class="jhSt">🧪 唱歌測試（暫時畫面）讀取中…</div></div>`;setTimeout(()=>jhSgDbg(d.u),0);}   /* V1.4.85 使用者 12/15：測試用，每場一格全部寫出來 */
   if(MD.s&&!JH.us){const SR=(d.sessions||[]).map(s=>({s,L:s.items.filter(x=>x.k==="sing")})).filter(o=>o.L.length);
     h+=`<div style="display:flex;justify-content:flex-end;margin:-4px 0 2px"><button class="jhBtn" data-ja="sghelp" style="padding:2px 10px;font-size:12px">ⓘ 圖示說明</button></div>`;

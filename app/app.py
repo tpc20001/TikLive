@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.93"
+APP_VERSION = "1.4.94"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13275,10 +13275,19 @@ class MainWindow(QMainWindow):
 
     # ── V1.4.69 🎤 唱歌（使用者 12/15）：只做勾了「唱歌」的主播（最多 10 位）. 第一版：用已經轉好的字幕找「連續唱一段」，
     #    拿幾句去 lrclib.net（免費歌詞庫）比對，對得上 → 一首歌（有歌名、歌手）；剪成片段 k='sing'. 嘴型、分人聲之後再加.
+    def _jh_sing_ai_on(self):
+        """V1.4.94 使用者 12/16 00:24：「AI 唱歌先停，我另外開專案做好再匯進來；這邊回到沒有 AI 唱歌的狀態、功能保留」→ 預設關（程式和勾過的名單都留著）."""
+        return self._jh_cfg().get('sing_ai') == 1
+
+    def _jh_sgu(self):
+        """勾了唱歌的主播（唱歌 AI 關著＝空的，排程、插隊、畫面都跟大家一樣）."""
+        return set(self._jh_cfg().get('sing_users') or []) if self._jh_sing_ai_on() else set()
+
     def _jh_sing_on(self, u):
-        return '1' if str(u or '') in (self._jh_cfg().get('sing_users') or []) else ''
+        return '1' if str(u or '') in self._jh_sgu() else ''
 
     def _jh_sing_set(self, u, on):
+        if not self._jh_sing_ai_on(): return {'ok': False, 'message': '🎤 唱歌 AI 先停用中（之後另外做好再匯進來）'}
         u = str(u or '').strip(); CF = self._jh_cfg(); L = [x for x in (CF.get('sing_users') or []) if x != u]
         if on:
             if len(L) >= 10: return {'ok': False, 'message': '唱歌最多 10 位（AI 負擔）：先取消別位'}
@@ -13506,7 +13515,7 @@ class MainWindow(QMainWindow):
         return n, got
 
     def _jh_sing_round(self, S, t_end):
-        U = set(self._jh_cfg().get('sing_users') or []); fo = self._jh_focus()
+        U = self._jh_sgu(); fo = self._jh_focus()
         if not U and not fo: return
         SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
         CC = self._jh_sing_cands(U, SD)
@@ -13687,7 +13696,7 @@ class MainWindow(QMainWindow):
                 if time.time() - te < 600: continue
                 g = G.get(u, '')
                 if dk != 'done' or g == 'S' or cfg.get('a_on', True): out.append((int(sid), str(u), g, t0, te))
-        SGU = set(cfg.get('sing_users') or [])                                  # V1.4.82 使用者 12/15：勾唱歌的主播插隊（看動作也排最前面，才接得到 AI 聽歌）
+        SGU = self._jh_sgu()                                                    # V1.4.82 使用者 12/15：勾唱歌的主播插隊（看動作也排最前面，才接得到 AI 聽歌）
         out.sort(key=lambda x: (x[1] not in SGU, -x[4]))
         return out
 
@@ -14662,7 +14671,7 @@ class MainWindow(QMainWindow):
         D = self._jh_load('done', {}); S = self._jh_S(); nohlp = S.get('nohlp', set()); out = []
         try: VB = self._vb_index() or {}
         except Exception: VB = {}
-        SGU = set(self._jh_cfg().get('sing_users') or [])                         # V1.4.78 勾唱歌的主播不管哪一級都要讓 AI 聽（那位 AS 之前被擋掉）
+        SGU = self._jh_sgu()                                                    # V1.4.78 勾唱歌的主播不管哪一級都要讓 AI 聽（那位 AS 之前被擋掉）
         for k, v in D.items():
             try: sid = int(k)
             except Exception: continue
@@ -14705,11 +14714,16 @@ class MainWindow(QMainWindow):
         S = self.__dict__.setdefault('_hlp_s', {}); S['ai_why'] = ''
         try:
             CF = self._jh_cfg()
-            if not CF.get('focus91'):                                           # V1.4.91 使用者 12/15 23:58：「更新之後直接開始做 #8763，其餘的 AI 判斷通通暫停」（只做一次；畫面上可以結束）
+            if not CF.get('sgoff94'):                                           # V1.4.94 唱歌 AI 停用：專注關掉、唱歌主播從 AI 優先名單拿掉（回到大家一樣）
+                CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
+                SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
+                self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            son_ = self._jh_sing_ai_on()                                        # 唱歌 AI 關著：下面那些唱歌的一次性整理都不做
+            if son_ and not CF.get('focus91'):                                           # V1.4.91 使用者 12/15 23:58：「更新之後直接開始做 #8763，其餘的 AI 判斷通通暫停」（只做一次；畫面上可以結束）
                 CF['focus91'] = 1; self._jh_save('cfg')
                 try: self._jh_focus_set(8763)
                 except Exception as ex: self._jh_log(f'🎯 專注 #8763 沒開成：{ex}')
-            if int(CF.get('sing_pri_v') or 0) == 3:                             # V1.4.90 用 #8763 真實分數調的新切歌 → 唱歌主播全部重找；舊規則切的唱歌片段藏起來（檔案留著；按過 👍／⭐ 的不動）
+            if son_ and int(CF.get('sing_pri_v') or 0) == 3:                             # V1.4.90 用 #8763 真實分數調的新切歌 → 唱歌主播全部重找；舊規則切的唱歌片段藏起來（檔案留著；按過 👍／⭐ 的不動）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or []); I_ = self._jh_load('items', {})
                 with self._jh_S()['lk']:
                     for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_]: SD.pop(k_, None)
@@ -14717,15 +14731,15 @@ class MainWindow(QMainWindow):
                         if x_.get('k') == 'sing' and x_.get('u') in SGU_ and not x_.get('hid') and not x_.get('fav') and int(x_.get('fb') or 0) <= 0: x_['hid'] = 5; x_['key'] = 'old_' + str(x_.get('key') or '')
                 self._jh_save('sdone'); self._jh_save('items'); CF['sing_pri_v'] = 4; self._jh_save('cfg')
                 self._jh_log('🎤 新切歌方法（看伴奏＋沒在講話）：唱歌主播全部重找，舊的唱歌片段藏起來')
-            if 2 <= int(CF.get('sing_pri_v') or 0) < 3:                         # V1.4.84 新切歌方法 → 之前 0 首的場次重找（AI 結果還在，不用重聽）
+            if son_ and 2 <= int(CF.get('sing_pri_v') or 0) < 3:                         # V1.4.84 新切歌方法 → 之前 0 首的場次重找（AI 結果還在，不用重聽）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
                 for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
                 self._jh_save('sdone'); CF['sing_pri_v'] = 3; self._jh_save('cfg')
-            if int(CF.get('sing_pri_v') or 0) < 2:                              # V1.4.78 之前用字幕硬找、找不到就記成做完的場次 → 重來（這次等 AI）
+            if son_ and int(CF.get('sing_pri_v') or 0) < 2:                     # V1.4.78 之前用字幕硬找、找不到就記成做完的場次 → 重來（這次等 AI）
                 SD = self._jh_load('sdone', {}); SGU_ = set(CF.get('sing_users') or [])
                 for k_ in [k_ for k_, v_ in SD.items() if v_.get('u') in SGU_ and not v_.get('n')]: SD.pop(k_, None)
                 self._jh_save('sdone'); CF['sing_pri_v'] = 0
-            if int(CF.get('sing_pri_v') or 0) < 1:                              # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
+            if son_ and int(CF.get('sing_pri_v') or 0) < 1:                     # V1.4.77 使用者 12/15：已經勾唱歌的主播（例如那位 AS）優先實驗 → 排最前面、最近幾天補聽
                 CF['sing_pri_v'] = 4; self._jh_save('cfg')
                 for su in list(CF.get('sing_users') or []):
                     try: self._jh_sing_set(su, True)
@@ -14757,7 +14771,7 @@ class MainWindow(QMainWindow):
                 SC_ = self._hlp_ai_sing_cands(); ss_ = {r[2] for r in SC_}
                 C = SC_ + [r for r in C if r[2] not in ss_]
             except Exception as ex: self._jh_log(f'🎤 唱歌場次排不進 AI：{ex}')
-            SGU = set(CF.get('sing_users') or [])
+            SGU = self._jh_sgu()
             if SGU: C.sort(key=lambda r: r[3] not in SGU)
             HS = self._jh_sing_hold()
             if HS:                                                              # V1.4.83 唱歌試驗中：只聽那幾場，別的（含大腦）先停
@@ -15369,7 +15383,7 @@ class MainWindow(QMainWindow):
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'sing': list(self._jh_cfg().get('sing_users') or []), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'sing': list(self._jh_sgu()), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -15405,7 +15419,9 @@ class MainWindow(QMainWindow):
             try: mine |= {str(r_[0]) for r_ in (self._web_db(f"SELECT id FROM sessions WHERE username=? COLLATE NOCASE AND id IN ({','.join('?' * len(nu))})", (u, *nu)) or [])}
             except Exception: pass
         st_ = Counter(v.get('st') for k, v in D.items() if v.get('u') == u or (not v.get('u') and k in mine))   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
-        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in (cfg.get('sing_users') or []),
+        if not self._jh_sing_ai_on():                                           # V1.4.94 唱歌 AI 停用：主播頁跟大家一樣（唱歌片段檔案留著，只是不列）
+            for s_ in out: s_['items'] = [x for x in s_.get('items') or [] if x.get('k') != 'sing']
+        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in self._jh_sgu(), 'sgai': self._jh_sing_ai_on(),
                 'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0),
                 'sgd': (lambda SD_: sorted([dict(v_.get('dg') or {}, sid=int(k_), n=int(v_.get('n') or 0)) for k_, v_ in SD_.items() if v_.get('u') == u and str(k_).isdigit()], key=lambda d_: -d_['sid'])[:6])(self._jh_load('sdone', {}))}   # V1.4.84 🎤 每場聽了多久、唱歌分數（找不到時看得出為什麼）
 
@@ -46335,7 +46351,7 @@ exit /b 1
 
     def _jh_focus(self):
         """V1.4.91 🎯 使用者 12/15 深夜：「只用 #8763 這一場跑，其他所有 AI 判斷通通暫停，做到一半的也取消」→ 專注的場次（0＝沒有）."""
-        try: return int(self._jh_cfg().get('focus') or 0)
+        try: return int(self._jh_cfg().get('focus') or 0) if self._jh_sing_ai_on() else 0
         except Exception: return 0
 
     def _jh_focus_set(self, sid):
@@ -46366,7 +46382,7 @@ exit /b 1
     def _hlp_ai_sing_cands(self):
         """V1.4.87 使用者 12/15：按了重看／強制重跑的唱歌主播場次要馬上插隊. 以前 YouTube 那份清單一天才整理一次 → 剛拿掉 AI 結果的場次要等到明天才排得到.
         現在每次都直接查：唱歌主播各自最近 6 場，沒有 AI 結果（或舊結果沒聽唱歌）的 → [(local, t, sid, u, fs)]，這台有 MP4 用這台的，不然用 YouTube."""
-        SGU = list(self._jh_cfg().get('sing_users') or []); out = []
+        SGU = list(self._jh_sgu()); out = []
         fo = self._jh_focus()
         if fo:                                                                  # V1.4.91 🎯 專注：只看這一場（還沒聽唱歌才排）
             A = self._jh_ai_load(fo)
@@ -46414,7 +46430,7 @@ exit /b 1
                 if not rw: say(0, '資料庫找不到這場'); return
                 u, ls, sa, ea = rw[0]; u = str(u)
                 t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp()
-                CF = self._jh_cfg(); SGU = set(CF.get('sing_users') or [])
+                CF = self._jh_cfg(); SGU = self._jh_sgu()
                 inc = any(c_[0] == sid for c_ in self._jh_cands('sdone')); inn = any(c_[0] == sid for c_ in self._jh_sing_cands({u}, {}))
                 say(1 if u in SGU else 0, f"① @{u}：{'有' if u in SGU else '沒有'}勾唱歌 · 評級 {self._jh_grades().get(u, '（沒評級）') or '（沒評級）'} · 舊的候選（3 天＋評級）{'有' if inc else '沒有 ← 以前就是卡在這'} · 新的候選（最近 10 場）{'有' if inn else '沒有'}")
                 SD = self._jh_load('sdone', {}); sv = SD.get(str(sid))
@@ -46560,7 +46576,7 @@ exit /b 1
         if c and time.time() - c[0] < 60: return c[1]
         H = set()
         try:
-            SGU = list(self._jh_cfg().get('sing_users') or [])
+            SGU = list(self._jh_sgu())
             if SGU:
                 H = {int(r[2]) for r in self._hlp_ai_sing_cands()}              # V1.4.87 唱歌主播最近 6 場還沒聽唱歌的（不用先看完動作）
             CF = self._jh_cfg()                                                 # 最多擋 4 小時（萬一那幾場一直做不成，不能讓整條線永遠停著）
@@ -46576,7 +46592,7 @@ exit /b 1
         """V1.4.82 使用者 12/15：AI 補跑線（🎤 唱歌插隊／🤖 舊場次／🧠 大腦）正在處理誰、在幹嘛、後面 3 個排隊."""
         S = self.__dict__.get('_hlp_s') or {}; run = bool(self.__dict__.get('_hlp_al_run'))
         o = {'run': run, 'cur': str(S.get('ai_cur') or '') if run else '', 'now': S.get('ai_now') if run else None, 'q': list(S.get('ai_q') or []), 'qn': int(S.get('ai_qn') or 0),
-             'why': str(S.get('ai_why') or ''), 'sing': list(self._jh_cfg().get('sing_users') or [])}
+             'why': str(S.get('ai_why') or ''), 'sing': list(self._jh_sgu())}
         try:
             hs = self._jh_sing_hold()
             if hs: o['hold'] = f"🎤 唱歌試驗中：3060 先只做唱歌主播最近 {len(hs)} 場還沒做完的（#{'、#'.join(str(x) for x in sorted(hs))}），別的先停（錄影照常）"
@@ -46985,7 +47001,7 @@ exit /b 1
                 info = self._hlp_ping()
                 if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
                 fly = [t for t in fly if t.is_alive()]
-                SGU = set(self._jh_cfg().get('sing_users') or [])
+                SGU = self._jh_sgu()
                 if time.time() - tC > (60 if SGU else 300): C = list(self._jh_cands()); tC = time.time()   # V1.4.83 有勾唱歌的主播 → 1 分鐘看一次有沒有她的新場次
                 sg1 = any(u_ in SGU and sid_ not in CL and time.time() >= float((S.get('wt') or {}).get(sid_) or 0) and sid_ not in S.get('hbad', set()) for sid_, u_, *_r in C[:5])
                 if len(fly) >= max(1, min(8, int(self._hlp_cfg().get('pre') or 4))) + (1 if sg1 else 0): time.sleep(5); continue   # V1.4.13 預先傳幾場；V1.4.83 唱歌主播的多開一格插隊，不等前面傳完   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
