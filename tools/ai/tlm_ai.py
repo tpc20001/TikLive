@@ -20,7 +20,7 @@
 """
 import argparse, base64, json, math, os, re, struct, subprocess, sys, threading, time
 
-VER = '1.0.5'
+VER = '1.0.6'
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, 'frozen', False) else __file__))
 MD = os.path.join(HERE, 'models')
 NOWIN = 0x08000000 if os.name == 'nt' else 0
@@ -555,7 +555,7 @@ def scan(a):
 def info(a):
     import onnxruntime as ort
     o = {'ver': VER, 'ort': ort.__version__, 'providers': ort.get_available_providers(),
-         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json', 'audio.onnx', 'audio_labels.json', 'face106.onnx')}}
+         'models': {n: os.path.exists(os.path.join(MD, n)) for n in ('person.onnx', 'pose.onnx', 'clip.onnx', 'prompts.json', 'audio.onnx', 'audio_labels.json', 'face106.onnx', 'mtext.onnx', 'mvocab.txt', 'mdense.npy')}}
     try: o['dev'] = Models(cpu=a.cpu).dev
     except Exception as ex: o['err'] = str(ex)[:300]
     print(json.dumps(o, ensure_ascii=False)); return 0
@@ -584,6 +584,77 @@ def selftest(a):
     return 0 if ok else 1
 
 
+# ---------------- V1.0.6 🧠 AI 大腦：中文（多語言）文字 → 跟 CLIP 圖同一個空間的向量 ----------------
+_VOC = None
+def _wp_tokenize(text, maxlen=64):
+    """distilbert-base-multilingual-cased 的 WordPiece（不轉小寫；中日韓每個字分開；標點分開）."""
+    global _VOC
+    if _VOC is None:
+        with open(os.path.join(MD, 'mvocab.txt'), encoding='utf-8') as f: _VOC = {w.rstrip('\n'): i for i, w in enumerate(f)}
+    import unicodedata
+    def cjk(c):
+        o = ord(c); return (0x4E00 <= o <= 0x9FFF) or (0x3400 <= o <= 0x4DBF) or (0x20000 <= o <= 0x2A6DF) or (0xF900 <= o <= 0xFAFF) or (0x2F800 <= o <= 0x2FA1F)
+    def punc(c):
+        o = ord(c)
+        if (33 <= o <= 47) or (58 <= o <= 64) or (91 <= o <= 96) or (123 <= o <= 126): return True
+        return unicodedata.category(c).startswith('P')
+    t = ''.join(' ' if unicodedata.category(c) in ('Cc', 'Cf') and c not in '\t\n\r' else c for c in str(text))
+    buf = []
+    for c in t:
+        if cjk(c) or punc(c): buf += [' ', c, ' ']
+        elif c.isspace(): buf.append(' ')
+        else: buf.append(c)
+    ids = [_VOC.get('[CLS]', 101)]; unk = _VOC.get('[UNK]', 100)
+    for w in ''.join(buf).split():
+        if len(w) > 100: ids.append(unk); continue
+        s = 0; sub = []
+        while s < len(w):
+            e = len(w); cur = None
+            while s < e:
+                p = w[s:e] if s == 0 else '##' + w[s:e]
+                if p in _VOC: cur = _VOC[p]; break
+                e -= 1
+            if cur is None: sub = [unk]; break
+            sub.append(cur); s = e
+        ids += sub
+    ids = ids[:maxlen - 1] + [_VOC.get('[SEP]', 102)]
+    return ids
+
+def text_emb(texts, cpu=False):
+    import onnxruntime as ort
+    so = ort.SessionOptions(); so.log_severity_level = 3
+    pv = (['DmlExecutionProvider'] if 'DmlExecutionProvider' in ort.get_available_providers() and not cpu else []) + ['CPUExecutionProvider']
+    try: s = ort.InferenceSession(os.path.join(MD, 'mtext.onnx'), so, providers=pv)
+    except Exception: s = ort.InferenceSession(os.path.join(MD, 'mtext.onnx'), so, providers=['CPUExecutionProvider'])
+    W = np.load(os.path.join(MD, 'mdense.npy'))                                 # (512, 768)
+    ins = [i.name for i in s.get_inputs()]; out = []
+    for t in texts:
+        ids = _wp_tokenize(t); n = len(ids)
+        feed = {'input_ids': np.array([ids], np.int64)}
+        if 'attention_mask' in ins: feed['attention_mask'] = np.ones((1, n), np.int64)
+        if 'token_type_ids' in ins: feed['token_type_ids'] = np.zeros((1, n), np.int64)
+        h = np.asarray(s.run(None, feed)[0], np.float32)[0]                      # (n, 768)
+        v = W @ h.mean(0); out.append(v / max(1e-6, float(np.linalg.norm(v))))
+    return np.stack(out)
+
+def cmd_text(a):
+    E = text_emb([a.q], a.cpu)
+    print(json.dumps({'ok': True, 'ver': VER, 'v': base64.b64encode(E[0].astype(np.float16).tobytes()).decode()}))
+    return 0
+
+def cmd_embed(a):
+    """🧠 片段每 every 秒一張 → CLIP 圖向量（跟 text 同一個空間）."""
+    M = Models(cpu=a.cpu); T = []; E = []; buf = []
+    k = 0
+    for img in ff_frames(a.ff, a.src, [], f'fps=1/{a.every}'):
+        buf.append(img); T.append(round(k * a.every, 1)); k += 1
+        if len(buf) >= 8: E += list(M.clip_emb(buf)); buf = []
+        if k * a.every >= a.max: break
+    if buf: E += list(M.clip_emb(buf))
+    print(json.dumps({'ok': True, 'ver': VER, 't': T, 'E': [base64.b64encode(np.asarray(e, np.float16).tobytes()).decode() for e in E]}))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='tlm_ai')
     sp = ap.add_subparsers(dest='cmd')
@@ -596,7 +667,12 @@ def main(argv=None):
     s.add_argument('--thumbs', default='', help='要截小圖的時間（秒，逗號分開）→ 結果裡 th：{秒: base64 JPEG}')
     i = sp.add_parser('info'); i.add_argument('--cpu', action='store_true')
     t = sp.add_parser('selftest'); t.add_argument('--ff', required=True); t.add_argument('--cpu', action='store_true')
+    x = sp.add_parser('text'); x.add_argument('--q', required=True); x.add_argument('--cpu', action='store_true')        # V1.0.6 🧠
+    m = sp.add_parser('embed'); m.add_argument('--ff', required=True); m.add_argument('--src', required=True); m.add_argument('--every', type=float, default=2.0)
+    m.add_argument('--max', type=float, default=180.0); m.add_argument('--cpu', action='store_true')
     a = ap.parse_args(argv)
+    if a.cmd == 'text': return cmd_text(a)
+    if a.cmd == 'embed': return cmd_embed(a)
     if a.cmd == 'scan': return scan(a)
     if a.cmd == 'info': return info(a)
     if a.cmd == 'selftest': return selftest(a)

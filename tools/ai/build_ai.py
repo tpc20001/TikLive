@@ -9,7 +9,7 @@ python tools/ai/build_ai.py models   → 下載模型、算文字向量
 python tools/ai/build_ai.py test DIST FFMPEG → 測打包好的 exe
 python tools/ai/build_ai.py zip DIST → 壓縮
 """
-import io, json, os, re, shutil, subprocess, sys, urllib.request, zipfile
+import struct, io, json, os, re, shutil, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,6 +26,11 @@ URLS = {
     'audio_cfg': 'https://huggingface.co/Xenova/ast-finetuned-audioset-10-10-0.4593/resolve/main/config.json',
     # V1.0.5 🎤 看嘴巴：insightface buffalo_l 裡的 2d106det（臉部 106 點；SortCut 也用 buffalo_l）
     'face': 'https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip',
+    # V1.0.6 🧠 中文搜畫面：跟 CLIP ViT-B/32 圖同一個空間的多語言文字模型（Apache-2.0）
+    'mtext': 'https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/main/onnx/model.onnx',
+    'mvocab': 'https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/main/vocab.txt',
+    'mdense': 'https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/main/2_Dense/model.safetensors',
+    'mdense_cfg': 'https://huggingface.co/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/main/2_Dense/config.json',
 }
 # 每一類用好幾句話，平均起來比較穩（CLIP 的老招）
 PROMPTS = {
@@ -73,6 +78,12 @@ def models():
          'music': [i for i, v in lab.items() if v == 'Music']}
     assert G['sing'] and G['speech'] and G['music'], G
     (MD / 'audio_labels.json').write_text(json.dumps(G), encoding='utf-8'); print('audio labels', {k: len(v) for k, v in G.items()})
+    get(URLS['mtext'], MD / 'mtext.onnx'); get(URLS['mvocab'], MD / 'mvocab.txt')   # V1.0.6 🧠
+    dc = json.loads(get(URLS['mdense_cfg']).decode('utf-8')); print('dense cfg', dc)
+    raw = get(URLS['mdense']); hl = struct.unpack('<Q', raw[:8])[0]; hd = json.loads(raw[8:8 + hl].decode('utf-8'))
+    k = [x for x in hd if x != '__metadata__' and x.endswith('weight')][0]; info = hd[k]; o0, o1 = info['data_offsets']
+    W = np.frombuffer(raw[8 + hl + o0:8 + hl + o1], dtype={'F32': np.float32, 'F16': np.float16}[info['dtype']]).reshape(info['shape']).astype(np.float32)
+    assert W.shape == (512, 768), W.shape; np.save(MD / 'mdense.npy', W); print('dense', W.shape, 'bias' in str(hd.keys()))
     tmp = HERE / '_tmp'; tmp.mkdir(exist_ok=True)
     get(URLS['clip_text'], tmp / 'text.onnx'); get(URLS['tok'], tmp / 'tokenizer.json')
     for n in ('person', 'pose', 'clip'):
@@ -94,6 +105,16 @@ def models():
             E.append(e / np.linalg.norm(e))
         m = np.mean(E, 0); M.append((m / np.linalg.norm(m)).tolist())
     (MD / 'prompts.json').write_text(json.dumps({'keys': keys, 'emb': M, 'prompts': PROMPTS}), encoding='utf-8')
+    # V1.0.6 🧠 檢查：中文／英文多語言向量要跟原本 CLIP 英文文字向量對得上（同一個空間）
+    sys.path.insert(0, str(HERE)); import importlib; ta = importlib.import_module('tlm_ai'); ta.MD = str(MD)
+    def ctext(t):
+        ids = tk.encode(t).ids[:77]; feed = {}
+        if 'input_ids' in ins: feed['input_ids'] = np.array([ids + [0] * (77 - len(ids))], np.int64) if 'attention_mask' in ins else np.array([ids], np.int64)
+        if 'attention_mask' in ins: feed['attention_mask'] = np.array([[1] * len(ids) + [0] * (77 - len(ids))], np.int64)
+        e = np.asarray(ts.run(['text_embeds' if 'text_embeds' in outs else outs[0]], feed)[0], np.float32)[0]; return e / np.linalg.norm(e)
+    bus = ctext('a photo of a bus'); MV = ta.text_emb(['a photo of a bus', '一輛公車', '一隻貓', '一個女生在跳舞'], cpu=True)
+    sims = [float(v @ bus) for v in MV]; print('mclip 對 CLIP「bus」：', [round(x, 3) for x in sims])
+    assert sims[0] > 0.6 and sims[1] > sims[2], sims
     shutil.rmtree(tmp, ignore_errors=True)
     print('prompts OK', keys)
 
@@ -104,6 +125,8 @@ def test(dist, ff):
     print(subprocess.run([exe, 'info'], capture_output=True, text=True, errors='replace').stdout)
     r = subprocess.run([exe, 'selftest', '--ff', ff, '--cpu'], capture_output=True, text=True, errors='replace'); print(r.stdout, r.stderr[-2000:])
     if r.returncode != 0: raise SystemExit('selftest 沒過')
+    r = subprocess.run([exe, 'text', '--q', '穿白衣服的女生在跳舞', '--cpu'], capture_output=True, text=True, errors='replace'); print('text', r.stdout[:200], r.stderr[-500:])   # V1.0.6 🧠
+    if '"ok": true' not in r.stdout: raise SystemExit('🧠 中文文字向量沒過')
     # 有人的照片（公開的測試圖）→ 做成 10 秒影片 → 一定要找到人、要有關節點
     d = HERE / '_t'; d.mkdir(exist_ok=True)
     try: get('https://ultralytics.com/images/bus.jpg', d / 'p.jpg')
