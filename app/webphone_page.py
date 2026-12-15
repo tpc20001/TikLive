@@ -3956,8 +3956,9 @@ ${row("⏳ 轉字幕排隊",`${M.stt_q||0} 場`+(M.stt_back?`（還有 ${M.stt_b
 ${row("💃 精華",`${ew(M.jh_cur||(M.jh_on===false?"已暫停":"沒在做"))}${M.jh_pz?`（先停：${ew(M.jh_pz)}）`:""} · 還有 ${M.jh_q||0} 場`)}
 ${(()=>{const A=M.ai;if(!A)return "";const who=x=>x.brain?`🧠 大腦看片段（還有 ${x.n||0} 支）`:`${x.sing?"🎤":"🤖"} #${x.sid} ${ew(x.nm||x.u)}${x.src==="YouTube"?" ▶YT":""}`;
   let v=A.inst?`<span style="color:#ffb454">${ew(A.inst)}</span><br>`:"";
+  if(A.hold)v+=`<span style="color:#c084fc"><b>${ew(A.hold)}</b></span><br>`;
   v+=A.now?`<b>① 正在做</b>：${who(A.now)}<br><small>${ew(A.cur||"")}</small>`:(A.run?`<b>跑著</b>：${ew(A.cur||"準備中")}`:`沒在跑${A.why?"："+ew(A.why):"（排隊空的或等下一分鐘）"}`);
-  (A.q||[]).slice(0,3).forEach((x,i)=>{v+=`<br>${"②③④"[i]} 排隊：${who(x)}${x.sing?" <b>插隊</b>":""}`;});
+  (A.q||[]).slice(0,3).forEach((x,i)=>{v+=`<br>${A.pv?"①②③"[i]:"②③④"[i]} 排隊：${who(x)}${x.sing?" <b>插隊</b>":""}${x.wait?`（${ew(x.wait)}）`:""}`;});
   if(A.qn>3)v+=`<br><small>…後面還有 ${A.qn-3} 場</small>`;
   return row("🎤🤖 AI 補跑（唱歌插隊）",v,"");})()}
 ${row("🤝 交給 3060",M.h_cur?`<b>執行中</b>：${ew(M.h_cur)}`:(lh.length?lh.map(x=>`🎙 #${x.sid} ${ew(x.name)} ${Math.round(x.pct||0)}%`).join("<br>"):"現在沒有在傳"))}

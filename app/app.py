@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.82"
+APP_VERSION = "1.4.83"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14606,7 +14606,11 @@ class MainWindow(QMainWindow):
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
             SGU = set(CF.get('sing_users') or [])
-            if SGU: C.sort(key=lambda r: r[3] not in SGU)                       # V1.4.82 唱歌的主播（這台的、YouTube 的）都排最前面
+            if SGU: C.sort(key=lambda r: r[3] not in SGU)
+            HS = self._jh_sing_hold()
+            if HS:                                                              # V1.4.83 唱歌試驗中：只聽那幾場，別的（含大腦）先停
+                C = [r for r in C if r[2] in HS]
+                if not C: S['ai_cur'] = S['ai_why'] = '🎤 唱歌試驗：等那幾場先看完動作'; S['ai_q'] = []; S['ai_qn'] = 0; return                       # V1.4.82 唱歌的主播（這台的、YouTube 的）都排最前面
             def _q(i0):                                                         # V1.4.82 使用者 12/15：狀態列寫正在處理誰＋後面 3 個排隊
                 S['ai_q'] = [{'sid': r[2], 'u': r[3], 'sing': r[3] in SGU, 'src': '這台' if r[0] else 'YouTube'} for r in C[i0:i0 + 3]]
                 S['ai_qn'] = max(0, len(C) - i0)
@@ -46159,16 +46163,58 @@ exit /b 1
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
                 'catchup': bool(self._stt_catchup_block()), 'pre': max(1, min(8, int(c.get('pre') or 4))), 'jh_done': int((self.__dict__.get('_hlp_s') or {}).get('jh_done') or 0), 'stt_done': int((self.__dict__.get('_hlp_s') or {}).get('done') or 0)}
 
+    def _jh_sing_hold(self):
+        """V1.4.83 使用者 12/15：「我要先確認唱歌能不能用，其他先跑了之後又要重跑」→ 唱歌主播最近 3 場還沒做完（看動作或 AI 聽歌）時，
+        3060 只做這幾場、別的先停（錄影照常）. 回還沒做完的 sid set（空＝沒有擋）. 1 分鐘快取."""
+        c = self.__dict__.get('_jh_shc')
+        if c and time.time() - c[0] < 60: return c[1]
+        H = set()
+        try:
+            SGU = list(self._jh_cfg().get('sing_users') or [])
+            if SGU:
+                rows = self._web_db(f"SELECT id FROM sessions WHERE ended_at IS NOT NULL AND username COLLATE NOCASE IN ({','.join('?' * len(SGU))}) ORDER BY id DESC LIMIT 3", tuple(SGU)) or []
+                top = {int(r[0]) for r in rows}
+                pend = {int(x[0]) for x in self._jh_cands() if x[1] in SGU} | {int(r[1]) for r in self._hlp_ai_cands(True) if r[2] in SGU}
+                H = top & pend
+            CF = self._jh_cfg()                                                 # 最多擋 4 小時（萬一那幾場一直做不成，不能讓整條線永遠停著）
+            if H:
+                t0 = float(CF.get('sing_hold_t') or 0)
+                if not t0: CF['sing_hold_t'] = time.time(); self._jh_save('cfg')
+                elif time.time() - t0 > 4 * 3600: H = set()
+            elif CF.get('sing_hold_t'): CF['sing_hold_t'] = 0; self._jh_save('cfg')
+        except Exception: H = set()
+        self.__dict__['_jh_shc'] = (time.time(), H); return H
+
     def _hlp_ai_stat(self):
         """V1.4.82 使用者 12/15：AI 補跑線（🎤 唱歌插隊／🤖 舊場次／🧠 大腦）正在處理誰、在幹嘛、後面 3 個排隊."""
         S = self.__dict__.get('_hlp_s') or {}; run = bool(self.__dict__.get('_hlp_al_run'))
         o = {'run': run, 'cur': str(S.get('ai_cur') or '') if run else '', 'now': S.get('ai_now') if run else None, 'q': list(S.get('ai_q') or []), 'qn': int(S.get('ai_qn') or 0),
              'why': str(S.get('ai_why') or ''), 'sing': list(self._jh_cfg().get('sing_users') or [])}
         try:
+            hs = self._jh_sing_hold()
+            if hs: o['hold'] = f"🎤 唱歌試驗中：3060 先只做唱歌主播最近 {len(hs)} 場還沒做完的（#{'、#'.join(str(x) for x in sorted(hs))}），別的先停（錄影照常）"
+        except Exception: pass
+        try:
             I = (self.__dict__.get('_hlp_pc') or (0, None))[1] or {}; a = I.get('ai') or {}
             if a.get('inst') == 'run': o['inst'] = f"⏳ 3060 正在下載新版 AI 元件 {a.get('pct') or 0}%（{a.get('msg') or ''}）——好了自動接著做"
             elif a and not a.get('ok'): o['inst'] = '⚠ 3060 的 AI 元件還不能用：' + str(a.get('err') or a.get('msg') or '等它自己裝')
         except Exception: pass
+        SGU = set(o['sing'])
+        if not run or not o['q']:                                               # V1.4.83 使用者 12/15：沒在跑時也要看得到誰在排（2 分鐘算一次）；唱歌主播還沒看完動作的也列出來
+            pv = self.__dict__.get('_hlp_aiqpv')
+            if not pv or time.time() - pv[0] > 120:
+                L = []
+                try:
+                    for sid, u, g, t0, te in self._jh_cands():
+                        if u in SGU: L.append({'sid': sid, 'u': u, 'sing': True, 'src': '這台', 'wait': '先看動作'})
+                        else: break
+                except Exception: pass
+                try:
+                    CL = self._hlp_ai_cands(True); CL.sort(key=lambda r: r[2] not in SGU)
+                    L += [{'sid': r[1], 'u': r[2], 'sing': r[2] in SGU, 'src': '這台'} for r in CL]
+                except Exception: pass
+                pv = self.__dict__['_hlp_aiqpv'] = (time.time(), L)
+            o['q'] = [dict(x) for x in pv[1][:3]]; o['qn'] = len(pv[1]); o['pv'] = 1
         NM = getattr(self, 'streamer_names', {}) or {}
         for x in ([o['now']] if o['now'] else []) + o['q']:
             if x.get('u'): x['nm'] = NM.get(x['u']) or x['u']
@@ -46552,10 +46598,13 @@ exit /b 1
                 info = self._hlp_ping()
                 if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
                 fly = [t for t in fly if t.is_alive()]
-                if len(fly) >= max(1, min(8, int(self._hlp_cfg().get('pre') or 4))): time.sleep(5); continue   # V1.4.13 預先傳幾場（3060 那邊可以調，預設 3）
-                if time.time() - tC > 300: C = list(self._jh_cands()); tC = time.time()   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
-                WT = S.get('wt') or {}; pick = None
+                SGU = set(self._jh_cfg().get('sing_users') or [])
+                if time.time() - tC > (60 if SGU else 300): C = list(self._jh_cands()); tC = time.time()   # V1.4.83 有勾唱歌的主播 → 1 分鐘看一次有沒有她的新場次
+                sg1 = any(u_ in SGU and sid_ not in CL and time.time() >= float((S.get('wt') or {}).get(sid_) or 0) and sid_ not in S.get('hbad', set()) for sid_, u_, *_r in C[:5])
+                if len(fly) >= max(1, min(8, int(self._hlp_cfg().get('pre') or 4))) + (1 if sg1 else 0): time.sleep(5); continue   # V1.4.13 預先傳幾場；V1.4.83 唱歌主播的多開一格插隊，不等前面傳完   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
+                WT = S.get('wt') or {}; pick = None; HS = self._jh_sing_hold()
                 for sid, u, g, t0, te in C:
+                    if HS and sid not in HS: continue                            # V1.4.83 唱歌試驗中：只做那幾場
                     if time.time() < float(WT.get(sid) or 0): continue           # V1.4.61 全部等級都看動作（找跳舞）
                     try:
                         F0 = json.loads((self._jh_d() / 'feat' / f'{int(sid)}.json').read_text(encoding='utf-8'))
@@ -46566,7 +46615,7 @@ exit /b 1
                         CL.add(sid); pick = (sid, u)
                     break
                 if not pick:
-                    if fly: time.sleep(10); continue
+                    if fly or HS: time.sleep(10); continue                       # V1.4.83 試驗中：等那幾場（AI 那邊做完就放行）
                     self.__dict__['_hlp_jl_why'] = '沒有要看的場次（精華只做 AD 級、還沒看過動作的）'; break
                 self.__dict__['_hlp_jl_why'] = ''
                 C = [c for c in C if c[0] != pick[0]]
