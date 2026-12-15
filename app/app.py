@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.95"
+APP_VERSION = "1.4.96"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -47065,6 +47065,16 @@ exit /b 1
             if nd[0]: self._jh_log(f'🤝 幫手的精華線停了：這次幫忙看完 {nd[0]} 場的動作')
 
     # ----- 幫手那一邊（另一台電腦上的 TikLive 收工作）-----
+    @staticmethod
+    def _hlp_job_sid(x):
+        """V1.4.96 使用者 12/16：3060「現在和排隊」卡片要寫場次 #多少 → 工作帶來的 sid，不然從標題（#8859）或檔名（session_8859_…）找."""
+        try:
+            v = str(x.get('sid') or '').strip()
+            if v.isdigit(): return int(v)
+            m = re.search(r'#(\d{3,7})', str(x.get('label') or '')) or re.search(r'session_(\d{3,7})_', str(x.get('fn') or '')) or re.search(r'session_(\d{3,7})_', str(x.get('label') or ''))
+            return int(m.group(1)) if m else 0
+        except Exception: return 0
+
     def _hlp_jdir(self):
         """幫手收檔的地方：有設「暫存資料夾」（例如另外裝的過渡硬碟）而且在 → 用它；不然 C 槽程式資料夾."""
         st = str(self._hlp_cfg().get('stage') or '').strip()
@@ -47079,7 +47089,7 @@ exit /b 1
             c = self._stt_cfg(); exe = _stt_exe(); model = _stt_model_path(c['model'])
             ok = bool(exe) and model.exists(); gx = _stt_exe_cuda() if c.get('gpu') else None
             J = self.__dict__.get('_hlp_j') or {}
-            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'dur': x.get('dur'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'jid': k, 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', '')}
+            jl = [{'st': x.get('st'), 'pct': x.get('pct', 0), 'sec': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'min': x.get('min'), 'dur': x.get('dur'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'jid': k, 'who': x.get('who', ''), 'fn': x.get('fn', ''), 'step': x.get('step', ''), 'sid': self._hlp_job_sid(x)}
                   for k, x in sorted(J.items(), key=lambda kv: float(kv[1].get('t') or 0)) if x.get('st') in ('run', 'wait')]
             hist = [{'st': x.get('st'), 'k': x.get('kind', 'stt'), 'gb': x.get('gb'), 'min': x.get('min'), 'label': x.get('label', ''), 'id': k if x.get('thumb') else '', 'end': round(float(x.get('end') or 0)), 'who': x.get('who', ''), 'fn': x.get('fn', ''),
                      'secs': round(float(x.get('end') or 0) - float(x.get('t1') or x.get('t') or 0)) if x.get('end') else None, 'msg': x.get('msg', ''), 'step': x.get('step', ''), 'tk': 1 if (x.get('tk') or x.get('st') == 'taken') else 0}
