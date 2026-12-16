@@ -1008,6 +1008,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'fxh/marks' and method == 'GET': i_ = str(q.get('id', '')); _bg(win, sock, lambda: win._mark_info(i_)); return True                 # V1.2.73 📌 標記：狀態（只讀）
     if name == 'fxh/new' and method == 'GET': s_ = q.get('since', ''); _bg(win, sock, lambda: win._fxh_new(s_)); return True                          # V1.2.74 分頁上的小數字（只讀）
     if name == 'fxh/hot' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._hot_feed(q_)); return True                                    # V1.2.74 🔥 熱門時刻（只讀；go=1 只是去算，不改任何東西）
+    if name == 'jh/aiprompt' and method == 'GET': J(win._jh_ai_prinfo()); return True                                       # V1.4.99 AI 看跳舞的提示詞（只讀）
     if name == 'jh/search' and method == 'GET': q_ = str(q.get('q', '') or ''); _bg(win, sock, lambda: win._jh_search(q_)); return True   # V1.4.80 🔍 精彩搜尋（只讀）
     if name == 'jh/favs' and method == 'GET': _bg(win, sock, win._jh_favs); return True                                  # V1.4.56 ⭐ 最愛（只讀）
     if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
@@ -1299,6 +1300,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'jh/singedit': J(win._jh_sing_edit(d.get('id'), str(d.get('act') or ''), d)); return True                     # V1.4.70 長按歌曲卡（要密碼）
     if name == 'jh/sing': J(win._jh_sing_set(d.get('u'), bool(d.get('on')))); return True                                # V1.4.69 🎤 這位找唱歌（要密碼）
     if name == 'jh/del': J(win._jh_del(d.get('id'))); return True                                                    # V1.4.79 🗑 刪除片段（要密碼）
+    if name == 'jh/aiprompt': J(win._jh_ai_prset(d)); return True                                                          # V1.4.99 改提示詞（要密碼）
     if name == 'jh/fav': J(win._jh_fav(d.get('id'), d.get('v'))); return True                                           # V1.4.56 ⭐ 最愛（要密碼）
     if name == 'jh/fb': J(win._jh_fb(d.get('id'), d.get('v'), str(d.get('why') or ''))); return True                                             # V1.2.81 👍／👎（要密碼）
     if name == 'jh/redo': J(win._jh_redo(d.get('sid'))); return True                                                     # V1.2.81 用現在的靈敏度重找這場（要密碼）

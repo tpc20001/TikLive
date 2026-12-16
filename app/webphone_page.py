@@ -7957,7 +7957,7 @@ function jhT(s){s=Math.max(0,Math.round(+s||0));const h=Math.floor(s/3600),m=Mat
 function jhCss(){if(document.getElementById("jhCss"))return;const st=document.createElement("style");st.id="jhCss";st.textContent=`
 .jhW{max-width:1400px;margin:0 auto}.jhTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}.jhTop b{font-size:17px}.jhGrow{flex:1}
 .jhBtn{border:1px solid rgba(140,150,165,.35);background:rgba(140,150,165,.12);color:inherit;border-radius:10px;padding:6px 12px;font-size:14px;cursor:pointer}.jhBtn.on{background:#2f7cf6;border-color:#2f7cf6;color:#fff}
-.jhSt{font-size:12.5px;opacity:.75;margin:2px 0 10px}.jhSgDbg{margin:6px 0 14px}.jhSdG{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}.jhSd{border:2px solid #f59e0b;border-radius:12px;padding:10px 12px;font-size:13.5px;background:rgba(150,160,175,.06);line-height:1.5}.jhSd.ok{border-color:#22c55e}.jhSd.no{border-color:#ef4444}.jhSd b{font-size:16px}.jhSd p{margin:5px 0}.jhSd .jhSdN{font-weight:600;color:#c084fc}.jhSdS{max-height:260px;overflow:auto;font-size:12.5px;border-top:1px solid rgba(150,160,175,.2);padding-top:4px}.jhSdS div{padding:2px 0}.jhSdF{margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.25);font-size:12.5px}.jhSdF .bad{color:#ff6577;font-weight:600}.jhSdF a{color:#60a5fa}.jhGH{display:flex;align-items:center;gap:8px;margin:14px 2px 8px;font-size:14px}.jhGH i{font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px}.jhGH small{opacity:.65}
+.jhSt{font-size:12.5px;opacity:.75;margin:2px 0 10px}.jhPr{margin:6px 0;border:1px solid rgba(140,150,165,.35);border-radius:12px;padding:8px 12px;font-size:13.5px}.jhPrH{cursor:pointer;line-height:1.5}.jhPrT{color:#60a5fa;white-space:nowrap}.jhPrB{margin-top:8px}.jhPrS{margin:8px 0;line-height:1.5}.jhPrS label{display:block;margin-top:8px;font-weight:600}.jhPrS textarea{width:100%;box-sizing:border-box;border-radius:10px;border:1px solid rgba(140,150,165,.4);background:transparent;color:inherit;font:inherit;padding:6px 8px}.jhPrS input[type=range]{width:100%}.jhPrG{margin:6px 0 0 4px}.jhPrG small{opacity:.55}.jhSgDbg{margin:6px 0 14px}.jhSdG{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}.jhSd{border:2px solid #f59e0b;border-radius:12px;padding:10px 12px;font-size:13.5px;background:rgba(150,160,175,.06);line-height:1.5}.jhSd.ok{border-color:#22c55e}.jhSd.no{border-color:#ef4444}.jhSd b{font-size:16px}.jhSd p{margin:5px 0}.jhSd .jhSdN{font-weight:600;color:#c084fc}.jhSdS{max-height:260px;overflow:auto;font-size:12.5px;border-top:1px solid rgba(150,160,175,.2);padding-top:4px}.jhSdS div{padding:2px 0}.jhSdF{margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.25);font-size:12.5px}.jhSdF .bad{color:#ff6577;font-weight:600}.jhSdF a{color:#60a5fa}.jhGH{display:flex;align-items:center;gap:8px;margin:14px 2px 8px;font-size:14px}.jhGH i{font-style:normal;font-weight:800;color:#111;border-radius:8px;padding:1px 8px}.jhGH small{opacity:.65}
 .jhGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
 .jhC{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 4px;border-radius:12px;background:rgba(140,150,165,.08);border:2px solid transparent;color:inherit;cursor:pointer;min-width:0;font:inherit}
 .jhC.nw{border-color:rgba(255,201,77,.55)}.jhC.zero{opacity:.45}
@@ -8018,6 +8018,33 @@ function jhCtx(e){{const sc=e.target.closest(".jhSRc[data-sgid]");if(sc){e.preve
   P.innerHTML=`<b style="display:block;margin-bottom:6px">${jhE(c.querySelector(".jhNm")?c.querySelector(".jhNm").textContent:u)}</b><label style="display:block;opacity:.7;margin:4px 0"><input type="checkbox" checked disabled> 💃 跳舞（全部主播都有）</label><label style="display:block;margin:4px 0"><input type="checkbox" data-sg ${on?"checked":""}> 🎤 唱歌（最多 10 位）</label>`;
   document.body.appendChild(P);setTimeout(()=>document.addEventListener("pointerdown",function f(ev){if(!P.contains(ev.target)){P.remove();document.removeEventListener("pointerdown",f,true);}},true),50);
   P.querySelector("[data-sg]").onchange=async ev=>{const v=ev.target.checked;const j=await jhPost("/api/pc/jh/sing",{u,on:v});if(j&&j.ok){if(JH.d)JH.d.sing=j.sing;jhDraw();}else{ev.target.checked=!v;}if(typeof toast==="function")toast((j&&j.message)||"");P.remove();};}
+/* V1.4.99 使用者 12/17：精華上面寫 AI 看跳舞的提示詞，可以直接改（讓 AI 接納更廣） */
+function jhPrHtml(){const P=JH.pr;if(!P)return `<div class="jhPrH">🤖 AI 看跳舞的提示詞　讀取中…</div>`;
+  const E=jhE,mine=(P.dance||[]).length;
+  let h=`<div class="jhPrH" data-pro="1">🤖 AI 看跳舞：${mine?`用你寫的 ${mine} 句＋內建`:"內建提示詞"} · 及格分 <b>${P.thr.toFixed(2)}</b>（越低收越多）· 提示詞比重 <b>${Math.round(P.cw*100)}%</b> <span class="jhPrT">${JH.prO?"收起 ▲":"看／改 ▼"}</span></div>`;
+  if(!JH.prO)return h;
+  const D=P.def||{},lab={dance:"💃 像跳舞",sit:"🪑 坐著",stand:"🧍 站著不動",pk:"👥 PK／分割畫面",empty:"🚫 沒人"};
+  h+=`<div class="jhPrB"><div class="jhPrS"><b>內建的提示詞</b>（英文，AI 拿畫面跟這些句子比，看最像哪一組；改不了，只給你參考）`;
+  for(const k of Object.keys(D))h+=`<div class="jhPrG"><b>${lab[k]||k}</b>${D[k].map(x=>`<div>・${E(x[1])}<small> — ${E(x[0])}</small></div>`).join("")}</div>`;
+  h+=`</div><div class="jhPrS"><b>怎麼打分數</b><div><small>${E(P.rule||"")}</small></div></div>
+<div class="jhPrS"><b>你自己的提示詞</b>（一行一句，中文可以，各最多 12 句；空白＝只用內建）<br><small>寫了以後 AI 會拿畫面跟你這幾句比，比內建更像跳舞就用你的（只會收更多、不會變嚴）</small>
+<label>💃 像跳舞的畫面</label><textarea id="jhPrD" rows="5" placeholder="例：女生站著扭腰擺手&#10;跟著音樂左右搖擺&#10;韓舞、甩頭髮">${E((P.dance||[]).join("\n"))}</textarea>
+<label>🙅 不是跳舞的畫面</label><textarea id="jhPrN" rows="4" placeholder="例：坐在椅子上聊天&#10;拿著手機在唱歌">${E((P.not||[]).join("\n"))}</textarea>
+<label>及格分 <b id="jhPrTv">${P.thr.toFixed(2)}</b>（越低收越多、也越多誤判；預設 0.40）</label><input id="jhPrThr" type="range" min="0.15" max="0.6" step="0.01" value="${P.thr}">
+<label>提示詞比重 <b id="jhPrCv">${Math.round(P.cw*100)}%</b>（越高越聽提示詞、越不看手腳動多少；預設 15%）</label><input id="jhPrCw" type="range" min="0.05" max="0.6" step="0.01" value="${P.cw}">
+<div style="margin-top:8px"><button class="jhBtn on" id="jhPrSave">💾 存起來並重新打分數</button> <small id="jhPrMsg">${P.n?`向量 ${P.vec}／${P.n} 句算好了`:""}${P.msg?" · "+E(P.msg):""}</small></div></div></div>`;
+  return h;}
+function jhPrFill(){const el=document.getElementById("jhPr");if(!el)return;el.innerHTML=jhPrHtml();jhPrBind();}
+function jhPrBind(){const el=document.getElementById("jhPr");if(!el)return;const F=JH.prF||(JH.prF={});
+  ["jhPrD","jhPrN","jhPrThr","jhPrCw"].forEach(id=>{const x=el.querySelector("#"+id);if(!x)return;if(F[id]!=null)x.value=F[id];x.addEventListener("input",()=>{F[id]=x.value;});});
+  const hd=el.querySelector("[data-pro]");if(hd)hd.onclick=()=>{JH.prO=!JH.prO;jhPrFill();};
+  const t=el.querySelector("#jhPrThr"),c=el.querySelector("#jhPrCw");
+  if(t){t.oninput=()=>{el.querySelector("#jhPrTv").textContent=(+t.value).toFixed(2);};t.oninput();}
+  if(c){c.oninput=()=>{el.querySelector("#jhPrCv").textContent=Math.round(c.value*100)+"%";};c.oninput();}
+  const sv=el.querySelector("#jhPrSave");if(sv)sv.onclick=()=>{sv.disabled=true;
+    jhPost("/api/pc/jh/aiprompt",{dance:el.querySelector("#jhPrD").value,not:el.querySelector("#jhPrN").value,thr:+t.value,cw:+c.value}).then(r=>{
+      JH.prF={};if(typeof toast==="function")toast((r&&r.message)||"");const m=el.querySelector("#jhPrMsg");if(m)m.textContent=(r&&r.message)||"";
+      const poll=n=>setTimeout(()=>jhGet("/api/pc/jh/aiprompt").then(q=>{if(q&&q.ok){const o=JH.prO;JH.pr=q;JH.prO=o;const m2=document.getElementById("jhPrMsg");if(m2)m2.textContent=`向量 ${q.vec}／${q.n} 句算好了 · ${q.msg||""}`;if(q.busy&&n<60)poll(n+1);else jhPrFill();}}),3000);poll(0);});};}
 async function jhLoad(quiet){if(JH.busy)return;JH.busy=true;clearTimeout(JH.tm);
   try{const [d,ud]=await Promise.all([jhGet("/api/pc/jh/home"),JH.u?jhGet("/api/pc/jh/user?u="+encodeURIComponent(JH.u)):Promise.resolve(null),jhHlLoad()]);if(d&&d.ok)JH.d=d;JH.ud=ud&&ud.ok?ud:null;}catch(e){}
   JH.busy=false;if(JH.root&&JH.root.isConnected&&JH.u!=="__old"){jhDraw();JH.tm=setTimeout(()=>{if(JH.root&&JH.root.isConnected&&!document.getElementById("jhV")&&!document.hidden)jhLoad(true);},60000);}}
@@ -8042,10 +8069,12 @@ function jhAvHtml(u,name,live,nw){return `<span class="jhAv"><i>${jhE((String(na
 function jhStatus(d){if(!d)return "讀取中…";const c=d.cfg||{};let s=d.busy?`⏳ 正在做：${jhE(d.cur||"…")}${d.pz?` · ⏸ 先停一下（${jhE(d.pz)}）`:d.slow?" · 🐢 CPU 有點忙，慢慢看":""}`:(d.msg?`上一輪：${jhE(d.msg)}`:"等下一輪（5 分鐘一次）");
   return s+` · 已處理 ${d.done||0} 場、還有 ${d.qn||0} 場在排 · S 只剪 ≥${c.s_min||100} 鑽的禮物 · 看最近 ${c.days||3} 天${d.gb!=null?` · 精華共 ${d.gb} GB`:""}${d.free>=0&&d.free<(c.min_free||50)+20?` · <b style="color:#ffb454">影片庫只剩 ${d.free} GB（少於 ${c.min_free||50} GB 就先不剪）</b>`:""}${c.on===false?" · ⏸ 已暫停":""}`;}
 function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();if(JH.fv)return jhFavDraw();const d=JH.d;
+  {const ae=document.activeElement;if(ae&&ae.closest&&ae.closest("#jhPr")&&(ae.tagName==="TEXTAREA"||ae.tagName==="INPUT"))return;}   /* V1.4.99 正在打提示詞時不重畫 */
   let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span>${d&&d.new?`<button class="jhBtn on" data-ja="allnew">▶ 看全部新的（${d.new}）</button>`:""}<button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
 <div class="jhSt">${jhStatus(d)}</div>`+jhHlPanel();
   if(!d){R.innerHTML=h+"</div>";return;}
   const HM=jhHlByU(),seenU={};
+  h+=`<div id="jhPr" class="jhPr">${jhPrHtml()}</div>`;setTimeout(jhPrBind,0);if(!JH.pr&&!JH.prL){JH.prL=1;jhGet("/api/pc/jh/aiprompt").then(r=>{JH.prL=0;if(r&&r.ok){JH.pr=r;jhPrFill();}}).catch(()=>{JH.prL=0;});}   /* V1.4.99 */
   h+=`<form class="jhSrch" style="display:flex;gap:6px;margin:6px 0"><input name="q" placeholder="🔍 搜尋精彩：主播、歌名、講到的話…（空白＝全部）" value="${jhE(JH.sq||"")}" style="flex:1;min-width:0;padding:8px 12px;border-radius:12px;border:1px solid rgba(140,150,165,.4);background:transparent;color:inherit;font:inherit"><button class="jhBtn">搜尋</button></form>`;   /* V1.4.80 */
   h+=`<div class="jhGrid" style="margin:8px 0 4px"><button class="jhC jhFavC" data-ja="favs"><span class="jhAv"><i style="background:linear-gradient(135deg,#ffd166,#ff8a3d);color:#3a2300">⭐</i></span><span class="jhNm">最愛</span><small>${d.favn?d.favn+" 段":"還沒有"}</small></button></div>`;   /* V1.4.56 */
   for(const g of d.groups||[]){(g.rows||[]).forEach(r=>{seenU[r.u]=1;});const G=JHG[g.g]||[g.g,"#888",""];const nw=(g.rows||[]).reduce((a,r)=>a+(r.new||0),0);

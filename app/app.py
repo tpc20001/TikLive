@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.98"
+APP_VERSION = "1.4.99"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14358,6 +14358,11 @@ class MainWindow(QMainWindow):
         em = None
         if E:
             em = [sum(c) / len(E) for c in zip(*E)]; nn = math.sqrt(sum(v * v for v in em)) or 1.0; em = [v / nn for v in em]
+        if em:                                                                  # V1.4.99 你自己寫的提示詞（3060 算好向量）→ 像跳舞的程度，取比較高的那個（接納更廣）
+            try:
+                cc = self._jh_ai_prclip(em)
+                if cc is not None: clip = max(clip, cc)
+            except Exception: pass
         x = [round(v, 4) for v in (clip, stand, move, beat, pk, none, h, music)]
         return x, em
 
@@ -14367,7 +14372,7 @@ class MainWindow(QMainWindow):
         跟原本的段落重疊的不重剪. 回 [(a, b, 分數, 'a')]."""
         TL = self._jh_ai_tl(sid)
         if not TL or not TL.get('aw'): return []
-        c = self._jh_cfg(); thr = max(0.45, float(c.get('ai_thr') or 0.4)); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)
+        c = self._jh_cfg(); thr = max(0.2, float(c.get('ai_thr') or 0.4) + 0.05); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)   # V1.4.99 跟著「寬鬆度」走（以前最低 0.45 調不下來）
         occ = [(float(a), float(b)) for a, b, *_ in segs]
         cv = TL.get('ver') or ''
         for it in self._jh_load('items', {}).values():
@@ -14514,10 +14519,85 @@ class MainWindow(QMainWindow):
         self._jh_log(f'🤖 @{u} 用最新版 AI 重看：{n} 場的舊 AI 結果拿掉、排最前面')
         return {'ok': True, 'message': f'@{u} 排到最前面，3060 醒著就開始用最新版 AI 重看（舊的片段留著，卡片上看得出是哪一版）'}
 
+    # V1.4.99 使用者 12/17：「精華上面要寫 AI 看跳舞的提示詞是什麼，我可以直接在軟體裡改，讓 AI 接納得更廣」
+    def _jh_ai_prdef(self):
+        return {
+        'dance': [('a photo of a person dancing', '一個人在跳舞'), ('a woman dancing energetically in front of the camera', '女生在鏡頭前很有活力地跳舞'),
+                  ('a livestreamer dancing to music', '直播主跟著音樂跳舞'), ('a person doing a dance routine', '一個人在跳一整套舞'),
+                  ('a girl dancing in her room', '女生在房間裡跳舞'), ('a person moving their whole body to the beat', '跟著節拍全身在動')],
+        'sit': [('a photo of a person sitting and talking to the camera', '坐著對鏡頭講話'), ('a woman sitting in a chair chatting on a livestream', '女生坐在椅子上聊天直播'),
+                ('a person sitting at a desk', '坐在桌子前'), ('a close-up of a face talking to the camera', '臉的特寫在講話'), ('a livestreamer sitting and smiling', '直播主坐著微笑')],
+        'stand': [('a photo of a person standing still and talking', '站著不動在講話'), ('a woman standing in front of the camera without moving', '女生站在鏡頭前沒在動'), ('a person standing and posing', '站著擺姿勢')],
+        'pk': [('a split screen with two people', '分割畫面兩個人'), ('two video streams side by side', '兩個直播畫面並排'), ('a screen divided into two halves with different people', '畫面切成兩半各一個人'), ('a video call with two participants', '兩個人視訊')],
+        'empty': [('an empty room', '空房間'), ('a black screen', '黑畫面'), ('a screen with only text', '只有字的畫面'), ('a blurry image with no people', '模糊沒人的畫面')]}
+
+    def _jh_ai_cw(self):
+        try: return max(0.05, min(0.6, float(self._jh_cfg().get('clip_w') or 0.15)))
+        except Exception: return 0.15
+
+    def _jh_ai_prv(self):
+        V = self.__dict__.get('_jh_prv')
+        if V is None:
+            try: V = json.loads((self._jh_d() / 'prv.json').read_text(encoding='utf-8'))
+            except Exception: V = {}
+            self.__dict__['_jh_prv'] = V
+        return V
+
+    def _jh_ai_prclip(self, em):
+        """你寫的「像跳舞」「不是跳舞」→ 這段畫面比較像哪一邊（0～1）；還沒寫或向量還沒算好回 None."""
+        c = self._jh_cfg(); D = c.get('pr_dance') or []; N = c.get('pr_not') or []
+        if not D: return None
+        V = self._jh_ai_prv(); vd = [V[t] for t in D if t in V]; vn = [V[t] for t in N if t in V]
+        if not vd: return None
+        sim = lambda v: sum(a * b for a, b in zip(em, v))
+        md = max(sim(v) for v in vd); mn = max((sim(v) for v in vn), default=md - 0.03)
+        return round(1 / (1 + math.exp(-max(-30, min(30, (md - mn) * 40)))), 4)
+
+    def _jh_ai_prinfo(self):
+        c = self._jh_cfg(); V = self._jh_ai_prv(); D = list(c.get('pr_dance') or []); N = list(c.get('pr_not') or [])
+        return {'ok': True, 'def': {k: [list(x) for x in v] for k, v in self._jh_ai_prdef().items()}, 'dance': D, 'not': N, 'vec': sum(1 for t in D + N if t in V), 'n': len(D + N),
+                'cw': self._jh_ai_cw(), 'thr': float(c.get('ai_thr') or 0.4), 'busy': bool(self.__dict__.get('_jh_prbusy')), 'msg': str(self.__dict__.get('_jh_prmsg') or ''),
+                'rule': f"分數＝提示詞像跳舞 {round(self._jh_ai_cw() * 100)}%＋（站著 20、手腳動 50、節拍 15）×{round((1 - self._jh_ai_cw()) / 0.85, 2)}；手腳幾乎沒動 ×0.5、PK ×0.4、沒人 ×0.3；分數 ≥ 及格分（{float(c.get('ai_thr') or 0.4):.2f}）才算跳舞"}
+
+    def _jh_ai_prset(self, d):
+        """存你的提示詞（一行一句，中文可以；各最多 12 句）、提示詞比重、及格分 → 背景請 3060 把每句算成向量 → 全部重新打分數."""
+        c = self._jh_cfg()
+        def lines(v): return [t.strip()[:80] for t in str(v or '').replace('\r', '').split('\n') if t.strip()][:12]
+        if 'dance' in d: c['pr_dance'] = lines(d.get('dance'))
+        if 'not' in d: c['pr_not'] = lines(d.get('not'))
+        try:
+            if 'cw' in d: c['clip_w'] = round(max(0.05, min(0.6, float(d['cw']))), 2)
+            if 'thr' in d: c['ai_thr'] = round(max(0.1, min(0.8, float(d['thr']))), 2)
+        except Exception: pass
+        self._jh_save('cfg')
+        def run():
+            self.__dict__['_jh_prbusy'] = True; V = dict(self._jh_ai_prv()); ok = bad = 0
+            try:
+                for t in (c.get('pr_dance') or []) + (c.get('pr_not') or []):
+                    if t in V: ok += 1; continue
+                    self.__dict__['_jh_prmsg'] = f'3060 正在算：{t[:20]}'
+                    try:
+                        r = self._hlp_http('helper/aitext', data={'q': t}, timeout=150)
+                        if r.get('ok') and r.get('v'): V[t] = [float(x) for x in r['v']]; ok += 1
+                        else: bad += 1
+                    except Exception: bad += 1
+                keep = set((c.get('pr_dance') or []) + (c.get('pr_not') or []))
+                V = {k: v for k, v in V.items() if k in keep}
+                p_ = self._jh_d() / 'prv.json'; tp = p_.with_suffix('.tmp'); tp.write_text(json.dumps(V), encoding='utf-8'); os.replace(tp, p_); self.__dict__['_jh_prv'] = V
+                self.__dict__['_jh_prmsg'] = f'算好 {ok} 句' + (f'、{bad} 句沒算成（3060 要開著、AI 元件 V1.0.6）' if bad else '') + '，重新打分數中…'
+                self._jh_ai_apply(None, rescore=True)
+                self.__dict__['_jh_prmsg'] = f'✔ 已套用（{ok} 句' + (f'，{bad} 句沒算成' if bad else '') + '）'
+                self._jh_log(f'🤖 提示詞改了：像跳舞 {len(c.get("pr_dance") or [])} 句、不是 {len(c.get("pr_not") or [])} 句、比重 {self._jh_ai_cw()}、及格分 {c.get("ai_thr")}')
+            except Exception as ex: self.__dict__['_jh_prmsg'] = f'出錯：{ex}'
+            finally: self.__dict__['_jh_prbusy'] = False
+        threading.Thread(target=run, name='TikLivePrompt', daemon=True).start()
+        return {'ok': True, 'message': '已存，3060 正在把提示詞算成向量，好了會自動重新打分數'}
+
     def _jh_ai_rule(self, x):
         """還沒學到你的口味時的打分數（規則）：手腳動 40%＋CLIP 25%＋站著 20%＋節拍 15%；幾乎沒動、PK、沒人扣很多."""
         clip, stand, move, beat, pk, none, h, music = x
-        p = 0.15 * min(1.0, clip * 1.3) + 0.2 * stand + 0.5 * move + 0.15 * beat   # V1.4.47 CLIP 對站著的人也說像跳舞 → 再降；手腳一直在動最重要
+        cw = self._jh_ai_cw(); k_ = (1.0 - cw) / 0.85                           # V1.4.99 提示詞（CLIP）比重可以在精華上面調（預設 0.15）
+        p = cw * min(1.0, clip * 1.3) + k_ * (0.2 * stand + 0.5 * move + 0.15 * beat)   # V1.4.47 CLIP 對站著的人也說像跳舞 → 再降；手腳一直在動最重要
         if move < 0.3: p *= 0.5
         if pk > 0.5: p *= 0.4
         if none > 0.5: p *= 0.3
@@ -14982,7 +15062,7 @@ class MainWindow(QMainWindow):
         import base64
         A = self._jh_ai_load(sid); TL = self._jh_ai_tl(sid, A)
         if not TL: return 0
-        c = self._jh_cfg(); thr = max(0.5, float(c.get('ai_thr') or 0.4)); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)
+        c = self._jh_cfg(); thr = max(0.25, float(c.get('ai_thr') or 0.4) + 0.1); ml = max(15.0, float(c.get('min_len') or 40) * 0.5)   # V1.4.99 跟著「寬鬆度」走
         have = self._jh_keys(sid); n = 0
         TH = {}
         for nm, R in (A.get('files') or {}).items():
