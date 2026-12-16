@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.4.99"
+APP_VERSION = "1.5.01"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14293,6 +14293,9 @@ class MainWindow(QMainWindow):
             try:
                 p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(A), encoding='utf-8'); os.replace(tp, p)
             except Exception as ex: self._jh_log(f'#{sid} AI 結果存不了：{ex}')
+        if time.time() >= float(self._jh_cfg().get('vec_from') or 9e18):                # V1.5.01 從這版起新看完的場次：整場畫面向量另存一份小索引（搜「貓咪」用），不多跑 AI
+            try: self._jh_vec_build(int(sid))
+            except Exception as ex: self._jh_log(f'#{sid} 畫面索引沒建成：{ex}')
 
     def _jh_ai_tl(self, sid, A=None):
         """把每支影片的 AI 結果換成「開播後第幾秒」：kf（關鍵格）、dn（段落每秒 4 張）、au（每秒聲音）、e10（每 10 秒的 CLIP 向量）、aw（AI 自己挑的段落）."""
@@ -14798,6 +14801,7 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if not CF.get('vec_from'): CF['vec_from'] = round(time.time()); self._jh_save('cfg')   # V1.5.01 從這版起新看完的場次才建畫面索引（以前的不跑）
             if not CF.get('copy8763'):                                          # V1.4.95 使用者 12/16 01:41：#8763 複製一份到 3060（只做一次）
                 CF['copy8763'] = 1; self._jh_save('cfg')
                 threading.Thread(target=self._hlp_copy_session, args=(8763,), name='TikLiveCopy', daemon=True).start()
@@ -15284,6 +15288,61 @@ class MainWindow(QMainWindow):
         if res.get('E'): self._jh_brain()[x['id']] = {'t': res.get('t'), 'E': res['E'], 'v': res.get('ver')}; self._jh_brain_save(); return True
         self._jh_brain()[x['id']] = {'miss': 1}; self._jh_brain_save(); return False
 
+    # ── V1.5.01 使用者 12/17 03:11：「整場都能搜（狗狗、貓咪…）、找到的是一段區間，同一場出現兩三次就給兩三段」
+    #    AI 看跳舞時本來就每個關鍵格（約 2 秒）算 CLIP 畫面向量、每 10 秒平均存在結果裡（e10）→ 不用多跑：從這版起新看完的場次另存一份小索引 jh/vec/<場次>.bin
+    def _jh_vec_dir(self): return self._jh_d() / 'vec'
+
+    def _jh_vec_build(self, sid):
+        import struct as _st
+        TL = self._jh_ai_tl(sid)
+        if not TL or not TL.get('e10'): return 0
+        E = TL['e10']; d = self._jh_vec_dir(); d.mkdir(parents=True, exist_ok=True)
+        raw = b''.join(_st.pack('<512e', *e) for t, e in E)
+        (d / f'{sid}.bin').write_bytes(raw)
+        try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
+        except Exception: u = ''
+        (d / f'{sid}.json').write_text(json.dumps({'t': [round(t, 1) for t, e in E], 'u': u}), encoding='utf-8')
+        return len(E)
+
+    def _jh_vsearch(self, q, top=40):
+        """中文字 → 3060 算文字向量 → 比對每場每 10 秒的畫面向量 → 連在一起的接成一段（中間斷 ≤ 20 秒算同一段；隔更久就分成兩段），
+        回 [{sid,u,name,a,b,sc}]（開播後秒數，前後各多留 5 秒），最像的在前."""
+        import base64, struct as _st, operator
+        d = self._jh_vec_dir()
+        if not d.is_dir() or not self._hlp_base(): return []
+        r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
+        if not r.get('ok') or not r.get('v'): return []
+        rv = base64.b64decode(r['v']); v = _st.unpack(f'<{len(rv) // 2}e', rv)
+        if len(v) != 512: return []
+        mul = operator.mul; S = []
+        for jf in sorted(d.glob('*.json'), key=lambda f: -f.stat().st_mtime)[:400]:
+            try:
+                M = json.loads(jf.read_text(encoding='utf-8')); T = M.get('t') or []; raw = (d / (jf.stem + '.bin')).read_bytes()
+                n = min(len(T), len(raw) // 1024)
+                if not n: continue
+                F = _st.unpack(f'<{n * 512}e', raw[:n * 1024])
+                sc = [sum(map(mul, v, F[i * 512:(i + 1) * 512])) for i in range(n)]
+                S.append((int(jf.stem), str(M.get('u') or ''), T[:n], sc))
+            except Exception: continue
+        if not S: return []
+        allv = [x for _s, _u, _t, sc in S for x in sc]; mu = sum(allv) / len(allv)
+        sd = math.sqrt(sum((x - mu) ** 2 for x in allv) / len(allv)) or 0.01
+        hi = max(0.22, mu + 3 * sd); lo = max(0.2, mu + 2 * sd)                 # 比平常像很多（3 個標準差、至少 0.22）才開始；還算像（2 個標準差）就接著算同一段
+        out = []
+        for sid, u, T, sc in S:
+            cur = None
+            for t, x in zip(T, sc):
+                if cur and x >= lo and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x); continue
+                if x < hi: continue
+                if cur and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x)
+                else:
+                    if cur: out.append((sid, u) + tuple(cur))
+                    cur = [t, t, x]
+            if cur: out.append((sid, u) + tuple(cur))
+        out.sort(key=lambda r_: -r_[4])
+        NM = getattr(self, 'streamer_names', {}) or {}
+        return [{'sid': sid, 'u': u, 'name': NM.get(u, u), 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3)} for sid, u, a, b, x in out[:top]]
+
     def _jh_brain_sim(self, q):
         """中文字 → 3060 算向量 → 跟每支片段每 2 秒的圖向量比，取最像的那一張. 回 {id: (分數, 第幾秒)}."""
         import base64, struct as _st
@@ -15339,7 +15398,11 @@ class MainWindow(QMainWindow):
             d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = nm; d['hit'] = hit
             out.append(d)
         out.sort(key=lambda d: (-float(d.get('bsc') or 0), -float(d.get('made') or 0)))
-        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain())}
+        try: VS = self._jh_vsearch(q)                                           # V1.5.01 整場畫面搜尋（一段一段）
+        except Exception as ex: VS = []; self._jh_log(f'🔍 整場畫面搜尋出錯：{ex}')
+        try: nv = len(list(self._jh_vec_dir().glob('*.json')))
+        except Exception: nv = 0
+        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain()), 'vs': VS, 'nv': nv}
 
     def _jh_del(self, id_):
         """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""
