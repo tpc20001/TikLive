@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.02"
+APP_VERSION = "1.5.03"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14764,7 +14764,7 @@ class MainWindow(QMainWindow):
             has = bool(fs) and all(f.exists() for f in fs)
             if local and has: out.append((float(v.get('t') or 0), sid, str(v.get('u') or ''), fs))
         if not local:                                                           # YouTube 上有、這台沒有 MP4 的 AD 場次（不管以前精華做過沒）
-            G = self._jh_grades(); seen = set()
+            G = self._jh_grades(); seen = set(); oth_ = []
             for sid in sorted(self._yt_linkmap().keys(), reverse=True):
                 if sid in seen or str(sid) in nohlp or self._jh_ai_p(sid).exists(): continue
                 seen.add(sid)
@@ -14773,6 +14773,9 @@ class MainWindow(QMainWindow):
                 try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
                 except Exception: u = ''
                 if u: out.append((float(sid), sid, u, []))                     # V1.4.59 使用者：YouTube 上的全部都補（最新的往回）
+                elif self._jh_cfg().get('others_ai', True):                     # V1.5.03 📦 Others（主播刪了、YouTube 還在）：也給 AI 看，排在最後
+                    ou = str((self._others().get(str(sid)) or {}).get('u') or '')
+                    if ou: oth_.append((float(sid), sid, ou, []))
         if local:                                                               # V1.4.84 使用者 12/15：① 剛監控完的（1 天內，新的先）② 快到 7 天要刪的（最舊先）
             nw = time.time() - 86400
             def mt_(r):
@@ -14787,6 +14790,13 @@ class MainWindow(QMainWindow):
                 for q_ in L_: rr.append(q_.pop(0))
                 L_ = [q_ for q_ in L_ if q_]
             out = rr
+            if oth_:                                                            # V1.5.03 📦 Others 排最後（也每位輪流）
+                byo = {}
+                for r in sorted(oth_, reverse=True): byo.setdefault(r[2], []).append(r)
+                L_ = list(byo.values())
+                while L_:
+                    for q_ in L_: out.append(q_.pop(0))
+                    L_ = [q_ for q_ in L_ if q_]
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
         if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
         return out
@@ -14801,6 +14811,9 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if time.time() - float(CF.get('oth_bf') or 0) > 86400:              # V1.5.03 📦 一天一次：主播刪了、YouTube 還在的場次補進 Others
+                CF['oth_bf'] = round(time.time()); self._jh_save('cfg')
+                threading.Thread(target=self._others_backfill, name='TikLiveOthers', daemon=True).start()
             if not CF.get('vec_from'): CF['vec_from'] = round(time.time()); self._jh_save('cfg')   # V1.5.01 從這版起新看完的場次才建畫面索引（以前的不跑）
             if not CF.get('copy8763'):                                          # V1.4.95 使用者 12/16 01:41：#8763 複製一份到 3060（只做一次）
                 CF['copy8763'] = 1; self._jh_save('cfg')
@@ -15341,7 +15354,14 @@ class MainWindow(QMainWindow):
             if cur: out.append((sid, u) + tuple(cur))
         out.sort(key=lambda r_: -r_[4])
         NM = getattr(self, 'streamer_names', {}) or {}
-        return [{'sid': sid, 'u': u, 'name': NM.get(u, u), 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3)} for sid, u, a, b, x in out[:top]]
+        O = self._others(); R = []
+        for sid, u, a, b, x in out[:top]:
+            r_ = {'sid': sid, 'u': u, 'name': NM.get(u, u) or (O.get(str(sid)) or {}).get('name') or u, 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3)}
+            if str(sid) in O:                                                   # V1.5.03 📦 Others：場次紀錄沒了 → 直接開 YouTube 那個時間
+                try: r_['yt'] = self._yt_at(sid, max(0.0, a - 10)); r_['oth'] = 1
+                except Exception: pass
+            R.append(r_)
+        return R
 
     def _jh_brain_sim(self, q):
         """中文字 → 3060 算向量 → 跟每支片段每 2 秒的圖向量比，取最像的那一張. 回 {id: (分數, 第幾秒)}."""
@@ -15542,8 +15562,16 @@ class MainWindow(QMainWindow):
             rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
+        try:                                                                    # V1.5.03 📦 Others：主播刪了、YouTube 還在的（AI 看過才會有片段）
+            ou_ = {}
+            for k_, v_ in self._others().items():
+                if v_.get('u') and v_.get('u') not in G: ou_.setdefault(v_['u'], v_.get('name') or v_['u'])
+            if ou_:
+                rows = [{'u': u, 'name': nm, 'g': 'O', 'live': False, 'q': 0, 'run': False, 'dz': 0, 'nn': 0, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, nm in ou_.items()]
+                rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name'])); groups.append({'g': 'O', 'rows': rows})
+        except Exception: pass
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'sing': list(self._jh_sgu()), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -15571,6 +15599,10 @@ class MainWindow(QMainWindow):
                 if x.get('gn'):
                     try: x['gn'] = '、'.join((_gift_zh(g_) or g_) for g_ in str(x['gn']).split('、'))   # 官方中文禮物名
                     except Exception: pass
+            if not info.get(sid):                                               # V1.5.03 📦 Others：場次紀錄刪了，用記下來的開播時間
+                o_ = self._others().get(str(sid)) or {}
+                try: info[sid] = float(o_['ls']) if o_.get('ls') else (datetime.fromisoformat(str(o_['sa'])).timestamp() if o_.get('sa') else 0)
+                except Exception: pass
             out.append({'sid': sid, 't0': info.get(sid, 0), 'items': its})
         out.sort(key=lambda s: -(s['t0'] or 0))
         D = self._jh_load('done', {}); mine = {str(x) for x in sids}
@@ -21124,6 +21156,55 @@ try { NLConnect | Out-Null; Unset
             info['files'] = len(files) + len(dirs); info['bytes'] = b
         return info
 
+    # ── V1.5.03 使用者 12/17：「F 級主播刪掉後，已經傳到 YouTube 的永遠留著；不要變成影片孤兒 → 通通歸到 Others，之後 AI、跳舞分析、影像辨識都能做」
+    def _others_p(self): return self._jh_d() / 'others.json'
+
+    def _others(self):
+        c = self.__dict__.get('_others_c')
+        if c is None:
+            try: c = json.loads(self._others_p().read_text(encoding='utf-8'))
+            except Exception: c = {}
+            self.__dict__['_others_c'] = c
+        return c
+
+    def _others_save(self):
+        p_ = self._others_p(); p_.parent.mkdir(parents=True, exist_ok=True); tp = p_.with_suffix('.tmp')
+        tp.write_text(json.dumps(self._others(), ensure_ascii=False), encoding='utf-8'); os.replace(tp, p_)
+
+    def _others_keep(self, uid, name, sids):
+        """刪主播之前：這些場次裡已經在 YouTube 上的，記下主播、名字、開播／下播時間（場次紀錄刪掉後就靠這份）."""
+        YL = self._yt_linkmap(); O = self._others(); n = 0
+        for sid in sids:
+            if int(sid) not in YL or str(sid) in O: continue
+            try: rw = (self._web_db('SELECT live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (int(sid),)) or [[None] * 3])[0]
+            except Exception: rw = [None] * 3
+            O[str(sid)] = {'u': str(uid), 'name': str(name or uid), 'ls': rw[0], 'sa': rw[1], 'ea': rw[2], 't': round(time.time())}; n += 1
+        if n: self._others_save(); self._wd_log(f'📦 Others：{name} @{uid} 有 {n} 場在 YouTube，記下來（不會變孤兒）')
+        return n
+
+    def _others_backfill(self):
+        """已經被刪掉的主播（場次紀錄沒了，YouTube 上還有）→ 從 YouTube 清單的檔名找回主播帳號，補進 Others. 一天做一次."""
+        O = self._others(); n = 0
+        try: alive = {int(r[0]) for r in self._web_db('SELECT id FROM sessions') or []}
+        except Exception: return 0
+        names = {}
+        for x in self._yt_q()['items']:
+            if x.get('url') and not x.get('pfx'):
+                m_ = re.match(r'session_(\d+)_(.+?)_\d{8}', str(x.get('name') or ''))
+                if m_: names.setdefault(int(x['sid']), m_.group(2))
+        for sid in self._yt_linkmap().keys():
+            if sid in alive or str(sid) in O: continue
+            u = names.get(sid) or ''
+            O[str(sid)] = {'u': u, 'name': (getattr(self, 'streamer_names', {}) or {}).get(u, u) or '（不知道主播）', 'ls': None, 'sa': None, 'ea': None, 't': round(time.time()), 'bf': 1}; n += 1
+        if n: self._others_save(); self._wd_log(f'📦 Others：找回 {n} 場只剩 YouTube 的場次（主播已刪）')
+        return n
+
+    def _others_sum(self):
+        O = self._others(); us = {}
+        for v in O.values(): us[v.get('u') or '?'] = us.get(v.get('u') or '?', 0) + 1
+        return {'n': len(O), 'users': len(us), 'top': sorted(([u, (O and next((v.get('name') for v in O.values() if v.get('u') == u), u)), c] for u, c in us.items()), key=lambda r: -r[2])[:30],
+                'ai': sum(1 for k in O if self._jh_ai_p(int(k)).exists()), 'on': bool(self._jh_cfg().get('others_ai', True))}
+
     def _purge_state(self):
         return self.__dict__.setdefault('_purge', {'running': False})
 
@@ -21158,6 +21239,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         st.clear(); st.update(running=True, u=uid, name=name, stage='準備中', done=0, total=0, t0=time.time(), result=None)
         sids = [int(r[0]) for r in self._web_db('SELECT id FROM sessions WHERE username=? COLLATE NOCASE', (uid,))]
+        try: self._others_keep(uid, name, sids)                                  # V1.5.03 已經在 YouTube 的場次記下來（Others），場次刪掉了也找得到、AI 也能看
+        except Exception as ex: self._wd_log(f'Others 記錄失敗：{ex}')
         threading.Thread(target=self._purge_worker, args=(uid, name, sids), daemon=True).start()
         self._wd_log(f'刪除主播（全部）：{name} @{uid}，{len(sids)} 場')
         return {'ok': True, 'sessions': len(sids)}
