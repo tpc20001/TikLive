@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.03"
+APP_VERSION = "1.5.04"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14776,12 +14776,23 @@ class MainWindow(QMainWindow):
                 elif self._jh_cfg().get('others_ai', True):                     # V1.5.03 📦 Others（主播刪了、YouTube 還在）：也給 AI 看，排在最後
                     ou = str((self._others().get(str(sid)) or {}).get('u') or '')
                     if ou: oth_.append((float(sid), sid, ou, []))
+        rdl_ = []
+        if local:                                                               # V1.5.04 🧹 _冗餘檔案 裡的（Others）也給 AI 看（排最後）
+            try:
+                rd_ = str(self._rd_dir() or '\0'); have_ = {r[1] for r in out}
+                for k_, v_ in self._others().items():
+                    sid_ = int(k_)
+                    if sid_ in have_ or str(sid_) in nohlp or self._jh_ai_p(sid_).exists(): continue
+                    fs_ = [Path(str(p)) for p in (VB.get(sid_) or []) if str(p).lower().endswith('.mp4') and str(p).startswith(rd_)]
+                    if fs_ and all(f.exists() for f in fs_): rdl_.append((0.0, sid_, str(v_.get('u') or ''), fs_))
+            except Exception: pass
         if local:                                                               # V1.4.84 使用者 12/15：① 剛監控完的（1 天內，新的先）② 快到 7 天要刪的（最舊先）
             nw = time.time() - 86400
             def mt_(r):
                 try: return max(f.stat().st_mtime for f in r[3])
                 except Exception: return 0
             out.sort(key=lambda r: (0, -r[1]) if mt_(r) >= nw else (1, r[1]))
+            out += rdl_                                                         # 🧹 冗餘（Others）排在這台的最後
         else:                                                                   # ③ 一般（YouTube）：每位主播輪流一場（各自新的先），不要一次做完同一位，對別人不公平
             out.sort(reverse=True); byu = {}
             for r in out: byu.setdefault(r[2], []).append(r)
@@ -14811,6 +14822,10 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if time.time() - float(self.__dict__.get('_rd_tk') or 0) > 600:     # V1.5.04 🧹 冗餘場次傳好 YouTube → 刪原檔
+                self.__dict__['_rd_tk'] = time.time()
+                try: self._rd_tick()
+                except Exception: pass
             if time.time() - float(CF.get('oth_bf') or 0) > 86400:              # V1.5.03 📦 一天一次：主播刪了、YouTube 還在的場次補進 Others
                 CF['oth_bf'] = round(time.time()); self._jh_save('cfg')
                 threading.Thread(target=self._others_backfill, name='TikLiveOthers', daemon=True).start()
@@ -21157,6 +21172,145 @@ try { NLConnect | Out-Null; Unset
         return info
 
     # ── V1.5.03 使用者 12/17：「F 級主播刪掉後，已經傳到 YouTube 的永遠留著；不要變成影片孤兒 → 通通歸到 Others，之後 AI、跳舞分析、影像辨識都能做」
+    # ── V1.5.04 🧹 冗餘檔案（使用者 12/18 01:56）：影片照理只放 7 天（或排 YouTube 卡住），卻還有一堆 10、11 月的 MP4 卡在硬碟
+    #   先統計（哪個月、幾個、多大、為什麼）；分三種：
+    #   A1 有場次、主播還在名單、YouTube 已經有 → 可以直接照原本方式刪（先截圖、⭐ 收藏的不刪）
+    #   A2 有場次、主播還在名單、還沒上 YouTube → 排上傳（AI 之後從 YouTube 補看），傳好自動刪
+    #   B  對不到場次（紀錄沒了）或主播已經刪／F → 搬到影片硬碟最外層「_冗餘檔案」統一放（Windows 看得到還有幾 TB）、記進 Others、AI 排著看
+    #   不動：7 天內、正在錄、YouTube 還在排隊／上傳中、S 級、⭐ 收藏
+    def _rd_dir(self):
+        try: return Path(Path(str(self.video_root())).anchor) / '_冗餘檔案'
+        except Exception: return None
+
+    def _rd_scan(self):
+        st = self.__dict__.setdefault('_rd', {})
+        if st.get('run'): return
+        st['run'] = True; st['msg'] = '掃描中…'
+        try:
+            now = time.time(); kd = max(1, int(self.cfg('ret.yt_keep_days') or 7)); vi = self._vb_index(fresh=True) or {}
+            c_ = self.__dict__.get('_vb_idx') or {}; SZ = c_.get('sz') or {}
+            rd = self._rd_dir(); sids = sorted(int(x) for x in vi if vi.get(x))
+            info = {}
+            for i in range(0, len(sids), 400):
+                ch = sids[i:i + 400]
+                for sid, u, ea in self._web_db(f"SELECT id, username, ended_at FROM sessions WHERE id IN ({','.join('?' * len(ch))})", tuple(ch)) or []:
+                    try: te = datetime.fromisoformat(str(ea)).timestamp() if ea else None
+                    except Exception: te = None
+                    info[int(sid)] = (str(u), te)
+            G = self._jh_grades(); roster = {str(x).lower() for x in self._roster_ids()}
+            busy = set(self._busy_session_ids() or []); fav = self._hlf_sids() or {}; ready = set(self._yt_ready_sids(include_restored=False))
+            ytact = set()
+            for x in self._yt_q().get('items') or []:
+                if x.get('state') not in ('ready', 'done', 'skip', 'gone', 'del', 'err') and not x.get('pfx'):
+                    try: ytact.add(int(x['sid']))
+                    except Exception: pass
+            out = {'A1': [], 'A2': [], 'B': []}; prot = Counter(); protb = Counter(); months = {}
+            for sid in sids:
+                fs = [Path(str(p)) for p in vi.get(sid) or [] if str(p).lower().endswith('.mp4')]
+                if not fs: continue
+                b = 0; mt = 0
+                for f in fs:
+                    try: z = SZ.get(str(f)) or f.stat().st_size; b += int(z); mt = max(mt, f.stat().st_mtime)
+                    except Exception: pass
+                u, te = info.get(sid, ('', None)); age_t = te or mt
+                inrd = bool(rd and any(str(f).startswith(str(rd)) for f in fs))
+                if not inrd and now - age_t < kd * 86400: continue
+                why = ''
+                if sid in busy: why = '正在錄'
+                elif sid in ytact: why = 'YouTube 排隊／上傳中'
+                elif fav.get(sid): why = '⭐ 收藏'
+                elif u and G.get(u) == 'S': why = 'S 級無條件保存'
+                if why: prot[why] += 1; protb[why] += b; continue
+                if not u:
+                    m_ = re.search(r'session_\d+_(.+?)_\d{8}', fs[0].name); u2 = m_.group(1) if m_ else ''
+                    k = 'B'; uu = u2
+                elif G.get(u) == 'F' or u.lower() not in roster: k = 'B'; uu = u
+                else: k = 'A1' if sid in ready else 'A2'; uu = u
+                ym = datetime.fromtimestamp(age_t).strftime('%Y-%m'); M = months.setdefault(ym, {'A1': [0, 0], 'A2': [0, 0], 'B': [0, 0]}); M[k][0] += 1; M[k][1] += b
+                out[k].append({'sid': sid, 'u': uu, 'n': len(fs), 'b': b, 't': round(age_t), 'rd': inrd})
+            NM = getattr(self, 'streamer_names', {}) or {}
+            def us_(L):
+                C = {}
+                for x in L: c2 = C.setdefault(x['u'] or '?', [0, 0]); c2[0] += 1; c2[1] += x['b']
+                return [[u, NM.get(u, u), c[0], c[1]] for u, c in sorted(C.items(), key=lambda kv: -kv[1][1])[:40]]
+            st['res'] = {'t': round(now), 'kd': kd, 'rd': str(rd) if rd else '',
+                         'sum': {k: [len(v), sum(x['b'] for x in v), sum(x['n'] for x in v)] for k, v in out.items()},
+                         'prot': [[w, prot[w], protb[w]] for w in prot], 'months': sorted([[ym, M['A1'], M['A2'], M['B']] for ym, M in months.items()]),
+                         'users': {k: us_(v) for k, v in out.items()}, 'L': out}
+            st['msg'] = ''
+            self._wd_log(f"🧹 冗餘檔案統計：A1 {len(out['A1'])} 場、A2 {len(out['A2'])} 場、B {len(out['B'])} 場，共 {sum(x['b'] for v in out.values() for x in v) / 1e12:.2f} TB")
+        except Exception as ex: st['msg'] = f'掃描出錯：{ex}'; self._wd_log(f'🧹 冗餘檔案掃描出錯：{ex}')
+        finally: st['run'] = False
+
+    def _rd_pub(self):
+        st = self.__dict__.setdefault('_rd', {}); R = st.get('res')
+        if not st.get('run') and (not R or time.time() - R['t'] > 3600):
+            threading.Thread(target=self._rd_scan, name='TikLiveRdScan', daemon=True).start()
+        o = {'ok': True, 'run': bool(st.get('run')), 'msg': st.get('msg') or '', 'job': dict(st.get('job') or {}), 'after': len(self._jh_cfg().get('rd_after') or [])}
+        if R: o.update({k: v for k, v in R.items() if k != 'L'})
+        return o
+
+    def _rd_do(self, act):
+        st = self.__dict__.setdefault('_rd', {}); R = st.get('res') or {}; L = R.get('L') or {}
+        if act == 'scan':
+            if not st.get('run'): threading.Thread(target=self._rd_scan, name='TikLiveRdScan', daemon=True).start()
+            return {'ok': True, 'message': '重新統計中（幾分鐘）'}
+        if (st.get('job') or {}).get('run'): return {'ok': False, 'message': '上一個還在做，等它做完'}
+        if act == 'a1':                                                         # 已經在 YouTube：照原本方式刪（截圖、收藏不刪、隔離區）
+            S_ = [x['sid'] for x in L.get('A1') or []]
+            if not S_: return {'ok': False, 'message': '沒有'}
+            r = self._yt_delete_ready(S_); return {'ok': bool(r.get('ok', True)), 'message': f"{len(S_)} 場：" + str(r.get('message') or '開始照原本方式刪（先移隔離區、跟 YouTube 確認後刪）')}
+        if act == 'a2':                                                         # 還沒上 YouTube：排上傳，傳好自動刪
+            S_ = [x['sid'] for x in L.get('A2') or []]
+            if not S_: return {'ok': False, 'message': '沒有'}
+            CF = self._jh_cfg(); CF['rd_after'] = sorted(set(CF.get('rd_after') or []) | set(S_)); self._jh_save('cfg')
+            try: self._yt_enqueue(S_, why='rd')
+            except Exception as ex: return {'ok': False, 'message': f'排上傳失敗：{ex}'}
+            return {'ok': True, 'message': f'{len(S_)} 場排上傳 YouTube，傳好、YouTube 處理好就自動刪原檔'}
+        if act == 'b':                                                          # 對不到的：搬到 _冗餘檔案、記進 Others
+            B = [x for x in L.get('B') or [] if not x.get('rd')]
+            if not B: return {'ok': False, 'message': '沒有要搬的'}
+            rd = self._rd_dir()
+            if not rd: return {'ok': False, 'message': '找不到影片硬碟'}
+            st['job'] = {'run': True, 'n': len(B), 'done': 0, 'mv': 0, 'err': 0, 'b': 0}
+            def run():
+                J = st['job']; vi = self._vb_index() or {}; O = self._others()
+                try:
+                    for x in B:
+                        sid = int(x['sid']); u = x.get('u') or '未知'
+                        dd = rd / re.sub(r'[\\/:*?"<>|]+', '_', u)
+                        for p in [Path(str(p_)) for p_ in vi.get(sid) or [] if str(p_).lower().endswith('.mp4')]:
+                            try:
+                                if not p.exists(): continue
+                                dd.mkdir(parents=True, exist_ok=True); dst = dd / p.name
+                                if dst.exists(): continue
+                                z = p.stat().st_size
+                                if Path(p.anchor) == Path(rd.anchor): os.replace(str(p), str(dst))
+                                else: shutil.move(str(p), str(dst))
+                                J['mv'] += 1; J['b'] += z
+                            except Exception: J['err'] += 1
+                        if str(sid) not in O: O[str(sid)] = {'u': u, 'name': u, 'ls': None, 'sa': None, 'ea': None, 't': round(time.time()), 'rd': 1}
+                        J['done'] += 1
+                    self._others_save()
+                    try: self._vb_index(fresh=True)
+                    except Exception: pass
+                    self._wd_log(f"🧹 冗餘檔案：{J['done']} 場、{J['mv']} 個 MP4（{J['b'] / 1e9:.1f} GB）搬到 {rd}" + (f"，{J['err']} 個沒搬成" if J['err'] else ''))
+                finally:
+                    J['run'] = False; threading.Thread(target=self._rd_scan, daemon=True).start()
+            threading.Thread(target=run, name='TikLiveRdMove', daemon=True).start()
+            return {'ok': True, 'message': f'開始把 {len(B)} 場搬到 {rd}'}
+        return {'ok': False, 'message': '不知道要做什麼'}
+
+    def _rd_tick(self):
+        """排上傳的冗餘場次：YouTube 處理好了 → 照原本方式刪原檔（每 10 分鐘看一次，在 AI 線開頭順便做）."""
+        CF = self._jh_cfg(); W = set(CF.get('rd_after') or [])
+        if not W: return
+        rdy = W & set(self._yt_ready_sids(include_restored=False))
+        if rdy:
+            try: self._yt_delete_ready(sorted(rdy))
+            except Exception: return
+            CF['rd_after'] = sorted(W - rdy); self._jh_save('cfg')
+
     def _others_p(self): return self._jh_d() / 'others.json'
 
     def _others(self):

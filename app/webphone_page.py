@@ -3080,8 +3080,8 @@ async function kitMount(root){const A=typeof api==="function"?api:J;const ew=s=>
   if(!root.querySelector(".kitG"))root.innerHTML='<div class="sbkE">讀取中…</div>';let j=null;try{j=await A("/api/pc/kit");}catch(e){}if(!root.isConnected)return;
   if(!j||!j.ok){root.innerHTML='<div class="sbkE">讀不到（主程式還沒更新到 V1.4.51？）</div>';return;}
   root.innerHTML=`<style>.kitG{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}.kitC{border-radius:14px;padding:10px 12px;background:rgba(140,150,165,.1);border-left:4px solid var(--c)}.kitC h4{margin:0 0 4px;font-size:15px}.kitC .kst{font-size:12.5px;margin:2px 0 4px}.kitC .kst.e{color:#f87171}.kitC .kst.o{color:#4ade80}.kitC .kb{display:inline-block;width:auto;margin:0 6px 4px 0;padding:6px 12px;border-radius:10px;border:1px solid rgba(140,150,165,.4);background:rgba(140,150,165,.14);color:inherit;font:inherit;font-size:13px;cursor:pointer}.kitC p{margin:0 0 8px;font-size:12.5px;opacity:.75;line-height:1.45}</style>
-<div id="kgW"></div><div style="margin:14px 0 8px;opacity:.75;font-size:13px">跟直播不太相關、兩台電腦共用的東西都在這裡。</div><div class="kitG">${j.tools.map(t=>`<div class="kitC" style="--c:${ew(t.col)}"><h4>${ew(t.ic)} ${ew(t.nm)}</h4><div class="kst ${t.err?"e":"o"}" data-ks="${ew(t.k)}">${ew(t.st)}</div><p>${ew(t.how)}</p>${t.acts.filter(a=>a[1]!=="web"&&a[1]!=="hlpset").map(a=>`<button class="kb" data-ka="${ew(a[1])}" data-kk="${ew(t.k)}">${ew(a[1]==="hlpweb"?"⚙ 設定":a[0].replace("（網頁）",""))}</button>`).join("")}</div>`).join("")}</div>`;
-  kgLoad(root);
+<div id="kgW"></div><div id="rdW" style="margin-top:14px"></div><div style="margin:14px 0 8px;opacity:.75;font-size:13px">跟直播不太相關、兩台電腦共用的東西都在這裡。</div><div class="kitG">${j.tools.map(t=>`<div class="kitC" style="--c:${ew(t.col)}"><h4>${ew(t.ic)} ${ew(t.nm)}</h4><div class="kst ${t.err?"e":"o"}" data-ks="${ew(t.k)}">${ew(t.st)}</div><p>${ew(t.how)}</p>${t.acts.filter(a=>a[1]!=="web"&&a[1]!=="hlpset").map(a=>`<button class="kb" data-ka="${ew(a[1])}" data-kk="${ew(t.k)}">${ew(a[1]==="hlpweb"?"⚙ 設定":a[0].replace("（網頁）",""))}</button>`).join("")}</div>`).join("")}</div>`;
+  kgLoad(root);rdLoad(root);
   root.onclick=async e=>{const b=e.target.closest("[data-ka]");if(!b)return;const a=b.dataset.ka,k=b.dataset.kk;
     if(a==="hlpset"||a==="hlpweb"){if(pc&&PAGES[64])go(64);else location.hash="tool/hlp";return;}
     if(a==="jhweb"){if(pc&&PAGES[62])go(62);else location.hash="fxh";return;}
@@ -3089,6 +3089,29 @@ async function kitMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     const s=root.querySelector(`[data-ks="${k}"]`);if(s){s.textContent="⏳ 處理中…";s.className="kst";}b.disabled=true;
     let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/kit/do",{act:a}):null;}catch(x){}b.disabled=false;
     if(s){s.textContent=(r&&r.message)||(r&&r.ok?"好了":"沒有成功");s.className="kst "+(r&&r.ok?"o":"e");}};}
+/* V1.5.04 🧹 冗餘檔案：照理只放 7 天的 MP4 卻還卡在硬碟的，統計（哪個月、幾個、多大）＋三個按鈕 */
+async function rdLoad(root){const W=root.querySelector("#rdW");if(!W||!root.isConnected)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/kit/rd");}catch(e){}
+  if(!root.isConnected)return;clearTimeout(root._rdT);root._rdT=setTimeout(()=>rdLoad(root),(j&&(j.run||(j.job&&j.job.run)))?5000:60000);
+  const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+  const GB=b=>b>=1e12?(b/1e12).toFixed(2)+" TB":(b/1e9).toFixed(1)+" GB";
+  if(!j||!j.ok){W.innerHTML='<div class="sbkE">🧹 冗餘檔案：讀不到（主程式要 V1.5.04）</div>';return;}
+  let h=`<style>.rdB{border-radius:14px;padding:10px 12px;background:rgba(140,150,165,.1);border-left:4px solid #f97316}.rdB h4{margin:0 0 6px;font-size:16px}.rdK{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin:6px 0}.rdK>div{border-radius:10px;padding:8px 10px;background:rgba(140,150,165,.12)}.rdK b.n{font-size:20px}.rdT{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}.rdT td,.rdT th{padding:3px 6px;border-bottom:1px solid rgba(140,150,165,.2);text-align:right}.rdT td:first-child,.rdT th:first-child{text-align:left}.rdB button{margin:4px 6px 0 0}.rdB small{opacity:.7}</style>
+<div class="rdB"><h4>🧹 冗餘檔案 <small>超過 ${j.kd||7} 天還留在硬碟的 MP4</small></h4>`;
+  if(!j.sum){W.innerHTML=h+`<div>${j.run?"⏳ 第一次統計中（要掃整顆影片硬碟，幾分鐘）…":ew(j.msg||"還沒統計")}</div></div>`;return;}
+  const S=j.sum,tot=(S.A1[1]||0)+(S.A2[1]||0)+(S.B[1]||0);
+  h+=`<div>共 <b>${GB(tot)}</b>（${(S.A1[0]+S.A2[0]+S.B[0])} 場、${(S.A1[2]+S.A2[2]+S.B[2])} 個 MP4）· 統計時間 ${new Date(j.t*1000).toLocaleString()}${j.run?" · ⏳ 重新統計中…":""}${j.msg?" · "+ew(j.msg):""}</div>
+<div class="rdK"><div><b>A1 已經在 YouTube</b><br><b class="n">${GB(S.A1[1])}</b> · ${S.A1[0]} 場<br><small>主播還在名單、YouTube 已經有 → 照原本方式刪（先截圖、⭐ 收藏不刪）</small><br><button data-rda="a1">🗑 照原本方式刪</button></div>
+<div><b>A2 還沒上 YouTube</b><br><b class="n">${GB(S.A2[1])}</b> · ${S.A2[0]} 場<br><small>主播還在名單 → 排上傳，傳好、YouTube 處理好就自動刪（AI 之後從 YouTube 補看）${j.after?` · 等傳好再刪的 ${j.after} 場`:""}</small><br><button data-rda="a2">📤 排上傳、傳好自動刪</button></div>
+<div><b>B 對不到場次／主播已刪或 F</b><br><b class="n">${GB(S.B[1])}</b> · ${S.B[0]} 場<br><small>搬到 <code>${ew(j.rd)}</code> 統一放（Windows 看得到還有多少）、記進 📦 Others、AI 排在最後看</small><br><button data-rda="b">📦 搬到冗餘資料夾</button></div></div>`;
+  if(j.job&&j.job.n)h+=`<div>${j.job.run?"⏳ 搬檔中":"✔ 上次搬檔"}：${j.job.done}／${j.job.n} 場、${j.job.mv} 個 MP4（${GB(j.job.b||0)}）${j.job.err?` · ${j.job.err} 個沒搬成`:""}</div>`;
+  if((j.prot||[]).length)h+=`<div><small>不動的（保護）：${j.prot.map(p=>`${ew(p[0])} ${p[1]} 場 ${GB(p[2])}`).join(" · ")}</small></div>`;
+  h+=`<table class="rdT"><tr><th>哪個月</th><th>A1 已在 YT</th><th>A2 沒上 YT</th><th>B 對不到</th></tr>${(j.months||[]).map(m=>`<tr><td>${ew(m[0])}</td><td>${m[1][0]} 場 · ${GB(m[1][1])}</td><td>${m[2][0]} 場 · ${GB(m[2][1])}</td><td>${m[3][0]} 場 · ${GB(m[3][1])}</td></tr>`).join("")}</table>`;
+  const U=j.users||{};for(const[k,lab]of[["B","B 最多的主播"],["A2","A2 最多的主播"]])if((U[k]||[]).length)h+=`<div style="margin-top:6px"><small><b>${lab}：</b>${U[k].slice(0,12).map(x=>`${ew(x[1]||x[0])} ${x[2]} 場 ${GB(x[3])}`).join("、")}</small></div>`;
+  h+=`<div><button data-rda="scan">🔄 重新統計</button></div></div>`;W.innerHTML=h;
+  W.querySelectorAll("[data-rda]").forEach(b=>b.onclick=async e=>{e.stopPropagation();const a=b.dataset.rda;
+    const msg={a1:"A1：已經在 YouTube 的這些場次，照原本方式刪本機 MP4（先移隔離區、跟 YouTube 確認後刪；⭐ 收藏的不刪）？",a2:"A2：這些場次排上傳 YouTube，傳好、處理好就自動刪本機 MP4？",b:"B：對不到場次／主播已刪的 MP4 搬到冗餘資料夾（同一顆硬碟，搬很快；不刪）？"}[a];
+    if(msg&&!confirm(msg))return;b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/kit/rd",{act:a}):null;}catch(x){}b.disabled=false;
+    if(typeof toast==="function")toast((r&&r.message)||"沒有成功");setTimeout(()=>rdLoad(root),1500);});}
 /* V1.4.66 🗂 九宮格總控台：左中右＝1060／3060／4080、上中下＝排隊／正在做／送出；每台 CPU／RAM／GPU、3060 上限可調；5 秒更新 */
 async function kgLoad(root){const W=root.querySelector("#kgW");if(!W||!root.isConnected)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/kit/grid");}catch(e){}
   if(!root.isConnected)return;clearTimeout(root._kgT);root._kgT=setTimeout(()=>kgLoad(root),5000);if(!j||!j.ok){if(!W.innerHTML)W.innerHTML='<div class="sbkE">九宮格讀不到</div>';return;}
