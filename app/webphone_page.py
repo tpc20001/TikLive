@@ -3100,18 +3100,37 @@ async function rdLoad(root){const W=root.querySelector("#rdW");if(!W||!root.isCo
   if(!j.sum){W.innerHTML=h+`<div>${j.run?"⏳ 第一次統計中（要掃整顆影片硬碟，幾分鐘）…":ew(j.msg||"還沒統計")}</div></div>`;return;}
   const S=j.sum,tot=(S.A1[1]||0)+(S.A2[1]||0)+(S.B[1]||0);
   h+=`<div>共 <b>${GB(tot)}</b>（${(S.A1[0]+S.A2[0]+S.B[0])} 場、${(S.A1[2]+S.A2[2]+S.B[2])} 個 MP4）· 統計時間 ${new Date(j.t*1000).toLocaleString()}${j.run?" · ⏳ 重新統計中…":""}${j.msg?" · "+ew(j.msg):""}</div>
-<div class="rdK"><div><b>A1 已經在 YouTube</b><br><b class="n">${GB(S.A1[1])}</b> · ${S.A1[0]} 場<br><small>主播還在名單、YouTube 已經有 → 照原本方式刪（先截圖、⭐ 收藏不刪）</small><br><button data-rda="a1">🗑 照原本方式刪</button></div>
-<div><b>A2 還沒上 YouTube</b><br><b class="n">${GB(S.A2[1])}</b> · ${S.A2[0]} 場<br><small>主播還在名單 → 排上傳，傳好、YouTube 處理好就自動刪（AI 之後從 YouTube 補看）${j.after?` · 等傳好再刪的 ${j.after} 場`:""}</small><br><button data-rda="a2">📤 排上傳、傳好自動刪</button></div>
+<div class="rdK"><div><b>A1 已經在 YouTube</b><br><b class="n">${GB(S.A1[1])}</b> · ${S.A1[0]} 場<br><small>主播還在名單、YouTube 已經有 → 照原本方式刪（先截圖、⭐ 收藏不刪）。V1.5.05 修了沒刪的原因（舊的沒記處理好的時間，一直算成「剛傳好」），之後會自己慢慢刪${j.a1nog&&j.a1nog[0]?`；其中 ${j.a1nog[0]} 場（${GB(j.a1nog[1])}）是未分類主播，沒等級不會自動刪`:""}</small><br><button data-rda="a1">🗑 照原本方式刪</button></div>
+<div><b>A2 還沒上 YouTube</b><br><b class="n">${GB(S.A2[1])}</b> · ${S.A2[0]} 場<br><small>排上傳（連同 B），跟新的穿插：每 2 部新的插 1 部；每場先等 AI 看完再傳；傳好、YouTube 處理好就自動刪${j.after?` · 等傳好再刪的 ${j.after} 場`:""}</small><br><button data-rda="a2">📤 排上傳、傳好自動刪</button></div>
 <div><b>B 對不到場次／主播已刪或 F</b><br><b class="n">${GB(S.B[1])}</b> · ${S.B[0]} 場<br><small>搬到 <code>${ew(j.rd)}</code> 統一放（Windows 看得到還有多少）、記進 📦 Others、AI 排在最後看</small><br><button data-rda="b">📦 搬到冗餘資料夾</button></div></div>`;
   if(j.job&&j.job.n)h+=`<div>${j.job.run?"⏳ 搬檔中":"✔ 上次搬檔"}：${j.job.done}／${j.job.n} 場、${j.job.mv} 個 MP4（${GB(j.job.b||0)}）${j.job.err?` · ${j.job.err} 個沒搬成`:""}</div>`;
   if((j.prot||[]).length)h+=`<div><small>不動的（保護）：${j.prot.map(p=>`${ew(p[0])} ${p[1]} 場 ${GB(p[2])}`).join(" · ")}</small></div>`;
   h+=`<table class="rdT"><tr><th>哪個月</th><th>A1 已在 YT</th><th>A2 沒上 YT</th><th>B 對不到</th></tr>${(j.months||[]).map(m=>`<tr><td>${ew(m[0])}</td><td>${m[1][0]} 場 · ${GB(m[1][1])}</td><td>${m[2][0]} 場 · ${GB(m[2][1])}</td><td>${m[3][0]} 場 · ${GB(m[3][1])}</td></tr>`).join("")}</table>`;
   const U=j.users||{};for(const[k,lab]of[["B","B 最多的主播"],["A2","A2 最多的主播"]])if((U[k]||[]).length)h+=`<div style="margin-top:6px"><small><b>${lab}：</b>${U[k].slice(0,12).map(x=>`${ew(x[1]||x[0])} ${x[2]} 場 ${GB(x[3])}`).join("、")}</small></div>`;
-  h+=`<div><button data-rda="scan">🔄 重新統計</button></div></div>`;W.innerHTML=h;
+  h+=`<div><button data-rda="scan">🔄 重新統計</button></div></div><div id="ybW" style="margin-top:12px"></div>`;W.innerHTML=h;ybLoad(W.querySelector("#ybW"));
   W.querySelectorAll("[data-rda]").forEach(b=>b.onclick=async e=>{e.stopPropagation();const a=b.dataset.rda;
     const msg={a1:"A1：已經在 YouTube 的這些場次，照原本方式刪本機 MP4（先移隔離區、跟 YouTube 確認後刪；⭐ 收藏的不刪）？",a2:"A2：這些場次排上傳 YouTube，傳好、處理好就自動刪本機 MP4？",b:"B：對不到場次／主播已刪的 MP4 搬到冗餘資料夾（同一顆硬碟，搬很快；不刪）？"}[a];
     if(msg&&!confirm(msg))return;b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/kit/rd",{act:a}):null;}catch(x){}b.disabled=false;
     if(typeof toast==="function")toast((r&&r.message)||"沒有成功");setTimeout(()=>rdLoad(root),1500);});}
+/* V1.5.05 ⛔ YouTube 版權封鎖清單：點一下直接到 YouTube Studio 那部的「版權」頁（剪掉那段／靜音那首歌） */
+async function ybLoad(W){if(!W)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/yt/blocked");}catch(e){}if(!j||!j.ok){W.innerHTML="";return;}
+  const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+  W.innerHTML=`<div class="rdB" style="border-left-color:#ef4444"><h4>⛔ YouTube 被版權封鎖 <small>${j.L.length} 部 · 7 天查一次${j.t?" · 上次 "+new Date(j.t*1000).toLocaleDateString():""}</small></h4>
+<small>點了直接開 YouTube Studio 那部的「版權」頁 → 選「剪掉這一段」或「靜音歌曲」（不要選刪除／替換，原檔可能已經刪了）。被封鎖的原檔先不會自動刪。</small>
+<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">${j.L.map(x=>`<a href="${ew(x.studio)}" target="_blank" rel="noopener" style="color:#60a5fa">⛔ #${x.sid} ${ew(x.name||x.u||"")} · ${ew(x.why)}</a>`).join("")||"<small>目前沒有</small>"}</div>
+<button data-ybc="1" style="margin-top:6px">🔍 現在查一次</button></div>`;
+  const b=W.querySelector("[data-ybc]");if(b)b.onclick=async e=>{e.stopPropagation();b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/yt/blkcheck",{}):null;}catch(x){}if(typeof toast==="function")toast((r&&r.message)||"");setTimeout(()=>ybLoad(W),40000);};}
+/* V1.5.05 看到被封鎖的那部時直接引導：點任何 YouTube 連結（或回放要開 YouTube）先問一下要不要去 Studio 解除 */
+window.YTBLK=window.YTBLK||null;
+function ytBlkVid(u){const m=String(u||"").match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/)([\w-]{11})/);return m?m[1]:"";}
+async function ytBlkLoad(){try{const A=typeof api==="function"?api:J;const j=await A("/api/pc/yt/blocked");if(j&&j.ok){const M={};j.L.forEach(x=>M[x.vid]=x);window.YTBLK=M;}}catch(e){}}
+function ytBlkGuide(x){const d=document.createElement("div");d.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;padding:16px";
+  d.innerHTML=`<div style="max-width:460px;background:#1f2430;color:#fff;border-radius:16px;padding:18px 20px;font-size:15px;line-height:1.6"><b style="font-size:18px">⛔ 這部被版權封鎖了</b><br>#${x.sid} ${String(x.name||x.u||"").replace(/[<>&]/g,"")} · ${String(x.why||"").replace(/[<>&]/g,"")}<br><small>到 YouTube Studio 的「版權」頁，選「剪掉這一段」或「靜音歌曲」就能解除，大部分影片都留著。</small>
+<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><a href="${x.studio}" target="_blank" rel="noopener" style="background:#ef4444;color:#fff;padding:8px 14px;border-radius:10px;text-decoration:none;font-weight:700">👉 去 Studio 解除</a><button data-x="1" style="padding:8px 14px;border-radius:10px">關閉</button></div></div>`;
+  d.onclick=e=>{if(e.target===d||e.target.dataset.x)d.remove();};document.body.appendChild(d);}
+document.addEventListener("click",e=>{const a=e.target.closest&&e.target.closest("a[href]");if(!a||!window.YTBLK)return;const v=ytBlkVid(a.href);const x=v&&window.YTBLK[v];if(!x)return;e.preventDefault();e.stopPropagation();ytBlkGuide(x);},true);
+(function(){const o=window.open;window.open=function(u){const v=ytBlkVid(u);const x=v&&window.YTBLK&&window.YTBLK[v];if(x){ytBlkGuide(x);return null;}return o.apply(window,arguments);};})();
+setTimeout(ytBlkLoad,3000);setInterval(ytBlkLoad,3600000);
 /* V1.4.66 🗂 九宮格總控台：左中右＝1060／3060／4080、上中下＝排隊／正在做／送出；每台 CPU／RAM／GPU、3060 上限可調；5 秒更新 */
 async function kgLoad(root){const W=root.querySelector("#kgW");if(!W||!root.isConnected)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/kit/grid");}catch(e){}
   if(!root.isConnected)return;clearTimeout(root._kgT);root._kgT=setTimeout(()=>kgLoad(root),5000);if(!j||!j.ok){if(!W.innerHTML)W.innerHTML='<div class="sbkE">九宮格讀不到</div>';return;}
@@ -3241,6 +3260,7 @@ function hpfMini(e,ix){if(ix!=null)HPF.ix=ix;let w=document.getElementById("hpfM
     w.addEventListener("pointerup",()=>{if(drag){try{const r=w.getBoundingClientRect();localStorage.setItem("hpfPos",JSON.stringify([Math.round(r.left),Math.round(r.top)]));}catch(x){}}drag=false;});}
   w.classList.remove("sz0","sz1","sz2");w.classList.add("sz"+(HPF.sz==null?1:HPF.sz));
   const m=String(e.yt||"").match(/youtu\.be\/([A-Za-z0-9_-]{6,})(?:\?t=(\d+))?/);let body;
+  if(m&&!HPF.local&&window.YTBLK&&window.YTBLK[m[1]])setTimeout(()=>ytBlkGuide(window.YTBLK[m[1]]),300);   /* V1.5.05 這部被封鎖 → 直接引導去 Studio */
   if(m&&!HPF.local)body=`<iframe src="https://www.youtube.com/embed/${m[1]}?start=${m[2]||0}&autoplay=1&playsinline=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe><div class="pfMt" style="opacity:.7">YouTube 播不出來（私人影片）？${e.k!=null?'按 <button data-pfx="loc" style="border:1px solid #556;background:#1d242e;color:#fff;border-radius:6px">本機影片</button>，或':"按"} ⤢ 用回放看</div>`;
   else if(e.k!=null)body=(m?`<div class="pfMt" style="opacity:.7"><button data-pfx="yt" style="border:1px solid #556;background:#1d242e;color:#fff;border-radius:6px">換回 YouTube</button></div>`:"")+`<video src="${typeof B==="string"?B:""}/api/pc/vb/file?sid=${e.sid}&k=${e.k}#t=${e.pos||0}" controls autoplay playsinline preload="metadata"></video>`;
   else body=`<div class="pfMt">這一場的影片已經刪了，先聽錄音（時間可能差幾秒）</div><audio src="${typeof B==="string"?B:""}/radio/${e.sid}#t=${Math.max(0,Math.round((+e.t||0)-6))}" controls autoplay preload="metadata" style="width:100%;display:block;background:#11161c"></audio>`;   /* V1.3.23 影片刪了 → 聽錄音 */

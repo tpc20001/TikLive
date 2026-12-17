@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.04"
+APP_VERSION = "1.5.05"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14780,6 +14780,15 @@ class MainWindow(QMainWindow):
         if local:                                                               # V1.5.04 🧹 _冗餘檔案 裡的（Others）也給 AI 看（排最後）
             try:
                 rd_ = str(self._rd_dir() or '\0'); have_ = {r[1] for r in out}
+                for sid_ in self._jh_cfg().get('rd_after') or []:              # V1.5.05 🧹 排上傳的冗餘場次：上傳前先給 AI 看（比照一般）
+                    sid_ = int(sid_)
+                    if sid_ in have_ or str(sid_) in nohlp or self._jh_ai_p(sid_).exists(): continue
+                    fs_ = [Path(str(p)) for p in (VB.get(sid_) or []) if str(p).lower().endswith('.mp4')]
+                    if not (fs_ and all(f.exists() for f in fs_)): continue
+                    try: u_ = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid_,)) or [['']])[0][0] or '')
+                    except Exception: u_ = ''
+                    u_ = u_ or str((self._others().get(str(sid_)) or {}).get('u') or '')
+                    if u_: rdl_.append((1.0, sid_, u_, fs_)); have_.add(sid_)
                 for k_, v_ in self._others().items():
                     sid_ = int(k_)
                     if sid_ in have_ or str(sid_) in nohlp or self._jh_ai_p(sid_).exists(): continue
@@ -14826,6 +14835,7 @@ class MainWindow(QMainWindow):
                 self.__dict__['_rd_tk'] = time.time()
                 try: self._rd_tick()
                 except Exception: pass
+                threading.Thread(target=self._yt_blk_check, name='TikLiveYtBlk', daemon=True).start()   # V1.5.05 ⛔ 7 天查一次版權封鎖
             if time.time() - float(CF.get('oth_bf') or 0) > 86400:              # V1.5.03 📦 一天一次：主播刪了、YouTube 還在的場次補進 Others
                 CF['oth_bf'] = round(time.time()); self._jh_save('cfg')
                 threading.Thread(target=self._others_backfill, name='TikLiveOthers', daemon=True).start()
@@ -16343,6 +16353,56 @@ class MainWindow(QMainWindow):
         tok['access'] = j['access_token']; tok['exp'] = time.time() + float(j.get('expires_in') or 3000) - 60; self._yt_save('yt_token.json', tok)
         return tok['access']
 
+    # ── V1.5.05 使用者 12/18：被版權封鎖（例如「SME 主張擁有著作權，影片已遭封鎖」）→ 7 天查一次列清單；連結直接開 YouTube Studio 那部的版權頁
+    @staticmethod
+    def _yt_blk_why(v):
+        st_ = v.get('status') or {}; rr = (v.get('contentDetails') or {}).get('regionRestriction') or {}
+        if st_.get('uploadStatus') == 'rejected' and st_.get('rejectionReason') in ('claim', 'copyright', 'trademark', 'legal'): return '版權（' + str(st_.get('rejectionReason')) + '）'
+        bl = rr.get('blocked') or []
+        if 'TW' in bl or len(bl) >= 100: return '版權封鎖（' + ('全世界' if len(bl) >= 100 else '台灣看不到') + '）'
+        if rr.get('allowed') is not None and 'TW' not in (rr.get('allowed') or []): return '版權封鎖（台灣看不到）'
+        return ''
+
+    def _yt_blk(self):
+        return self._yt_json('yt_blocked.json', {'v': {}, 't': 0})
+
+    def _yt_blk_mark(self, vid, why):
+        B = self._yt_blk()
+        if vid and vid not in B['v']:
+            sid_ = next((int(x['sid']) for x in self._yt_q()['items'] if x.get('vid') == vid), 0)
+            B['v'][vid] = {'sid': sid_, 'why': why, 't': round(time.time())}; self._yt_save('yt_blocked.json', B)
+
+    def _yt_blk_check(self, force=False):
+        """7 天一次：所有傳好的影片問 YouTube 一次（每 50 部 1 點額度），被封鎖的記下來；解除了的拿掉."""
+        B = self._yt_blk()
+        if not force and time.time() - float(B.get('t') or 0) < 7 * 86400: return
+        acc = self._yt_access(); _, Ap = self._yt_urls()
+        if not acc: return
+        vids = sorted({x['vid'] for x in self._yt_q()['items'] if x.get('vid') and x.get('state') == 'ready'})
+        sidof = {x['vid']: int(x['sid']) for x in self._yt_q()['items'] if x.get('vid')}
+        new = {}; ok_n = 0
+        for i in range(0, len(vids), 50):
+            try:
+                c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status,contentDetails&id={','.join(vids[i:i + 50])}", headers={'Authorization': 'Bearer ' + acc})
+                if c != 200: continue
+                for v in json.loads(b.decode('utf-8')).get('items') or []:
+                    ok_n += 1; w_ = self._yt_blk_why(v)
+                    if w_: new[v['id']] = dict((B['v'].get(v['id']) or {}), sid=sidof.get(v['id'], 0), why=w_, t=(B['v'].get(v['id']) or {}).get('t') or round(time.time()))
+            except Exception: continue
+            time.sleep(0.3)
+        if ok_n: B['v'] = new; B['t'] = round(time.time()); self._yt_save('yt_blocked.json', B)
+        if new: self._wd_log(f'⛔ YouTube 版權封鎖：{len(new)} 部（工具頁有清單，點了直接到 YouTube Studio 處理）')
+
+    def _yt_blk_pub(self):
+        B = self._yt_blk(); NM = getattr(self, 'streamer_names', {}) or {}; out = []
+        try: U = self._sid_users(sorted({int(x.get('sid') or 0) for x in B['v'].values()}))
+        except Exception: U = {}
+        for vid, x in B['v'].items():
+            u = U.get(int(x.get('sid') or 0), '') or (self._others().get(str(x.get('sid'))) or {}).get('u', '')
+            out.append({'vid': vid, 'sid': x.get('sid'), 'u': u, 'name': NM.get(u, u), 'why': x.get('why'), 'studio': f'https://studio.youtube.com/video/{vid}/copyright'})
+        out.sort(key=lambda r: -int(r['sid'] or 0))
+        return {'ok': True, 't': B.get('t') or 0, 'L': out}
+
     def _yt_q(self):
         q = self._yt_json('yt_queue.json', {'items': [], 'day': '', 'n': 0})
         q.setdefault('items', []); return q
@@ -17614,6 +17674,16 @@ try { NLConnect | Out-Null; Unset
                     SS_ = self._s_sids()
                     if SS_: cand.sort(key=lambda x: (not (x.get('state') == 'up' or x.get('sent')), int(x['sid']) not in SS_))
                 except Exception: pass
+                try:                                                            # V1.5.05 使用者 12/18：🧹 冗餘（舊）的跟新的穿插：每傳 2 部新的、插 1 部舊的；舊的要 AI 看完才傳
+                    RD_ = {id(x) for x in cand if x.get('why') == 'rd' and not (x.get('state') == 'up' or x.get('sent'))}
+                    if RD_:
+                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or (x.get('rd_t') and now - float(x['rd_t']) > 3 * 86400)
+                        for x in cand:
+                            if id(x) in RD_: x.setdefault('rd_t', round(now))
+                        oldturn = int(st.get('rdc') or 0) >= 2
+                        cand = [x for x in cand if id(x) not in RD_ or aiok_(x)]
+                        cand.sort(key=lambda x: (not (x.get('state') == 'up' or x.get('sent')), (x.get('why') == 'rd') != oldturn))
+                except Exception: pass
                 try:                                                            # TK_V1.0.10 你按「⏫ 下一個傳」的最先（照按的先後）
                     cand.sort(key=lambda x: (not (x.get('state') == 'up' or x.get('sent')), not x.get('pri'), float(x.get('pri') or 0)))
                 except Exception: pass
@@ -17635,6 +17705,8 @@ try { NLConnect | Out-Null; Unset
                     except Exception: pass
                 if it is None and cand:                                         # V0.8.21 不空等：精選還沒做完的也先傳（上傳不會刪任何東西）；精選做完才會移到暫放
                     it = next((x for x in cand if x.get('state') in ('wait', 'up')), None)
+                if it is not None and not (it.get('state') == 'up' or it.get('sent')) and st.get('rdk') != (int(it['sid']), it['name']):   # V1.5.05 穿插計數（同一部重試不重算）
+                    st['rdk'] = (int(it['sid']), it['name']); st['rdc'] = 0 if it.get('why') == 'rd' else int(st.get('rdc') or 0) + 1
                 if chg:                                                         # 記到佇列檔（頁面看得到每個在等什麼）
                     with st['lock']:
                         q2 = self._yt_q()
@@ -17672,6 +17744,8 @@ try { NLConnect | Out-Null; Unset
                     st['pause_until'] = time.time() + 30 * 86400; st['pause_why'] = '⛔ YouTube 授權過期了（' + str(st.get('auth_bad') or '')[:80] + '）→ 請按「取消連結」再「🔗 連結 YouTube」重新登入一次，就會接著傳'
                     try:
                         with st['lock']: q5 = self._yt_q(); q5['pause_until'] = st['pause_until']; q5['pause_why'] = st['pause_why']; self._yt_save('yt_queue.json', q5)
+                    except Exception: pass
+                    try: self._anom('yt_auth', 'bad', '⛔ YouTube 授權過期，上傳停住了', str(st.get('auth_bad') or '')[:120], '到「YouTube 上傳」頁按「取消連結」再「🔗 連結 YouTube」重新登入一次')   # V1.5.05 真的停住才提醒（異常提醒每次打開都看得到）
                     except Exception: pass
                     try: self._wd_log('YouTube：授權過期（' + str(st.get('auth_bad') or '') + '）→ 停到重新連結')
                     except Exception: pass
@@ -18313,7 +18387,7 @@ try { NLConnect | Out-Null; Unset
         q = self._yt_q(); qst = {}; rdy_t = {}
         for x in q.get('items') or []:
             s = int(x['sid']); qst.setdefault(s, set()).add(x.get('state'))
-            if x.get('state') == 'ready': rdy_t[s] = max(rdy_t.get(s, 0), float(x.get('ready_t') or x.get('done_t') or 0))
+            if x.get('state') == 'ready': rdy_t[s] = max(rdy_t.get(s, 0), float(x.get('ready_t') or x.get('done_t') or x.get('t') or 1))   # V1.5.05 舊的（10、11 月）沒記處理好的時間 → 以前當成「剛剛」永遠滿不了 7 天、一直沒刪；改用排隊時間
         ready = set(self._yt_ready_sids(include_restored=False))
         endt = {}
         for i in range(0, len(sids), 400):
@@ -18391,9 +18465,11 @@ try { NLConnect | Out-Null; Unset
         for i in range(0, len(pick), 50):                                       # 每次問 50 部（1 點額度）
             ids = ','.join(sorted({v for _, v in pick[i:i + 50]}))
             try:
-                c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status&id={ids}", headers={'Authorization': 'Bearer ' + acc})
+                c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status,contentDetails&id={ids}", headers={'Authorization': 'Bearer ' + acc})
                 if c != 200: continue
                 for v in json.loads(b.decode('utf-8')).get('items') or []:
+                    bw_ = self._yt_blk_why(v)
+                    if bw_: self._yt_blk_mark(v.get('id'), bw_); continue                 # V1.5.05 被版權封鎖：原檔先留著（那部看不到，原檔是唯一一份）
                     if (v.get('status') or {}).get('uploadStatus') == 'processed': ok_v.add(v.get('id'))
             except Exception: continue
         go = [x for x, v in pick if v in ok_v]
@@ -21199,12 +21275,14 @@ try { NLConnect | Out-Null; Unset
                     info[int(sid)] = (str(u), te)
             G = self._jh_grades(); roster = {str(x).lower() for x in self._roster_ids()}
             busy = set(self._busy_session_ids() or []); fav = self._hlf_sids() or {}; ready = set(self._yt_ready_sids(include_restored=False))
+            try: notes = self._snote_all() or {}
+            except Exception: notes = {}
             ytact = set()
             for x in self._yt_q().get('items') or []:
                 if x.get('state') not in ('ready', 'done', 'skip', 'gone', 'del', 'err') and not x.get('pfx'):
                     try: ytact.add(int(x['sid']))
                     except Exception: pass
-            out = {'A1': [], 'A2': [], 'B': []}; prot = Counter(); protb = Counter(); months = {}
+            out = {'A1': [], 'A2': [], 'B': []}; prot = Counter(); protb = Counter(); months = {}; nog = [0, 0]
             for sid in sids:
                 fs = [Path(str(p)) for p in vi.get(sid) or [] if str(p).lower().endswith('.mp4')]
                 if not fs: continue
@@ -21220,12 +21298,18 @@ try { NLConnect | Out-Null; Unset
                 elif sid in ytact: why = 'YouTube 排隊／上傳中'
                 elif fav.get(sid): why = '⭐ 收藏'
                 elif u and G.get(u) == 'S': why = 'S 級無條件保存'
+                else:
+                    try:
+                        lv_ = (notes.get(str(sid)) or {}).get('lv')
+                        if lv_ is not None and int(lv_) >= 1: why = '你標了 +1 待剪輯／+2 保存'
+                    except Exception: pass
                 if why: prot[why] += 1; protb[why] += b; continue
                 if not u:
                     m_ = re.search(r'session_\d+_(.+?)_\d{8}', fs[0].name); u2 = m_.group(1) if m_ else ''
                     k = 'B'; uu = u2
                 elif G.get(u) == 'F' or u.lower() not in roster: k = 'B'; uu = u
                 else: k = 'A1' if sid in ready else 'A2'; uu = u
+                if k == 'A1' and not G.get(u): nog[0] += 1; nog[1] += b
                 ym = datetime.fromtimestamp(age_t).strftime('%Y-%m'); M = months.setdefault(ym, {'A1': [0, 0], 'A2': [0, 0], 'B': [0, 0]}); M[k][0] += 1; M[k][1] += b
                 out[k].append({'sid': sid, 'u': uu, 'n': len(fs), 'b': b, 't': round(age_t), 'rd': inrd})
             NM = getattr(self, 'streamer_names', {}) or {}
@@ -21235,7 +21319,7 @@ try { NLConnect | Out-Null; Unset
                 return [[u, NM.get(u, u), c[0], c[1]] for u, c in sorted(C.items(), key=lambda kv: -kv[1][1])[:40]]
             st['res'] = {'t': round(now), 'kd': kd, 'rd': str(rd) if rd else '',
                          'sum': {k: [len(v), sum(x['b'] for x in v), sum(x['n'] for x in v)] for k, v in out.items()},
-                         'prot': [[w, prot[w], protb[w]] for w in prot], 'months': sorted([[ym, M['A1'], M['A2'], M['B']] for ym, M in months.items()]),
+                         'prot': [[w, prot[w], protb[w]] for w in prot], 'a1nog': nog, 'months': sorted([[ym, M['A1'], M['A2'], M['B']] for ym, M in months.items()]),
                          'users': {k: us_(v) for k, v in out.items()}, 'L': out}
             st['msg'] = ''
             self._wd_log(f"🧹 冗餘檔案統計：A1 {len(out['A1'])} 場、A2 {len(out['A2'])} 場、B {len(out['B'])} 場，共 {sum(x['b'] for v in out.values() for x in v) / 1e12:.2f} TB")
@@ -21260,13 +21344,17 @@ try { NLConnect | Out-Null; Unset
             S_ = [x['sid'] for x in L.get('A1') or []]
             if not S_: return {'ok': False, 'message': '沒有'}
             r = self._yt_delete_ready(S_); return {'ok': bool(r.get('ok', True)), 'message': f"{len(S_)} 場：" + str(r.get('message') or '開始照原本方式刪（先移隔離區、跟 YouTube 確認後刪）')}
-        if act == 'a2':                                                         # 還沒上 YouTube：排上傳，傳好自動刪
-            S_ = [x['sid'] for x in L.get('A2') or []]
+        if act == 'a2':                                                         # 還沒上 YouTube：排上傳，傳好自動刪；V1.5.05 使用者：B（對不到／主播已刪、F）也一起走這條，對不到的記進 Others
+            S_ = [x['sid'] for x in L.get('A2') or []] + [x['sid'] for x in L.get('B') or [] if not x.get('rd')]
             if not S_: return {'ok': False, 'message': '沒有'}
+            O = self._others(); nb_ = 0
+            for x in L.get('B') or []:
+                if str(x['sid']) not in O: O[str(x['sid'])] = {'u': x.get('u') or '未知', 'name': x.get('u') or '未知', 'ls': None, 'sa': None, 'ea': None, 't': round(time.time()), 'rd': 1}; nb_ += 1
+            if nb_: self._others_save()
             CF = self._jh_cfg(); CF['rd_after'] = sorted(set(CF.get('rd_after') or []) | set(S_)); self._jh_save('cfg')
             try: self._yt_enqueue(S_, why='rd')
             except Exception as ex: return {'ok': False, 'message': f'排上傳失敗：{ex}'}
-            return {'ok': True, 'message': f'{len(S_)} 場排上傳 YouTube，傳好、YouTube 處理好就自動刪原檔'}
+            return {'ok': True, 'message': f'{len(S_)} 場排上傳 YouTube（跟新的穿插：每 2 部新的插 1 部；每場先等 AI 看完），傳好、處理好就自動刪原檔'}
         if act == 'b':                                                          # 對不到的：搬到 _冗餘檔案、記進 Others
             B = [x for x in L.get('B') or [] if not x.get('rd')]
             if not B: return {'ok': False, 'message': '沒有要搬的'}
