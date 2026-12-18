@@ -3972,6 +3972,20 @@ function drawPerf(){const sb=$("#sbody");if(!sb)return;
 function anomHtml(L){if(!L||!L.length)return '<span style="color:#45d483">✔ 最近 7 天沒有觀察到異常（CPU、記憶體、硬碟忙碌、溫度、空間、資料庫與紀錄檔大小、主程式記憶體、畫面卡住都會自動盯著）</span>';
   const f=t=>{const d=new Date(t*1000);return (d.getMonth()+1)+"/"+d.getDate()+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");};
   return L.slice(0,30).map(e=>`<div style="margin:4px 0"><b style="color:${e.level==="bad"?"#ff4d6d":"#f0ad4e"}">⚠ ${esc(e.title||"")}</b> <span style="opacity:.65;font-size:.9em">${f(e.t)}${(e.n||1)>1?` → ${f(e.last).slice(-5)}，${e.n} 次`:""}</span><br>${esc(e.detail||"")}${e.tip?`<br><span style="opacity:.65;font-size:.9em">${esc(e.tip)}</span>`:""}</div>`).join("");}
+/* V1.5.11 使用者 12/19：效能頁最上面一段白話：最近 24 小時 1060、3060 各做了幾件；排隊曲線＋推算哪天清完（虛線） */
+async function wkLoad(){if(S.wkBusy||(S.wkT&&Date.now()-S.wkT<300000))return;S.wkBusy=1;let j=null;try{j=await J("/api/pc/perf/work");}catch(e){}S.wkBusy=0;S.wkT=Date.now();if(!j||!j.ok)return;S.wkH=wkHtml(j);const w=document.getElementById("wkS");if(w)w.innerHTML=S.wkH;}
+function wkHtml(j){const ln=L=>L.length?L.map(x=>`${x[0]} <b>${x[1]}</b> ${x[2]}`).join("、"):"沒有記錄";
+  const md=t=>{const d=new Date(t*1000);return (d.getMonth()+1)+"/"+d.getDate();};
+  let h=`<b>📋 最近 24 小時誰做了什麼</b><div style="font-size:14px;line-height:1.8;margin-top:4px"><div>🖥 <b>1060</b>：${ln(j.m1060)}</div><div>🤝 <b>3060</b>：${j.p3060?ln(j.m3060):"連不到 3060（沒開或在睡）"}</div></div>`;
+  h+=`<b style="display:block;margin-top:10px">📉 還剩多少、預計哪天清完</b><small style="opacity:.7">實線＝過去 8 天，虛線＝照最近 3 天的速度推算</small><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:6px">`;
+  for(const b of j.bk){const P=b.pts;if(!P.length)continue;const now=j.t,t0=P[0][0],te=b.eta?Math.min(b.eta,now+60*86400):now,T1=Math.max(te,now+86400);
+    const mx=Math.max(1,...P.map(p=>p[1]));const W=260,H=90,X=t=>((t-t0)/(T1-t0)*W).toFixed(1),Y=v=>(H-4-(v/mx)*(H-14)).toFixed(1);
+    const pl=P.map(p=>X(p[0])+","+Y(p[1])).join(" ");const last=P[P.length-1];
+    const proj=b.eta?`<line x1="${X(last[0])}" y1="${Y(last[1])}" x2="${X(te)}" y2="${Y(b.eta>te?last[1]*(1-(te-now)/(b.eta-now)):0)}" stroke="#4ade80" stroke-width="2" stroke-dasharray="5 4"/>`:"";
+    const ticks=[];for(let t=Math.ceil(t0/86400)*86400;t<=T1;t+=86400*Math.max(1,Math.round((T1-t0)/86400/5)))ticks.push(`<text x="${X(t)}" y="${H+12}" font-size="10" fill="#94a3b8" text-anchor="middle">${md(t)}</text>`);
+    const msg=b.now===0?'<span style="color:#4ade80">✔ 已經清空</span>':b.eta?`照現在速度 <b style="color:#4ade80">${md(b.eta)}</b> 左右清完（每天少 ${Math.round(-b.rate)} ${b.u}）`:b.rate>0?`<span style="color:#fbbf24">進來比做得快：每天多 ${Math.round(b.rate)} ${b.u}，照這樣清不完</span>`:'<span style="opacity:.7">紀錄還不夠（要 6 小時以上）才推算得出來</span>';
+    h+=`<div style="background:#ffffff08;border-radius:10px;padding:8px"><div><b>${b.lb}</b> 現在 <b>${b.now}</b> ${b.u}</div><svg viewBox="0 -2 ${W} ${H+16}" style="width:100%;height:auto"><line x1="${X(now)}" y1="0" x2="${X(now)}" y2="${H}" stroke="#ffffff30"/><polyline points="${pl}" fill="none" stroke="#60a5fa" stroke-width="2"/>${proj}${ticks.join("")}</svg><div style="font-size:13px">${msg}</div></div>`;}
+  return h+"</div>";}
 function pfRender(){const fx=S.pfHost&&S.pfHost.isConnected?S.pfHost:null,P=S.pf,sb=fx||$("#sbody");if(!P||!sb||(!fx&&S.scat!=="perf"))return;   /* V0.7.16 也畫在浮動的「📊 系統」視窗 */P.net=P.net||{rx:0,tx:0,video:0};P.merge=P.merge||{items:[]};P.hist=P.hist||[];
   const tiles=pfTiles(P);if(!S.pfSel||!tiles.find(t=>t.k===S.pfSel))S.pfSel=(tiles.find(t=>t.data)||tiles[0]).k;const sel=tiles.find(t=>t.k===S.pfSel);
   const keepY=fx?fx.scrollTop:window.scrollY;
@@ -3979,6 +3993,7 @@ function pfRender(){const fx=S.pfHost&&S.pfHost.isConnected?S.pfHost:null,P=S.pf
   const TS=S.tSeen=S.tSeen||{};if(P.temps&&P.temps.board)TS.board=1;if(TS.board)temps.push(["主機板",(P.temps&&P.temps.board)||null]);   /* V0.7.39 讀到過的溫度格子就一直留著（這次沒讀到顯示「—」），版面不會上下跳 */
   for(const g of P.gpus||[]){const k="g:"+(g.name||"");if(g.temp!=null)TS[k]=1;if(TS[k])temps.push([gpuLbl(g),g.temp]);}for(const d of P.drives||[])temps.push([`磁碟 ${d.d}`,d.temp]);
   sb.innerHTML=`<h2 class="stt">📊 電腦效能 <small style="font-size:12px;color:var(--sub);font-weight:600">${P.time} · 每 2 秒</small></h2>
+<section class="ssec" id="wkS">${S.wkH||'<div style="opacity:.6">📋 最近 24 小時誰做了什麼：讀取中…</div>'}</section>${(wkLoad(),"")}
 <section class="ssec"><div style="font-size:13px">🩺 自我檢查、網路狀態、觀察到的異常 → 移到「<a href="javascript:void(0)" onclick="S.scat='logx';drawSetCat()">📋 LOG 與問題</a>」${(P.anom||[]).length?`（最近 7 天 ${(P.anom||[]).length} 項）`:""}</div></section>
 <section class="ssec pfbig"><div class="pfhd"><b style="color:${pfSeries(P,sel.k).c}">${esc(sel.t)}</b><span>${sel.v}</span></div><canvas id="pfc" class="pfcv"></canvas>
 <div class="pfax"><span>6 分鐘</span><span>${sel.k==="net"?"實線＝下載、虛線＝上傳":"0–100%"}</span><span>現在</span></div><div class="pfdt">${pfDetail(P,sel.k)}</div></section>

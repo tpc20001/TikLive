@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.10"
+APP_VERSION = "1.5.11"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14836,6 +14836,7 @@ class MainWindow(QMainWindow):
                 try: self._rd_tick()
                 except Exception: pass
                 threading.Thread(target=self._yt_blk_check, name='TikLiveYtBlk', daemon=True).start()   # V1.5.05 ⛔ 7 天查一次版權封鎖
+                threading.Thread(target=self._wk_snap, name='TikLiveWk', daemon=True).start()          # V1.5.11 30 分鐘記一筆排隊數（效能頁曲線）
             if time.time() - float(CF.get('oth_bf') or 0) > 86400:              # V1.5.03 📦 一天一次：主播刪了、YouTube 還在的場次補進 Others
                 CF['oth_bf'] = round(time.time()); self._jh_save('cfg')
                 threading.Thread(target=self._others_backfill, name='TikLiveOthers', daemon=True).start()
@@ -22753,6 +22754,101 @@ try { NLConnect | Out-Null; Unset
                         if time.time() - x.stat().st_mtime > 8 * 86400: x.unlink()
                     except Exception: pass
         except Exception: pass
+
+    def _wk_bk_now(self):
+        """V1.5.11 這一刻還剩多少工作（排隊數）：YouTube、3060 AI、背景分析、精華."""
+        o = {}
+        try: o['yt'] = sum(1 for x in self._yt_q()['items'] if x.get('state') not in ('ready', 'proc', 'done', 'skip', 'fail'))
+        except Exception: pass
+        try: o['ai'] = int(self._hlp_ai_stat().get('qn') or 0)
+        except Exception: pass
+        try: o['hl'] = int(self._hl_state().get('left') or 0)
+        except Exception: pass
+        try: o['jh'] = int(self._jh_S().get('qn') or 0)
+        except Exception: pass
+        return o
+
+    def _wk_snap(self):
+        """V1.5.11 30 分鐘記一筆排隊數（_DB_SSD/backlog.jsonl，留 30 天）：效能頁畫曲線、推算哪天清完."""
+        try:
+            if time.time() - float(self.__dict__.get('_wk_st') or 0) < 1800: return
+            self.__dict__['_wk_st'] = time.time()
+            r = self._wk_bk_now(); r['t'] = round(time.time())
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'backlog.jsonl'
+            with open(p, 'a', encoding='utf-8') as f: f.write(json.dumps(r) + '\n')
+            if p.stat().st_size > 1 << 20:
+                L = [l for l in p.read_text(encoding='utf-8').splitlines() if l.strip()][-1500:]; p.write_text('\n'.join(L) + '\n', encoding='utf-8')
+        except Exception: pass
+
+    def _wk_sum(self):
+        """V1.5.11 使用者 12/19：效能頁最上面一段白話：最近 24 小時 1060、3060 各做了幾件；排隊曲線＋推算哪天清完（10 分鐘快取，背景算）."""
+        c = self.__dict__.get('_wk_c')
+        if c and time.time() - c[0] < 600: return c[1]
+        now = time.time(); A = []; B = []
+        try:
+            frm = datetime.fromtimestamp(now - 86400).strftime('%Y-%m-%d')
+            A.append(['🎥 錄了', sum(1 for x in self._web_sessions(n=5000, frm=frm) if float(x.get('ts') or 0) >= now - 86400), '場直播'])
+        except Exception: pass
+        try: A.append(['✨ 精華看完', sum(1 for x in (self._jh_load('done', {}) or {}).values() if isinstance(x, dict) and now - float(x.get('t') or 0) < 86400), '場'])
+        except Exception: pass
+        try:
+            n_ = 0
+            with os.scandir(self._hl_dir()) as it:
+                for e in it:
+                    if e.name.endswith('.json') and not e.name.endswith('.l.json') and now - e.stat().st_mtime < 86400: n_ += 1
+            A.append(['⚙ 背景分析', n_, '場'])
+        except Exception: pass
+        try:
+            Q = self._yt_q()['items']
+            A.append(['▶ 傳上 YouTube', sum(1 for x in Q if now - float(x.get('done_t') or 0) < 86400), '部'])
+        except Exception: Q = []
+        P = (self.__dict__.get('_hlp_pc') or (0, None))[1] or {}; K = ((P.get('sum') or {}).get('k24')) or {}
+        NM = {'ai': '🤖 AI 看跳舞', 'aiurl': '🤖 AI 看 YouTube 舊場次', 'stt': '🎙 轉字幕', 'jh': '✨ 幫忙找精華', 'emb': '🔍 建畫面索引', 'ffmpeg': '🎞 轉檔', 'save': '💾 存檔', 'err': '⚠ 失敗'}
+        for k in ('ai', 'aiurl', 'stt', 'jh', 'emb', 'ffmpeg', 'save', 'err'):
+            if K.get(k): B.append([NM[k], int(K[k]), '件' if k in ('save', 'err') else '場'])
+        # 排隊曲線：30 分鐘一筆的紀錄；以前的：背景分析／精華從每分鐘效能紀錄補、YouTube 從排隊時間和傳好時間倒推
+        S = {'yt': {}, 'ai': {}, 'hl': {}, 'jh': {}}
+        try:
+            for r in self._res_rows(now - 8 * 86400, now)[::30]:
+                J_ = r.get('jobs') or {}; h_ = int(r['t'] // 1800) * 1800
+                if 'hl' in J_: S['hl'][h_] = int(J_['hl'].get('q') or 0)
+                if 'jh' in J_: S['jh'][h_] = int(J_['jh'].get('q') or 0)
+        except Exception: pass
+        try:
+            T_ = [(float(x.get('t') or 0), float(x.get('done_t') or x.get('ready_t') or 0)) for x in Q if x.get('state') != 'skip']
+            for k in range(8 * 48, -1, -6):
+                tt = int((now - k * 1800) // 1800) * 1800
+                S['yt'][tt] = sum(1 for a, d in T_ if a and a <= tt and not (d and d <= tt))
+        except Exception: pass
+        try:
+            p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'backlog.jsonl'
+            for l in (p.read_text(encoding='utf-8').splitlines() if p.exists() else []):
+                try: r = json.loads(l)
+                except Exception: continue
+                h_ = int(float(r.get('t') or 0) // 1800) * 1800
+                for k in S:
+                    if k in r: S[k][h_] = int(r[k])
+        except Exception: pass
+        cur = self._wk_bk_now(); h_ = int(now // 1800) * 1800
+        for k in S:
+            if k in cur: S[k][h_] = int(cur[k])
+        LB = {'yt': ('▶ YouTube 排隊', '部'), 'ai': ('🤖 3060 AI 排隊', '場'), 'hl': ('⚙ 背景分析排隊', '場'), 'jh': ('✨ 精華排隊', '場')}
+        out = []
+        for k, D in S.items():
+            pts = sorted((t, v) for t, v in D.items() if t >= now - 8 * 86400)
+            if not pts: continue
+            fit = [(t, v) for t, v in pts if t >= now - 3 * 86400]                 # 用最近 3 天的速度推算
+            eta = None; rate = 0.0
+            if len(fit) >= 4 and fit[-1][0] - fit[0][0] >= 6 * 3600:
+                n_ = len(fit); mx = sum(t for t, _ in fit) / n_; my = sum(v for _, v in fit) / n_
+                den = sum((t - mx) ** 2 for t, _ in fit)
+                if den > 0:
+                    sl = sum((t - mx) * (v - my) for t, v in fit) / den; rate = sl * 86400
+                    if sl < 0 and pts[-1][1] > 0: eta = round(now + pts[-1][1] / -sl)
+            out.append({'k': k, 'lb': LB[k][0], 'u': LB[k][1], 'now': pts[-1][1], 'pts': [[round(t), v] for t, v in pts[-200:]], 'rate': round(rate, 1), 'eta': eta})
+        o = {'ok': True, 't': round(now), 'm1060': A, 'm3060': B, 'p3060': bool(P), 'bk': out}
+        self.__dict__['_wk_c'] = (time.time(), o)
+        return o
 
     def _res_rows(self, t0, t1):
         """V1.3.91 讀 t0～t1 之間的每分鐘紀錄."""
@@ -48093,6 +48189,8 @@ exit /b 1
                 t = float(e.get('t') or 0)
                 hb = int((datetime.now().replace(minute=0, second=0, microsecond=0).timestamp() + 3600 - t) // 3600)
                 if 0 <= hb < 24 and e.get('st') != 'err': o['hr'][23 - hb][1 if e.get('k') == 'jh' else 0] += 1
+                if now - t < 86400:                                             # V1.5.11 最近 24 小時各種工作各做了幾件（效能頁的「誰做了什麼」）
+                    k24_ = o.setdefault('k24', {}); kk_ = 'err' if e.get('st') == 'err' else str(e.get('k') or 'stt'); k24_[kk_] = k24_.get(kk_, 0) + 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
                     if not ok: continue
                     D = o[key]

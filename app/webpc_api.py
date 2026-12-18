@@ -909,6 +909,7 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._pf_news(int(q.get('days', 14) or 14))); return True
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
+    if name == 'perf/work' and method == 'GET': _bg(win, sock, win._wk_sum); return True                                 # V1.5.11 最近 24 小時誰做了什麼＋排隊曲線（只讀）
     if name == 'yt/blocked' and method == 'GET': J(win._yt_blk_pub()); return True                                        # V1.5.05 ⛔ 版權封鎖清單（只讀）
     if name == 'kit/rd' and method == 'GET': J(win._rd_pub()); return True                                                # V1.5.04 🧹 冗餘檔案統計（只讀）
     if name == 'kit/grid' and method == 'GET': _bg(win, sock, win._kit_grid); return True                                # V1.4.66 🗂 九宮格（只讀）
