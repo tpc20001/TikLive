@@ -3985,7 +3985,19 @@ function wkHtml(j){const ln=L=>L.length?L.map(x=>`${x[0]} <b>${x[1]}</b> ${x[2]}
     const ticks=[];for(let t=Math.ceil(t0/86400)*86400;t<=T1;t+=86400*Math.max(1,Math.round((T1-t0)/86400/5)))ticks.push(`<text x="${X(t)}" y="${H+12}" font-size="10" fill="#94a3b8" text-anchor="middle">${md(t)}</text>`);
     const msg=b.now===0?'<span style="color:#4ade80">✔ 已經清空</span>':b.eta?`照現在速度 <b style="color:#4ade80">${md(b.eta)}</b> 左右清完（每天少 ${Math.round(-b.rate)} ${b.u}）`:b.rate>0?`<span style="color:#fbbf24">進來比做得快：每天多 ${Math.round(b.rate)} ${b.u}，照這樣清不完</span>`:'<span style="opacity:.7">紀錄還不夠（要 6 小時以上）才推算得出來</span>';
     h+=`<div style="background:#ffffff08;border-radius:10px;padding:8px"><div><b>${b.lb}</b> 現在 <b>${b.now}</b> ${b.u}</div><svg viewBox="0 -2 ${W} ${H+16}" style="width:100%;height:auto"><line x1="${X(now)}" y1="0" x2="${X(now)}" y2="${H}" stroke="#ffffff30"/><polyline points="${pl}" fill="none" stroke="#60a5fa" stroke-width="2"/>${proj}${ticks.join("")}</svg><div style="font-size:13px">${msg}</div></div>`;}
-  return h+"</div>";}
+  h+="</div>";
+  /* V1.5.14 使用者 12/19：硬碟裡「沒對上場次的 MP4」到底是什麼、能不能刪 */
+  const MXN={yt_ok:["✅ 已經傳上 YouTube","可以刪（YouTube 有一份）","#4ade80"],yt_q:["⏳ 正在排隊／上傳 YouTube","傳好就能刪","#fbbf24"],gone:["🗑 主播已經刪掉","資料庫沒有這場（多半是分到 F 刪掉的），影片還留著","#f87171"],reg:["📼 有這場、沒傳 YouTube","場次還在，只是這支 MP4 沒登記（可能重複、改過名、或還在搬）","#60a5fa"],unk:["❓ 認不出是哪一場","檔名沒有場次編號","#94a3b8"]};
+  for(const D of (j.mxl||[])){if(!D.b)continue;const gb=x=>(x/1e9).toFixed(x>=1e11?0:1)+" GB";
+    h+=`<b style="display:block;margin-top:14px">💾 ${esc(D.d)} 沒對上場次的 MP4：${gb(D.b)}・${D.n} 個檔</b><small style="opacity:.7">${D.t?"上次掃描 "+new Date(D.t*1000).toLocaleString():""}</small>`;
+    if(!D.mx){h+=`<div style="font-size:13px;margin-top:4px;opacity:.8">打開容量圖的「📋 系統檔案清單」按一次「🔄 重新掃描」，這裡就會分出：已經傳上 YouTube、排隊中、主播刪掉的、認不出的各多少。</div>`;continue;}
+    h+=`<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px">`;
+    for(const k of ["yt_ok","yt_q","gone","reg","unk"]){const x=D.mx[k];if(!x)continue;const N=MXN[k],pc=Math.max(1,Math.round(x.b/D.b*100));
+      h+=`<div style="background:#ffffff08;border-radius:10px;padding:8px 10px;border-left:4px solid ${N[2]}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${N[0]}</b><b style="color:${N[2]}">${gb(x.b)}</b></div>
+<div style="height:6px;background:#ffffff14;border-radius:3px;margin:5px 0"><div style="height:6px;width:${pc}%;background:${N[2]};border-radius:3px"></div></div>
+<div style="font-size:12.5px;opacity:.85">${x.n} 個檔${x.ns?"・"+x.ns+" 場":""}・${N[1]}</div>${(x.f||[]).slice(0,3).map(f=>`<div style="font-size:12px;opacity:.6;word-break:break-all">📁 ${esc(String(f[0]).split(/[\\/]/).slice(-2).join("\\"))}・${gb(f[1])}</div>`).join("")}</div>`;}
+    h+="</div>";}
+  return h;}
 function pfRender(){const fx=S.pfHost&&S.pfHost.isConnected?S.pfHost:null,P=S.pf,sb=fx||$("#sbody");if(!P||!sb||(!fx&&S.scat!=="perf"))return;   /* V0.7.16 也畫在浮動的「📊 系統」視窗 */P.net=P.net||{rx:0,tx:0,video:0};P.merge=P.merge||{items:[]};P.hist=P.hist||[];
   const tiles=pfTiles(P);if(!S.pfSel||!tiles.find(t=>t.k===S.pfSel))S.pfSel=(tiles.find(t=>t.data)||tiles[0]).k;const sel=tiles.find(t=>t.k===S.pfSel);
   const keepY=fx?fx.scrollTop:window.scrollY;

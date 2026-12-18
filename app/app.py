@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.13"
+APP_VERSION = "1.5.14"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -22810,7 +22810,7 @@ try { NLConnect | Out-Null; Unset
             with os.scandir(self._hl_dir()) as it:
                 for e in it:
                     if e.name.endswith('.json') and not e.name.endswith('.l.json') and now - e.stat().st_mtime < 86400: n_ += 1
-            A.append(['⚙ 背景分析', n_, '場'])
+            if n_ or not self.cfg('hl.pause'): A.append(['⚙ 背景分析', n_, '場'])
         except Exception: pass
         try:
             Q = self._yt_q()['items']
@@ -22860,7 +22860,16 @@ try { NLConnect | Out-Null; Unset
                     sl = sum((t - mx) * (v - my) for t, v in fit) / den; rate = sl * 86400
                     if sl < 0 and pts[-1][1] > 0: eta = round(now + pts[-1][1] / -sl)
             out.append({'k': k, 'lb': LB[k][0], 'u': LB[k][1], 'now': pts[-1][1], 'pts': [[round(t), v] for t, v in pts[-200:]], 'rate': round(rate, 1), 'eta': eta})
-        o = {'ok': True, 't': round(now), 'm1060': A, 'm3060': B, 'p3060': bool(P), 'bk': out}
+        out = [x for x in out if x['k'] != 'hl' or not self.cfg('hl.pause')]   # V1.5.14 背景分析暫停了就不畫
+        MXL = []
+        try:
+            for f_ in sorted((Path(PACKAGE_ROOT) / '_DB_SSD').glob('sysfiles_*.json')):
+                try: R_ = json.loads(f_.read_text(encoding='utf-8'))
+                except Exception: continue
+                mp_ = (R_.get('cats') or {}).get('mp4x') or [0, 0]
+                MXL.append({'d': R_.get('d') or '影片庫', 't': R_.get('t') or 0, 'b': mp_[0], 'n': mp_[1], 'mx': R_.get('mx')})
+        except Exception: pass
+        o = {'ok': True, 't': round(now), 'm1060': A, 'm3060': B, 'p3060': bool(P), 'bk': out, 'mxl': MXL}
         self.__dict__['_wk_c'] = (time.time(), o)
         return o
 
@@ -26148,6 +26157,22 @@ try { NLConnect | Out-Null; Unset
                 for sid_, u_, ls_, sa_ in self._web_db('SELECT id,username,live_start_epoch,started_at FROM sessions') or []: S[int(sid_)] = (str(u_ or ''), ls_, str(sa_ or ''))
             except Exception: pass
             NV = {str(x) for x in (getattr(self, 'novideo_streamers', None) or set())}
+            YS = {}; MX = {}                                                    # V1.5.14 沒對上場次的 MP4 再分：YouTube 傳好／排隊中／主播刪了／有場次沒傳／認不出
+            try:
+                for x_ in self._yt_q().get('items') or []:
+                    try: sx_ = int(x_.get('sid') or 0)
+                    except Exception: continue
+                    st_ = x_.get('state')
+                    if st_ == 'ready': YS[sx_] = 'ok'
+                    elif st_ not in ('done', 'skip', 'gone', 'del', 'err') and YS.get(sx_) != 'ok': YS[sx_] = 'q'
+            except Exception: pass
+            def mx_add(fp, sz):
+                m_ = re.search(r'session_(\d+)', fp) or re.search(r'#(\d{5})', fp); sx_ = int(m_.group(1)) if m_ else 0
+                k_ = ('yt_ok' if YS.get(sx_) == 'ok' else 'yt_q' if YS.get(sx_) == 'q' else 'reg' if sx_ in S else 'gone') if sx_ else 'unk'
+                if sx_ and k_ == 'gone' and YS.get(sx_) == 'ok': k_ = 'yt_ok'
+                x_ = MX.setdefault(k_, {'b': 0, 'n': 0, 'f': {}, 's': set()}); x_['b'] += sz; x_['n'] += 1
+                if sx_: x_['s'].add(sx_)
+                dk_ = os.path.dirname(fp); x_['f'][dk_] = x_['f'].get(dk_, 0) + sz
             def nv_of(fp):                                                      # TK_V0.9.77 只錄聲音主播的檔另外拉出來
                 if not NV: return False
                 m_ = re.search(r'session_(\d+)', fp) or re.search(r'#(\d{5})', fp)
@@ -26183,6 +26208,9 @@ try { NLConnect | Out-Null; Unset
                     if pl in ex or pl in orph: continue
                     n += 1; tot += sz; ext = os.path.splitext(pl)[1]; k = cat_of(pl, ext)
                     if k in ('m4a', 'flv', 'img', 'mp4x', 'part', 'data') and nv_of(fp): k = 'nv'
+                    if k == 'mp4x':
+                        try: mx_add(fp, sz)
+                        except Exception: pass
                     c_ = cats.setdefault(k, [0, 0]); c_[0] += sz; c_[1] += 1
                     parts = fp.replace('\\', '/').split('/')
                     for dep in range(1, 4):                                         # 前 3 層資料夾加總
@@ -26224,6 +26252,7 @@ try { NLConnect | Out-Null; Unset
                 if m_ and o.get('gone'): why += '；資料庫已經沒有這一場'
                 o['why'] = why; return o
             res = {'d': d, 'root': root, 't': int(time.time()), 'secs': round(time.time() - st['t0'], 1), 'n': n, 'b': tot, 'skip': skipped[:50],
+                   'mx': {k: {'b': v['b'], 'n': v['n'], 'ns': len(v['s']), 'f': sorted(([f_, b_] for f_, b_ in v['f'].items()), key=lambda r: -r[1])[:6]} for k, v in MX.items()},
                    'cats': {k: v for k, v in cats.items()}, 'top': [info(fp, sz) for sz, fp in sorted(TOP, reverse=True)],
                    'ctop': {k: [info(fp, sz) for sz, fp in sorted(h_, reverse=True)] for k, h_ in CTOP.items()},
                    'dirs': {k: {'s': v['s'], 'n': v['n'], 'c': v['c'], 'top': [info(fp, sz) for sz, fp in sorted(v['top'], reverse=True)]} for k, v in D.items()}}
