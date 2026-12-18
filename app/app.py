@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.06"
+APP_VERSION = "1.5.07"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14892,6 +14892,14 @@ class MainWindow(QMainWindow):
                 CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
+            try:                                                                # V1.5.07 🧹 冗餘舊場次的 AI 也穿插：每 2 支一般的插 1 支舊的（不再全部排最後）
+                RS_ = set(int(x) for x in (CF.get('rd_after') or []))
+                if RS_:
+                    A_ = [r for r in C if r[2] not in RS_]; B_ = [r for r in C if r[2] in RS_]; C = []
+                    while A_ or B_:
+                        C += A_[:2]; A_ = A_[2:]
+                        if B_: C.append(B_.pop(0))
+            except Exception: pass
             try:                                                                # V1.4.87 唱歌主播的直接查、排最前面（不等一天一次的清單）
                 SC_ = self._hlp_ai_sing_cands(); ss_ = {r[2] for r in SC_}
                 C = SC_ + [r for r in C if r[2] not in ss_]
@@ -17677,7 +17685,7 @@ try { NLConnect | Out-Null; Unset
                 try:                                                            # V1.5.05 使用者 12/18：🧹 冗餘（舊）的跟新的穿插：每傳 2 部新的、插 1 部舊的；舊的要 AI 看完才傳
                     RD_ = {id(x) for x in cand if x.get('why') == 'rd' and not (x.get('state') == 'up' or x.get('sent'))}
                     if RD_:
-                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or (x.get('rd_t') and now - float(x['rd_t']) > 3 * 86400)
+                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or str(x['sid']) in self._jh_S().get('nohlp', set()) or (x.get('rd_t') and now - float(x['rd_t']) > 14 * 86400)   # V1.5.07 使用者：願意等 AI 看完再傳（看不了的或等 14 天才照傳）
                         for x in cand:
                             if id(x) in RD_: x.setdefault('rd_t', round(now))
                         oldturn = int(st.get('rdc') or 0) >= 2
@@ -21330,7 +21338,18 @@ try { NLConnect | Out-Null; Unset
         st = self.__dict__.setdefault('_rd', {}); R = st.get('res')
         if not st.get('run') and (not R or time.time() - R['t'] > 3600):
             threading.Thread(target=self._rd_scan, name='TikLiveRdScan', daemon=True).start()
-        o = {'ok': True, 'run': bool(st.get('run')), 'msg': st.get('msg') or '', 'job': dict(st.get('job') or {}), 'after': len(self._jh_cfg().get('rd_after') or [])}
+        o = {'ok': True, 'run': bool(st.get('run')), 'msg': st.get('msg') or '', 'job': dict(st.get('job') or {}), 'after': len(self._jh_cfg().get('rd_after') or []), 'a2t': self._jh_cfg().get('rd_a2t')}
+        try:                                                                    # V1.5.07 YouTube 排隊拆開看：新的幾部、🧹 舊的幾部（其中還在等 AI 的幾部）
+            nw = od = oda = 0; ss_ = set()
+            for x in self._yt_q().get('items') or []:
+                if x.get('state') not in ('wait', 'up'): continue
+                if x.get('why') == 'rd':
+                    od += 1
+                    if int(x['sid']) not in ss_ and not self._jh_ai_p(int(x['sid'])).exists(): oda += 1
+                    ss_.add(int(x['sid']))
+                else: nw += 1
+            o['ytq'] = {'new': nw, 'old': od, 'old_ai': oda, 'rdc': int(self._yt_state().get('rdc') or 0)}
+        except Exception: pass
         if R: o.update({k: v for k, v in R.items() if k != 'L'})
         return o
 
@@ -21351,7 +21370,7 @@ try { NLConnect | Out-Null; Unset
             for x in L.get('B') or []:
                 if str(x['sid']) not in O: O[str(x['sid'])] = {'u': x.get('u') or '未知', 'name': x.get('u') or '未知', 'ls': None, 'sa': None, 'ea': None, 't': round(time.time()), 'rd': 1}; nb_ += 1
             if nb_: self._others_save()
-            CF = self._jh_cfg(); CF['rd_after'] = sorted(set(CF.get('rd_after') or []) | set(S_)); self._jh_save('cfg')
+            CF = self._jh_cfg(); CF['rd_after'] = sorted(set(CF.get('rd_after') or []) | set(S_)); CF['rd_a2t'] = [round(time.time()), len(S_)]; self._jh_save('cfg')
             try: self._yt_enqueue(S_, why='rd')
             except Exception as ex: return {'ok': False, 'message': f'排上傳失敗：{ex}'}
             return {'ok': True, 'message': f'{len(S_)} 場排上傳 YouTube（跟新的穿插：每 2 部新的插 1 部；每場先等 AI 看完），傳好、處理好就自動刪原檔'}
