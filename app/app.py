@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.11"
+APP_VERSION = "1.5.12"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14831,6 +14831,11 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if not CF.get('hloff111'):                                          # V1.5.11 使用者 12/19：舊的「背景分析」（每 2 秒圖找站起來坐下）跟 3060 AI 重複 → 暫停（功能保留；工具 →「⏯ 精選／審核 開關」可再打開）
+                CF['hloff111'] = 1; self._jh_save('cfg')
+                try: self._ui_call.emit(lambda: (None if self.cfg('hl.pause') else self._cfg_set_one('hl.pause', True)))
+                except Exception: pass
+                self._jh_log('⏸ 背景分析（舊的每 2 秒找站起來坐下）先暫停：找跳舞交給 AI；主播審核的每 30 秒預覽圖照常')
             if time.time() - float(self.__dict__.get('_rd_tk') or 0) > 600:     # V1.5.04 🧹 冗餘場次傳好 YouTube → 刪原檔
                 self.__dict__['_rd_tk'] = time.time()
                 try: self._rd_tick()
