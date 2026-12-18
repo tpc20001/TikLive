@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.07"
+APP_VERSION = "1.5.08"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15579,9 +15579,10 @@ class MainWindow(QMainWindow):
     # ---------- 網頁 ----------
     def _jh_home(self):
         G = self._jh_grades(); I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
-        per = {}
+        per = {}; son_ = self._jh_sing_ai_on()
         for it in list(I.values()):
-            if it.get('hid') or it.get('k') == 'combo': continue                # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算
+            if it.get('hid') or it.get('del') or it.get('k') == 'combo': continue   # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算；V1.5.08 🗑 刪掉的不算
+            if it.get('k') == 'sing' and not son_: continue                     # V1.5.08 唱歌 AI 停用中：以前試驗切的唱歌片段不算（巫娜那 31 段）
             u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0})
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN: p['new'] += 1
