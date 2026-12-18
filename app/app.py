@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.12"
+APP_VERSION = "1.5.13"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -5384,7 +5384,7 @@ class MainWindow(QMainWindow):
                     tl = list(json.loads((k2 / 'index.json').read_text(encoding='utf-8')).get('t') or [])
                     srt = sorted((t, k) for k, t in enumerate(tl) if t is not None); s2 = (k2, [t for t, _k in srt], [k for _t, k in srt]); break
                 except Exception: continue
-            SP = 10 if (s2 is not None and s2[1]) else 30                       # TK_V0.8.93 有每 2 秒圖：每 10 秒一格（直接拿 2 秒圖，不重跑）；沒有：每 30 秒預覽圖
+            SP = 10 if (s2 is not None and s2[1]) else (15 if any(k % 30 == 15 for k in names) else 30)   # V1.5.13 新場次 15 秒一張；TK_V0.8.93 有每 2 秒圖：每 10 秒一格（直接拿 2 秒圖，不重跑）；沒有：每 30 秒預覽圖
             f0 = math.ceil(float(off) / SP) * SP; f1 = float(off) + (b - a); fs = []; ps = []
             f = f0
             while f < f1 - 0.5:
@@ -5394,7 +5394,7 @@ class MainWindow(QMainWindow):
                     for jj in (j_ - 1, j_):
                         if 0 <= jj < len(s2[1]) and abs(s2[1][jj] - f) <= 3 and (best is None or abs(s2[1][jj] - f) < abs(s2[1][best] - f)): best = jj
                     if best is not None: p_ = str(s2[0] / f'{s2[2][best] + 1:06d}.jpg')   # 索引裡有就算有（不再一張一張問硬碟）
-                if p_ is None and f % 30 == 0: p_ = names.get(int(f))
+                if p_ is None and f % (15 if SP == 15 else 30) == 0: p_ = names.get(int(f))
                 fs.append(int(f)); ps.append(p_); f += SP
             out.append((ri, a, off, b - a, any(ps), fs, ps, SP))
         c[int(sid)] = (time.time(), out)
@@ -10144,6 +10144,12 @@ class MainWindow(QMainWindow):
                         'modes': [{'k': k, 't': t} for k, t in d['modes']], 'since': d.get('since', ''), 'summary': summ, 'stats': st})
         return {'ok': True, 'items': out}
 
+    def _vg_step(self, sid):
+        """V1.5.13 使用者 12/19：預覽圖新場次每 15 秒一張（審核看得比較密），舊的維持 30 秒（不重做）。不再做每 2 秒圖（找跳舞交給 AI）."""
+        try: cut = int(self._jh_load('cfg', {}).get('vg15_sid') or 0)
+        except Exception: cut = 0
+        return 15 if cut > 0 and int(sid) > cut else 30
+
     def _vgi_onepass(self, sid, J):
         """🧪 實驗 A：每個 MP4 只開一次 FFmpeg（顯示卡解碼、只解關鍵格、硬碟最低優先權），一次做出整段每 30 秒一張；
         檔名跟原本一張一張做的完全一樣（照原本的算法算秒數）. 回傳 None＝這場沒做完（剩下的交給原本的做法），否則 (做了幾張, 影片幾秒)."""
@@ -10153,7 +10159,7 @@ class MainWindow(QMainWindow):
         if not R: return None
         files = {p.name: p for p in self._edit_src_files(sid)}; ff = self._experiment_ffmpeg()
         if not ff or not files: return None
-        root = self._edit_roots()[0] / '_thumbs'; S = 30; want = {}                    # {檔名: {第幾張輸出(1 起): 存成幾秒.jpg}}
+        root = self._edit_roots()[0] / '_thumbs'; S = self._vg_step(sid); want = {}     # V1.5.13 新場次 15 秒一張；{檔名: {第幾張輸出(1 起): 存成幾秒.jpg}}
         for a, b, nm, off in R:
             f = math.ceil(float(off) / S) * S; f1 = float(off) + (b - a); W = want.setdefault(nm, {})
             while f < f1 - 0.5:
@@ -10176,7 +10182,7 @@ class MainWindow(QMainWindow):
             if all((d / f'{t}.jpg').exists() for ts in W.values() for t in ts): J['done'] = k + 1; continue
             tmp = d / f'.op_{os.getpid()}_{threading.get_ident()}'; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True, exist_ok=True)
             got = []; ok_file = False
-            if self._exp_mode('vg_2s') == 'A' and self._exp_mode('hl_2s') == 'A' and self._cg2_level() == 0 and not (d / '2s' / 'gray.bin').exists():   # C 槽守門員亮燈時不做（不留還要寫一堆）   # TK_V0.8.34.027 🧪 順便做每 2 秒圖＋動作資料（精選之後直接用、不再重讀這個 MP4）
+            if S == 30 and self._exp_mode('vg_2s') == 'A' and self._exp_mode('hl_2s') == 'A' and self._cg2_level() == 0 and not (d / '2s' / 'gray.bin').exists():   # C 槽守門員亮燈時不做（不留還要寫一堆）   # TK_V0.8.34.027 🧪 順便做每 2 秒圖＋動作資料（精選之後直接用、不再重讀這個 MP4）
                 r2 = None
                 try: r2 = self._vgi_2s_file(sid, nm, p, d, tmp, ff, J, W)
                 except Exception: r2 = None
@@ -10190,7 +10196,7 @@ class MainWindow(QMainWindow):
                 for gpu in ((True, False) if _gpu_dec_ok() else (False,)):
                     cmd = [ff, '-hide_banner', '-nostdin', '-loglevel', 'error', '-y'] + (['-hwaccel', 'cuda'] if gpu else []) + \
                           ['-threads', '2', '-skip_frame', 'nokey', '-i', str(p), '-map', '0:v:0', '-an', '-sn', '-dn',
-                           '-vf', 'fps=1/30,scale=-2:360:flags=fast_bilinear', '-q:v', '6', str(tmp / '%06d.jpg')]
+                           '-vf', f'fps=1/{S},scale=-2:360:flags=fast_bilinear', '-q:v', '6', str(tmp / '%06d.jpg')]
                     rc = -1; gov = _IoGovernor.get(); pr = None
                     try:                                                        # 硬碟最低優先權、E 很忙時自動暫停（不經過轉檔排隊，不影響它的「取消」）
                         gov.wait()
@@ -10270,7 +10276,7 @@ class MainWindow(QMainWindow):
         return None
 
     def _vgi_job(self, sid):
-        st = self._vgi_state(); J = st['jobs'].get(sid) or {}; S = 30; t_job = time.time()
+        st = self._vgi_state(); J = st['jobs'].get(sid) or {}; S = self._vg_step(sid); t_job = time.time()   # V1.5.13 新場次 15 秒一張
         try:
             J['name'] = self._shp_name(sid)
             m_ = self._exp_mode('vgi_onepass'); arm = 'A' if m_ == 'A' or (m_ == 'ab' and int(sid) % 2 == 0) else 'B'     # TK_V0.8.18.002 🧪 A／B 對照
@@ -14831,6 +14837,9 @@ class MainWindow(QMainWindow):
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if not CF.get('vg15_sid'):                                          # V1.5.13 從現在起的新場次：預覽圖每 15 秒一張
+                try: CF['vg15_sid'] = int((self._web_db("SELECT MAX(id) FROM sessions", ()) or [[0]])[0][0] or 0); self._jh_save("cfg")
+                except Exception: pass
             if not CF.get('hloff111'):                                          # V1.5.11 使用者 12/19：舊的「背景分析」（每 2 秒圖找站起來坐下）跟 3060 AI 重複 → 暫停（功能保留；工具 →「⏯ 精選／審核 開關」可再打開）
                 CF['hloff111'] = 1; self._jh_save('cfg')
                 try: self._ui_call.emit(lambda: (None if self.cfg('hl.pause') else self._cfg_set_one('hl.pause', True)))
