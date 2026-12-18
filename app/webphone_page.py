@@ -3114,13 +3114,27 @@ async function rdLoad(root){const W=root.querySelector("#rdW");if(!W||!root.isCo
     if(msg&&!confirm(msg))return;b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/kit/rd",{act:a}):null;}catch(x){}b.disabled=false;
     if(typeof toast==="function")toast((r&&r.message)||"沒有成功");const fb=document.createElement("div");fb.style.cssText="font-weight:700;margin-top:4px;color:"+(r&&r.ok?"#4ade80":"#f87171");fb.textContent=(r&&r.ok?"✔ ":"✖ ")+((r&&r.message)||"沒有成功");b.after(fb);setTimeout(()=>rdLoad(root),2500);});}
 /* V1.5.05 ⛔ YouTube 版權封鎖清單：點一下直接到 YouTube Studio 那部的「版權」頁（剪掉那段／靜音那首歌） */
-async function ybLoad(W){if(!W)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/yt/blocked");}catch(e){}if(!j||!j.ok){W.innerHTML="";return;}
+async function ybLoad(W,all){if(!W)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/yt/blocked");}catch(e){}if(!j||!j.ok){W.innerHTML="";return;}
+  /* V1.5.10 版權封鎖變成工作流：下一部 → Studio 清除歌曲 → 回來按「處理好了」→ 90 分鐘後自己再查 */
   const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
-  W.innerHTML=`<div class="rdB" style="border-left-color:#ef4444"><h4>⛔ YouTube 被版權封鎖 <small>${j.L.length} 部 · 7 天查一次${j.t?" · 上次 "+new Date(j.t*1000).toLocaleDateString():""}</small></h4>
-<small>點了直接開 YouTube Studio 那部的「版權」頁 → 選「剪掉這一段」或「靜音歌曲」（不要選刪除／替換，原檔可能已經刪了）。被封鎖的原檔先不會自動刪。</small>
-<div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">${j.L.map(x=>`<div><a href="${ew(x.studio)}" target="_blank" rel="noopener" style="color:#60a5fa">⛔ #${x.sid} ${ew(x.name||x.u||"")} · ${ew(x.why)}</a> <a href="https://studio.youtube.com/video/${ew(x.vid)}/edit" target="_blank" rel="noopener" style="color:#94a3b8;font-size:12px">（打不開按這個：編輯頁）</a></div>`).join("")||"<small>目前沒有</small>"}</div>
-<button data-ybc="1" style="margin-top:6px">🔍 現在查一次</button></div>`;
-  const b=W.querySelector("[data-ybc]");if(b)b.onclick=async e=>{e.stopPropagation();b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/yt/blkcheck",{}):null;}catch(x){}if(typeof toast==="function")toast((r&&r.message)||"");setTimeout(()=>ybLoad(W),40000);};}
+  const L=j.L,T=L.filter(x=>x.st==="todo"),D=L.filter(x=>x.st==="doing"),S=L.filter(x=>x.st==="skip");
+  const SL={todo:["待處理","#f87171"],doing:["YouTube 跑中","#fbbf24"],skip:["不救","#94a3b8"]};
+  const row=x=>`<div data-ybr="${ew(x.vid)}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 0;border-top:1px solid #ffffff14${W._ybCur===x.vid?";background:#ef444422":""}"><span style="color:${SL[x.st][1]};font-size:12px;font-weight:700;min-width:84px">${SL[x.st][0]}${x.n?" · 第"+(x.n+1)+"輪":""}</span><a href="${ew(x.studio)}" target="_blank" rel="noopener" data-ygo="${ew(x.vid)}" style="color:#60a5fa;flex:1;min-width:180px">#${x.sid} ${ew(x.name||x.u||"")} · ${ew(x.why)}</a>${x.st==="todo"?`<button data-yst="skip" data-v="${ew(x.vid)}" style="opacity:.7">不救</button>`:`<button data-yst="todo" data-v="${ew(x.vid)}" style="opacity:.7">放回待處理</button>`}</div>`;
+  const shown=all?L:T.slice(0,15).concat(D);
+  W.innerHTML=`<div class="rdB" style="border-left-color:#ef4444"><h4>⛔ YouTube 被版權封鎖 <small>待處理 ${T.length} · YouTube 跑中 ${D.length} · 不救 ${S.length} · 已解除 ${j.fixed||0}${j.t?" · 上次全查 "+new Date(j.t*1000).toLocaleDateString():""}</small></h4>
+<div style="background:#ffffff0d;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.7">
+<b>① 按「▶ 下一部」</b>：開 Studio 那部的著作權頁（用上傳那個帳號；YouTube Studio App 也可以）<br>
+<b>② 只處理寫「影片在全球遭到封鎖」那首</b>（「部分地域」的按查看詳情，有台灣才處理；「對影片沒有影響」跳過）→ 採取行動 → <b>清除歌曲</b>（還是沒解除，再改「完全靜音」）。<span style="color:#fca5a5">不要選「移除片段」</span>：會剪掉時間，精華和搜尋的時間點會跳錯。<br>
+<b>③ 不用回來按任何東西</b>：點開那部就自動記成「YouTube 跑中」；YouTube 一次只能改一首、要跑 1～2 小時，90 分鐘後這裡自己再查。解除了就從清單消失；還封鎖就回到待處理（多半是還有別首全球封鎖），再做一輪。<br>
+<small style="opacity:.75">封鎖中的原檔不會自動刪；解除後照一般規則處理。不想救的按「不救」放到最下面。</small></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">${T.length?`<button data-ynx="1" style="background:#ef4444;color:#fff;font-weight:700">▶ 下一部（#${T[0].sid} ${ew(T[0].name||T[0].u||"")}）</button>`:"<b style='color:#4ade80'>✔ 待處理的都做完了</b>"}<button data-ybc="1">🔍 現在全部查一次</button>${L.length>shown.length||all?`<button data-yall="1">${all?"只看待處理":"顯示全部 "+L.length+" 部"}</button>`:""}</div>
+<div>${shown.map(row).join("")||"<small>目前沒有</small>"}</div></div>`;
+  const go=v=>{W._ybCur=v;const x=L.find(q=>q.vid===v);if(x&&x.st==="todo"&&typeof rvPost==="function")rvPost("/api/pc/yt/blkset",{vid:v,st:"doing"}).then(()=>setTimeout(()=>ybLoad(W,all),800)).catch(()=>{});W.querySelectorAll("[data-ybr]").forEach(r=>r.style.background=r.dataset.ybr===v?"#ef444422":"");};
+  W.querySelectorAll("[data-ygo]").forEach(a=>a.addEventListener("click",()=>go(a.dataset.ygo)));
+  const nx=W.querySelector("[data-ynx]");if(nx)nx.onclick=e=>{e.stopPropagation();window.open(T[0].studio,"_blank","noopener");go(T[0].vid);};
+  const al=W.querySelector("[data-yall]");if(al)al.onclick=e=>{e.stopPropagation();ybLoad(W,!all);};
+  W.querySelectorAll("[data-yst]").forEach(b=>b.onclick=async e=>{e.stopPropagation();b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/yt/blkset",{vid:b.dataset.v,st:b.dataset.yst}):null;}catch(x){}if(typeof toast==="function")toast((r&&r.message)||"沒有成功");if(r&&r.ok&&b.dataset.yst==="doing")W._ybCur="";ybLoad(W,all);});
+  const b=W.querySelector("[data-ybc]");if(b)b.onclick=async e=>{e.stopPropagation();b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/yt/blkcheck",{}):null;}catch(x){}if(typeof toast==="function")toast((r&&r.message)||"");setTimeout(()=>ybLoad(W,all),40000);};}
 /* V1.5.05 看到被封鎖的那部時直接引導：點任何 YouTube 連結（或回放要開 YouTube）先問一下要不要去 Studio 解除 */
 window.YTBLK=window.YTBLK||null;
 function ytBlkVid(u){const m=String(u||"").match(/(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/)([\w-]{11})/);return m?m[1]:"";}

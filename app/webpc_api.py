@@ -1099,6 +1099,7 @@ def route(win, sock, method, rest, q, body):
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
     if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
     if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
+    if name == 'yt/blkset': J(win._yt_blk_set(d.get('vid'), str(d.get('st') or ''))); return True   # V1.5.10 版權工作流按鈕（要密碼）
     if name == 'yt/blkcheck': threading.Thread(target=win._yt_blk_check, kwargs={'force': True}, daemon=True).start(); J({'ok': True, 'message': '開始問 YouTube（幾十秒），等一下按重新整理'}); return True   # V1.5.05
     if name == 'kit/rd': J(win._rd_do(str(d.get('act') or ''))); return True                                              # V1.5.04 🧹 冗餘檔案的按鈕（要密碼）
     if name == 'kit/do':                                                 # V1.4.51 🧰 小工具的按鈕：喚醒、打開 ComfyRemote、幫 3060 更新（要密碼）

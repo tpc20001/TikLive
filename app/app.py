@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.09"
+APP_VERSION = "1.5.10"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -16390,7 +16390,10 @@ class MainWindow(QMainWindow):
     def _yt_blk_check(self, force=False):
         """7 天一次：所有傳好的影片問 YouTube 一次（每 50 部 1 點額度），被封鎖的記下來；解除了的拿掉."""
         B = self._yt_blk()
-        if not force and time.time() - float(B.get('t') or 0) < 7 * 86400: return
+        if not force and time.time() - float(B.get('t') or 0) < 7 * 86400:
+            try: self._yt_blk_re(B)                                             # V1.5.10 按過「處理好了」的：90 分鐘後自己再問一次
+            except Exception: pass
+            return
         acc = self._yt_access(); _, Ap = self._yt_urls()
         if not acc: return
         vids = sorted({x['vid'] for x in self._yt_q()['items'] if x.get('vid') and x.get('state') == 'ready'})
@@ -16405,8 +16408,38 @@ class MainWindow(QMainWindow):
                     if w_: new[v['id']] = dict((B['v'].get(v['id']) or {}), sid=sidof.get(v['id'], 0), why=w_, t=(B['v'].get(v['id']) or {}).get('t') or round(time.time()))
             except Exception: continue
             time.sleep(0.3)
-        if ok_n: B['v'] = new; B['t'] = round(time.time()); self._yt_save('yt_blocked.json', B)
+        if ok_n: B['ok'] = int(B.get('ok') or 0) + len([k for k in B['v'] if k not in new]); B['v'] = new; B['t'] = round(time.time()); self._yt_save('yt_blocked.json', B)
         if new: self._wd_log(f'⛔ YouTube 版權封鎖：{len(new)} 部（工具頁有清單，點了直接到 YouTube Studio 處理）')
+
+    def _yt_blk_re(self, B):
+        """V1.5.10 工作流：按過「處理好了」超過 90 分鐘的那幾部，再問 YouTube 一次（30 分鐘最多一次）。解除了 → 拿掉；還封鎖 → 回到待處理（多半還有別首）."""
+        now = time.time()
+        if now - float(self.__dict__.get('_ybre_t') or 0) < 1800: return
+        due = [k for k, x in B['v'].items() if x.get('st') == 'doing' and now - float(x.get('st_t') or 0) > 5400][:50]
+        if not due: return
+        self.__dict__['_ybre_t'] = now
+        acc = self._yt_access(); _, Ap = self._yt_urls()
+        if not acc: return
+        c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status,contentDetails&id={','.join(due)}", headers={'Authorization': 'Bearer ' + acc})
+        if c != 200: return
+        got = {v['id']: v for v in json.loads(b.decode('utf-8')).get('items') or []}
+        B = self._yt_blk(); fix = 0
+        for k in due:
+            x = B['v'].get(k)
+            if not x or k not in got: continue
+            w_ = self._yt_blk_why(got[k])
+            if not w_: B['v'].pop(k, None); fix += 1
+            else: x.update(why=w_, st='todo', st_t=round(now), n=int(x.get('n') or 0) + 1)
+        B['ok'] = int(B.get('ok') or 0) + fix; self._yt_save('yt_blocked.json', B)
+        if fix: self._wd_log(f'✅ YouTube 版權封鎖解除 {fix} 部（原檔照一般規則處理）')
+
+    def _yt_blk_set(self, vid, st):
+        """V1.5.10 工作流按鈕：doing＝我在 Studio 處理好了（等 YouTube 跑）；skip＝這部不救；todo＝放回待處理."""
+        if st not in ('doing', 'skip', 'todo'): return {'ok': False, 'message': '不認得'}
+        B = self._yt_blk(); x = B['v'].get(str(vid or ''))
+        if not x: return {'ok': False, 'message': '清單裡沒有這部（可能已經解除了）'}
+        x['st'] = st; x['st_t'] = round(time.time()); self._yt_save('yt_blocked.json', B)
+        return {'ok': True, 'message': {'doing': '好，YouTube 跑完（約 1～2 小時）會自己再查一次', 'skip': '這部先不救，放到最下面', 'todo': '放回待處理'}[st]}
 
     def _yt_blk_pub(self):
         B = self._yt_blk(); NM = getattr(self, 'streamer_names', {}) or {}; out = []
@@ -16414,9 +16447,10 @@ class MainWindow(QMainWindow):
         except Exception: U = {}
         for vid, x in B['v'].items():
             u = U.get(int(x.get('sid') or 0), '') or (self._others().get(str(x.get('sid'))) or {}).get('u', '')
-            out.append({'vid': vid, 'sid': x.get('sid'), 'u': u, 'name': NM.get(u, u), 'why': x.get('why'), 'studio': f'https://studio.youtube.com/video/{vid}/copyright'})
-        out.sort(key=lambda r: -int(r['sid'] or 0))
-        return {'ok': True, 't': B.get('t') or 0, 'L': out}
+            out.append({'vid': vid, 'sid': x.get('sid'), 'u': u, 'name': NM.get(u, u), 'why': x.get('why'), 'st': x.get('st') or 'todo', 'st_t': x.get('st_t') or 0, 'n': x.get('n') or 0, 'studio': f'https://studio.youtube.com/video/{vid}/copyright'})
+        o_ = {'todo': 0, 'doing': 1, 'skip': 2}
+        out.sort(key=lambda r: (o_.get(r['st'], 0), 0 if '全世界' in str(r['why']) else 1, -int(r['sid'] or 0)))   # V1.5.10 待處理 → 處理中 → 不救；全世界封鎖排前面
+        return {'ok': True, 't': B.get('t') or 0, 'fixed': int(B.get('ok') or 0), 'L': out}
 
     def _yt_q(self):
         q = self._yt_json('yt_queue.json', {'items': [], 'day': '', 'n': 0})
