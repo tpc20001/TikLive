@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.08"
+APP_VERSION = "1.5.09"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15387,9 +15387,15 @@ class MainWindow(QMainWindow):
             if cur: out.append((sid, u) + tuple(cur))
         out.sort(key=lambda r_: -r_[4])
         NM = getattr(self, 'streamer_names', {}) or {}
-        O = self._others(); R = []
+        O = self._others(); R = []; T0 = {}
+        try:                                                                    # V1.5.09 點卡片要直接跳到那個時間：回放用「開播時間＋秒數」
+            ss_ = sorted({r_[0] for r_ in out[:top]})
+            for sid_, ls_, sa_ in self._web_db(f"SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({','.join('?' * len(ss_))})", tuple(ss_)) or []:
+                try: T0[int(sid_)] = float(ls_) if ls_ else datetime.fromisoformat(str(sa_)).timestamp()
+                except Exception: pass
+        except Exception: pass
         for sid, u, a, b, x in out[:top]:
-            r_ = {'sid': sid, 'u': u, 'name': NM.get(u, u) or (O.get(str(sid)) or {}).get('name') or u, 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3)}
+            r_ = {'sid': sid, 'u': u, 'name': NM.get(u, u) or (O.get(str(sid)) or {}).get('name') or u, 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3), 't0': T0.get(sid) or 0}
             if str(sid) in O:                                                   # V1.5.03 📦 Others：場次紀錄沒了 → 直接開 YouTube 那個時間
                 try: r_['yt'] = self._yt_at(sid, max(0.0, a - 10)); r_['oth'] = 1
                 except Exception: pass
