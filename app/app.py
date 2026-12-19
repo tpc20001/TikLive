@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.22"
+APP_VERSION = "1.5.23"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -48299,7 +48299,7 @@ exit /b 1
         """V1.4.13 幫手做完一件就記一行（_DB_SSD\\helper_log.jsonl，留 30 天）：之後可以看一小時／一天做了多少、卡在哪."""
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; p.parent.mkdir(parents=True, exist_ok=True)
-            e = {'t': round(time.time()), 'k': x.get('kind', 'stt'), 'st': x.get('st'), 'label': x.get('label', ''), 'gb': x.get('gb'), 'min': x.get('min'),
+            e = {'t': round(time.time()), 'k': x.get('kind', 'stt'), 'st': x.get('st'), 'label': x.get('label', ''), 'gb': x.get('gb'), 'min': x.get('min') or (round(float(x.get('dur') or 0) / 60, 1) if x.get('dur') else None),   # V1.5.23 精華／AI 也記影片多長（算倍速）
                  'secs': round(time.time() - float(x.get('t1') or x.get('t') or time.time())), 'wait': round(float(x.get('t1') or x.get('t') or 0) - float(x.get('t') or 0)), 'msg': str(x.get('msg') or '')[:120]}
             with open(p, 'a', encoding='utf-8') as f: f.write(json.dumps(e, ensure_ascii=False) + '\n')
             if p.stat().st_size > 3 << 20:
@@ -48315,7 +48315,7 @@ exit /b 1
         if c and time.time() - c[0] < 30: return c[1]
         o = {'h1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}, 'd1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0},
              'hr': [[0, 0] for _ in range(24)], 'hr0': datetime.now().hour,           # V1.4.31 最近 24 小時每小時 [轉字幕, 精華]（最後一格＝這個小時）
-             'hrv': [[0, 0.0, 0, 0, 0, 0.0, 0, 0, 0] for _ in range(24)]}            # V1.5.21 再加 [6 字幕秒, 7 精華秒, 8 AI 秒]：算每小時忙幾 %、閒幾 %                    # V1.5.19 每小時 [字幕分鐘, 精華 GB, 字幕場, 精華場, AI 場, AI GB]（看份量不是看支數）
+             'hrv': [[0, 0.0, 0, 0, 0, 0.0, 0, 0, 0, 0.0, 0.0] for _ in range(24)]}    # V1.5.23 再加 [9 精華影片分鐘, 10 AI 影片分鐘]：算倍速            # V1.5.21 再加 [6 字幕秒, 7 精華秒, 8 AI 秒]：算每小時忙幾 %、閒幾 %                    # V1.5.19 每小時 [字幕分鐘, 精華 GB, 字幕場, 精華場, AI 場, AI GB]（看份量不是看支數）
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; now = time.time()
             t0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -48328,8 +48328,8 @@ exit /b 1
                     o['hr'][23 - hb][1 if e.get('k') == 'jh' else 0] += 1
                     V_ = o['hrv'][23 - hb]; k_ = e.get('k') or 'stt'; sc_ = max(0, int(e.get('secs') or 0))
                     if k_ == 'stt': V_[0] += int(e.get('min') or 0); V_[2] += 1; V_[6] += sc_
-                    elif k_ == 'jh': V_[1] = round(V_[1] + float(e.get('gb') or 0), 2); V_[3] += 1; V_[7] += sc_
-                    elif k_ in ('ai', 'aiurl'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2); V_[8] += sc_
+                    elif k_ == 'jh': V_[1] = round(V_[1] + float(e.get('gb') or 0), 2); V_[3] += 1; V_[7] += sc_; V_[9] = round(V_[9] + float(e.get('min') or 0), 1)
+                    elif k_ in ('ai', 'aiurl'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2); V_[8] += sc_; V_[10] = round(V_[10] + float(e.get('min') or 0), 1)
                 if now - t < 86400:                                             # V1.5.11 最近 24 小時各種工作各做了幾件（效能頁的「誰做了什麼」）
                     k24_ = o.setdefault('k24', {}); kk_ = 'err' if e.get('st') == 'err' else str(e.get('k') or 'stt'); k24_[kk_] = k24_.get(kk_, 0) + 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
@@ -48685,6 +48685,8 @@ exit /b 1
                 res = self._hlp_ai_scan(x, src, ff, win=x.get('win', ''), auto=True, thumbs='auto' if url else '', dur=float(x.get('dur') or 0))
                 if res is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else (x.get('ai_err') or 'AI 沒跑完'); return
                 x['ai_res'] = res; x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '🤖 AI 看完，等 1060 來拿'
+                try: x['dur'] = float(res.get('dur') or x.get('dur') or 0)          # V1.5.23 影片多長（算倍速）
+                except Exception: pass
         except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
         finally:
             if x.get('st') == 'run': x['st'] = 'err'
