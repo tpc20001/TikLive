@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.19"
+APP_VERSION = "1.5.20"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13261,8 +13261,8 @@ class MainWindow(QMainWindow):
         if int(CF_.get('talkv') or 0) < 2:                                     # V1.4.62 類別變多 → 最近幾天的場次重找一次（剪過的同一句不會重剪）
             with S['lk']: TD.clear()
             CF_['talkv'] = 2; self._jh_save('cfg'); self._jh_save('tdone')
-        NT_ = self._notalk()
-        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_DGRADES and c_[1] not in NT_][:60]:   # V1.5.17 使用者 12/19：有趣的話全部等級都找（含 B／E／未分類），長按可以關
+        TO_ = self._talkon()
+        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_DGRADES and c_[1] in TO_][:60]:   # V1.5.20 只找你點亮 TALK 的   # V1.5.17 使用者 12/19：有趣的話全部等級都找（含 B／E／未分類），長按可以關
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
             try:
@@ -15631,7 +15631,7 @@ class MainWindow(QMainWindow):
                 rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name'])); groups.append({'g': 'O', 'rows': rows})
         except Exception: pass
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'aiw': self._jh_aiw(), 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -20711,21 +20711,52 @@ try { NLConnect | Out-Null; Unset
         try: return {str(x) for x in (self._jh_cfg().get('noai') or [])}
         except Exception: return set()
 
+    def _jh_aiw(self):
+        """V1.5.20 每位主播最近 14 天錄了幾小時（算 3060 AI 用量：全開＝100%）. 10 分鐘快取."""
+        c = self.__dict__.get('_jh_aiw_c')
+        if c and time.time() - c[0] < 600: return c[1]
+        W = {}
+        try:
+            d0 = datetime.fromtimestamp(time.time() - 14 * 86400).strftime('%Y-%m-%d')
+            for u, a, b in self._web_db("SELECT username, started_at, ended_at FROM sessions WHERE started_at >= ? AND ended_at IS NOT NULL", (d0,)) or []:
+                try: h = max(0.0, (datetime.fromisoformat(str(b)) - datetime.fromisoformat(str(a))).total_seconds() / 3600)
+                except Exception: h = 0.0
+                W[str(u)] = round(W.get(str(u), 0) + min(h, 24), 2)
+        except Exception: pass
+        self.__dict__['_jh_aiw_c'] = (time.time(), W)
+        return W
+
+    def _talkon(self):
+        """V1.5.20 使用者 12/19：有趣的話改成「自己點亮才有」（新主播預設只有跳舞）. 第一次：照 V1.5.17 你設好的（沒關的＝開）轉過來."""
+        CF = self._jh_cfg()
+        if 'talkon' not in CF:
+            try: R_ = list(self._roster_ids()) + list((self._jh_grades() or {}).keys())
+            except Exception: R_ = []
+            off_ = {str(x) for x in (CF.get('notalk') or [])}
+            CF['talkon'] = sorted({str(u) for u in R_ if str(u) not in off_}); self._jh_save('cfg')
+        return {str(x) for x in (CF.get('talkon') or [])}
+
     def _notalk(self):
-        """V1.5.17 不找「有趣的話」的主播（精彩長按取消勾）."""
-        try: return {str(x) for x in (self._jh_cfg().get('notalk') or [])}
+        """沒點亮「有趣的話」的主播（給畫面用）."""
+        try:
+            T = self._talkon(); R_ = set(self._roster_ids()) | set((self._jh_grades() or {}).keys())
+            return {str(u) for u in R_ if str(u) not in T}
         except Exception: return set()
 
     def _jh_aiflags(self, u, dance=None, talk=None):
         """V1.5.17 精彩長按主播：💃 跳舞（AI 看）／💬 有趣的話 各自勾. 主播清單的粉紅 AI 圈＝至少一個有勾."""
         u = str(u or '').lstrip('@').strip(); CF = self._jh_cfg(); nm = self.streamer_names.get(u, u)
-        for key, v in (('noai', dance), ('notalk', talk)):
-            if v is None: continue
-            L = [x for x in (CF.get(key) or []) if x != u]
-            if not v: L.append(u)
-            CF[key] = L
+        self._talkon()
+        if dance is not None:
+            L = [x for x in (CF.get('noai') or []) if x != u]
+            if not dance: L.append(u)
+            CF['noai'] = L
+        if talk is not None:
+            L = [x for x in (CF.get('talkon') or []) if x != u]
+            if talk: L.append(u)
+            CF['talkon'] = L
         self._jh_save('cfg'); self._jh_S().pop('ai_ytc', None)
-        d_, t_ = u not in self._noai(), u not in self._notalk()
+        d_, t_ = u not in self._noai(), u in self._talkon()
         try: self._wd_log(f'精彩設定 {nm}（@{u}）：💃 跳舞 {"開" if d_ else "關"}、💬 有趣的話 {"開" if t_ else "關"}')
         except Exception: pass
         return {'ok': True, 'dance': d_, 'talk': t_, 'message': f'{nm}：💃 跳舞 {"開" if d_ else "關"}・💬 有趣的話 {"開" if t_ else "關"}' + ('（AI 圈會消失）' if not (d_ or t_) else '')}
@@ -20735,11 +20766,13 @@ try { NLConnect | Out-Null; Unset
         if u not in roster:
             m = {x.casefold(): x for x in roster}; u = m.get(u.casefold(), u)
         if u not in roster: return {'ok': False, 'message': '主播清單裡沒有這位'}
-        CF = self._jh_cfg()
-        for key in ('noai', 'notalk'):                                          # V1.5.17 主播清單的開關＝跳舞＋有趣的話一起開／關
-            L = [x for x in (CF.get(key) or []) if x != u]
-            if on: L.append(u)
-            CF[key] = L
+        CF = self._jh_cfg(); self._talkon()
+        L = [x for x in (CF.get('noai') or []) if x != u]                       # V1.5.17 主播清單的開關＝跳舞＋有趣的話一起開／關
+        if on: L.append(u)
+        CF['noai'] = L
+        L = [x for x in (CF.get('talkon') or []) if x != u]
+        if not on: L.append(u)
+        CF['talkon'] = L
         self._jh_save('cfg'); nm = self.streamer_names.get(u, u)
         S = self._jh_S(); S.pop('ai_ytc', None)                                # YouTube 清單下次重排
         try: self._wd_log(f'{"🤖✖ 不用 AI 判斷" if on else "🤖 恢復 AI 判斷"}：{nm}（@{u}）（{src or "網頁"}）')

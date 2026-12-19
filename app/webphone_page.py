@@ -8170,12 +8170,16 @@ function jhHlCards(L){return L.map((x,k)=>{const mid=Math.round((x.a+x.b)/2),cl=
 /* V1.5.18 使用者 12/19：精彩卡片最下面兩條小橫條：左綠 TALK＝有趣的話、右橘 DANCE＝跳舞（AI）；亮＝有開、暗＝關（長按改） */
 function jhFlagBar(u){const d=JH.d||{},t=!(d.notalk||[]).includes(u),k=!(d.noai||[]).includes(u);return `<span class="jhFb"><i class="${t?"on":""}" style="--c:#22c55e">TALK</i><i class="${k?"on":""}" style="--c:#f97316">DANCE</i></span>`;}
 function jhAvHtml(u,name,live,nw,nb){return `<span class="jhAv">${nb?`<b class="jhNb" title="還沒看的有趣的話／禮物精華">${nb>99?"99+":nb}</b>`:""}<i>${jhE((String(name||u||"?").trim()||"?").slice(0,1))}</i><img loading="lazy" alt="" src="${jhAB()}/avatar/${encodeURIComponent(u)}" onerror="this.remove()">${live?"<s>LIVE</s>":""}${nw?`<b class="jhN">${nw>99?"99+":nw}</b>`:""}</span>`;}
+/* V1.5.20 使用者 12/19：照你勾的跳舞／有趣的話，3060 AI 用量是全開的幾 %（用每位最近 14 天錄了幾小時算） */
+function jhUseHtml(d){if(!d||!d.aiw)return "";const W=d.aiw,NA=new Set(d.noai||[]),NT=new Set(d.notalk||[]);const us=[];(d.groups||[]).forEach(g=>{if(g.g!=="O")(g.rows||[]).forEach(r=>us.push(r.u));});if(!us.length)return "";
+  let all=0,on=0,dOn=0,tOn=0;us.forEach(u=>{const w=+W[u]||0;all+=w;if(!NA.has(u)){on+=w;dOn++;}if(!NT.has(u))tOn++;});const pc=all?Math.round(on/all*100):100,col=pc>80?"#f87171":pc>50?"#fbbf24":"#4ade80";
+  return `<div style="margin:6px 0 10px;padding:10px 12px;border-radius:12px;background:#ffffff0a;border:1px solid #ffffff1a"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap"><b>🤖 3060 AI 用量：全開的 <span style="color:${col};font-size:20px">${pc}%</span></b><small style="opacity:.75">💃 跳舞 ${dOn}／${us.length} 位・💬 有趣的話 ${tOn} 位</small></div><div style="height:8px;border-radius:4px;background:#ffffff14;margin:6px 0 4px;overflow:hidden"><div style="height:8px;width:${pc}%;background:${col};transition:width .3s"></div></div><small style="opacity:.65">照每位最近 14 天錄了幾小時算（全部都勾跳舞＝100%：${Math.round(all)} 小時，現在要看 ${Math.round(on)} 小時）。有趣的話是 1060 看字幕，不吃 3060。</small></div>`;}
 function jhStatus(d){if(!d)return "讀取中…";const c=d.cfg||{};let s=d.busy?`⏳ 正在做：${jhE(d.cur||"…")}${d.pz?` · ⏸ 先停一下（${jhE(d.pz)}）`:d.slow?" · 🐢 CPU 有點忙，慢慢看":""}`:(d.msg?`上一輪：${jhE(d.msg)}`:"等下一輪（5 分鐘一次）");
   return s+` · 已處理 ${d.done||0} 場、還有 ${d.qn||0} 場在排 · S 只剪 ≥${c.s_min||100} 鑽的禮物 · 看最近 ${c.days||3} 天${d.gb!=null?` · 精華共 ${d.gb} GB`:""}${d.free>=0&&d.free<(c.min_free||50)+20?` · <b style="color:#ffb454">影片庫只剩 ${d.free} GB（少於 ${c.min_free||50} GB 就先不剪）</b>`:""}${c.on===false?" · ⏸ 已暫停":""}`;}
 function jhDraw(){const R=JH.root;if(!R)return;if(JH.u)return jhDrawUser();if(JH.fv)return jhFavDraw();const d=JH.d;
   {const ae=document.activeElement;if(ae&&ae.closest&&ae.closest("#jhPr")&&(ae.tagName==="TEXTAREA"||ae.tagName==="INPUT"))return;}   /* V1.4.99 正在打提示詞時不重畫 */
   let h=`<div class="jhW"><div class="jhTop"><b>🎬 精華</b><span class="jhGrow"></span>${d&&d.new?`<button class="jhBtn on" data-ja="allnew">▶ 看全部新的（${d.new}）</button>`:""}<button class="jhBtn" data-ja="cfg">⚙ 設定</button><button class="jhBtn" data-ja="old" title="以前用禮物剪的片段、剪輯成品…（都還在）">🕘 舊的</button></div>
-<div class="jhSt">${jhStatus(d)}</div>`+jhHlPanel();
+<div class="jhSt">${jhStatus(d)}</div>`+jhUseHtml(d)+jhHlPanel();
   if(!d){R.innerHTML=h+"</div>";return;}
   const HM=jhHlByU(),seenU={};
   h+=`<div id="jhPr" class="jhPr">${jhPrHtml()}</div>`;setTimeout(jhPrBind,0);if(!JH.pr&&!JH.prL){JH.prL=1;jhGet("/api/pc/jh/aiprompt").then(r=>{JH.prL=0;if(r&&r.ok){JH.pr=r;jhPrFill();}}).catch(()=>{JH.prL=0;});}   /* V1.4.99 */
