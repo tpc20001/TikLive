@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.16"
+APP_VERSION = "1.5.17"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13261,7 +13261,8 @@ class MainWindow(QMainWindow):
         if int(CF_.get('talkv') or 0) < 2:                                     # V1.4.62 類別變多 → 最近幾天的場次重找一次（剪過的同一句不會重剪）
             with S['lk']: TD.clear()
             CF_['talkv'] = 2; self._jh_save('cfg'); self._jh_save('tdone')
-        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_GRADES][:60]:   # V1.4.61 有趣的話只做 S／A／AD／AS
+        NT_ = self._notalk()
+        for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_DGRADES and c_[1] not in NT_][:60]:   # V1.5.17 使用者 12/19：有趣的話全部等級都找（含 B／E／未分類），長按可以關
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
             try:
@@ -15606,9 +15607,11 @@ class MainWindow(QMainWindow):
         for it in list(I.values()):
             if it.get('hid') or it.get('del') or it.get('k') == 'combo': continue   # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算；V1.5.08 🗑 刪掉的不算
             if it.get('k') == 'sing' and not son_: continue                     # V1.5.08 唱歌 AI 停用中：以前試驗切的唱歌片段不算（巫娜那 31 段）
-            u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0})
+            u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
-            if it.get('id') not in SN: p['new'] += 1
+            if it.get('id') not in SN:
+                if it.get('k') in ('talk', 'gift'): p['nb'] = p.get('nb', 0) + 1      # V1.5.17 有趣的話／禮物：藍圈（左上），跳舞：紅圈（右上）
+                else: p['new'] += 1
         live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
         groups = []; DN = self._jh_load('done', {}); dz = Counter(); nn = Counter()   # V1.2.96 還沒有片段的：處理過幾場沒找到／幾場沒有手機錄屏（影片）
         for v in list(DN.values()):
@@ -15616,7 +15619,7 @@ class MainWindow(QMainWindow):
             elif v.get('st') == 'done' and not v.get('n'): dz[v.get('u')] += 1
         for g in self.JH_DGRADES:
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, gg in G.items() if gg == g]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         try:                                                                    # V1.5.03 📦 Others：主播刪了、YouTube 還在的（AI 看過才會有片段）
@@ -15624,11 +15627,11 @@ class MainWindow(QMainWindow):
             for k_, v_ in self._others().items():
                 if v_.get('u') and v_.get('u') not in G: ou_.setdefault(v_['u'], v_.get('name') or v_['u'])
             if ou_:
-                rows = [{'u': u, 'name': nm, 'g': 'O', 'live': False, 'q': 0, 'run': False, 'dz': 0, 'nn': 0, **per.get(u, {'new': 0, 'n': 0, 'last': 0})} for u, nm in ou_.items()]
+                rows = [{'u': u, 'name': nm, 'g': 'O', 'live': False, 'q': 0, 'run': False, 'dz': 0, 'nn': 0, **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, nm in ou_.items()]
                 rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name'])); groups.append({'g': 'O', 'rows': rows})
         except Exception: pass
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -20708,14 +20711,36 @@ try { NLConnect | Out-Null; Unset
         try: return {str(x) for x in (self._jh_cfg().get('noai') or [])}
         except Exception: return set()
 
+    def _notalk(self):
+        """V1.5.17 不找「有趣的話」的主播（精彩長按取消勾）."""
+        try: return {str(x) for x in (self._jh_cfg().get('notalk') or [])}
+        except Exception: return set()
+
+    def _jh_aiflags(self, u, dance=None, talk=None):
+        """V1.5.17 精彩長按主播：💃 跳舞（AI 看）／💬 有趣的話 各自勾. 主播清單的粉紅 AI 圈＝至少一個有勾."""
+        u = str(u or '').lstrip('@').strip(); CF = self._jh_cfg(); nm = self.streamer_names.get(u, u)
+        for key, v in (('noai', dance), ('notalk', talk)):
+            if v is None: continue
+            L = [x for x in (CF.get(key) or []) if x != u]
+            if not v: L.append(u)
+            CF[key] = L
+        self._jh_save('cfg'); self._jh_S().pop('ai_ytc', None)
+        d_, t_ = u not in self._noai(), u not in self._notalk()
+        try: self._wd_log(f'精彩設定 {nm}（@{u}）：💃 跳舞 {"開" if d_ else "關"}、💬 有趣的話 {"開" if t_ else "關"}')
+        except Exception: pass
+        return {'ok': True, 'dance': d_, 'talk': t_, 'message': f'{nm}：💃 跳舞 {"開" if d_ else "關"}・💬 有趣的話 {"開" if t_ else "關"}' + ('（AI 圈會消失）' if not (d_ or t_) else '')}
+
     def _host_noai(self, u, on, src=''):
         u = str(u or '').lstrip('@').strip(); roster = set(self._roster_ids())
         if u not in roster:
             m = {x.casefold(): x for x in roster}; u = m.get(u.casefold(), u)
         if u not in roster: return {'ok': False, 'message': '主播清單裡沒有這位'}
-        CF = self._jh_cfg(); L = [x for x in (CF.get('noai') or []) if x != u]
-        if on: L.append(u)
-        CF['noai'] = L; self._jh_save('cfg'); nm = self.streamer_names.get(u, u)
+        CF = self._jh_cfg()
+        for key in ('noai', 'notalk'):                                          # V1.5.17 主播清單的開關＝跳舞＋有趣的話一起開／關
+            L = [x for x in (CF.get(key) or []) if x != u]
+            if on: L.append(u)
+            CF[key] = L
+        self._jh_save('cfg'); nm = self.streamer_names.get(u, u)
         S = self._jh_S(); S.pop('ai_ytc', None)                                # YouTube 清單下次重排
         try: self._wd_log(f'{"🤖✖ 不用 AI 判斷" if on else "🤖 恢復 AI 判斷"}：{nm}（@{u}）（{src or "網頁"}）')
         except Exception: pass
@@ -49857,7 +49882,7 @@ exit /b 1
         PZL_ = [list(x) for x in (self._pzlog().get(u) or [])[-30:]]                # V1.1.62 封存／解封紀錄
         try: PFQ_ = self._pf_quick(u)                                          # V1.3.08 長按選單：主播資料前幾項
         except Exception: PFQ_ = []
-        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai() and u in self._notalk(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}
 
