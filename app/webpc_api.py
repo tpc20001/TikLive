@@ -1350,6 +1350,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'hostprof/mark': J(win._pf_mark(str(d.get('u') or ''), d.get('ids') if isinstance(d.get('ids'), list) else str(d.get('id') or ''), str(d.get('m') or ''))); return True   # V1.3.07 🪪 主播資料：✔／✖（要密碼）
     if name == 'hostprof/man': J(win._pf_man(str(d.get('u') or ''), str(d.get('c') or ''), str(d.get('v') or ''))); return True
     if name == 'hostprof/now': J(win._pf_now(str(d.get('u') or ''))); return True
+    if name == 'host/noai': J(win._host_noai(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.5.15 🤖 不用 AI 判斷（要密碼）
     if name == 'host/nochat': J(win._host_nochat(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.3.01 🔇 不收集資料（要密碼）
     if name == 'host/pause': J(win._host_pause(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True     # V1.1.45 ⏸ 暫停監控並封存／恢復（要密碼）                  # V1.1.42 容量預測套用（要密碼）
     if name == 'rules/set': J(win._rules_set(d)); return True                        # V1.1.35 規則頁改數字（要密碼）                    # V1.1.25 合併重複場次（要密碼）                      # V1.1.13 ☁ 雲端更新：檢查／更新／略過（要密碼）                      # V1.1.07 搬硬碟（要密碼）

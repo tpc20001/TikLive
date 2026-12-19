@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.14"
+APP_VERSION = "1.5.15"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14823,6 +14823,8 @@ class MainWindow(QMainWindow):
                 while L_:
                     for q_ in L_: out.append(q_.pop(0))
                     L_ = [q_ for q_ in L_ if q_]
+        NA_ = self._noai()                                                      # V1.5.15 不用 AI 判斷的主播：拿掉
+        if NA_: out = [r for r in out if r[2] not in NA_]
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
         if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
         return out
@@ -14904,7 +14906,7 @@ class MainWindow(QMainWindow):
             if self._jh_cfg().get('ai_yt', True) is not False:                  # V1.4.59 YouTube 清單一天整理一次（使用者：一天找一次有沒有漏掉新的就好）；新上傳的那天會排到最前面
                 yc = S.get('ai_ytc')
                 if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), self._hlp_ai_cands(False))
-                CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists()]
+                NA_ = self._noai(); CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists() and r[2] not in NA_]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
             try:                                                                # V1.5.07 🧹 冗餘舊場次的 AI 也穿插：每 2 支一般的插 1 支舊的（不再全部排最後）
@@ -17741,7 +17743,8 @@ try { NLConnect | Out-Null; Unset
                 try:                                                            # V1.5.05 使用者 12/18：🧹 冗餘（舊）的跟新的穿插：每傳 2 部新的、插 1 部舊的；舊的要 AI 看完才傳
                     RD_ = {id(x) for x in cand if x.get('why') == 'rd' and not (x.get('state') == 'up' or x.get('sent'))}
                     if RD_:
-                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or str(x['sid']) in self._jh_S().get('nohlp', set()) or (x.get('rd_t') and now - float(x['rd_t']) > 14 * 86400)   # V1.5.07 使用者：願意等 AI 看完再傳（看不了的或等 14 天才照傳）
+                        NA_ = self._noai()
+                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or str(x['sid']) in self._jh_S().get('nohlp', set()) or (x.get('rd_t') and now - float(x['rd_t']) > 14 * 86400) or (NA_ and str(x.get('u') or self._sid_users([int(x['sid'])]).get(int(x['sid'])) or '') in NA_)   # V1.5.07 使用者：願意等 AI 看完再傳（看不了的或等 14 天才照傳）
                         for x in cand:
                             if id(x) in RD_: x.setdefault('rd_t', round(now))
                         oldturn = int(st.get('rdc') or 0) >= 2
@@ -20696,6 +20699,24 @@ try { NLConnect | Out-Null; Unset
             try: _cg()['nochat'] = {str(k).lower() for k in d}
             except Exception: pass
         return d
+
+    def _noai(self):
+        """V1.5.15 使用者 12/19：長按主播 →「🤖 不用 AI 判斷」：這位的場次不給 AI 看（找跳舞／畫面索引），錄影、字幕、精華、YouTube 照常."""
+        try: return {str(x) for x in (self._jh_cfg().get('noai') or [])}
+        except Exception: return set()
+
+    def _host_noai(self, u, on, src=''):
+        u = str(u or '').lstrip('@').strip(); roster = set(self._roster_ids())
+        if u not in roster:
+            m = {x.casefold(): x for x in roster}; u = m.get(u.casefold(), u)
+        if u not in roster: return {'ok': False, 'message': '主播清單裡沒有這位'}
+        CF = self._jh_cfg(); L = [x for x in (CF.get('noai') or []) if x != u]
+        if on: L.append(u)
+        CF['noai'] = L; self._jh_save('cfg'); nm = self.streamer_names.get(u, u)
+        S = self._jh_S(); S.pop('ai_ytc', None)                                # YouTube 清單下次重排
+        try: self._wd_log(f'{"🤖✖ 不用 AI 判斷" if on else "🤖 恢復 AI 判斷"}：{nm}（@{u}）（{src or "網頁"}）')
+        except Exception: pass
+        return {'ok': True, 'noai': bool(on), 'message': (f'🤖✖ {nm} 不用 AI 判斷了：錄影、轉字幕、精華、上傳 YouTube 照常，只是不給 AI 看' if on else f'🤖 {nm} 恢復 AI 判斷')}
 
     def _host_nochat(self, u, on, src=''):
         u = str(u or '').lstrip('@').strip(); roster = set(self._roster_ids())
@@ -49833,7 +49854,7 @@ exit /b 1
         PZL_ = [list(x) for x in (self._pzlog().get(u) or [])[-30:]]                # V1.1.62 封存／解封紀錄
         try: PFQ_ = self._pf_quick(u)                                          # V1.3.08 長按選單：主播資料前幾項
         except Exception: PFQ_ = []
-        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}
 
