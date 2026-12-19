@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.23"
+APP_VERSION = "1.5.24"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -26219,6 +26219,25 @@ try { NLConnect | Out-Null; Unset
         except Exception: out['res'] = None
         out['cat'] = {k: list(v) for k, v in self.SYSF_CAT.items()}
         return out
+
+    def _sysf_play_path(self, d, p):
+        """V1.5.24 系統檔案清單點檔案直接播：只放行「上次掃描清單裡真的有列出來」的影片／錄音檔（不能拿來讀任意檔案）."""
+        d = str(d or '').upper()[:2] if d else ''; p = str(p or '')
+        if Path(p).suffix.lower() not in ('.mp4', '.m4v', '.mov', '.m4a', '.mp3'): return None
+        try: R = json.loads(self._sysf_path(d).read_text(encoding='utf-8'))
+        except Exception: return None
+        seen = [False]
+        def walk(o):
+            if seen[0]: return
+            if isinstance(o, dict):
+                if o.get('p') == p: seen[0] = True; return
+                for v in o.values(): walk(v)
+            elif isinstance(o, list):
+                for v in o: walk(v)
+        walk(R)
+        if not seen[0]: return None
+        fp = Path(p)
+        return fp if fp.is_file() else None
 
     def _sysf_start(self, d):
         d = str(d or '').upper()[:2] if d else ''

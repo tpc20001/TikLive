@@ -6916,7 +6916,8 @@ async function sysfLoad(){if(document.hidden){const a_=arguments;document.addEve
   if(!document.getElementById("sysfOv"))return;if(!j){ov.querySelector(".sysfC").textContent="讀取失敗";return;}SYSF.cat=j.cat||{};SYSF.r=j.res;SYSF.run=j.running;SYSF.msg=j.msg;sysfDraw();
   if(j.running){clearTimeout(SYSF.t);SYSF.t=setTimeout(sysfLoad,2000);}}
 function sysfFile(f){const c=SYSF.cat[f.k]||[f.k,""],nm=String(f.p).split(/[\\/]/).pop(),dir=String(f.p).slice(0,String(f.p).length-nm.length);
-  return `<div class="sysfF"><div class="sysfFt"><b>${sysfE(nm)}</b><span>${sysfB(f.s)}</span></div><div class="sysfFd">${sysfE(dir)}</div>
+  const pl=/\.(mp4|m4v|mov|m4a|mp3)$/i.test(nm);   /* V1.5.24 點檔名旁的 ▶ 直接播 */
+  return `<div class="sysfF"><div class="sysfFt"><b>${pl?`<button class="pill" data-sfp="${sysfE(f.p)}" style="margin-right:6px">▶ 播放</button>`:""}${sysfE(nm)}</b><span>${sysfB(f.s)}</span></div><div class="sysfFd">${sysfE(dir)}</div>
 <div class="sysfFw"><em>${sysfE(c[0])}</em> ${sysfE(f.why||c[1])}</div>
 <div class="sysfFm">${f.sid?`場次 #${String(f.sid).padStart(5,"0")}${f.nm?` · ${sysfE(f.nm)}`:""}${f.st?` · 開播 ${sysfE(f.st)}`:""}${f.gone?" · ⚠ 資料庫沒有這場":""} · `:""}${f.ct?`建立 ${sysfD(f.ct)} · `:""}${f.mt?`最後修改 ${sysfD(f.mt)}`:""}${f.mt?`（${Math.floor((Date.now()/1000-f.mt)/86400)} 天前）`:""}</div></div>`;}
 function sysfSort(a,key){const o=SYSF.o;return a.sort((x,y)=>o==="big"?key(y)-key(x):o==="small"?key(x)-key(y):0);}
@@ -6942,10 +6943,16 @@ function sysfDraw(){const ov=document.getElementById("sysfOv");if(!ov)return;con
   else{let F=sysfSort((R.top||[]).slice(),f=>f.s);if(SYSF.o==="name")F.sort((a,b)=>String(a.p).localeCompare(String(b.p),undefined,{numeric:true}));h+=`<div class="sysfNote">整顆硬碟「系統檔案」裡最大的 ${F.length} 個檔：</div>`+F.map(sysfFile).join("");}
   if(R.skip&&R.skip.length)h+=`<div class="sysfNote">讀不到的資料夾（權限／Windows 保留）：${R.skip.slice(0,8).map(sysfE).join("、")}${R.skip.length>8?"…":""}</div>`;
   C.innerHTML=h;}
+function sysfPlay(p){let w=document.getElementById("sysfPv");if(w)w.remove();w=document.createElement("div");w.id="sysfPv";w.style.cssText="position:fixed;inset:0;z-index:100000;background:#000d;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px";
+  const u=`${typeof B==="string"?B:""}/api/pc/sysf/play?d=${encodeURIComponent(SYSF.d||"")}&p=${encodeURIComponent(p)}`,au=/\.(m4a|mp3)$/i.test(p);
+  w.innerHTML=`<div style="display:flex;width:100%;max-width:1100px;align-items:center;gap:8px;color:#fff;margin-bottom:6px"><small style="flex:1;word-break:break-all;opacity:.8">${sysfE(p)}</small><button class="pill" data-pvx="1">✕ 關閉</button></div>${au?`<audio src="${u}" controls autoplay style="width:100%;max-width:700px"></audio>`:`<video src="${u}" controls autoplay playsinline style="max-width:100%;max-height:82vh;background:#000;border-radius:8px"></video>`}<small data-pve style="color:#fca5a5;margin-top:6px"></small>`;
+  document.body.appendChild(w);const m=w.querySelector("video,audio");m.onerror=()=>{w.querySelector("[data-pve]").textContent="播不了：檔案可能已經不見、還在寫入，或是格式瀏覽器不支援（重新掃描一次清單再試）";};
+  w.onclick=e=>{if(e.target===w||e.target.closest("[data-pvx]")){try{m.pause();}catch(x){}w.remove();}};}
 async function sysfClick(e){const ov=document.getElementById("sysfOv"),t=e.target;if(t===ov||t.closest("[data-sx]")){clearTimeout(SYSF.t);ov.remove();return;}
   const tb=t.closest("[data-tab]");if(tb){SYSF.tab=tb.dataset.tab;SYSF.k="";SYSF.path="";sysfDraw();ov.querySelector(".sysfB").scrollTop=0;return;}
   if(t.closest("[data-rescan]")){const P_=typeof kPost==="function"?kPost:(typeof post==="function"?post:null);let j=null;try{j=P_?await P_("/api/pc/sysfiles",{d:SYSF.d}):null;}catch(x){}
     if(j&&j.message&&typeof toast==="function")toast(j.message);setTimeout(sysfLoad,600);return;}
+  const sp=t.closest("[data-sfp]");if(sp){sysfPlay(sp.dataset.sfp);return;}
   const k=t.closest("[data-k]");if(k){SYSF.k=k.dataset.k;sysfDraw();ov.querySelector(".sysfB").scrollTop=0;return;}
   if(t.closest("[data-back]")){SYSF.k="";sysfDraw();return;}
   const dr=t.closest("[data-dir]");if(dr){SYSF.path=dr.dataset.dir;sysfDraw();ov.querySelector(".sysfB").scrollTop=0;return;}

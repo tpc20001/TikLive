@@ -844,6 +844,10 @@ def route(win, sock, method, rest, q, body):
         p_ = win._phr_file(str(q.get('id', '')))
         if not p_: J({'ok': False, 'message': 'not found'}); return True
         win._web_send_file(sock, p_, 'video/mp4'); return True
+    if name == 'sysf/play' and method == 'GET':                          # V1.5.24 系統檔案清單：點檔案直接播（只放行清單裡列出來的影片／錄音）
+        fp_ = win._sysf_play_path(q.get('d', ''), q.get('p', ''))
+        if not fp_: J({'ok': False, 'message': '這個檔不能播（不在清單裡、已經不見、或不是影片）'}); return True
+        win._web_send_file(sock, fp_, {'.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.mov': 'video/quicktime'}.get(fp_.suffix.lower(), 'video/mp4')); return True
     if name == 'sysfiles' and method == 'GET':                           # TK_V0.9.77 系統檔案清單（只讀，讀上次掃描的結果）
         d_ = str(q.get('d', '') or ''); _bg(win, sock, lambda: win._sysf_info(d_)); return True
     if name == 'nvtmp' and method == 'GET':                              # TK_V0.9.75 只錄聲音暫存 5 天：這場的狀態（只讀）
