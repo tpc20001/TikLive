@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.18"
+APP_VERSION = "1.5.19"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -48271,7 +48271,8 @@ exit /b 1
         c = self.__dict__.get('_hlp_sum_c')
         if c and time.time() - c[0] < 30: return c[1]
         o = {'h1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0}, 'd1': {'stt': 0, 'min': 0, 'jh': 0, 'gb': 0.0, 'err': 0},
-             'hr': [[0, 0] for _ in range(24)], 'hr0': datetime.now().hour}           # V1.4.31 最近 24 小時每小時 [轉字幕, 精華]（最後一格＝這個小時）
+             'hr': [[0, 0] for _ in range(24)], 'hr0': datetime.now().hour,           # V1.4.31 最近 24 小時每小時 [轉字幕, 精華]（最後一格＝這個小時）
+             'hrv': [[0, 0.0, 0, 0, 0, 0.0] for _ in range(24)]}                    # V1.5.19 每小時 [字幕分鐘, 精華 GB, 字幕場, 精華場, AI 場, AI GB]（看份量不是看支數）
         try:
             p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_log.jsonl'; now = time.time()
             t0 = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -48280,7 +48281,12 @@ exit /b 1
                 except Exception: continue
                 t = float(e.get('t') or 0)
                 hb = int((datetime.now().replace(minute=0, second=0, microsecond=0).timestamp() + 3600 - t) // 3600)
-                if 0 <= hb < 24 and e.get('st') != 'err': o['hr'][23 - hb][1 if e.get('k') == 'jh' else 0] += 1
+                if 0 <= hb < 24 and e.get('st') != 'err':
+                    o['hr'][23 - hb][1 if e.get('k') == 'jh' else 0] += 1
+                    V_ = o['hrv'][23 - hb]; k_ = e.get('k') or 'stt'
+                    if k_ == 'stt': V_[0] += int(e.get('min') or 0); V_[2] += 1
+                    elif k_ == 'jh': V_[1] = round(V_[1] + float(e.get('gb') or 0), 2); V_[3] += 1
+                    elif k_ in ('ai', 'aiurl'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2)
                 if now - t < 86400:                                             # V1.5.11 最近 24 小時各種工作各做了幾件（效能頁的「誰做了什麼」）
                     k24_ = o.setdefault('k24', {}); kk_ = 'err' if e.get('st') == 'err' else str(e.get('k') or 'stt'); k24_[kk_] = k24_.get(kk_, 0) + 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
