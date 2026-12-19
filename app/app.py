@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.21"
+APP_VERSION = "1.5.22"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13261,7 +13261,7 @@ class MainWindow(QMainWindow):
         if int(CF_.get('talkv') or 0) < 2:                                     # V1.4.62 類別變多 → 最近幾天的場次重找一次（剪過的同一句不會重剪）
             with S['lk']: TD.clear()
             CF_['talkv'] = 2; self._jh_save('cfg'); self._jh_save('tdone')
-        TO_ = self._talkon()
+        TO_ = self._talkon() - self._jh_pz()
         for sid, u, g, t0, te in [c_ for c_ in self._jh_cands('tdone') if c_[2] in self.JH_DGRADES and c_[1] in TO_][:60]:   # V1.5.20 只找你點亮 TALK 的   # V1.5.17 使用者 12/19：有趣的話全部等級都找（含 B／E／未分類），長按可以關
             if time.time() < float(WT.get(sid) or 0): continue
             if self._jh_why_not() or time.time() > t_end: return
@@ -14824,7 +14824,7 @@ class MainWindow(QMainWindow):
                 while L_:
                     for q_ in L_: out.append(q_.pop(0))
                     L_ = [q_ for q_ in L_ if q_]
-        NA_ = self._noai()                                                      # V1.5.15 不用 AI 判斷的主播：拿掉
+        NA_ = self._noai() | self._jh_pz()                                      # V1.5.15 不用 AI 判斷的主播：拿掉；V1.5.22 封存的也拿掉
         if NA_: out = [r for r in out if r[2] not in NA_]
         P = list(self._jh_cfg().get('ai_pri') or [])                         # V1.4.50 指定的主播先做
         if P: out.sort(key=lambda r: P.index(r[2]) if r[2] in P else len(P))
@@ -14907,7 +14907,7 @@ class MainWindow(QMainWindow):
             if self._jh_cfg().get('ai_yt', True) is not False:                  # V1.4.59 YouTube 清單一天整理一次（使用者：一天找一次有沒有漏掉新的就好）；新上傳的那天會排到最前面
                 yc = S.get('ai_ytc')
                 if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), self._hlp_ai_cands(False))
-                NA_ = self._noai(); CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists() and r[2] not in NA_]
+                NA_ = self._noai() | self._jh_pz(); CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists() and r[2] not in NA_]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
             try:                                                                # V1.5.07 🧹 冗餘舊場次的 AI 也穿插：每 2 支一般的插 1 支舊的（不再全部排最後）
@@ -15617,11 +15617,16 @@ class MainWindow(QMainWindow):
         for v in list(DN.values()):
             if v.get('st') == 'none': nn[v.get('u')] += 1
             elif v.get('st') == 'done' and not v.get('n'): dz[v.get('u')] += 1
+        PZ_ = self._jh_pz()                                                     # V1.5.22 封存的主播：不在等級裡，收到最下面「封存」
         for g in self.JH_DGRADES:
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g and u not in PZ_]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
+        if PZ_:
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': 'Z', 'live': False, 'q': 0, 'run': False, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u in PZ_ if u in G]
+            rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
+            if rows: groups.append({'g': 'Z', 'rows': rows})
         try:                                                                    # V1.5.03 📦 Others：主播刪了、YouTube 還在的（AI 看過才會有片段）
             ou_ = {}
             for k_, v_ in self._others().items():
@@ -20709,6 +20714,11 @@ try { NLConnect | Out-Null; Unset
     def _noai(self):
         """V1.5.15 使用者 12/19：長按主播 →「🤖 不用 AI 判斷」：這位的場次不給 AI 看（找跳舞／畫面索引），錄影、字幕、精華、YouTube 照常."""
         try: return {str(x) for x in (self._jh_cfg().get('noai') or [])}
+        except Exception: return set()
+
+    def _jh_pz(self):
+        """V1.5.22 封存中的主播（⏸ 暫停監控並封存）：不給 AI 看、不找有趣的話、不算 3060 用量."""
+        try: return {str(u) for u in (getattr(self, 'paused_streamers', None) or {})}
         except Exception: return set()
 
     def _jh_aiw(self):
