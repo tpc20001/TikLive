@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.15"
+APP_VERSION = "1.5.16"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -17743,8 +17743,11 @@ try { NLConnect | Out-Null; Unset
                 try:                                                            # V1.5.05 使用者 12/18：🧹 冗餘（舊）的跟新的穿插：每傳 2 部新的、插 1 部舊的；舊的要 AI 看完才傳
                     RD_ = {id(x) for x in cand if x.get('why') == 'rd' and not (x.get('state') == 'up' or x.get('sent'))}
                     if RD_:
-                        NA_ = self._noai()
-                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or str(x['sid']) in self._jh_S().get('nohlp', set()) or (x.get('rd_t') and now - float(x['rd_t']) > 14 * 86400) or (NA_ and str(x.get('u') or self._sid_users([int(x['sid'])]).get(int(x['sid'])) or '') in NA_)   # V1.5.07 使用者：願意等 AI 看完再傳（看不了的或等 14 天才照傳）
+                        NA_ = self._noai(); SU_ = {}
+                        if NA_:                                                 # V1.5.15 不用 AI 判斷的主播：不等 AI，直接排上傳
+                            try: SU_ = self._sid_users([int(x['sid']) for x in cand if id(x) in RD_ and not x.get('u')]) or {}
+                            except Exception: SU_ = {}
+                        aiok_ = lambda x: self._jh_ai_p(int(x['sid'])).exists() or str(x['sid']) in self._jh_S().get('nohlp', set()) or (x.get('rd_t') and now - float(x['rd_t']) > 14 * 86400) or bool(NA_ and str(x.get('u') or SU_.get(int(x['sid'])) or '') in NA_)   # V1.5.07 使用者：願意等 AI 看完再傳（看不了的或等 14 天才照傳）
                         for x in cand:
                             if id(x) in RD_: x.setdefault('rd_t', round(now))
                         oldturn = int(st.get('rdc') or 0) >= 2

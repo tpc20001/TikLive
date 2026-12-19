@@ -963,6 +963,7 @@ def route(win, sock, method, rest, q, body):
         if p_ is None: win._phone_send(sock, '404 Not Found', 'not found'); return True
         win._web_send_file(sock, p_, 'video/mp4'); return True
     if name == 'rv/gdefs' and method == 'GET': J({'ok': True, 'gdefs': win._rv_gdefs()}); return True   # TK_V1.0.93（只讀、讀設定檔很快）
+    if name == 'host/noai' and method == 'GET': J({'ok': True, 'L': sorted(win._noai())}); return True   # V1.5.16 不用 AI 判斷的主播（只讀）
     if name == 'host/sum' and method == 'GET':                           # TK_V1.0.90 主播小視窗統計（只讀）
         u_ = str(q.get('u', '') or ''); _bg(win, sock, lambda: win._host_sum(u_)); return True
     if name == 'mig' and method == 'GET': _bg(win, sock, win._mig_info); return True   # V1.2.14 LOG：在畫面執行緒卡 8 秒 → 背景
