@@ -3125,7 +3125,7 @@ async function ybLoad(W,all){if(!W)return;const A=typeof api==="function"?api:J;
   W.innerHTML=`<div class="rdB" style="border-left-color:#ef4444"><h4>⛔ YouTube 被版權封鎖 <small>待處理 ${T.length} · YouTube 跑中 ${D.length} · 不救 ${S.length} · 已解除 ${j.fixed||0}${j.t?" · 上次全查 "+new Date(j.t*1000).toLocaleDateString():""}</small></h4>
 <div style="background:#ffffff0d;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.7">
 <b>① 按「▶ 下一部」</b>：開 Studio 那部的著作權頁（用上傳那個帳號；YouTube Studio App 也可以）<br>
-<b>② 只處理寫「影片在全球遭到封鎖」那首</b>（「部分地域」的按查看詳情，有台灣才處理；「對影片沒有影響」跳過）→ 採取行動 → <b>清除歌曲</b>（還是沒解除，再改「完全靜音」）。<span style="color:#fca5a5">不要選「移除片段」</span>：會剪掉時間，精華和搜尋的時間點會跳錯。<br>
+<b>② 找「影響」那欄寫封鎖的那首</b>（「對影片沒有影響」的全部跳過；「部分地域」的按「查看詳情」看有沒有台灣，有才處理）。YouTube 不告訴程式是哪一首，要你在 Studio 看那一欄→ 採取行動 → <b>清除歌曲</b>（還是沒解除，再改「完全靜音」）。<span style="color:#fca5a5">不要選「移除片段」</span>：會剪掉時間，精華和搜尋的時間點會跳錯。<br>
 <b>③ 不用回來按任何東西</b>：點開那部就自動記成「YouTube 跑中」；YouTube 一次只能改一首、要跑 1～2 小時，90 分鐘後這裡自己再查。解除了就從清單消失；還封鎖就回到待處理（多半是還有別首全球封鎖），再做一輪。<br>
 <small style="opacity:.75">封鎖中的原檔不會自動刪；解除後照一般規則處理。不想救的按「不救」放到最下面。</small></div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">${T.length?`<button data-ynx="1" style="background:#ef4444;color:#fff;font-weight:700">▶ 下一部（#${T[0].sid} ${ew(T[0].name||T[0].u||"")}）</button>`:"<b style='color:#4ade80'>✔ 待處理的都做完了</b>"}<button data-ybc="1">🔍 現在全部查一次</button>${L.length>shown.length||all?`<button data-yall="1">${all?"只看待處理":"顯示全部 "+L.length+" 部"}</button>`:""}</div>

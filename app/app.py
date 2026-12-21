@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.25"
+APP_VERSION = "1.5.26"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -16399,8 +16399,8 @@ class MainWindow(QMainWindow):
         st_ = v.get('status') or {}; rr = (v.get('contentDetails') or {}).get('regionRestriction') or {}
         if st_.get('uploadStatus') == 'rejected' and st_.get('rejectionReason') in ('claim', 'copyright', 'trademark', 'legal'): return '版權（' + str(st_.get('rejectionReason')) + '）'
         bl = rr.get('blocked') or []
-        if 'TW' in bl or len(bl) >= 100: return '版權封鎖（' + ('全世界' if len(bl) >= 100 else '台灣看不到') + '）'
-        if rr.get('allowed') is not None and 'TW' not in (rr.get('allowed') or []): return '版權封鎖（台灣看不到）'
+        if 'TW' in bl or len(bl) >= 100: return '版權封鎖（' + ('全世界' if len(bl) >= 100 else f'台灣看不到・共 {len(bl)} 國') + '）'   # V1.5.26 寫幾國，看得出輕重
+        if rr.get('allowed') is not None and 'TW' not in (rr.get('allowed') or []): return f"版權封鎖（台灣看不到・只有 {len(rr.get('allowed') or [])} 國能看）"
         return ''
 
     def _yt_blk(self):
