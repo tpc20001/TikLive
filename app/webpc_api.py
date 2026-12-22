@@ -914,6 +914,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'hostprof/review' and method == 'GET':                    # V1.3.71 全部主播一起審（只讀）
         _bg(win, sock, win._pf_review); return True
     if name == 'perf/work' and method == 'GET': _bg(win, sock, win._wk_sum); return True                                 # V1.5.11 最近 24 小時誰做了什麼＋排隊曲線（只讀）
+    if name == 'yt/songs' and method == 'GET': J({'ok': True, **win._yt_songs()}); return True                         # V1.5.27 台灣不能用的歌單（只讀）
     if name == 'yt/blocked' and method == 'GET': J(win._yt_blk_pub()); return True                                        # V1.5.05 ⛔ 版權封鎖清單（只讀）
     if name == 'kit/rd' and method == 'GET': J(win._rd_pub()); return True                                                # V1.5.04 🧹 冗餘檔案統計（只讀）
     if name == 'kit/grid' and method == 'GET': _bg(win, sock, win._kit_grid); return True                                # V1.4.66 🗂 九宮格（只讀）
@@ -1105,6 +1106,7 @@ def route(win, sock, method, rest, q, body):
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
     if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
     if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
+    if name == 'yt/songs': J(win._yt_songs_set(d)); return True                                       # V1.5.27 台灣不能用的歌單：新增／刪除／改（要密碼）
     if name == 'yt/blkset': J(win._yt_blk_set(d.get('vid'), str(d.get('st') or ''))); return True   # V1.5.10 版權工作流按鈕（要密碼）
     if name == 'yt/blkcheck': threading.Thread(target=win._yt_blk_check, kwargs={'force': True}, daemon=True).start(); J({'ok': True, 'message': '開始問 YouTube（幾十秒），等一下按重新整理'}); return True   # V1.5.05
     if name == 'kit/rd': J(win._rd_do(str(d.get('act') or ''))); return True                                              # V1.5.04 🧹 冗餘檔案的按鈕（要密碼）

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.26"
+APP_VERSION = "1.5.27"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -16465,6 +16465,41 @@ class MainWindow(QMainWindow):
         if not x: return {'ok': False, 'message': '清單裡沒有這部（可能已經解除了）'}
         x['st'] = st; x['st_t'] = round(time.time()); self._yt_save('yt_blocked.json', B)
         return {'ok': True, 'message': {'doing': '好，YouTube 跑完（約 1～2 小時）會自己再查一次', 'skip': '這部先不救，放到最下面', 'todo': '放回待處理'}[st]}
+
+    def _yt_songs(self):
+        """V1.5.27 使用者 12/22：台灣不能用的歌單（yt_songs.json）. 每首 {id, t 歌名, a 歌手, tw: 'y' 確認有台灣／'?' 待確認, who 聲明方, note 備註, at 加入時間}."""
+        D = self._yt_json('yt_songs.json', None)
+        if D is None:
+            n_ = round(time.time())
+            D = {'L': [{'id': 1, 't': 'We No Speak Americano', 'a': 'Yolanda be Cool, DCUP', 'tw': 'y', 'who': 'Kontor Records、[Merlin] XelonEntertainment、SME', 'note': '位置：1:38:34-1:39:14、2:08:08-2:08:48', 'at': n_},
+                       {'id': 2, 't': 'I Am Fine', 'a': 'Sun Yan-Zi', 'tw': '?', 'who': 'WMG（WM Taiwan）', 'note': '只看到「部分地域遭到封鎖」，還沒確認有沒有台灣；位置 6:13:51-6:18:49', 'at': n_}], 'n': 2}
+            self._yt_save('yt_songs.json', D)
+        return D
+
+    def _yt_songs_set(self, d):
+        """op=add（text 一行一首「歌名｜歌手｜備註」）／del（id）／tw（id, v 'y'|'?'）／edit（id, t, a, who, note）."""
+        D = self._yt_songs(); L = D.setdefault('L', []); op = str(d.get('op') or '')
+        if op == 'add':
+            add_ = 0; have = {(str(x.get('t', '')).strip().lower(), str(x.get('a', '')).strip().lower()) for x in L}
+            for ln in str(d.get('text') or '').replace('\r', '').split('\n'):
+                ps = [x.strip() for x in re.split(r'[｜|]', ln)]
+                if not ps or not ps[0]: continue
+                t_, a_ = ps[0][:120], (ps[1] if len(ps) > 1 else '')[:120]
+                if (t_.lower(), a_.lower()) in have: continue
+                D['n'] = int(D.get('n') or len(L)) + 1
+                L.append({'id': D['n'], 't': t_, 'a': a_, 'tw': 'y' if d.get('tw') == 'y' else '?', 'who': '', 'note': ('｜'.join(ps[2:]))[:300], 'at': round(time.time())}); have.add((t_.lower(), a_.lower())); add_ += 1
+            self._yt_save('yt_songs.json', D)
+            return {'ok': True, 'message': f'加了 {add_} 首' if add_ else '沒有新的（可能已經在歌單裡）'}
+        x = next((x for x in L if int(x.get('id') or 0) == int(d.get('id') or -1)), None)
+        if not x: return {'ok': False, 'message': '找不到這首'}
+        if op == 'del': L.remove(x)
+        elif op == 'tw': x['tw'] = 'y' if d.get('v') == 'y' else '?'
+        elif op == 'edit':
+            for k in ('t', 'a', 'who', 'note'):
+                if k in d: x[k] = str(d.get(k) or '')[:300]
+        else: return {'ok': False, 'message': '不認得'}
+        self._yt_save('yt_songs.json', D)
+        return {'ok': True, 'message': {'del': '刪掉了', 'tw': '改好了', 'edit': '改好了'}[op]}
 
     def _yt_blk_pub(self):
         B = self._yt_blk(); NM = getattr(self, 'streamer_names', {}) or {}; out = []

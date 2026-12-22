@@ -3109,12 +3109,36 @@ async function rdLoad(root){const W=root.querySelector("#rdW");if(!W||!root.isCo
   if((j.prot||[]).length)h+=`<div><small>不動的（保護）：${j.prot.map(p=>`${ew(p[0])} ${p[1]} 場 ${GB(p[2])}`).join(" · ")}</small></div>`;
   h+=`<table class="rdT"><tr><th>哪個月</th><th>A1 已在 YT</th><th>A2 沒上 YT</th><th>B 對不到</th></tr>${(j.months||[]).map(m=>`<tr><td>${ew(m[0])}</td><td>${m[1][0]} 場 · ${GB(m[1][1])}</td><td>${m[2][0]} 場 · ${GB(m[2][1])}</td><td>${m[3][0]} 場 · ${GB(m[3][1])}</td></tr>`).join("")}</table>`;
   const U=j.users||{};for(const[k,lab]of[["B","B 最多的主播"],["A2","A2 最多的主播"]])if((U[k]||[]).length)h+=`<div style="margin-top:6px"><small><b>${lab}：</b>${U[k].slice(0,12).map(x=>`${ew(x[1]||x[0])} ${x[2]} 場 ${GB(x[3])}`).join("、")}</small></div>`;
-  h+=`<div><button data-rda="scan">🔄 重新統計</button></div></div><div id="ybW" style="margin-top:12px"></div>`;W.innerHTML=h;ybLoad(W.querySelector("#ybW"));
+  h+=`<div><button data-rda="scan">🔄 重新統計</button></div></div><div id="ysW" style="margin-top:12px"></div><div id="ybW" style="margin-top:12px"></div>`;W.innerHTML=h;ysLoad(W.querySelector("#ysW"));ybLoad(W.querySelector("#ybW"));
   W.querySelectorAll("[data-rda]").forEach(b=>b.onclick=async e=>{e.stopPropagation();const a=b.dataset.rda;
     const msg={a1:"A1：已經在 YouTube 的這些場次，照原本方式刪本機 MP4（先移隔離區、跟 YouTube 確認後刪；⭐ 收藏的不刪）？",a2:"A2：這些場次排上傳 YouTube，傳好、處理好就自動刪本機 MP4？",b:"B：對不到場次／主播已刪的 MP4 搬到冗餘資料夾（同一顆硬碟，搬很快；不刪）？"}[a];
     if(msg&&!confirm(msg))return;b.disabled=true;let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/kit/rd",{act:a}):null;}catch(x){}b.disabled=false;
     if(typeof toast==="function")toast((r&&r.message)||"沒有成功");const fb=document.createElement("div");fb.style.cssText="font-weight:700;margin-top:4px;color:"+(r&&r.ok?"#4ade80":"#f87171");fb.textContent=(r&&r.ok?"✔ ":"✖ ")+((r&&r.message)||"沒有成功");b.after(fb);setTimeout(()=>rdLoad(root),2500);});}
 /* V1.5.05 ⛔ YouTube 版權封鎖清單：點一下直接到 YouTube Studio 那部的「版權」頁（剪掉那段／靜音那首歌） */
+/* V1.5.27 使用者 12/22：台灣不能用的歌單（之後一直加）＋浮動歌單（子母畫面浮在 Studio 上面，自己對照） */
+async function ysLoad(W){if(!W)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/yt/songs");}catch(e){}if(!j||!j.ok){W.innerHTML="";return;}
+  const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);const L=(j.L||[]).slice().sort((a,b)=>(a.tw==="y"?0:1)-(b.tw==="y"?0:1)||String(a.t).localeCompare(String(b.t)));window.__ysL=L;
+  W.innerHTML=`<div class="rdB" style="border-left-color:#f59e0b"><h4>🎵 台灣不能用的歌單 <small>${L.length} 首（✔ 確認有台灣 ${L.filter(x=>x.tw==="y").length}・？待確認 ${L.filter(x=>x.tw!=="y").length}）</small></h4>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px"><button data-ysp="1" style="background:#f59e0b;color:#111;font-weight:700">🪟 浮動歌單（浮在 Studio 上面）</button><button data-ysc="1">📋 複製全部</button><button data-ysa="1">＋ 加歌（可一次貼多首）</button></div>
+<div data-ysadd hidden style="margin-bottom:8px"><textarea data-yst rows="4" style="width:100%;box-sizing:border-box" placeholder="一行一首：歌名｜歌手｜備註（備註可以不寫）&#10;例如：We No Speak Americano｜Yolanda be Cool"></textarea><label style="font-size:13px"><input type="checkbox" data-ystw> 已經確認封鎖有台灣</label> <button data-ysok="1">加進歌單</button></div>
+<div>${L.map(x=>`<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 0;border-top:1px solid #ffffff14"><button data-ystw2="${x.id}" title="點一下切換：確認有台灣／待確認" style="min-width:34px;${x.tw==="y"?"background:#16a34a;color:#fff":"opacity:.75"}">${x.tw==="y"?"✔":"？"}</button><div style="flex:1;min-width:180px"><b>${ew(x.t)}</b>${x.a?` <span style="opacity:.75">｜${ew(x.a)}</span>`:""}${x.who||x.note?`<div style="font-size:12px;opacity:.6">${ew([x.who&&("聲明方："+x.who),x.note].filter(Boolean).join("・"))}</div>`:""}</div><button data-ysd="${x.id}" style="opacity:.6">刪</button></div>`).join("")||"<small>還沒有歌</small>"}</div>
+<small style="display:block;opacity:.65;margin-top:6px">浮動歌單用手機的子母畫面：按了以後再開 Studio，小視窗會浮在上面；歌多的時候會自動翻頁。在 Studio 的「著作權聲明詳細資料」要關掉時，按視窗右上角的 ✕，不要按返回鍵（返回鍵會整頁退回）。</small></div>`;
+  const P=async(b)=>{let r=null;try{r=typeof rvPost==="function"?await rvPost("/api/pc/yt/songs",b):null;}catch(x){}if(typeof toast==="function")toast((r&&r.message)||"沒有成功");if(r&&r.ok)ysLoad(W);};
+  W.querySelector("[data-ysa]").onclick=e=>{e.stopPropagation();const d=W.querySelector("[data-ysadd]");d.hidden=!d.hidden;};
+  W.querySelector("[data-ysok]").onclick=e=>{e.stopPropagation();P({op:"add",text:W.querySelector("[data-yst]").value,tw:W.querySelector("[data-ystw]").checked?"y":""});};
+  W.querySelectorAll("[data-ysd]").forEach(b=>b.onclick=e=>{e.stopPropagation();const x=L.find(q=>q.id==b.dataset.ysd);if(confirm("從歌單刪掉「"+(x?x.t:"")+"」？"))P({op:"del",id:+b.dataset.ysd});});
+  W.querySelectorAll("[data-ystw2]").forEach(b=>b.onclick=e=>{e.stopPropagation();const x=L.find(q=>q.id==b.dataset.ystw2);P({op:"tw",id:+b.dataset.ystw2,v:x&&x.tw==="y"?"?":"y"});});
+  W.querySelector("[data-ysc]").onclick=async e=>{e.stopPropagation();const t=L.map(x=>x.t+(x.a?"｜"+x.a:"")).join("\n");try{await navigator.clipboard.writeText(t);if(typeof toast==="function")toast("複製好了："+L.length+" 首");}catch(x){prompt("複製這些：",t);}};
+  W.querySelector("[data-ysp]").onclick=e=>{e.stopPropagation();ysPip();};}
+async function ysPip(){const L=window.__ysL||[];const v0=document.createElement("video");if(!document.pictureInPictureEnabled||!v0.requestPictureInPicture){alert("這個瀏覽器不支援子母畫面。手機請用 Chrome 開 TikLive 網頁再試。");return;}
+  try{if(document.pictureInPictureElement){await document.exitPictureInPicture();return;}}catch(x){}
+  const W_=480,H_=720,c=document.createElement("canvas");c.width=W_;c.height=H_;const g=c.getContext("2d");const per=11;let pg=0;const pages=Math.max(1,Math.ceil(L.length/per));
+  const draw=()=>{g.fillStyle="#0b1220";g.fillRect(0,0,W_,H_);g.fillStyle="#f59e0b";g.font="bold 30px sans-serif";g.fillText("🎵 台灣不能用的歌",18,46);g.fillStyle="#94a3b8";g.font="20px sans-serif";g.fillText(`${L.length} 首${pages>1?`・第 ${pg+1}/${pages} 頁`:""}・找「影響」寫封鎖的`,18,78);
+    L.slice(pg*per,pg*per+per).forEach((x,i)=>{const y=124+i*54;g.fillStyle=x.tw==="y"?"#4ade80":"#fbbf24";g.font="bold 26px sans-serif";g.fillText(x.tw==="y"?"✔":"？",14,y);g.fillStyle="#fff";g.font="bold 26px sans-serif";let t=String(x.t);while(g.measureText(t).width>W_-60&&t.length>4)t=t.slice(0,-2);g.fillText(t+(t!==String(x.t)?"…":""),50,y);g.fillStyle="#cbd5e1";g.font="20px sans-serif";g.fillText(String(x.a||"").slice(0,34),50,y+24);});};
+  draw();const v=document.createElement("video");v.muted=true;v.playsInline=true;v.style.cssText="position:fixed;width:2px;height:2px;opacity:0;bottom:0;left:0";document.body.appendChild(v);
+  v.srcObject=c.captureStream(2);const tk=setInterval(draw,500);let flip=pages>1?setInterval(()=>{pg=(pg+1)%pages;draw();},6000):0;
+  v.addEventListener("leavepictureinpicture",()=>{clearInterval(tk);if(flip)clearInterval(flip);v.remove();});
+  try{await v.play();await v.requestPictureInPicture();}catch(x){clearInterval(tk);if(flip)clearInterval(flip);v.remove();alert("開不了子母畫面："+(x&&x.message||x));}}
 async function ybLoad(W,all){if(!W)return;const A=typeof api==="function"?api:J;let j=null;try{j=await A("/api/pc/yt/blocked");}catch(e){}if(!j||!j.ok){W.innerHTML="";return;}
   /* V1.5.10 版權封鎖變成工作流：下一部 → Studio 清除歌曲 → 回來按「處理好了」→ 90 分鐘後自己再查 */
   const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
