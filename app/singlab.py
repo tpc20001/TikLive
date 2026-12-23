@@ -148,6 +148,31 @@ def parts_of(win, sid):
     y = sorted(win._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2])); return [{'i': 1000 + k, 'f': -1, 'fa': round(float(q[0]), 2), 'a': round(float(q[0]), 2), 'dur': 0, 'kind': 'yt', 'yt': q[1]} for k, q in enumerate(y)], 'yt'
 
 
+# ---------------- 只測一段（使用者 12/23：四小時太久，框半小時一直用同一段測）。編號 i 裡面帶著時段：1060 不用另外記，3060 的暫存也自動分開 ----------------
+def rg_of(d):
+    """{ta,tb}（開播後第幾秒）→ (ta, tb) 或 None（整場）."""
+    try: a, b = int(float(d.get('ta') or 0)), int(float(d.get('tb') or 0))
+    except Exception: return None
+    return (max(0, a), min(99999, b)) if b - max(0, a) >= 60 else None
+
+
+def rec_rg(r): return tuple(r['rg']) if r.get('rg') else None
+
+
+def clip(P, rg):
+    """把這場的影片裁成只剩這一段；a 改成從這段的開頭算."""
+    if not rg: return P
+    ta, tb = rg; o = []; P = sorted(P, key=lambda x: x['a'])
+    for n, p in enumerate(P):
+        e = p['a'] + p['dur'] if p['dur'] else (P[n + 1]['a'] if n + 1 < len(P) else tb); a, b = max(p['a'], ta), min(e, tb)
+        if b - a >= 5: o.append(dict(p, i=p['i'] + 2000 * (ta * 100000 + tb), a=round(a - ta, 2), dur=round(b - a, 2), off=round(a - p['fa'], 2)))
+    return o
+
+
+def part_at(win, sid, i):
+    c, k = divmod(int(i), 2000); P = clip(parts_of(win, sid)[0], divmod(c, 100000) if c else None); return next((z for z in P if z['i'] == int(i)), None)
+
+
 def ff_of(win):
     try: return win._experiment_ffmpeg()
     except Exception: return None
@@ -165,14 +190,14 @@ def audio(win, sid, i):
     def run():
         try:
             g = G(win)
-            if int(i) >= 1000:                                                  # YouTube 舊場次：只要聲音
-                q = sorted(win._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2]))[int(i) - 1000]; y, dn = win._ytdlp_paths()
+            pt = part_at(win, sid, i)
+            if not pt: raise RuntimeError('這段影片不見了（刪掉或搬走？）')
+            if pt['kind'] == 'yt':                                              # YouTube 舊場次：只要聲音
+                q = (0, pt['yt']); y, dn = win._ytdlp_paths()
                 if not (y and dn): raise RuntimeError('1060 還沒裝 yt-dlp（「YouTube 上傳」頁按「安裝剪輯工具」）')
                 r = subprocess.run([str(y), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', 'ba[ext=m4a]/18/b', '-j', q[1]], capture_output=True, text=True, errors='replace', timeout=180, **g['_no_window_kwargs'](idle=True)); J = json.loads((r.stdout or '').strip().splitlines()[-1])
                 if not J.get('url'): raise RuntimeError('YouTube 沒有給聲音網址')
                 x['url'] = J['url']; return
-            pt = next((z for z in parts_of(win, sid)[0] if z['i'] == int(i)), None)
-            if not pt: raise RuntimeError('這段影片不見了（刪掉或搬走？）')
             f = Path(win._web_replay_files(int(sid))[1][pt['f']]['path']); ff = ff_of(win); cut = ['-ss', str(pt['off']), '-t', str(pt['dur'])] if 'off' in pt else []; rr = []
             try:
                 if ff and win._ff_has_readrate(ff) and not win._is_ssd_path(f): rr = ['-readrate', '60']; x['d'] = float(pt['dur'] or 0) / 60       # 錄影的硬碟：限速讀，不跟錄影搶（3 小時的直播約 3 分鐘）
@@ -228,15 +253,16 @@ def ov(a, b): return max(0.0, min(a['b'], b['b']) - max(a['a'], b['a']))
 def same(a, b): return ov(a, b) >= 0.5 * min(a['b'] - a['a'], b['b'] - b['a'])
 
 
-def results(win, sid):
+def results(win, sid, rg=None):
     """這場每種工作流最新一次的結果（分開放）＋綜合評分."""
     sid = int(sid); R = {}; F = {f['id']: f for f in flows(win)}
     for r in index(win):
-        if r['sid'] == sid: R[r['wf']] = r
+        if r['sid'] == sid and rec_rg(r) == rg: R[r['wf']] = r
     FB = fbk(win).get(str(sid)) or {}; out = []; yes = []; no = []
     for r in R.values():
         d = jl(root(win) / 'runs' / f"{r['run']}.json", {}) or {}; S = d.get('songs') or []; out.append(dict(r, songs=S, cur=d.get('cur'), hz=d.get('hz'), tm=d.get('tm') or r.get('tm') or [], ctx=d.get('ctx'), dev=d.get('dev')))
-    for x in FB.get('v') or []: (yes if x['v'] > 0 else no).append(x)            # 你按過 👍（真的在唱）／👎（不是）的時間；補標「這裡漏了」也算 👍
+    V = [x for x in FB.get('v') or [] if not rg or (x['b'] > rg[0] + 20 and x['a'] < rg[1] - 20)]      # 只測一段：只看這一段裡你按過的
+    for x in V: (yes if x['v'] > 0 else no).append(x)            # 你按過 👍（真的在唱）／👎（不是）的時間；補標「這裡漏了」也算 👍
     alls = [(r['wf'], g) for r in out for g in r['songs'] if r.get('ok')]
     nf = len([r for r in out if r.get('ok')])
     cons = []                                                                   # 過半數方法都找到的歌（還沒聽過之前，先拿它當答案）
@@ -257,18 +283,18 @@ def results(win, sid):
     for r in ok: r['sc'] = round(0.65 * r['ac'] + 0.2 * r['nmr'] + 15 * (r['spd'] / mxs) ** 0.5) if r['songs'] else 0
     od = list(F); out.sort(key=lambda r: od.index(r['wf']) if r['wf'] in od else 999)
     P, kind = parts_of(win, sid); u = (win._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0]
-    return {'ok': True, 'sid': sid, 'u': u, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(u, u), 'kind': kind, 'parts': [{**p, 'yt': (re.search(r'(?:v=|youtu\.be/)([\w-]{11})', p.get('yt') or '') or [0, ''])[1]} for p in P], 'R': out, 'marks': [x for x in FB.get('v') or [] if x.get('mk')]}
+    return {'ok': True, 'sid': sid, 'u': u, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(u, u), 'kind': kind, 'parts': [{**p, 'yt': (re.search(r'(?:v=|youtu\.be/)([\w-]{11})', p.get('yt') or '') or [0, ''])[1]} for p in P], 'R': out, 'marks': [x for x in V if x.get('mk')], 'rg': rg, 'rgs': [list(x) for x in sorted({rec_rg(r) for r in index(win) if r['sid'] == sid and r.get('rg')})]}
 
 
 def cards(win, u):
     """這位主播的歌曲卡片牆：每一場拿綜合分數最高的那次結果（按過 👎 的不放）."""
-    S = sorted({r['sid'] for r in index(win) if r['u'] == u and r['ok']}, reverse=True)[:60]; o = []
-    for sid in S:
-        X = results(win, sid); ok = [r for r in X['R'] if r.get('ok') and r['songs']]
+    S = sorted({(r['sid'], rec_rg(r) or ()) for r in index(win) if r['u'] == u and r['ok']}, key=lambda x: (-x[0], x[1]))[:60]; o = []
+    for sid, rg in S:                                                           # 整場的排前面；只測一段的，同一首不重複放
+        X = results(win, sid, rg or None); ok = [r for r in X['R'] if r.get('ok') and r['songs']]
         if not ok: continue
         r = max(ok, key=lambda r: r.get('sc', 0)); sa = str((win._web_db('SELECT started_at FROM sessions WHERE id=?', (sid,)) or [['']])[0][0])[:16].replace('T', ' ')
         for i, g in enumerate(r['songs']):
-            if g['fb'] >= 0: o.append({k: g.get(k) for k in ('a', 'v', 'b', 'nm', 'art', 'ok', 'who', 'bg', 'fb')} | {'sid': sid, 'sa': sa, 'run': r['run'], 'i': i, 'wf': r['nm']})
+            if g['fb'] >= 0 and not any(y['sid'] == sid and same(g, y) for y in o): o.append({k: g.get(k) for k in ('a', 'v', 'b', 'nm', 'art', 'ok', 'who', 'bg', 'fb')} | {'sid': sid, 'sa': sa, 'run': r['run'], 'i': i, 'wf': r['nm']})
     return {'ok': True, 'u': u, 'L': o}
 
 
@@ -306,16 +332,18 @@ def start(win, d):
     if not sid or not W: return {'ok': False, 'message': '先選場次和至少一種工作流'}
     P, kind = parts_of(win, sid)
     if not P: return {'ok': False, 'message': '這場本機沒有 MP4，YouTube 上也沒有'}
+    rg = rg_of(d); P = clip(P, rg)
+    if not P: return {'ok': False, 'message': '你選的這一段沒有錄到影片，換一段'}
     r = win._web_db('SELECT username, started_at, ended_at FROM sessions WHERE id=?', (sid,))
     if not r: return {'ok': False, 'message': '找不到這場'}
     from datetime import datetime
     try: dur = (datetime.fromisoformat(str(r[0][2])) - datetime.fromisoformat(str(r[0][1]))).total_seconds()
     except Exception: dur = 0
-    dur = max([dur] + [p['a'] + p['dur'] for p in P]); n = 0; s = L(win)
+    dur = rg[1] - rg[0] if rg else max([dur] + [p['a'] + p['dur'] for p in P]); n = 0; s = L(win)
     with s['lk']:
         for f in W:
-            if any(j['sid'] == sid and j['wf']['id'] == f['id'] for j in s['q'] + ([s['cur']['job']] if s['cur'] else [])): continue
-            s['q'].append({'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': sid, 'u': r[0][0], 'wf': {k: v for k, v in f.items() if k != 'sys'}, 'parts': [{k: v for k, v in p.items() if k != 'yt'} for p in P], 'dur': round(dur + 60, 1), 'o': {'min': int(d.get('min') or 40), 'gap': 45}, 'est': est(win, f, dur), 't': round(time.time())}); n += 1
+            if any(j['sid'] == sid and j['wf']['id'] == f['id'] and rec_rg(j) == rg for j in s['q'] + ([s['cur']['job']] if s['cur'] else [])): continue
+            s['q'].append({'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': sid, 'u': r[0][0], 'wf': {k: v for k, v in f.items() if k != 'sys'}, 'parts': [{k: v for k, v in p.items() if k != 'yt'} for p in P], 'dur': round(dur + (2 if rg else 60), 1), 'rg': rg, 'o': {'min': int(d.get('min') or 40), 'gap': 45}, 'est': est(win, f, dur), 't': round(time.time())}); n += 1
         q_save(win)
     hold_on(win)
     if time.time() - s['agt'] > 20: return {'ok': True, 'n': n, 'message': f'排好 {n} 種。3060 的工人還沒連上，按「▶ 啟動 3060」', 'need': 1}
@@ -341,11 +369,17 @@ def finish(win, d):
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
         if j is None: return {'ok': True}
         s['cur'] = None; q_save(win); res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
-        r = {'run': run, 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'w': j['wf'], 't': round(time.time()), 'ok': bool(d.get('ok')), 'err': str(d.get('err') or '')[:300], 'sec': res.get('sec') or round(sum(x['sec'] for x in tm), 1), 'est': round(e, 1), 'dur': res.get('dur') or j['dur'], 'aud': res.get('aud') or 0, 'n': len(res.get('songs') or []), 'ver': res.get('ver', '')}
+        rg = rec_rg(j)
+        if rg:
+            for g in res.get('songs') or []:
+                for k in ('a', 'b', 'v', 'off'):
+                    if g.get(k) is not None: g[k] = round(g[k] + rg[0], 1)
+                g['b'] = min(g['b'], rg[1]); g['tx'] = [[round(t + rg[0], 1), x] for t, x in g.get('tx') or []]
+        r = {'run': run, 'rg': rg, 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'w': j['wf'], 't': round(time.time()), 'ok': bool(d.get('ok')), 'err': str(d.get('err') or '')[:300], 'sec': res.get('sec') or round(sum(x['sec'] for x in tm), 1), 'est': round(e, 1), 'dur': res.get('dur') or j['dur'], 'aud': res.get('aud') or 0, 'n': len(res.get('songs') or []), 'ver': res.get('ver', '')}
         if d.get('stopped'): s['msg'] = f"停掉了：{j['wf']['nm']}"
         else:
             if not r['ok']: r['tm'] = tm
-            old = [x for x in index(win) if x['sid'] == j['sid'] and x['wf'] == j['wf']['id']]
+            old = [x for x in index(win) if x['sid'] == j['sid'] and x['wf'] == j['wf']['id'] and rec_rg(x) == rg]
             for x in old[:-2]: index(win).remove(x); (root(win) / 'runs' / f"{x['run']}.json").unlink(missing_ok=True)                 # 同一場同一種留最近 3 次
             if res: js(root(win) / 'runs' / f'{run}.json', res)
             index(win).append(r); idx_save(win); s['msg'] = f"{j['wf']['nm']}：" + (f"{r['n']} 首，花 {r['sec'] / 60:.1f} 分鐘（估 {e / 60:.1f}）" if r['ok'] else '✖ ' + r['err'])
@@ -400,9 +434,9 @@ def state(win):
             if i == k:
                 kt = c.get('kt', {}).get(str(k), now); g = now - kt; a = x[2] * (1 - f); b = g / f * (1 - f) if f > 0.08 and g > 3 else a; left += b * min(1, f * 2) + a * (1 - min(1, f * 2))
             else: left += x[2]
-        cu = {'run': j['run'], 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'k': k, 'f': f, 'msg': c.get('msg'), 'el': round(el), 'left': round(left), 'est': E, 'stop': c.get('stop'), 'lost': now - c['seen'] > 20}
+        cu = {'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'k': k, 'f': f, 'msg': c.get('msg'), 'el': round(el), 'left': round(left), 'est': E, 'stop': c.get('stop'), 'lost': now - c['seen'] > 20}
     a = s['ag'] or {}
-    return {'ok': True, 'now': round(now), 'on': on, 'ag': {k: a.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh')} if a else None, 'log': (a.get('log') or [])[-8:], 'cur': cu, 'q': [{'run': j['run'], 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'est': round(sum(x[2] for x in j['est']))} for j in s['q']],
+    return {'ok': True, 'now': round(now), 'on': on, 'ag': {k: a.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh')} if a else None, 'log': (a.get('log') or [])[-8:], 'cur': cu, 'q': [{'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'est': round(sum(x[2] for x in j['est']))} for j in s['q']],
             'hold': max(0, round(s['hold'] - now)), 'hr': s.get('hr', ''), 'keep': bool(s.get('keep') and s['keep'] > now), 'msg': s['msg'], 'nrun': len(index(win)), 'lyr': s['lyr'], 'inst': s.get('inst'), 'hlp': bool(win._hlp_base())}
 
 
@@ -599,7 +633,7 @@ def route(win, sock, method, name, q, body, A):
         if n == 'est': d_ = float(q.get('dur') or 3600); bg(lambda: {'ok': True, 'E': {f['id']: est(win, f, d_) for f in flows(win)}}); return True
         if n == 'hosts': bg(lambda: hosts(win)); return True
         if n == 'sess': u = str(q.get('u') or ''); bg(lambda: sess(win, u)); return True
-        if n == 'res': sid = int(q.get('sid') or 0); bg(lambda: results(win, sid)); return True
+        if n == 'res': sid = int(q.get('sid') or 0); bg(lambda: results(win, sid, rg_of(q))); return True
         if n == 'cards': u = str(q.get('u') or ''); bg(lambda: cards(win, u)); return True
         if n == 'inst': bg(lambda: inst_state(win)); return True
         if n == 'thumb': sid, t = int(q.get('sid') or 0), float(q.get('t') or 0); A._img_bg(win, sock, lambda: thumb(win, sid, t), 86400 * 30); return True

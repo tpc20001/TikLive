@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.0.0'
+CORE_VER = '1.0.1'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -892,7 +892,7 @@ def agent_main(ctx):
                 if time.time() - t > 3600: raise RuntimeError('等 1060 抽聲音等太久')
             tp = dst + '.part'
             if r.get('url'):
-                p = subprocess.Popen([ff, '-y', '-hide_banner', '-loglevel', 'error', '-i', r['url'], '-vn', '-c', 'copy', '-f', 'mp4', tp], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
+                p = subprocess.Popen([ff, '-y', '-hide_banner', '-loglevel', 'error'] + (['-ss', str(q['off']), '-t', str(q['dur'])] if 'off' in q else []) + ['-i', r['url'], '-vn', '-c', 'copy', '-f', 'mp4', tp], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
                 try:
                     while p.poll() is None: prog(0.3, f'從 YouTube 拿聲音（{(os.path.getsize(tp) if os.path.exists(tp) else 0) / 1e6:.0f} MB）'); time.sleep(1)
                 finally: p.poll() is None and p.kill()
