@@ -1,0 +1,612 @@
+"""🎤 唱歌實驗室（使用者 12/23）：1060 這邊的主機（選場次、排工作流、存結果、估時間、給 3060 聲音）＋3060 小幫手那邊的安裝／啟動.
+
+分工：
+  1060（主程式）  這個檔的 route()：網頁 api/pc/lab/…、排隊、結果；只做「抽聲音（照抄不重新壓縮）」這種很輕的事
+  3060（工人）    tlm_sing.exe：自己一直問 1060 有沒有工作（所以小幫手關掉也照跑），分析程式是 1060 傳過去的 singlab_core.py
+資料：_DB_SSD/singlab/（runs 每次結果、rates 每步的速度、fb 你按的 👍👎、aud 抽出來的聲音、th 封面）
+"""
+import hashlib, hmac, json, os, re, shutil, subprocess, sys, threading, time
+from pathlib import Path
+
+RT_REPO = 'tpc20001/TikLive'
+RT_WANT = (1, 0, 0)
+HERE = Path(__file__).resolve().parent
+_CORE = {}
+
+
+def G(win): return sys.modules[type(win).__module__].__dict__
+
+
+def root(win):
+    d = Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD' / 'singlab'
+    for x in ('runs', 'aud', 'th'): (d / x).mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def jl(p, d):
+    try: return json.loads(Path(p).read_text(encoding='utf-8'))
+    except Exception: return d
+
+
+def js(p, o):
+    p = Path(p); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(o, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+
+
+def L(win):
+    """記憶體裡的狀態（熱更新也留著）."""
+    s = win.__dict__.get('_slab')
+    if s is None:
+        s = {'lk': threading.RLock(), 'q': [], 'cur': None, 'ag': {}, 'agt': 0.0, 'cmd': None, 'hold': 0.0, 'aud': {}, 'msg': '', 'lyr': None}; win.__dict__['_slab'] = s
+        q = jl(root(win) / 'queue.json', {}); q = q if isinstance(q, dict) else {}; s['q'] = q.get('q') or []
+        if q.get('cur'): s['cur'] = {'job': q['cur'], 't': time.time(), 'seen': time.time(), 'k': -1, 'f': 0, 'msg': '1060 重開過，等 3060 回報'}    # 1060 重開：3060 還在跑的那件不會不認得
+    return s
+
+
+def cfg(win):
+    s = L(win)
+    if 'cfg' not in s:
+        c = jl(root(win) / 'cfg.json', {}); c = c if isinstance(c, dict) else {}
+        if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key') or '')): c['key'] = os.urandom(24).hex(); js(root(win) / 'cfg.json', c)
+        s['cfg'] = c
+    return s['cfg']
+
+
+def cfg_save(win): js(root(win) / 'cfg.json', cfg(win))
+
+
+def core(win=None):
+    """分析核心（模型清單、內建工作流、步驟都在裡面）：載入一份給估時間用；numpy 沒有也沒關係，只讀常數."""
+    p = HERE / 'singlab_core.py'; mt = p.stat().st_mtime
+    if _CORE.get('mt') != mt:
+        import ast
+        b = p.read_bytes(); T = ast.parse(b.decode('utf-8')); ns = {'json': json, 're': re}
+        keep = [n for n in T.body if (isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') in ('CORE_VER', 'KS', 'UV', 'MODELS', 'FLOWS', 'STEP_NM', 'RATE0', 'UNIT')) or (isinstance(n, ast.FunctionDef) and n.name == 'flow_steps')]
+        exec(compile(ast.Module(keep, []), 'singlab_core', 'exec'), ns); _CORE.update(mt=mt, b=b, sha=hashlib.sha256(b).hexdigest(), ns=ns)
+    return _CORE
+
+
+def flows(win):
+    N = core()['ns']; c = cfg(win); F = [dict(f, sys=1) for f in N['FLOWS']] + [dict(f) for f in (c.get('flows') or [])]; od = c.get('order') or []
+    F.sort(key=lambda f: od.index(f['id']) if f['id'] in od else 999)
+    for f in F: f['steps'] = [[a, b, u] for a, b, u in N['flow_steps'](f)]
+    return F
+
+
+def models(win):
+    M = {k: dict(v) for k, v in core()['ns']['MODELS'].items()}; M.update({k: dict(v, own=1) for k, v in (cfg(win).get('models') or {}).items()}); return M
+
+
+# ---------------- 估時間：每一步記「每 1 秒聲音要幾秒」，用最近幾次的中間值 ----------------
+def rates(win):
+    s = L(win)
+    if 'rates' not in s: s['rates'] = jl(root(win) / 'rates.json', {}) or {}
+    return s['rates']
+
+
+def rate(win, st, m):
+    N = core()['ns']; k = f'{st}:{m}' if m else st; v = rates(win).get(k) or []
+    if v: z = sorted(v[-7:]); return z[len(z) // 2], len(v)
+    R = N['RATE0']; return R.get(k, R.get(st, 0.01)), 0
+
+
+def learn(win, tm, dur, songs):
+    R = rates(win)
+    for x in tm or []:
+        if x.get('c') or not x.get('n') or x.get('sec', 0) <= 0: continue        # 用到暫存的那次不算
+        k = f"{x['s']}:{x['m']}" if x.get('m') else x['s']; R.setdefault(k, []).append(round(x['full'] / x['n'], 6)); R[k] = R[k][-20:]
+    sg = sum(s['b'] - s['a'] for s in songs or [])
+    if songs is not None and dur > 600: R.setdefault('_sing', []).append(round(sg / dur, 3)); R['_sing'] = R['_sing'][-20:]; R.setdefault('_n', []).append(round(len(songs) / (dur / 3600), 2)); R['_n'] = R['_n'][-20:]
+    js(root(win) / 'rates.json', R)
+
+
+def est(win, f, dur, sid=None):
+    """這個工作流跑這場要多久 → [(步驟, 模型, 秒, 量過幾次)]."""
+    R = rates(win); md = lambda k, d: (sorted(R[k][-9:])[len(R[k][-9:]) // 2] if R.get(k) else d); sing = dur * md('_sing', 0.4); n = max(1, dur / 3600 * md('_n', 6)); keep = dur * md('_keep', 0.7); o = []
+    for st, m, u in f['steps']:
+        r, c = rate(win, st, m); o.append([st, m, round(r * {'a': dur, 's': sing, 'n': n, 'f': keep}[u] + 1, 1), c])
+    return o
+
+
+# ---------------- 主播、場次 ----------------
+def hosts(win):
+    vi = win._vb_index() or {}; ytm = win._yt_linkmap() or {}; C = {}; nm = getattr(win, 'streamer_names', {}) or {}
+    for sid, u, sa, ea in win._web_db('SELECT id, username, started_at, ended_at FROM sessions WHERE started_at >= date("now","-400 day")') or []:
+        if not ea: continue
+        lo = bool(vi.get(int(sid))); y = int(sid) in ytm
+        if lo or y: c = C.setdefault(str(u), [0, 0, '']); c[0] += lo; c[1] += 1; c[2] = max(c[2], str(sa))
+    rn = {}
+    for r in index(win): rn[r['u']] = rn.get(r['u'], 0) + 1
+    o = [{'u': u, 'nm': nm.get(u, u), 'lo': c[0], 'n': c[1], 'last': c[2][:10], 'runs': rn.get(u, 0)} for u, c in C.items()]; o.sort(key=lambda x: (-(x['runs'] > 0), -x['lo'], x['nm'])); return {'ok': True, 'L': o}
+
+
+def sess(win, u):
+    vi = win._vb_index() or {}; ytm = win._yt_linkmap() or {}; o = []; rn = {}
+    for r in index(win): rn[r['sid']] = rn.get(r['sid'], 0) + 1
+    from datetime import datetime
+    for sid, sa, ea in win._web_db('SELECT id, started_at, ended_at FROM sessions WHERE username=? ORDER BY id DESC LIMIT 200', (u,)) or []:
+        if not ea: continue
+        lo = len([p for p in vi.get(int(sid)) or []]); y = len(ytm.get(int(sid)) or [])
+        if not lo and not y: continue
+        try: d = (datetime.fromisoformat(str(ea)) - datetime.fromisoformat(str(sa))).total_seconds()
+        except Exception: d = 0
+        o.append({'sid': int(sid), 'sa': str(sa)[:16].replace('T', ' '), 'dur': round(d), 'lo': lo, 'yt': y, 'runs': rn.get(int(sid), 0)})
+    return {'ok': True, 'u': u, 'L': o[:80]}
+
+
+def parts_of(win, sid):
+    """這場有哪幾段有錄影：[{i, a 開播後第幾秒, x 檔案裡第幾秒, dur, kind}]；本機沒有就用 YouTube."""
+    live, files, segs = win._web_replay_files(int(sid)); o = []; n = {}
+    for g in segs: n[g['f']] = n.get(g['f'], 0) + 1
+    for k, g in enumerate(segs):
+        f = files[g['f']]; off = float(g.get('off') or 0); a = float(g['start']); d = float(g['end']) - a if g.get('end') else 0.0
+        if f['kind'] == 'flv' or not Path(f['path']).exists(): continue
+        x = {'i': k, 'f': g['f'], 'fa': round(a - off, 2), 'a': round(a - off, 2), 'dur': round(d + off, 1), 'kind': f['kind']}
+        if n[g['f']] > 1: x.update(a=round(a, 2), dur=round(d, 1), off=round(off, 2))          # 一支檔案裡接了好幾段（中間有斷線）→ 一段一段處理，時間才不會歪
+        if n[g['f']] == 1 or d > 1: o.append(x)
+    o.sort(key=lambda x: x['a'])
+    if o: return o, 'lo'
+    y = sorted(win._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2])); return [{'i': 1000 + k, 'f': -1, 'fa': round(float(q[0]), 2), 'a': round(float(q[0]), 2), 'dur': 0, 'kind': 'yt', 'yt': q[1]} for k, q in enumerate(y)], 'yt'
+
+
+def ff_of(win):
+    try: return win._experiment_ffmpeg()
+    except Exception: return None
+
+
+def audio(win, sid, i):
+    """3060 要這場第 i 支的聲音：把聲音軌照抄出來（不重新壓縮、不碰顯示卡），好了給檔案."""
+    s = L(win); k = f'{int(sid)}_{int(i)}'; p = root(win) / 'aud' / f'{k}.m4a'
+    if p.exists() and p.stat().st_size > 20000: os.utime(p); return {'ok': True, 'mb': round(p.stat().st_size / 1e6, 1)}
+    x = s['aud'].get(k)
+    if x and x.get('err') and time.time() - x['t'] < 60: return {'err': x['err']}
+    if x and not x.get('err') and x['th'].is_alive(): return {'wait': 1, 'msg': x['msg'] + (f" {min(99, 100 * (time.time() - x['t']) / x['d']):.0f}%" if x.get('d') else '')}
+    if x and x.get('url'): return {'ok': True, 'url': x.pop('url')}
+    x = s['aud'][k] = {'t': time.time(), 'msg': '1060 慢慢抽聲音（不吵錄影）'}
+    def run():
+        try:
+            g = G(win)
+            if int(i) >= 1000:                                                  # YouTube 舊場次：只要聲音
+                q = sorted(win._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2]))[int(i) - 1000]; y, dn = win._ytdlp_paths()
+                if not (y and dn): raise RuntimeError('1060 還沒裝 yt-dlp（「YouTube 上傳」頁按「安裝剪輯工具」）')
+                r = subprocess.run([str(y), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', 'ba[ext=m4a]/18/b', '-j', q[1]], capture_output=True, text=True, errors='replace', timeout=180, **g['_no_window_kwargs'](idle=True)); J = json.loads((r.stdout or '').strip().splitlines()[-1])
+                if not J.get('url'): raise RuntimeError('YouTube 沒有給聲音網址')
+                x['url'] = J['url']; return
+            pt = next((z for z in parts_of(win, sid)[0] if z['i'] == int(i)), None)
+            if not pt: raise RuntimeError('這段影片不見了（刪掉或搬走？）')
+            f = Path(win._web_replay_files(int(sid))[1][pt['f']]['path']); ff = ff_of(win); cut = ['-ss', str(pt['off']), '-t', str(pt['dur'])] if 'off' in pt else []; rr = []
+            try:
+                if ff and win._ff_has_readrate(ff) and not win._is_ssd_path(f): rr = ['-readrate', '60']; x['d'] = float(pt['dur'] or 0) / 60       # 錄影的硬碟：限速讀，不跟錄影搶（3 小時的直播約 3 分鐘）
+            except Exception: pass
+            if not ff: raise RuntimeError('1060 沒有 FFmpeg')
+            tp = p.with_suffix('.part'); d = root(win) / 'aud'; tot = 0
+            for z in sorted(d.glob('*.m4a'), key=lambda z: z.stat().st_mtime, reverse=True):      # 只留最近 4 GB
+                tot += z.stat().st_size
+                if tot > 4e9: z.unlink()
+            for cp in (['-c:a', 'copy'], ['-c:a', 'aac', '-b:a', '128k']):
+                r = subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + rr + cut + ['-i', str(f), '-map', '0:a:0', '-vn'] + cp + ['-f', 'mp4', str(tp)], capture_output=True, timeout=7200, **g['_no_window_kwargs'](idle=True))
+                if r.returncode == 0 and tp.exists() and tp.stat().st_size > 20000: os.replace(tp, p); return
+            raise RuntimeError('抽不出聲音：' + (r.stderr or b'').decode('utf-8', 'replace')[-120:])
+        except Exception as e: x['err'] = f'{e}'[:200]; x['t'] = time.time()
+    x['th'] = threading.Thread(target=run, name='TikLiveLabAud', daemon=True); x['th'].start(); return {'wait': 1, 'msg': x['msg']}
+
+
+def thumb(win, sid, t):
+    """歌曲卡封面：那一秒的畫面（只有本機有影片才有），存起來下次直接給."""
+    p = root(win) / 'th' / f'{int(sid)}_{int(t)}.jpg'
+    if p.exists(): return p if p.stat().st_size > 500 else None
+    ff = ff_of(win); P, k = parts_of(win, sid)
+    if not ff or k != 'lo': return None
+    q = next((x for x in reversed(P) if x['a'] <= t), None)
+    if not q or q['kind'] != 'video': return None
+    _l, files, _s = win._web_replay_files(int(sid)); tp = p.with_suffix('.t.jpg')
+    with L(win).setdefault('thlk', threading.Semaphore(2)):
+        if p.exists(): return p
+        subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', f"{max(0, t - q['fa']):.1f}", '-i', str(files[q['f']]['path']), '-frames:v', '1', '-vf', 'scale=270:-2', '-q:v', '5', str(tp)], capture_output=True, timeout=40, **G(win)['_no_window_kwargs'](low_priority=True))
+    if tp.exists() and tp.stat().st_size > 500: os.replace(tp, p); return p
+    return None
+
+
+# ---------------- 結果 ----------------
+def index(win):
+    s = L(win)
+    if 'idx' not in s: s['idx'] = jl(root(win) / 'index.json', []) or []
+    return s['idx']
+
+
+def idx_save(win): js(root(win) / 'index.json', index(win))
+
+
+def fbk(win):
+    s = L(win)
+    if 'fb' not in s: s['fb'] = jl(root(win) / 'fb.json', {}) or {}
+    return s['fb']
+
+
+def ov(a, b): return max(0.0, min(a['b'], b['b']) - max(a['a'], b['a']))
+
+
+def same(a, b): return ov(a, b) >= 0.5 * min(a['b'] - a['a'], b['b'] - b['a'])
+
+
+def results(win, sid):
+    """這場每種工作流最新一次的結果（分開放）＋綜合評分."""
+    sid = int(sid); R = {}; F = {f['id']: f for f in flows(win)}
+    for r in index(win):
+        if r['sid'] == sid: R[r['wf']] = r
+    FB = fbk(win).get(str(sid)) or {}; out = []; yes = []; no = []
+    for r in R.values():
+        d = jl(root(win) / 'runs' / f"{r['run']}.json", {}) or {}; S = d.get('songs') or []; out.append(dict(r, songs=S, cur=d.get('cur'), hz=d.get('hz'), tm=d.get('tm') or r.get('tm') or [], ctx=d.get('ctx'), dev=d.get('dev')))
+    for x in FB.get('v') or []: (yes if x['v'] > 0 else no).append(x)            # 你按過 👍（真的在唱）／👎（不是）的時間；補標「這裡漏了」也算 👍
+    alls = [(r['wf'], g) for r in out for g in r['songs'] if r.get('ok')]
+    nf = len([r for r in out if r.get('ok')])
+    cons = []                                                                   # 過半數方法都找到的歌（還沒聽過之前，先拿它當答案）
+    for w, g in alls:
+        if not any(same(g, c) for c in cons) and len({x for x, h in alls if same(g, h)}) * 2 > nf: cons.append(g)
+    for r in out:
+        S = r['songs']; hit = 0; miss = 0; bad = 0
+        for g in S:
+            g['fb'] = 1 if any(same(g, y) for y in yes) else (-1 if any(same(g, y) for y in no) else 0); g['ag'] = len({w for w, h in alls if w != r['wf'] and same(g, h)})   # 有幾種別的方法也找到這一首
+        if not r.get('ok'): continue
+        hit = sum(1 for y in yes if any(same(g, y) for g in S)); miss = len(yes) - hit; bad = sum(1 for g in S if g['fb'] < 0); nm = sum(1 for g in S if g.get('ok') == 2)
+        full = sum(float(x.get('full') or 0) for x in r['tm']); r['full'] = round(full, 1); r['spd'] = round((r.get('aud') or r.get('dur') or 0) / max(1, full), 1); r['st'] = {'n': len(S), 'nm': nm, 'hit': hit, 'miss': miss, 'bad': bad, 'ag': sum(1 for g in S if nf > 1 and g['ag'] >= (nf - 1) / 2)}
+        if len(yes) + len(no) >= 3: pr = (hit + 1) / (hit + bad + 1); rc = (hit + 0.5) / (len(yes) + 0.5) if yes else 1.0; ac = 2 * pr * rc / (pr + rc); how = 'you'
+        elif nf > 1: pr = sum(1 for g in S if any(same(g, c) for c in cons)) / max(1, len(S)); rc = sum(1 for c in cons if any(same(g, c) for g in S)) / max(1, len(cons)); ac = 2 * pr * rc / max(1e-6, pr + rc); how = 'vote'
+        else: ac = 0.5; how = 'vote'                                                  # 還沒聽過 → 先看跟別的方法一不一致
+        r['ac'] = round(ac * 100); r['how'] = how; r['nmr'] = round(100 * nm / max(1, len(S)))
+    ok = [r for r in out if r.get('ok')]; mxs = max([r['spd'] for r in ok] or [1])
+    for r in ok: r['sc'] = round(0.65 * r['ac'] + 0.2 * r['nmr'] + 15 * (r['spd'] / mxs) ** 0.5) if r['songs'] else 0
+    od = list(F); out.sort(key=lambda r: od.index(r['wf']) if r['wf'] in od else 999)
+    P, kind = parts_of(win, sid); u = (win._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0]
+    return {'ok': True, 'sid': sid, 'u': u, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(u, u), 'kind': kind, 'parts': [{**p, 'yt': (re.search(r'(?:v=|youtu\.be/)([\w-]{11})', p.get('yt') or '') or [0, ''])[1]} for p in P], 'R': out, 'marks': [x for x in FB.get('v') or [] if x.get('mk')]}
+
+
+def cards(win, u):
+    """這位主播的歌曲卡片牆：每一場拿綜合分數最高的那次結果（按過 👎 的不放）."""
+    S = sorted({r['sid'] for r in index(win) if r['u'] == u and r['ok']}, reverse=True)[:60]; o = []
+    for sid in S:
+        X = results(win, sid); ok = [r for r in X['R'] if r.get('ok') and r['songs']]
+        if not ok: continue
+        r = max(ok, key=lambda r: r.get('sc', 0)); sa = str((win._web_db('SELECT started_at FROM sessions WHERE id=?', (sid,)) or [['']])[0][0])[:16].replace('T', ' ')
+        for i, g in enumerate(r['songs']):
+            if g['fb'] >= 0: o.append({k: g.get(k) for k in ('a', 'v', 'b', 'nm', 'art', 'ok', 'who', 'bg', 'fb')} | {'sid': sid, 'sa': sa, 'run': r['run'], 'i': i, 'wf': r['nm']})
+    return {'ok': True, 'u': u, 'L': o}
+
+
+# ---------------- 佔住 3060：別的工作先停 ----------------
+def hold_on(win, sec=200):
+    s = L(win); was = time.time() < s['hold']; s['hold'] = time.time() + sec
+    if not was or time.time() - s.get('hsent', 0) > 90:
+        s['hsent'] = time.time()
+        def go():
+            try: r = win._hlp_http('helper/labhold', data={'sec': int(sec) + 60}, timeout=8); s['hr'] = str(r.get('message') or '')
+            except Exception: s['hr'] = '小幫手沒開（沒關係，實驗室自己跑）'
+        if win._hlp_base(): threading.Thread(target=go, daemon=True).start()
+    if not was:
+        try: win._wd_log('🎤 唱歌實驗室開始用 3060：精華／AI／字幕先不交給 3060（1060 自己的照常）')
+        except Exception: pass
+
+
+def hold_off(win):
+    s = L(win)
+    if not s.get('hsent'): return
+    s['hold'] = 0.0; s['hsent'] = 0; win.__dict__.pop('_hlp_pc', None)
+    def go():
+        try: win._hlp_http('helper/labhold', data={'sec': 0}, timeout=8)
+        except Exception: pass
+    if win._hlp_base(): threading.Thread(target=go, daemon=True).start()
+    try: win._wd_log('🎤 唱歌實驗室用完 3060 了：別的工作照常交給它')
+    except Exception: pass
+
+
+def q_save(win): s = L(win); js(root(win) / 'queue.json', {'q': s['q'], 'cur': s['cur']['job'] if s['cur'] else None})
+
+
+def start(win, d):
+    sid = int(d.get('sid') or 0); F = {f['id']: f for f in flows(win)}; W = [F[w] for w in (d.get('wfs') or []) if w in F]
+    if not sid or not W: return {'ok': False, 'message': '先選場次和至少一種工作流'}
+    P, kind = parts_of(win, sid)
+    if not P: return {'ok': False, 'message': '這場本機沒有 MP4，YouTube 上也沒有'}
+    r = win._web_db('SELECT username, started_at, ended_at FROM sessions WHERE id=?', (sid,))
+    if not r: return {'ok': False, 'message': '找不到這場'}
+    from datetime import datetime
+    try: dur = (datetime.fromisoformat(str(r[0][2])) - datetime.fromisoformat(str(r[0][1]))).total_seconds()
+    except Exception: dur = 0
+    dur = max([dur] + [p['a'] + p['dur'] for p in P]); n = 0; s = L(win)
+    with s['lk']:
+        for f in W:
+            if any(j['sid'] == sid and j['wf']['id'] == f['id'] for j in s['q'] + ([s['cur']['job']] if s['cur'] else [])): continue
+            s['q'].append({'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': sid, 'u': r[0][0], 'wf': {k: v for k, v in f.items() if k != 'sys'}, 'parts': [{k: v for k, v in p.items() if k != 'yt'} for p in P], 'dur': round(dur + 60, 1), 'o': {'min': int(d.get('min') or 40), 'gap': 45}, 'est': est(win, f, dur), 't': round(time.time())}); n += 1
+        q_save(win)
+    hold_on(win)
+    if time.time() - s['agt'] > 20: return {'ok': True, 'n': n, 'message': f'排好 {n} 種。3060 的工人還沒連上，按「▶ 啟動 3060」', 'need': 1}
+    return {'ok': True, 'n': n, 'message': f'排好 {n} 種，3060 馬上開始'}
+
+
+def stop(win, run):
+    s = L(win)
+    with s['lk']:
+        n = len(s['q']); s['q'] = [] if run == '*' else [j for j in s['q'] if j['run'] != run]; q_save(win)
+        if s['cur'] and run in ('*', s['cur']['job']['run']):
+            s['cur']['stop'] = 1
+            if time.time() - s['agt'] > 25: s['cur'] = None; q_save(win)            # 工人不在：直接收掉
+        if not s['q'] and (not s['cur'] or s['cur'].get('stop')): hold_off(win)
+    return {'ok': True, 'message': '停了' if run == '*' else '拿掉了'}
+
+
+def finish(win, d):
+    s = L(win); run = str(d.get('run') or '')
+    if not re.fullmatch(r'[0-9a-f]{6,24}', run): return {'ok': True}
+    with s['lk']:
+        c = s['cur']; j = c['job'] if c and c['job']['run'] == run else None
+        if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
+        if j is None: return {'ok': True}
+        s['cur'] = None; q_save(win); res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
+        r = {'run': run, 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'w': j['wf'], 't': round(time.time()), 'ok': bool(d.get('ok')), 'err': str(d.get('err') or '')[:300], 'sec': res.get('sec') or round(sum(x['sec'] for x in tm), 1), 'est': round(e, 1), 'dur': res.get('dur') or j['dur'], 'aud': res.get('aud') or 0, 'n': len(res.get('songs') or []), 'ver': res.get('ver', '')}
+        if d.get('stopped'): s['msg'] = f"停掉了：{j['wf']['nm']}"
+        else:
+            if not r['ok']: r['tm'] = tm
+            old = [x for x in index(win) if x['sid'] == j['sid'] and x['wf'] == j['wf']['id']]
+            for x in old[:-2]: index(win).remove(x); (root(win) / 'runs' / f"{x['run']}.json").unlink(missing_ok=True)                 # 同一場同一種留最近 3 次
+            if res: js(root(win) / 'runs' / f'{run}.json', res)
+            index(win).append(r); idx_save(win); s['msg'] = f"{j['wf']['nm']}：" + (f"{r['n']} 首，花 {r['sec'] / 60:.1f} 分鐘（估 {e / 60:.1f}）" if r['ok'] else '✖ ' + r['err'])
+            kp = (res.get('ctx') or {}).get('keep')
+            if kp: rates(win).setdefault('_keep', []).append(kp); rates(win)['_keep'] = rates(win)['_keep'][-20:]
+            if tm: learn(win, tm, r['aud'] or r['dur'], res.get('songs') if r['ok'] else None)
+            try: win._wd_log(f"🎤 唱歌實驗室 #{j['sid']} {s['msg']}")
+            except Exception: pass
+        if not s['q']: s['hold'] = min(s['hold'], time.time() + 25)
+    return {'ok': True}
+
+
+# ---------------- 3060 工人來問（標頭 X-Lab-Key）----------------
+def key_ok(win, sock):
+    k = str((getattr(sock, '_hdr', {}) or {}).get('x-lab-key', '') or ''); return len(k) == 48 and hmac.compare_digest(k, cfg(win)['key'])
+
+
+def poll(win, d):
+    s = L(win); C = core(); now = time.time()
+    with s['lk']:
+        if d.get('bye'): s['agt'] = 0; return {'ok': True}
+        st = d.get('st') or {}; s['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh', 'log')}; s['ag']['st'] = st; s['agt'] = now
+        if d.get('lyr'): s['lyr'] = {'t': round(now), 'L': d['lyr']}
+        o = {'ok': True, 'core': C['sha'], 'sig': hmac.new(cfg(win)['key'].encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
+        if s['cmd'] and (not st.get('boot') or s['cmd']['op'] == 'quit'): o['cmd'] = s['cmd']; s['cmd'] = None
+        c = s['cur']
+        if c:
+            if st.get('run') == c['job']['run']:
+                c['seen'] = now; k = int(st.get('k') or 0)
+                if k != c.get('k'): c.setdefault('kt', {})[str(k)] = now; c['k'] = k
+                c['f'] = st.get('f'); c['msg'] = st.get('msg')
+                if c.get('stop'): o['stop'] = c['job']['run']
+            elif st.get('idle') and now - c['seen'] > 25:                          # 工人重開過、這個工作不見了 → 再排一次（最多 1 次）
+                s['cur'] = None
+                if not c.get('stop') and not c['job'].get('re'): c['job']['re'] = 1; s['q'].insert(0, c['job'])
+                q_save(win)
+        if not s['cur'] and s['q'] and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd'):
+            j = s['q'].pop(0); s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
+    if s['cur'] or s['q']: hold_on(win)
+    elif s.get('keep') and s['keep'] > now: hold_on(win)
+    return o
+
+
+def state(win):
+    s = L(win); now = time.time(); s['seen'] = now; c = s['cur']; on = now - s['agt'] < 25
+    if not s['cur'] and not s['q'] and s['hold'] and now >= s['hold']: hold_off(win)
+    cu = None
+    if c:
+        j = c['job']; E = j['est']; k = max(0, c.get('k', 0)); f = float(c.get('f') or 0); el = now - c['t']; left = 0
+        for i, x in enumerate(E):
+            if i < k: continue
+            if i == k:
+                kt = c.get('kt', {}).get(str(k), now); g = now - kt; a = x[2] * (1 - f); b = g / f * (1 - f) if f > 0.08 and g > 3 else a; left += b * min(1, f * 2) + a * (1 - min(1, f * 2))
+            else: left += x[2]
+        cu = {'run': j['run'], 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'k': k, 'f': f, 'msg': c.get('msg'), 'el': round(el), 'left': round(left), 'est': E, 'stop': c.get('stop'), 'lost': now - c['seen'] > 20}
+    a = s['ag'] or {}
+    return {'ok': True, 'now': round(now), 'on': on, 'ag': {k: a.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh')} if a else None, 'log': (a.get('log') or [])[-8:], 'cur': cu, 'q': [{'run': j['run'], 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'est': round(sum(x[2] for x in j['est']))} for j in s['q']],
+            'hold': max(0, round(s['hold'] - now)), 'hr': s.get('hr', ''), 'keep': bool(s.get('keep') and s['keep'] > now), 'msg': s['msg'], 'nrun': len(index(win)), 'lyr': s['lyr'], 'inst': s.get('inst'), 'hlp': bool(win._hlp_base())}
+
+
+def hubs(win):
+    o = []; port = int(win.cfg('phone.port'))
+    for ip in win._hlp_lan_ips(): o.append(f'http://{ip}:{port}')
+    h = getattr(win, '_ts_host', '') or ''; d = getattr(win, '_ts_dns', '') or ''
+    if h: o.append(f'http://{h}:{port}')
+    if d and getattr(win, '_ts_https', False): o.append(f'https://{d}')
+    return o
+
+
+def agent_op(win, d):
+    s = L(win); op = str(d.get('op') or '')
+    if op == 'start':
+        try: r = win._hlp_http('helper/labrun', data={'hubs': hubs(win), 'key': cfg(win)['key']}, timeout=25)
+        except Exception as e: return {'ok': False, 'message': '連不到 3060 的小幫手（' + win._hlp_err_text(e) + '）。第一次要先開著小幫手讓它裝好；裝過以後，也可以在 3060 桌面點「TikLive 唱歌實驗室」。'}
+        return r
+    if op == 'quit': s['cmd'] = {'op': 'quit'}; return {'ok': True, 'message': '叫 3060 的工人結束（要再用就按啟動）'}
+    if op == 'lyr': s['cmd'] = {'op': 'lyr'}; s['lyr'] = None; return {'ok': True, 'message': '3060 在一個一個試歌詞網站，約 10～30 秒'}
+    if op == 'clean': s['cmd'] = {'op': 'clean'}; return {'ok': True, 'message': '叫 3060 清暫存'}
+    if op == 'keep':
+        s['keep'] = time.time() + 12 * 3600 if d.get('on') else 0
+        if d.get('on'): hold_on(win)
+        elif not s['cur'] and not s['q']: hold_off(win)
+        return {'ok': True, 'message': '3060 保留給實驗室（12 小時）' if d.get('on') else '不保留了，別的工作照常交給 3060'}
+    return {'ok': False, 'message': '不認得'}
+
+
+def inst_state(win):
+    try: r = win._hlp_http('helper/labst', timeout=6); return {'ok': True, 'h': r}
+    except Exception as e: return {'ok': False, 'message': win._hlp_err_text(e)}
+
+
+# ---------------- 3060 小幫手這邊：安裝、啟動工人、讓出顯示卡 ----------------
+def a_dir(win): return Path(G(win)['PACKAGE_ROOT']) / 'tools' / 'sing'
+
+
+def a_exe(win):
+    p = a_dir(win) / 'tlm_sing' / ('tlm_sing.exe' if os.name == 'nt' else 'tlm_sing'); return p if p.exists() else None
+
+
+def a_ver(win):
+    try: return tuple(int(x) for x in (a_dir(win) / 'tlm_sing' / 'ver.txt').read_text().strip().split('.'))
+    except Exception: return (0,)
+
+
+def a_alive():
+    if os.name != 'nt': return False
+    try: r = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq tlm_sing.exe', '/NH'], capture_output=True, timeout=15, creationflags=0x08000000); return b'tlm_sing.exe' in r.stdout
+    except Exception: return False
+
+
+def a_state(win):
+    s = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0}); return {'ok': True, 'inst': s['inst'], 'msg': s['msg'], 'pct': s['pct'], 'have': bool(a_exe(win)), 'ver': '.'.join(map(str, a_ver(win))), 'alive': a_alive()}
+
+
+def a_hold(win, sec):
+    """1060 說實驗室要用這台：正在跑的精華／AI／字幕丟掉（1060 之後會重排），這段時間不收新的."""
+    H = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0}); H['hold'] = time.time() + max(0, min(3600, int(sec or 0))) if sec else 0; n = 0
+    if sec:
+        Jx = win.__dict__.get('_hlp_j') or {}
+        for k, x in list(Jx.items()):
+            if x.get('st') in ('run', 'wait'):
+                win._hlp_cancel(k); x['st'] = 'err'; x['msg'] = '讓給唱歌實驗室（之後重跑）'; Jx.pop(k, None); n += 1
+        if n:
+            try: win._wd_log(f'🎤 唱歌實驗室要用顯示卡：停掉 {n} 件（1060 之後會重排）')
+            except Exception: pass
+    return {'ok': True, 'n': n, 'message': f'3060 讓出來了（停掉 {n} 件）' if sec else '恢復'}
+
+
+def a_held(win): return time.time() < float((win.__dict__.get('_slab_a') or {}).get('hold') or 0)
+
+
+def a_run(win, d):
+    """寫好設定 → 沒裝就下載 → 開工人（跟小幫手分開的程式，小幫手關掉它照跑）."""
+    H = [str(x) for x in (d.get('hubs') or []) if re.fullmatch(r'https?://[\w.\-]+(:\d{1,5})?', str(x))][:6]; key = str(d.get('key') or '')
+    if not H or not re.fullmatch(r'[0-9a-f]{48}', key): return {'ok': False, 'message': '1060 給的資料不對'}
+    g = G(win); s = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0})
+    if s['inst'] == 'run': return {'ok': True, 'message': '還在安裝：' + s['msg'], 'inst': 1}
+    try: base = win._hlp_jdir().parent if win._hlp_cfg().get('stage') else Path(g['PACKAGE_ROOT']) / '_DB_SSD'
+    except Exception: base = Path(g['PACKAGE_ROOT']) / '_DB_SSD'
+    data = base / 'singlab_3060'; data.mkdir(parents=True, exist_ok=True); D = a_dir(win); D.mkdir(parents=True, exist_ok=True); wh = {}
+    try: ex = g['_stt_exe_cuda']() or g['_stt_exe'](); md = g['_stt_model_path'](win._stt_cfg()['model']); wh = {'exe': str(ex), 'model': str(md)} if ex and Path(md).exists() else {}
+    except Exception: pass
+    js(D / 'agent.json', {'hubs': H, 'key': key, 'data': str(data), 'ff': str(ff_of(win) or 'ffmpeg'), 'wh': wh})
+    def launch():
+        ex = a_exe(win)
+        if a_alive(): return '工人已經在跑了'
+        fl = 0x00000008 | 0x00000200
+        for f in (fl | 0x01000000, fl):
+            try: subprocess.Popen([str(ex), 'agent', str(D / 'agent.json')], cwd=str(ex.parent), creationflags=f if os.name == 'nt' else 0, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); break
+            except Exception as e: er = e
+        else: raise RuntimeError(f'打不開：{er}')
+        try:                                                                    # 桌面放一個捷徑：小幫手沒開也能啟動
+            dk = Path(os.environ.get('USERPROFILE') or Path.home()) / 'Desktop'; od = Path(os.environ.get('OneDrive') or 'x') / 'Desktop'; dk = od if od.exists() else dk
+            if dk.exists(): (dk / 'TikLive 唱歌實驗室.cmd').write_text(f'@echo off\r\nchcp 65001 >nul\r\nstart "" /min "{ex}" agent "{D / "agent.json"}"\r\n', encoding='utf-8')
+        except Exception: pass
+        return '✔ 3060 的工人啟動了（小幫手關掉它也會繼續跑）'
+    if a_exe(win) and a_ver(win) >= RT_WANT:
+        try: m = launch(); s.update(msg=m, inst='ok'); return {'ok': True, 'message': m}
+        except Exception as e: s.update(msg=str(e), inst='err'); return {'ok': False, 'message': str(e)}
+    def run():
+        import urllib.request, zipfile
+        try:
+            v = '.'.join(map(str, RT_WANT)); u = f'https://github.com/{RT_REPO}/releases/download/sing-v{v}/TikLive_Sing_V{v}.zip'; zp = D / '_dl.zip'; s.update(msg='下載執行環境…', pct=0)
+            with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'TikLive'}), timeout=60) as r, open(zp, 'wb') as f:
+                n = int(r.headers.get('Content-Length') or 0); got = 0
+                while True:
+                    b = r.read(1 << 20)
+                    if not b: break
+                    f.write(b); got += len(b); s['pct'] = round(100 * got / max(1, n)); s['msg'] = f'下載執行環境 {got / 1e6:.0f}／{n / 1e6:.0f} MB'
+            nd = D / '_new'; shutil.rmtree(nd, ignore_errors=True); s['msg'] = '解壓縮…'
+            with zipfile.ZipFile(zp) as z:
+                for m in z.namelist():
+                    if m.startswith('/') or '..' in m.replace('\\', '/').split('/'): raise RuntimeError('壓縮檔內容怪怪的，不解')
+                z.extractall(nd)
+            zp.unlink()
+            if a_alive(): subprocess.run(['taskkill', '/F', '/IM', 'tlm_sing.exe'], capture_output=True, timeout=30, creationflags=0x08000000); time.sleep(1.5)
+            shutil.rmtree(D / 'tlm_sing', ignore_errors=True); os.replace(nd / 'tlm_sing', D / 'tlm_sing'); shutil.rmtree(nd, ignore_errors=True); (D / 'tlm_sing' / 'ver.txt').write_text(v)
+            s.update(msg=launch(), inst='ok', pct=100)
+        except Exception as e: s.update(msg=f'沒裝成：{e}'[:200], inst='err')
+        try: win._wd_log('🎤 唱歌實驗室工人：' + s['msg'])
+        except Exception: pass
+    s['inst'] = 'run'; s['msg'] = '準備下載'; threading.Thread(target=run, name='TikLiveLabInst', daemon=True).start()
+    return {'ok': True, 'message': '3060 開始下載唱歌實驗室的執行環境（只要一次），好了會自己啟動', 'inst': 1}
+
+
+# ---------------- 網頁 ----------------
+def feedback(win, d):
+    """v：1 真的在唱、-1 不是、0 收回；mk＝你自己標「這裡有唱、但沒抓到」."""
+    sid = str(int(d.get('sid') or 0)); F = fbk(win).setdefault(sid, {}); V = F.setdefault('v', []); x = {'a': float(d['a']), 'b': float(d['b'])}; F['v'] = V = [y for y in V if not same(x, y)]
+    if int(d.get('v') or 0): V.append(dict(x, v=1 if int(d['v']) > 0 else -1, t=round(time.time()), **({'mk': 1} if d.get('mk') else {})))
+    js(root(win) / 'fb.json', fbk(win)); return {'ok': True, 'message': '記下來了'}
+
+
+def flow_set(win, d):
+    c = cfg(win); op = d.get('op'); N = core()['ns']; M = models(win)
+    if op == 'order': c['order'] = [str(x)[:20] for x in d.get('ids') or []][:200]; cfg_save(win); return {'ok': True}
+    if op == 'del': c['flows'] = [f for f in c.get('flows') or [] if f['id'] != d.get('id')]; cfg_save(win); return {'ok': True, 'message': '刪掉了（以前的結果還在）'}
+    f = d.get('f') or {}; g = {'id': str(f.get('id') or '')[:20], 'nm': str(f.get('nm') or '').strip()[:40] or '我的工作流', 'd': str(f.get('d') or '')[:120]}
+    for k, kd in (('sep', 'sep'), ('pre', 'tag'), ('tagv', 'tag'), ('tagm', 'tag'), ('asr', 'asr')):
+        v = str(f.get(k) or ''); g[k] = v if v in M and M[v]['kind'] == kd else ''
+    for k in ('pitch', 'whole', 'lyr', 'who'): g[k] = int(bool(f.get(k)))
+    if not g['sep']: g['tagv'] = ''
+    if not (g['pitch'] or g['tagv'] or g['tagm'] or (g['asr'] and g['whole'])): return {'ok': False, 'message': '至少要選一種判斷（音高、AI 聽、或整場聽歌詞）'}
+    if g['id'].startswith('w') or not g['id']: g['id'] = 'u' + os.urandom(3).hex()
+    c['flows'] = [x for x in c.get('flows') or [] if x['id'] != g['id']] + [g]; cfg_save(win); return {'ok': True, 'message': '存好了', 'id': g['id']}
+
+
+def model_set(win, d):
+    c = cfg(win); M = c.setdefault('models', {})
+    if d.get('op') == 'del': M.pop(str(d.get('id')), None); cfg_save(win); return {'ok': True, 'message': '拿掉了'}
+    u = str(d.get('url') or '').strip(); k = d.get('kind')
+    if k not in ('sep', 'tag', 'asr'): return {'ok': False, 'message': '選一種用途'}
+    if not re.match(r'https://(github\.com|huggingface\.co|[\w.-]+\.githubusercontent\.com|modelscope\.cn|www\.modelscope\.cn)/', u): return {'ok': False, 'message': '只收 GitHub、Hugging Face、ModelScope 的下載網址'}
+    if k == 'sep' and not u.split('?')[0].endswith('.onnx'): return {'ok': False, 'message': '拆人聲的模型要是 MDX-Net 的 .onnx'}
+    if k != 'sep' and not re.search(r'\.(tar\.bz2|tar\.gz|tgz|tar)(\?|$)', u): return {'ok': False, 'message': '這種要整包的 .tar.bz2（sherpa-onnx 格式）'}
+    m = {'kind': k, 'nm': str(d.get('nm') or '').strip()[:40] or u.rsplit('/', 1)[-1][:40], 'url': u, 'mb': 0}
+    if k == 'sep':
+        m['out'] = 'inst' if d.get('out') == 'inst' else 'voc'; m['comp'] = min(1.2, max(0.8, float(d.get('comp') or 1.0)))
+        for a in ('nfft', 'dimf'):
+            if str(d.get(a) or '').isdigit(): m[a] = int(d[a])
+    M['m' + os.urandom(3).hex()] = m; cfg_save(win); return {'ok': True, 'message': '加好了，第一次用到時 3060 會自己下載'}
+
+
+def rename(win, d):
+    run = str(d.get('run') or ''); p = root(win) / 'runs' / f'{run}.json'
+    if not re.fullmatch(r'[0-9a-f]{6,24}', run) or not p.exists(): return {'ok': False, 'message': '找不到'}
+    R = jl(p, {}); g = R['songs'][int(d.get('i'))]; g['nm'] = str(d.get('nm') or '')[:80]; g['art'] = str(d.get('art') or '')[:80]; g['ok'] = 2 if g['nm'] else 0; g['ed'] = 1; js(p, R); return {'ok': True, 'message': '改好了'}
+
+
+def route(win, sock, method, name, q, body, A):
+    """name：lab/…；A＝webpc_api（_send、_bg、_img_bg、_pw_ok、_body）."""
+    J = lambda o: A._send(win, sock, o); n = name[4:]; bg = lambda f: A._bg(win, sock, f)
+    if n.startswith('w/'):                                                      # 3060 工人（一定要有鑰匙）
+        if not key_ok(win, sock): win._phone_send(sock, '403 Forbidden', '{"ok":false}', 'application/json; charset=utf-8'); return True
+        n = n[2:]
+        if n == 'poll' and method == 'POST': d = A._body(body); bg(lambda: poll(win, d)); return True
+        if n == 'result' and method == 'POST': d = A._body(body); bg(lambda: finish(win, d)); return True
+        if n == 'core': win._phone_send(sock, '200 OK', core()['b'].decode('utf-8'), 'text/plain; charset=utf-8'); return True
+        if n == 'tab': win._phone_send(sock, '200 OK', (HERE / 'singlab_tab.json').read_text(encoding='utf-8'), 'application/json; charset=utf-8'); return True
+        sid, i = int(q.get('sid') or 0), int(q.get('i') or 0)
+        if n == 'aud': bg(lambda: audio(win, sid, i)); return True
+        if n == 'audf':
+            p = root(win) / 'aud' / f'{sid}_{i}.m4a'
+            if not p.exists(): win._phone_send(sock, '404 Not Found', 'x'); return True
+            win._web_send_file(sock, p, 'audio/mp4'); return True
+        J({'ok': False}); return True
+    if method == 'GET':
+        if n == 'page': win._phone_send(sock, '200 OK', (HERE / 'singlab_page.py').read_text(encoding='utf-8').split("HTML = r'''", 1)[1].rsplit("'''", 1)[0]); return True
+        if n == 'state': J(state(win)); return True
+        if n == 'flows': bg(lambda: {'ok': True, 'F': flows(win), 'M': models(win), 'S': core()['ns']['STEP_NM'], 'ck': cfg(win).get('ck') or []}); return True
+        if n == 'est': d_ = float(q.get('dur') or 3600); bg(lambda: {'ok': True, 'E': {f['id']: est(win, f, d_) for f in flows(win)}}); return True
+        if n == 'hosts': bg(lambda: hosts(win)); return True
+        if n == 'sess': u = str(q.get('u') or ''); bg(lambda: sess(win, u)); return True
+        if n == 'res': sid = int(q.get('sid') or 0); bg(lambda: results(win, sid)); return True
+        if n == 'cards': u = str(q.get('u') or ''); bg(lambda: cards(win, u)); return True
+        if n == 'inst': bg(lambda: inst_state(win)); return True
+        if n == 'thumb': sid, t = int(q.get('sid') or 0), float(q.get('t') or 0); A._img_bg(win, sock, lambda: thumb(win, sid, t), 86400 * 30); return True
+        J({'ok': False}); return True
+    d = A._body(body)
+    if not A._pw_ok(win, sock, d): return True
+    F = {'start': lambda: start(win, d), 'stop': lambda: stop(win, str(d.get('run') or '*')), 'agent': lambda: agent_op(win, d), 'fb': lambda: feedback(win, d), 'flow': lambda: flow_set(win, d), 'model': lambda: model_set(win, d), 'name': lambda: rename(win, d)}.get(n)
+    if n == 'ck': cfg(win)['ck'] = [str(x)[:20] for x in d.get('ids') or []][:200]; cfg_save(win); J({'ok': True}); return True
+    if not F: J({'ok': False, 'message': '不認得'}); return True
+    bg(F); return True

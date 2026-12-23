@@ -396,6 +396,7 @@ def route(win, sock, method, rest, q, body):
     G = _G(win); name = rest[len('api/pc/'):]
     J = lambda o: _send(win, sock, o)
     if name == 'state': J(state(win)); return True
+    if name.startswith('lab/'): return G['_side_module']('singlab').route(win, sock, method, name, q, body, sys.modules[__name__] if __name__ in sys.modules else G['_side_module']('webpc_api'))   # V1.5.28 🎤 唱歌實驗室
     if (name.startswith('hl/') or name.startswith('reel/')) and win.cfg('hl.pause'):    # V0.7.42.050 精選暫停：精選、每日精選影片、分享全部回「暫停中」
         J({'ok': False, 'off': True, 'segs': [], 'message': '精選目前暫停中（先處理 FLV 轉檔與搬檔）'}); return True
     if name == 'mini': J(win._mini_stats()); return True
@@ -1082,7 +1083,9 @@ def route(win, sock, method, rest, q, body):
         win._web_send_file(sock, p_, 'application/zip', dlname=f_); return True
     if name == 'pup/guess' and method == 'GET':                          # TK_V1.0.08 上傳前猜是哪一場（只讀）
         lm_ = q.get('lm', '0'); du_ = q.get('dur', '0'); u_ = q.get('u', ''); _bg(win, sock, lambda: win._pup_guess(lm_, du_, u_)); return True
+    if name == 'helper/labst' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('singlab').a_state(win)); return True      # V1.5.28 🎤 3060 的工人（只讀）
     if method != 'POST': return False
+    if name in ('helper/up', 'helper/start', 'helper/aiurl') and G['_side_module']('singlab').a_held(win): J({'ok': False, 'message': '3060 現在讓給唱歌實驗室'}); return True
     if name == 'helper/up':                                              # V1.3.94 🤝 幫手：收一塊 WAV（原始資料；密碼在 X-Pw）
         hdr = getattr(sock, '_hdr', {}) or {}
         if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
@@ -1098,6 +1101,8 @@ def route(win, sock, method, rest, q, body):
     if not _pw_ok(win, sock, d): return True
     if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
         _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''), {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win', 'sing')})); return True
+    if name == 'helper/labhold': s_ = d.get('sec'); _bg(win, sock, lambda: G['_side_module']('singlab').a_hold(win, s_)); return True   # V1.5.28 🎤 讓出顯示卡（要密碼）
+    if name == 'helper/labrun': _bg(win, sock, lambda: G['_side_module']('singlab').a_run(win, d)); return True                       # V1.5.28 🎤 安裝／啟動工人（要密碼）
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
         J(win._hlp_cap_set(d.get('cap'))); return True
     if name == 'jh/aitest':                                              # V1.4.38 🧪 最近幾場 YouTube 給 3060 的 AI 試跑（要密碼）

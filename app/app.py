@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.27"
+APP_VERSION = "1.5.28"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -22034,6 +22034,10 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         if len(parts)==1 and parts[0] in ('manifest.webmanifest','sw.js','icon-192.png','icon-512.png','apple-touch-icon.png'):
             self._web_pwa(sock,parts[0],q); return                # V0.5.32 phone app files (no secrets inside)
+        if parts[:4]==['api','pc','lab','w'] and str((getattr(sock,'_hdr',{}) or {}).get('x-lab-key','') or ''):   # V1.5.28 🎤 3060 的唱歌實驗室工人：用自己的鑰匙（只開 lab/w/ 這幾個，鑰匙在 singlab.route 裡比對）
+            try: _side_module('singlab').route(self,sock,method,'/'.join(parts[2:]),q,body,_side_module('webpc_api'))
+            except Exception as ex: self._phone_send(sock,'500 Internal Server Error',json.dumps({'ok':False,'err':f'{type(ex).__name__}: {ex}'[:200]},ensure_ascii=False),'application/json; charset=utf-8')
+            return
         base=None
         if parts and self._web_auth(sock,parts[0]): base='/'+parts[0]; parts=parts[1:]
         elif self._web_pw_set():                              # V0.5.29 fixed address + password login
@@ -46906,6 +46910,7 @@ exit /b 1
         import urllib.request
         b = self._hlp_base()
         if not b: raise RuntimeError('還沒設定幫手電腦的網址')
+        if time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0) and str(path).split('?')[0] in ('helper/up', 'helper/start', 'helper/aiurl'): raise RuntimeError('3060 現在讓給唱歌實驗室')   # V1.5.28
         h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
         if h['X-Pw']: h['X-TLM-PW'] = h['X-Pw']                                 # V1.4.21 幫手設了網頁密碼、網址沒帶代碼時：讀資料（GET）也要帶密碼，不然 401
         if raw is not None: body = raw; h['Content-Type'] = 'application/octet-stream'
@@ -46937,6 +46942,7 @@ exit /b 1
     def _hlp_ping(self, fresh=False):
         """幫手電腦在不在、能不能轉字幕（30 秒快取）. 回 info dict 或 None."""
         c = self.__dict__.get('_hlp_pc')
+        if not fresh and time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0): self.__dict__.setdefault('_hlp_s', {})['last_err'] = '3060 現在讓給唱歌實驗室'; return None   # V1.5.28 🎤 實驗室在用：當作 3060 不在
         if c and not fresh and time.time() - c[0] < 30: return c[1]
         t0_ = time.time()
         try: r = self._hlp_http('helper/info', timeout=5)
@@ -48049,6 +48055,10 @@ exit /b 1
         except Exception: pass
         try:
             if (self._jh_S() or {}).get('busy'): ks.add('jh')
+        except Exception: pass
+        try:                                                                    # V1.5.28 🎤 唱歌實驗室的工人在用顯示卡（它自己寫的小檔）
+            z = json.loads((self.SB_DIR.parent / 'TikLive' / 'singlab.json').read_text(encoding='utf-8'))
+            if z.get('busy') and time.time() - float(z.get('t') or 0) < 40: ks.add('ai')
         except Exception: pass
         return sorted(ks)
 
