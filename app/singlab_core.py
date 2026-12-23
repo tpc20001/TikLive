@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.0.1'
+CORE_VER = '1.1.0'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -33,17 +33,24 @@ MODELS = {
 
 # ---------------- 內建工作流（det：pitch 音高｜tagv 聽人聲｜tagm 聽整軌｜rhythm 字拖多長）----------------
 FLOWS = [
-    {'id': 'w1', 'nm': '📝 歌詞優先（不拆人聲，最省時間）', 'd': '整場直接聽成文字，看字拖多長、對不對得上歌詞。', 'sep': '', 'tagm': 'ced_mini', 'tagv': '', 'pitch': 0, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 0},
-    {'id': 'w2', 'nm': '🎚 拆人聲＋看音高', 'd': '拆出人聲，看音高有沒有停在一個音上。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': '', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
-    {'id': 'w3', 'nm': '🤖 拆人聲＋AI 聽人聲', 'd': '拆出人聲，AI 只聽人聲判斷是唱還是講。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 0, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
+    {'id': 'w1', 'old': 1, 'nm': '📝 歌詞優先（不拆人聲，最省時間）', 'd': '整場直接聽成文字，看字拖多長、對不對得上歌詞。', 'sep': '', 'tagm': 'ced_mini', 'tagv': '', 'pitch': 0, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 0},
+    {'id': 'w2', 'old': 1, 'nm': '🎚 拆人聲＋看音高', 'd': '拆出人聲，看音高有沒有停在一個音上。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': '', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
+    {'id': 'w3', 'old': 1, 'nm': '🤖 拆人聲＋AI 聽人聲', 'd': '拆出人聲，AI 只聽人聲判斷是唱還是講。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 0, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
     {'id': 'w4', 'nm': '🏆 三種一起看（音高＋AI＋字長）', 'd': '拆人聲後三個判斷投票，再對歌詞、比聲紋。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
-    {'id': 'w5', 'nm': '⚡ 先篩再細看', 'd': '先快速聽一遍丟掉純聊天，只拆可能有歌的部分。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
-    {'id': 'w6', 'nm': '💎 高品質拆人聲＋三種一起看', 'd': '用比較細的拆人聲模型，慢但人聲最乾淨。', 'sep': 'mdx_voc', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
-    {'id': 'w7', 'nm': '🎙 拆人聲＋Whisper 聽歌詞', 'd': '找到段落後用 TikLive 已裝的 Whisper 聽人聲，再對歌詞。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'whisper', 'whole': 0, 'lyr': 1, 'who': 0},
+    {'id': 'w5', 'old': 1, 'nm': '⚡ 先篩再細看', 'd': '先快速聽一遍丟掉純聊天，只拆可能有歌的部分。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
+    {'id': 'w6', 'old': 1, 'nm': '💎 高品質拆人聲＋三種一起看', 'd': '用比較細的拆人聲模型，慢但人聲最乾淨。', 'sep': 'mdx_voc', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
+    {'id': 'w7', 'old': 1, 'nm': '🎙 拆人聲＋Whisper 聽歌詞', 'd': '找到段落後用 TikLive 已裝的 Whisper 聽人聲，再對歌詞。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'whisper', 'whole': 0, 'lyr': 1, 'who': 0},
+    # 使用者 12/23：以「三種一起看」為核心的加速版（判斷方法一樣，做的方式不同）
+    {'id': 'f1', 'nm': '⚡1 三種同時做', 'd': '跟「三種一起看」完全一樣的判斷，只是音高、AI、歌詞同時跑，歌名也同時查。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f2', 'nm': '⚡2 歌詞改用顯示卡聽', 'd': '⚡1 再把聽歌詞從 CPU 換到顯示卡（第一次要下載 1 GB 的模型）。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f3', 'nm': '⚡3 先丟掉純聊天', 'd': '先快速聽一遍，純聊天的部分不拆人聲、也不聽歌詞。聊天越多越省。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f4', 'nm': '⚡4 聲音加速 1.5 倍', 'd': '聲音先加速 1.5 倍再拆人聲、聽歌詞，時間再換算回來。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
+    {'id': 'f5', 'nm': '⚡5 聲音加速 2 倍', 'd': '更快，但字會糊，歌名可能對不到。用來看加速到哪裡會開始不準。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 2.0},
+    {'id': 'f6', 'nm': '⚡6 全部加在一起', 'd': '先丟掉純聊天＋聲音加速 1.5 倍＋歌詞用顯示卡＋同時做。應該最快。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
 ]
 # 每一步的第一次估算（每 1 秒聲音要幾秒；RTX 3060 的粗估，跑過一次就換成實際的）；u：a＝整場長度，s＝唱歌的長度，n＝幾首
-STEP_NM = {'get': '拿聲音', 'pre': '快速篩選', 'sep': '拆人聲', 'pitch': '看音高', 'tagv': 'AI 聽人聲', 'tagm': 'AI 聽整軌', 'asr': '聽歌詞', 'seg': '切成一首一首', 'lyr': '查歌名、對歌詞時間', 'who': '比聲紋'}
-RATE0 = {'get': 0.004, 'pre': 0.004, 'sep:mdx_fast': 0.03, 'sep': 0.06, 'pitch': 0.003, 'tagv:ced_mini': 0.004, 'tagv': 0.008, 'tagm': 0.004, 'asr:sv_yue': 0.035, 'asr:sv_2024': 0.02, 'asr:whisper': 0.06, 'asr': 0.05, 'seg': 0.0002, 'lyr': 9.0, 'who': 0.25}
+STEP_NM = {'get': '拿聲音', 'pre': '快速篩選', 'sep': '拆人聲', 'pitch': '看音高', 'tagv': 'AI 聽人聲', 'tagm': 'AI 聽整軌', 'asr': '聽歌詞', 'par': '音高＋AI＋歌詞 同時做', 'seg': '切成一首一首', 'lyr': '查歌名、對歌詞時間', 'who': '比聲紋'}
+RATE0 = {'par': 0.02, 'get': 0.008, 'pre': 0.004, 'sep:mdx_fast': 0.03, 'sep': 0.06, 'pitch': 0.003, 'tagv:ced_mini': 0.004, 'tagv': 0.008, 'tagm': 0.004, 'asr:sv_yue': 0.035, 'asr:sv_2024': 0.02, 'asr:whisper': 0.06, 'asr': 0.05, 'seg': 0.0002, 'lyr': 9.0, 'who': 0.25}
 UNIT = {'lyr': 'n', 'who': 'n'}
 
 
@@ -51,7 +58,13 @@ def flow_steps(w):
     """這個工作流有哪幾步：[(步驟, 模型, 單位)]."""
     o = [('get', '', 'a')]
     if w.get('pre'): o.append(('pre', w['pre'], 'a'))
-    if w.get('sep'): o.append(('sep', w['sep'], 'f' if w.get('pre') else 'a'))
+    sp = f"@{w['spd']}" if w.get('spd') else ''
+    if w.get('sep'): o.append(('sep', w['sep'] + sp, 'f' if w.get('pre') else 'a'))
+    if w.get('par') and w.get('sep') and w.get('pitch') and w.get('tagv') and w.get('asr') and w.get('whole'):      # 三種判斷同時做：算一步
+        o.append(('par', f"{w['tagv']}+{w['asr']}{sp}", 'f' if w.get('pre') else 'a')); o.append(('seg', '', 'a'))
+        if w.get('lyr'): o.append(('lyr', 'x3', 'n'))
+        if w.get('who'): o.append(('who', 'campp', 'n'))
+        return o
     if w.get('pitch'): o.append(('pitch', '', 'f' if w.get('pre') else 'a'))
     if w.get('tagv') and w.get('sep'): o.append(('tagv', w['tagv'], 'f' if w.get('pre') else 'a'))
     if w.get('tagm'): o.append(('tagm', w['tagm'], 'a'))
@@ -92,7 +105,7 @@ def melfb(sr, nfft, nm, lo, hi, kaldi=False):
 def sig(x): return 1 / (1 + np.exp(-np.clip(x, -30, 30)))
 
 
-def make_sess(path, cpu=False):
+def make_sess(path, cpu=False, th=0):
     """開模型：先試顯示卡（DirectML），開不起來用 CPU. 回 (session, 裝置)."""
     import onnxruntime as ort
     av = ort.get_available_providers(); so = ort.SessionOptions(); so.log_severity_level = 3
@@ -103,18 +116,34 @@ def make_sess(path, cpu=False):
             s = ort.InferenceSession(path, so, providers=[gp, 'CPUExecutionProvider'])
             if s.get_providers()[0] == gp: return s, 'GPU'
         except Exception: pass
-    so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = max(1, min(12, (os.cpu_count() or 4) - 2))
+    so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = th or max(1, min(12, (os.cpu_count() or 4) - 2))
     return ort.InferenceSession(path, so, providers=['CPUExecutionProvider']), 'CPU'
 
 
 class Net:
     """跑模型；顯示卡跑到一半出錯就換 CPU 再跑一次（記下來，畫面會寫）."""
-    def __init__(s, path, cpu=False): s.path = path; s.s, s.dev = make_sess(path, cpu); s.meta = s.s.get_modelmeta().custom_metadata_map or {}; s.ins = [i.name for i in s.s.get_inputs()]
+    def __init__(s, path, cpu=False, th=0): s.path = path; s.s, s.dev = make_sess(path, cpu, th); s.meta = s.s.get_modelmeta().custom_metadata_map or {}; s.ins = [i.name for i in s.s.get_inputs()]
     def __call__(s, feed):
         try: return s.s.run(None, feed)[0]
         except Exception:
             if s.dev == 'CPU': raise
             s.s, s.dev = make_sess(s.path, True); return s.s.run(None, feed)[0]
+
+
+def pmap(fn, items, n):
+    """同時做 n 件，結果照原本順序；有一件出錯就停、把錯誤丟出來."""
+    items = list(items); o = [None] * len(items); it = iter(range(len(items))); lk = threading.Lock(); er = []
+    def run(w):
+        while not er:
+            with lk: i = next(it, None)
+            if i is None: return
+            try: o[i] = fn(w, items[i])
+            except BaseException as e: er.append(e); return
+    T = [threading.Thread(target=run, args=(w,), daemon=True) for w in range(max(1, min(n, len(items))))]
+    for t in T: t.start()
+    for t in T: t.join()
+    if er: raise er[0]
+    return o
 
 
 def wav_open(p, sr=16000):
@@ -159,8 +188,8 @@ class MDX:
         y = (y / s.env)[s.nh // 2:s.nh // 2 + s.chunk // 2]
         return y[s.trim // 2:-(s.trim // 2)], ie
 
-    def run(s, ff, src, out, dur, prog, ranges=None, bs=4):
-        """src → out（人聲 16k WAV）；回每 0.1 秒的 人聲／伴奏 音量（dB）. ranges：只拆這幾段（其他填靜音）."""
+    def run(s, ff, src, out, dur, prog, ranges=None, bs=4, spd=1.0):
+        """src → out（人聲 16k WAV）；回每 0.1 秒的 人聲／伴奏 音量（dB）. ranges：只拆這幾段（其他填靜音）. spd：聲音先加速幾倍（dur、ranges、out 都是加速後的時間）."""
         N = int(math.ceil(dur * 10)) + 20; EV = np.full(N, 1e-12); EI = np.full(N, 1e-12); norm = (s.nf * float((s.win ** 2).sum()) / 2) * 2
         o = subprocess.Popen([ff, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', '22050', '-ac', '1', '-i', 'pipe:0', '-ar', '16000', '-c:a', 'pcm_s16le', str(out)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
         done = 0.0; tot = sum(b - a for a, b in ranges) if ranges is not None else dur
@@ -169,7 +198,7 @@ class MDX:
             for ra, rb in (ranges if ranges is not None else [(0, dur + 5)]):
                 n0 = int(round(ra * 22050)) - pos
                 while n0 > 0: k = min(n0, 22050 * 30); o.stdin.write(np.zeros(k, np.float32).tobytes()); n0 -= k; pos += k
-                p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error'] + (['-ss', f'{ra:.3f}', '-t', f'{rb - ra:.3f}'] if ranges is not None else []) + ['-i', str(src), '-vn', '-ac', '2', '-ar', '44100', '-f', 'f32le', 'pipe:1'], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
+                p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error'] + (['-ss', f'{ra * spd:.3f}', '-t', f'{(rb - ra) * spd:.3f}'] if ranges is not None else []) + ['-i', str(src), '-vn'] + (['-af', f'atempo={spd}'] if spd != 1 else []) + [ '-ac', '2', '-ar', '44100', '-f', 'f32le', 'pipe:1'], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
                 Q1, Q2 = queue.Queue(6), queue.Queue(6); er = []
                 def put(q_, v):
                     while not er:
@@ -277,9 +306,9 @@ def sustain(F, C, en, thr=0.6, tol=0.45, mn=8):
 
 # ================= 語音辨識（SenseVoice：每個字都有時間） =================
 class SenseVoice:
-    def __init__(s, d, M):
+    def __init__(s, d, M, th=0):
         c = [M.get('pick')] if M.get('pick') else []; p = next((os.path.join(d, x) for x in c + ['model.int8.onnx', 'model.onnx'] if x and os.path.exists(os.path.join(d, x))), None)
-        s.net = Net(p, cpu=bool(M.get('cpu'))); m = s.net.meta; V = lambda k: np.array([float(x) for x in m[k].split(',')], np.float32); s.nm, s.iv = V('neg_mean'), V('inv_stddev'); s.tok = {}
+        s.net = Net(p, cpu=bool(M.get('cpu')), th=th); m = s.net.meta; V = lambda k: np.array([float(x) for x in m[k].split(',')], np.float32); s.nm, s.iv = V('neg_mean'), V('inv_stddev'); s.tok = {}
         with open(os.path.join(d, 'tokens.txt'), encoding='utf-8') as f:
             for l in f.read().splitlines():
                 if ' ' in l: a, b = l.rsplit(' ', 1); s.tok[int(b)] = a
@@ -293,6 +322,15 @@ class SenseVoice:
         """→ [(秒, 字, 信心)]."""
         if len(x) < 4800: return []
         f = s.feat(x); o = np.asarray(s.net({'x': f[None], 'x_length': np.array([len(f)], np.int32), 'language': np.array([0], np.int32), 'text_norm': np.array([15], np.int32)}))[0]
+        return s.dec(o)
+    def run_b(s, X, bs=4, pad=25):
+        """好幾段一起聽，補到一樣長（顯示卡大小固定才快）."""
+        F = [s.feat(x) if len(x) >= 4800 else None for x in X]; L = max([int(pad * 1000 / 60) + 2] + [len(f) for f in F if f is not None]); A = np.zeros((bs, L, 560), np.float32); n = np.full(bs, L, np.int32)
+        for i, f in enumerate(F):
+            if f is not None: A[i, :len(f)] = f; n[i] = len(f)
+        O = np.asarray(s.net({'x': A, 'x_length': n, 'language': np.zeros(bs, np.int32), 'text_norm': np.full(bs, 15, np.int32)}))
+        return [s.dec(O[i][:len(f) + 4]) if f is not None else [] for i, f in enumerate(F)]
+    def dec(s, o):
         k = o.argmax(-1); mx = o.max(-1, keepdims=True); p = 1 / np.exp(o - mx).sum(-1); r = []; pv = -1
         for i, t in enumerate(k.tolist()):
             if t != pv and t != 0 and i >= 4:
@@ -399,7 +437,7 @@ class Lyr:
     UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
     FZ = (('zh', 'z'), ('ch', 'c'), ('sh', 's'), ('ing', 'in'), ('eng', 'en'), ('ang', 'an'))
     def __init__(s, tab, lib, log=None):
-        s.log = log or (lambda *_: None); s.lib = lib; s.py = {}; s.t2s = {}; s.st = {}; s.last = {}; s.bad = {}
+        s.log = log or (lambda *_: None); s.lib = lib; s.py = {}; s.t2s = {}; s.st = {}; s.last = {}; s.bad = {}; s.lk = threading.Lock()
         for k, v in (tab or {}).get('py', {}).items():
             z = k
             for a, b in s.FZ: z = z.replace(a, b)
@@ -413,9 +451,9 @@ class Lyr:
     def simp(s, t): return ''.join(s.t2s.get(c, c) for c in str(t or ''))
 
     def http(s, src, url, data=None, h=None, js=False, tmo=12):
-        w = 0.35 - (time.time() - s.last.get(src, 0))
+        with s.lk: n = time.time(); w = max(0.0, s.last.get(src, 0) + 0.35 - n); s.last[src] = n + w                 # 同一個網站最多 0.35 秒一次（同時查好幾首也一樣）
         if w > 0: time.sleep(w)
-        s.last[src] = time.time(); H = {'User-Agent': s.UA, 'Accept': '*/*'}; H.update(h or {})
+        H = {'User-Agent': s.UA, 'Accept': '*/*'}; H.update(h or {})
         if js: data = json.dumps(data).encode(); H['Content-Type'] = 'application/json'
         elif data is not None: data = urllib.parse.urlencode(data).encode()
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=H), timeout=tmo) as r: return r.read().decode('utf-8', 'replace')
@@ -512,7 +550,7 @@ class Lyr:
             LY = s.lines(ly); r = s.align(A, LY); z = s.score(r)
             if r and (best is None or z > best[0]): best = (z, c, r, ly)
         own = {x for _, x in A}
-        for k, c in s.db.items():                                                            # 先對自己存過的歌
+        for k, c in list(s.db.items()):                                                            # 先對自己存過的歌
             if len(own & set(c.get('k') or [])) >= 0.35 * max(1, len(c.get('k') or [])): tryc(c, c['ly'])
         if not (best and s.good(best[2])):
             best = None; ph = []; cur = []                                                     # 一句一句（停 0.7 秒以上算換句）
@@ -539,7 +577,9 @@ class Lyr:
         z, c, r, ly = best; g = s.good(r)
         if g:
             k = c['src'] + c['id']
-            if k not in s.db: s.db[k] = {'src': c['src'], 'id': c['id'], 'nm': c['nm'], 'art': c['art'], 'd': c.get('d', 0), 'ly': ly, 'k': sorted({u for _, _, U in s.lines(ly) for u in U})}; jdump(s.lib, s.db)
+            with s.lk: new = k not in s.db
+            if new:
+              with s.lk: s.db[k] = {'src': c['src'], 'id': c['id'], 'nm': c['nm'], 'art': c['art'], 'd': c.get('d', 0), 'ly': ly, 'k': sorted({u for _, _, U in s.lines(ly) for u in U})}; jdump(s.lib, s.db)
         return {'nm': s.tw(c['nm']), 'art': s.tw(c['art']), 'n': r['n'], 'm': r['m'], 'r': round(r['r'], 2), 'off': r.get('off'), 'l0': r.get('l0'), 'l1': r.get('l1'), 'd': c.get('d') or 0, 'src': c['src'], 'ok': 2 if g else 1}
 
     def check(s):
@@ -621,13 +661,19 @@ class Runner:
         for k, q in enumerate(s.parts):
             src = q.get('path') or ''; mx = s.p('mix', q['i'], '16k.wav'); q['mix'] = mx; meta = jload(mx + '.json')
             if not src: src = s.p('src', q['i'], 'a.m4a'); q['path'] = src
+            if meta and int(meta.get('v') or 0) < 2 and s.get:                                    # V1.5.30 以前拿的：那時 1060 抽聲音卡住 → 時間不對，重拿一次
+                meta = None
+                for z in (src, mx):
+                    try: os.remove(z)
+                    except OSError: pass
             if meta and os.path.exists(mx) and os.path.exists(src): cs += meta['sec']; q['dur'] = meta['dur']; continue
             allc = False; t = time.time()
-            if not os.path.exists(src): s.get(q, src, lambda f, m: s.prog((k + f * 0.7) / len(s.parts), m))
+            ex = 0.0
+            if not os.path.exists(src): ex = float(s.get(q, src, lambda f, m: s.prog((k + f * 0.7) / len(s.parts), m)) or 0)      # ex：1060 早就抽好了 → 那次花的秒數也算進「單獨跑」
             subprocess.run([s.ff, '-y', '-hide_banner', '-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', mx], stdin=subprocess.DEVNULL, creationflags=NOWIN)
             if not os.path.exists(mx) or os.path.getsize(mx) < 40000: raise RuntimeError('聲音拿到了但是空的（影片沒有聲音？）')
-            q['dur'] = len(wav_mem(mx)) / 16000; jdump(mx + '.json', {'sec': time.time() - t, 'dur': q['dur']}); cs += time.time() - t; s.prog((k + 1) / len(s.parts), '拿聲音')
-        s.endstep(sum(q['dur'] for q in s.parts), cs if allc else None); tot = sum(q['dur'] for q in s.parts)
+            q['dur'] = len(wav_mem(mx)) / 16000; jdump(mx + '.json', {'sec': time.time() - t + ex, 'dur': q['dur'], 'v': 2}); cs += time.time() - t + ex; s.prog((k + 1) / len(s.parts), '拿聲音')
+        s.endstep(sum(q['dur'] for q in s.parts), cs if allc else None); s.tm[-1]['full'] = round(cs, 2); tot = sum(q['dur'] for q in s.parts)
         glob = lambda fill, hz: np.full(int(dur * hz) + 10, fill, np.float32)
         # ② 先篩：整軌快速聽，丟掉純聊天／沒聲音的部分
         rng = {q['i']: None for q in s.parts}; ftot = tot
@@ -643,16 +689,19 @@ class Runner:
         # ③ 拆人聲
         act = ie = ve = None
         if w.get('sep'):
-            m = s.step('sep'); mp = s.model(m); S = None; ve, ie = glob(-90, 10), glob(-90, 10); cs = 0.0; allc = True; acc = 0; tag = ('pre' + w['pre']) if w.get('pre') else ''; dv = ''
+            s.step('sep'); m = w['sep']; spd = float(w.get('spd') or 1); mp = s.model(m); S = None; ve, ie = glob(-90, 10), glob(-90, 10); cs = 0.0; allc = True; acc = 0; tag = (('pre' + w['pre']) if w.get('pre') else '') + (f'x{spd}' if spd != 1 else ''); dv = ''
             for q in s.parts:
-                v = s.p('voc', m, tag, q['i'], '16k.wav'); full = s.p('voc', m, '', q['i'], '16k.wav'); q['voc'] = v
+                v = s.p('voc', m, tag, q['i'], '16k.wav'); full = s.p('voc', m, '', q['i'], '16k.wav'); q['voc'] = v; fv = v[:-4] + '_fast.wav' if spd != 1 else v; q['fv'] = fv
                 if tag and os.path.exists(full + '.npz'): pass                                   # 有完整拆過的也不拿來用：這個工作流要量自己的時間
-                if os.path.exists(v + '.npz') and os.path.exists(v): z = np.load(v + '.npz'); EV, EI = z['v'], z['i']; cs += float(z['sec']); dv = str(z['dev'])
+                if os.path.exists(v + '.npz') and os.path.exists(v) and os.path.exists(fv): z = np.load(v + '.npz'); EV, EI = z['v'], z['i']; cs += float(z['sec']); dv = str(z['dev'])
                 else:
                     allc = False; t = time.time()
                     if S is None: S = MDX(mp, s.M.get(m) or MODELS[m])
                     R = rng[q['i']]; ql = sum(b - a for a, b in R) if R is not None else q['dur']
-                    EV, EI = S.run(s.ff, q['path'], v, q['dur'], lambda f, a=acc, d=ql: s.prog((a + f * d) / max(1, ftot), f'拆人聲（{S.net.dev}）'), R, bs=4 if S.net.dev == 'GPU' else 1)
+                    EV, EI = S.run(s.ff, q['path'], fv, q['dur'] / spd, lambda f, a=acc, d=ql: s.prog((a + f * d) / max(1, ftot), f'拆人聲（{S.net.dev}）'), [(a / spd, b / spd) for a, b in R] if R is not None else None, bs=4 if S.net.dev == 'GPU' else 1, spd=spd)
+                    if spd != 1:                                                      # 放慢回原本的速度給看音高、AI 用；聽歌詞直接用加速的
+                        subprocess.run([s.ff, '-y', '-hide_banner', '-loglevel', 'error', '-i', fv, '-af', f'atempo={1 / spd:.6f}', '-c:a', 'pcm_s16le', v], stdin=subprocess.DEVNULL, creationflags=NOWIN); g_ = np.arange(int(q['dur'] * 10) + 20) / 10
+                        EV, EI = (np.interp(g_, np.arange(len(e)) / 10 * spd, e).astype(np.float32) for e in (EV, EI))
                     np.savez(v + '.npz', v=EV, i=EI, sec=time.time() - t - s.t_dl, dev=S.net.dev); cs += time.time() - t; dv = S.net.dev
                 acc += (sum(b - a for a, b in rng[q['i']]) if rng[q['i']] is not None else q['dur']); a = int(q['a'] * 10); k = min(len(EV), len(ve) - a)
                 if k > 0: ve[a:a + k] = EV[:k]; ie[a:a + k] = EI[:k]
@@ -667,50 +716,71 @@ class Runner:
             if len(tt) == 0: return
             g = np.arange(int(q['dur'] * 2)) / 2; a = int(q['a'] * 2); y = np.interp(g, tt, v); k = min(len(y), len(arr) - a)
             if k > 0: arr[a:a + k] = y[:k]
-        # ④ 音高
-        if w.get('pitch'):
-            s.step('pitch'); P = np.full(n2, np.nan, np.float32); acc = 0
+        # ④⑤⑥ 三種判斷：看音高、AI 聽、聽成文字。平常一個一個做；「同時做」的工作流三個一起跑（音高、歌詞用 CPU，AI 用顯示卡，不會搶）
+        def f_pitch(pg):
+            P = np.full(n2, np.nan, np.float32); acc = 0
             for q in s.parts:
                 W = wav_mem(q[aud]); L = len(W) / 16000; NN = int(L * 50) + 60; V = np.zeros(NN); U = np.zeros(NN)
                 for c in np.arange(0, L, 60.0):
                     if rng[q['i']] is not None and not any(a < c + 60 and b > c for a, b in rng[q['i']]): continue
-                    F, C, en = pitch_track(f32(W, int(c * 16000), int((c + 60) * 16000) + 1024)); v, m = sustain(F, C, en); i = int(c * 50); V[i:i + len(v)] = v[:NN - i]; U[i:i + len(m)] = m[:NN - i]; s.prog((acc + c) / max(1, tot), '看音高')
+                    F, C, en = pitch_track(f32(W, int(c * 16000), int((c + 60) * 16000) + 1024)); v, m = sustain(F, C, en); i = int(c * 50); V[i:i + len(v)] = v[:NN - i]; U[i:i + len(m)] = m[:NN - i]; pg((acc + c) / max(1, tot), '看音高')
                 acc += q['dur']; cv, cu = np.concatenate([[0], np.cumsum(V)]), np.concatenate([[0], np.cumsum(U)]); g = np.arange(0, L, 0.5); a = np.clip(((g - 4) * 50).astype(int), 0, NN); b = np.clip(((g + 4) * 50).astype(int), 0, NN)
                 vv, uu = cv[b] - cv[a], cu[b] - cu[a]; r = uu / np.maximum(vv, 1); p_ = np.where(vv >= 40, sig((r - 0.31) * 16), np.nan); a = int(q['a'] * 2); k = min(len(p_), n2 - a)
                 if k > 0: P[a:a + k] = p_[:k]
-            dets.append((P, 1.2)); cur['pitch'] = P; s.endstep(ftot, None, 'CPU')
-        # ⑤ AI 聽人聲／整軌
-        for nm, au in (('tagv', 'voc'), ('tagm', 'mix')):
-            if not w.get(nm) or (nm == 'tagv' and not w.get('sep')): continue
-            m = s.step(nm); T = Tagger(s.model(m)); P = np.full(n2, np.nan, np.float32); acc = 0
+            pg(1, '看音高'); return P
+        def f_tag(nm, au, pg):
+            T = Tagger(s.model(w[nm])); P = np.full(n2, np.nan, np.float32); acc = 0
             for q in s.parts:
                 W = wav_mem(q[au]); aa = q['a']
                 fn = (lambda x, y, aa=aa: bool(act[int((x + aa) * 2):int((y + aa) * 2) + 1].any())) if act is not None and nm == 'tagv' else None
-                tt, sg, sp, mu = T.run(W, q['dur'], lambda f, a=acc, d=q['dur']: s.prog((a + f * d) / tot, STEP_NM[nm]), act=fn); acc += q['dur']
+                tt, sg, sp, mu = T.run(W, q['dur'], lambda f, a=acc, d=q['dur']: pg((a + f * d) / tot, STEP_NM[nm]), act=fn); acc += q['dur']
                 if nm == 'tagv': v = sig(3.2 * (2.2 * sg - sp + 0.30))
                 else: v = sig(3.2 * (3.0 * sg + 0.25 * mu - 1.3 * sp + 0.05))
                 lay(q, tt, v, P)
-            dets.append((P, 1.2 if nm == 'tagv' else 0.9)); cur[nm] = P; s.dev[nm] = T.net.dev; s.endstep(ftot if nm == 'tagv' else tot, None, T.net.dev); del T
-        # ⑥ 聽成文字（整場）
-        W_ = []; asr = None
-        def hear(ranges, unit, f0=0.0, f1=1.0):
-            nonlocal asr
-            mid = w['asr']; M = s.M.get(mid) or MODELS[mid]
-            if asr is None: asr = WhisperExe(s.wh.get('exe'), s.wh.get('model'), s.tmp) if M.get('ext') == 'whisper' else SenseVoice(s.model(mid), M)
-            out = []; mx = 240 if M.get('ext') else 25; al = sum(b - a for _, a, b in ranges); dn = 0
-            for q, a, b in ranges:
-                W = wav_mem(q[aud]); 
-                for x, y in chunks(W, a, b, mx):
-                    s.prog(f0 + (f1 - f0) * dn / max(1, al), f"聽歌詞（{getattr(asr, 'dev', '') or asr.net.dev}）"); z = f32(W, int(x * 16000), int(y * 16000)); dn += y - x
-                    if len(z) and np.sqrt((z ** 2).mean()) > 0.0015: out += [(round(q['a'] + x + t, 2), c, p_) for t, c, p_ in (fix_words(asr.run(z)))]
-            return sorted(out), al
-        if w.get('asr') and w.get('whole'):
-            s.step('asr'); R = []
+            s.dev[nm] = T.net.dev; pg(1, STEP_NM[nm]); return P
+        def hear(ranges, pg, par=0):
+            """聽這幾段 → [(秒, 字, 信心)]. par＝同時做：CPU 的開好幾份一起聽，顯示卡的一次聽 4 段；加速過的聲音聽完把時間換算回來."""
+            mid = w['asr']; M = s.M.get(mid) or MODELS[mid]; ext = bool(M.get('ext')); mp = None if ext else s.model(mid); sp = float(w.get('spd') or 1) if aud == 'voc' else 1.0; al = sum(b - a for _, a, b in ranges); dn = [0.0]; nc = os.cpu_count() or 4
+            K = [(q, x, y) for q, a, b in ranges for x, y in chunks(wav_mem(q[aud]), a, b, 240 if ext else 25 * sp)]; WM = {q['i']: wav_mem(q['fv'] if sp != 1 else q[aud]) for q, _, _ in ranges}
+            def snd(k): q, x, y = k; z = f32(WM[q['i']], int(x / sp * 16000), int(y / sp * 16000)); return z if len(z) and np.sqrt((z ** 2).mean()) > 0.0015 else z[:0]
+            if ext: A = [WhisperExe(s.wh.get('exe'), s.wh.get('model'), s.tmp)]; dv = A[0].dev
+            else:
+                n = max(1, min(4, nc // 4)) if par and M.get('cpu') else 1; A = [SenseVoice(mp, M, th=max(2, (nc - 2) // n) if n > 1 else 0) for _ in range(n)]; dv = A[0].net.dev
+            s.dev['asr'] = dv; bs = 4 if par and dv == 'GPU' and not ext else 1; J = [K[i:i + bs] for i in range(0, len(K), bs)]
+            def one(i, ks):
+                X = [snd(k) for k in ks]; r = A[i].run_b(X, bs) if bs > 1 else [A[i].run(X[0]) if len(X[0]) else []]; dn[0] += sum(k[2] - k[1] for k in ks); pg(dn[0] / max(1, al), f'聽歌詞（{dv}）')
+                return [(round(k[0]['a'] + k[1] + t * sp, 2), c, p_) for k, z in zip(ks, r) for t, c, p_ in fix_words(z)]
+            return sorted(x for r in pmap(one, J, len(A)) for x in r), al, dv
+        def whole_r():
+            R = []
             for q in s.parts:
                 if act is None: R.append((q, 0.0, q['dur'])); continue
                 a0 = int(q['a'] * 2); m = act[a0:a0 + int(q['dur'] * 2)]
                 for a, b in merge([(a / 2, b / 2) for a, b in runs(m)], 3.0): R.append((q, max(0.0, a - 0.5), min(q['dur'], b + 0.5)))
-            W_, al = hear(R, 'a'); P = rhythm(W_, n2, act is None); dets.append((P, 0.8)); cur['rhythm'] = P; dv = getattr(asr, 'dev', '') or asr.net.dev; s.dev['asr'] = dv; s.endstep(tot, None, dv)
+            return R
+        W_ = []; done3 = s.steps[s.k + 1][0] == 'par'
+        if done3:
+            s.step('par'); pr = {'pitch': 0.0, 'tagv': 0.0, 'asr': 0.0}; sec = {}; WT = {'pitch': 0.1, 'tagv': 0.25, 'asr': 0.65}; ab = []
+            for k_ in (w['tagv'], w['asr']): s.model(k_)                             # 要下載的先一個一個下載
+            def pg(nm):
+                def f(x, msg=''):
+                    if ab: raise Cancel()
+                    pr[nm] = x; s.prog(sum(WT[k] * v for k, v in pr.items()), '、'.join(z for k, z in (('pitch', '音高'), ('tagv', 'AI'), ('asr', '歌詞')) if pr[k] < 1) + ' 一起跑')
+                return f
+            def go(_, nm):
+                t = time.time()
+                try: r = f_pitch(pg(nm)) if nm == 'pitch' else f_tag(nm, 'voc', pg(nm)) if nm == 'tagv' else hear(whole_r(), pg(nm), 1)
+                except BaseException: ab.append(1); raise
+                pr[nm] = 1.0; sec[nm] = round(time.time() - t, 1); return r
+            t_dl = s.t_dl; Pp, Pt, (W_, al, dv) = pmap(go, ('pitch', 'tagv', 'asr'), 3); Pr = rhythm(W_, n2, False)
+            dets += [(Pp, 1.2), (Pt, 1.2), (Pr, 0.8)]; cur.update(pitch=Pp, tagv=Pt, rhythm=Pr); s.ctx['par'] = sec; s.endstep(ftot, None, f"{s.dev.get('tagv')}／{dv}")
+        else:
+            if w.get('pitch'): s.step('pitch'); P = f_pitch(s.prog); dets.append((P, 1.2)); cur['pitch'] = P; s.endstep(ftot, None, 'CPU')
+            for nm, au in (('tagv', 'voc'), ('tagm', 'mix')):
+                if not w.get(nm) or (nm == 'tagv' and not w.get('sep')): continue
+                s.step(nm); P = f_tag(nm, au, s.prog); dets.append((P, 1.2 if nm == 'tagv' else 0.9)); cur[nm] = P; s.endstep(ftot if nm == 'tagv' else tot, None, s.dev[nm])
+            if w.get('asr') and w.get('whole'):
+                s.step('asr'); W_, al, dv = hear(whole_r(), s.prog); P = rhythm(W_, n2, act is None); dets.append((P, 0.8)); cur['rhythm'] = P; s.endstep(tot, None, dv)
         # ⑦ 切成一首一首
         s.step('seg'); P = fuse(dets, act, n2) if dets else np.zeros(n2); G = cut_songs(P, act, ie, dur, o); s.endstep(tot)
         # ⑧ 只聽唱歌的段落
@@ -720,14 +790,18 @@ class Runner:
                 for q in s.parts:
                     a, b = max(g['a'] - 1, q['a']), min(g['b'] + 1, q['a'] + q['dur'])
                     if b - a > 2: R.append((q, a - q['a'], b - q['a']))
-            W_, al = hear(R, 's'); dv = (getattr(asr, 'dev', '') or asr.net.dev) if asr else ''; s.dev['asr'] = dv; s.endstep(max(1, al), None, dv)
-        asr = None
+            W_, al, dv = hear(R, s.prog) if R else ([], 0, ''); s.endstep(max(1, al), None, dv)
         # ⑨ 查歌名＋對時間（順便把黏在一起的兩首切開）
         if w.get('asr') and w.get('lyr'):
-            s.step('lyr'); L = s.lyrics(); todo = list(G); out = []; k = 0
+            s.step('lyr'); L = s.lyrics(); todo = list(G); out = []; k = 0; pre = {}
+            wds = lambda g: [x for x in W_ if g['v'] - 2 <= x[0] <= g['b'] + 1]
+            if done3 and G:                                                      # 同時查 3 首（同一個網站還是照規矩隔 0.35 秒）
+                c_ = [0]
+                def fd(_, g): ww = wds(g); r = L.find(ww) if ww else None; c_[0] += 1; s.prog(0.9 * c_[0] / len(G), f'查歌名 {c_[0]}/{len(G)}'); return (g['v'], g['b']), r
+                pre = dict(pmap(fd, G, 3))
             while todo:
-                g = todo.pop(0); k += 1; s.prog(k / (k + len(todo) + 1), f'查歌名 {k}/{k + len(todo)}'); ww = [x for x in W_ if g['v'] - 2 <= x[0] <= g['b'] + 1]
-                g['w'] = ww; f = L.find(ww) if ww else None; g['f'] = f
+                g = todo.pop(0); k += 1; s.prog(k / (k + len(todo) + 1), f'查歌名 {k}/{k + len(todo)}'); ww = wds(g); ky = (g['v'], g['b'])
+                g['w'] = ww; f = pre[ky] if ky in pre else (L.find(ww) if ww else None); g['f'] = f
                 if f and f['ok'] == 2 and f.get('off') is not None:
                     on = lambda a, b: float((P[int(max(0, a) * 2):int(max(0, b) * 2)] > 0.5).sum()) / 2
                     if g['b'] - f['l1'] > 55 and on(f['l1'] + 10, g['b']) > 32: h = dict(g); h.update(a=round(f['l1'] + 7, 1), v=round(f['l1'] + 10, 1)); g['b'] = round(f['l1'] + 7, 1); h.pop('f', 0); todo.insert(0, h)
@@ -743,7 +817,7 @@ class Runner:
             out.sort(key=lambda g: g['a']); G = []
             for g in out:                                                       # 同一首被切成兩段（時間差一樣）→ 併回去
                 h = G[-1] if G else None
-                if h and h.get('f') and g.get('f') and h['f']['nm'] == g['f']['nm'] and h['f'].get('off') is not None and g['f'].get('off') is not None and abs(h['f']['off'] - g['f']['off']) < 8: h['b'] = g['b']; h['w'] = h['w'] + g['w']; h['sg'] = round(h['sg'] + g['sg'], 1); continue
+                if h and h.get('f') and g.get('f') and h['f']['nm'] == g['f']['nm'] and (g['a'] - h['b'] < 4 or (h['f'].get('off') is not None and g['f'].get('off') is not None and abs(h['f']['off'] - g['f']['off']) < 8)): h['b'] = g['b']; h['w'] = h['w'] + g['w']; h['sg'] = round(h['sg'] + g['sg'], 1); continue
                 G.append(g)
             s.ctx['src'] = {k: v for k, v in L.bad.items() if v}; s.endstep(max(1, k))
         else:
@@ -883,12 +957,12 @@ def agent_main(ctx):
         except OSError: pass
     def get_audio(sid):
         def f(q, dst, prog):
-            t = time.time()
+            t = time.time(); wt = 0
             while True:
                 r = hub.req(f"aud?sid={sid}&i={q['i']}", tmo=30)
                 if r.get('ok'): break
                 if r.get('err'): raise RuntimeError(r['err'])
-                prog(0.02, r.get('msg') or '1060 在抽聲音'); time.sleep(1.5)
+                wt = 1; prog(0.02, r.get('msg') or '1060 在抽聲音'); time.sleep(0.7)
                 if time.time() - t > 3600: raise RuntimeError('等 1060 抽聲音等太久')
             tp = dst + '.part'
             if r.get('url'):
@@ -905,7 +979,7 @@ def agent_main(ctx):
                         if not b: break
                         o.write(b); g += len(b); prog(g / max(1, n), f'從 1060 拿聲音 {g / 1e6:.0f}／{n / 1e6:.0f} MB')
                     if n and g < n: raise RuntimeError('聲音傳到一半斷了')
-            os.replace(tp, dst)
+            os.replace(tp, dst); return 0 if wt else float(r.get('sec') or 0)
         return f
     def work(job):
         nonlocal tab
@@ -952,6 +1026,9 @@ def agent_main(ctx):
         if c.get('op') == 'lyr':
             if tab is None: tab = hub.req('tab', tmo=60)
             rep = {'lyr': Lyr(tab, os.path.join(data, 'lyrics.json'), log).check()}; continue
+        if c.get('op') == 'rmm' and not busy:                                     # 刪掉用不到的模型（只刪自己下載的資料夾）
+            for m in c.get('ids') or []:
+                if re.fullmatch(r'[\w\-]{1,40}', str(m)): shutil.rmtree(os.path.join(data, 'models', str(m)), ignore_errors=True); log('刪掉模型', m)
         if c.get('op') == 'clean': shutil.rmtree(os.path.join(data, 'cache'), ignore_errors=True); log('暫存清掉了')
         if not busy:
             if r.get('core') and r['core'] != ctx['sha']: return 'reload'

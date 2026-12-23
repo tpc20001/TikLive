@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.29"
+APP_VERSION = "1.5.30"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14069,6 +14069,7 @@ class MainWindow(QMainWindow):
             R = RM.get(nm)
             if R is None:
                 why = self._jh_why_not()
+                if not why and time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0) and self._hlp_cfg().get('jh', True) is not False: why = '3060 給唱歌實驗室用，等它用完'   # V1.5.30 不要改成這台自己看（會加重主程式）
                 if why: return 'wait'
                 self._jh_S()['cur'] = f'@{u} 💃 看動作 {nm}'
                 R = self._jh_scan_file(ff, files[nm], rate)

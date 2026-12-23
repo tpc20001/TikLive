@@ -68,6 +68,7 @@ def core(win=None):
 def flows(win):
     N = core()['ns']; c = cfg(win); F = [dict(f, sys=1) for f in N['FLOWS']] + [dict(f) for f in (c.get('flows') or [])]; od = c.get('order') or []
     F.sort(key=lambda f: od.index(f['id']) if f['id'] in od else 999)
+    if c.get('oldgone'): F = [f for f in F if not f.get('old')]
     for f in F: f['steps'] = [[a, b, u] for a, b, u in N['flow_steps'](f)]
     return F
 
@@ -80,6 +81,7 @@ def models(win):
 def rates(win):
     s = L(win)
     if 'rates' not in s: s['rates'] = jl(root(win) / 'rates.json', {}) or {}
+    if any(v > 0.15 for v in s['rates'].get('get') or []): s['rates']['get'] = [v for v in s['rates']['get'] if v <= 0.15]
     return s['rates']
 
 
@@ -181,12 +183,12 @@ def ff_of(win):
 def audio(win, sid, i):
     """3060 要這場第 i 支的聲音：把聲音軌照抄出來（不重新壓縮、不碰顯示卡），好了給檔案."""
     s = L(win); k = f'{int(sid)}_{int(i)}'; p = root(win) / 'aud' / f'{k}.m4a'
-    if p.exists() and p.stat().st_size > 20000: os.utime(p); return {'ok': True, 'mb': round(p.stat().st_size / 1e6, 1)}
+    if p.exists() and p.stat().st_size > 20000 and p.with_suffix('.json').exists(): os.utime(p); return {'ok': True, 'mb': round(p.stat().st_size / 1e6, 1), 'sec': jl(p.with_suffix('.json'), {}).get('sec', 0)}
     x = s['aud'].get(k)
     if x and x.get('err') and time.time() - x['t'] < 60: return {'err': x['err']}
     if x and not x.get('err') and x['th'].is_alive(): return {'wait': 1, 'msg': x['msg'] + (f" {min(99, 100 * (time.time() - x['t']) / x['d']):.0f}%" if x.get('d') else '')}
     if x and x.get('url'): return {'ok': True, 'url': x.pop('url')}
-    x = s['aud'][k] = {'t': time.time(), 'msg': '1060 慢慢抽聲音（不吵錄影）'}
+    x = s['aud'][k] = {'t': time.time(), 'msg': '1060 在抽聲音'}
     def run():
         try:
             g = G(win)
@@ -198,18 +200,19 @@ def audio(win, sid, i):
                 r = subprocess.run([str(y), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', 'ba[ext=m4a]/18/b', '-j', q[1]], capture_output=True, text=True, errors='replace', timeout=180, **g['_no_window_kwargs'](idle=True)); J = json.loads((r.stdout or '').strip().splitlines()[-1])
                 if not J.get('url'): raise RuntimeError('YouTube 沒有給聲音網址')
                 x['url'] = J['url']; return
-            f = Path(win._web_replay_files(int(sid))[1][pt['f']]['path']); ff = ff_of(win); cut = ['-ss', str(pt['off']), '-t', str(pt['dur'])] if 'off' in pt else []; rr = []
-            try:
-                if ff and win._ff_has_readrate(ff) and not win._is_ssd_path(f): rr = ['-readrate', '60']; x['d'] = float(pt['dur'] or 0) / 60       # 錄影的硬碟：限速讀，不跟錄影搶（3 小時的直播約 3 分鐘）
-            except Exception: pass
+            f = Path(win._web_replay_files(int(sid))[1][pt['f']]['path']); ff = ff_of(win); cut = ['-ss', str(pt['off']), '-t', str(pt['dur'])] if 'off' in pt else []; t0 = time.time()     # V1.5.30 不用 -readrate：新版 FFmpeg 設 60 倍速實際只有 1.3～2 倍（12/23 半小時的聲音抽了 23 分鐘就是它）；連續讀半小時只要幾秒
             if not ff: raise RuntimeError('1060 沒有 FFmpeg')
             tp = p.with_suffix('.part'); d = root(win) / 'aud'; tot = 0
             for z in sorted(d.glob('*.m4a'), key=lambda z: z.stat().st_mtime, reverse=True):      # 只留最近 4 GB
                 tot += z.stat().st_size
                 if tot > 4e9: z.unlink()
             for cp in (['-c:a', 'copy'], ['-c:a', 'aac', '-b:a', '128k']):
-                r = subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + rr + cut + ['-i', str(f), '-map', '0:a:0', '-vn'] + cp + ['-f', 'mp4', str(tp)], capture_output=True, timeout=7200, **g['_no_window_kwargs'](idle=True))
-                if r.returncode == 0 and tp.exists() and tp.stat().st_size > 20000: os.replace(tp, p); return
+                r = subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + cut + ['-i', str(f), '-map', '0:a:0', '-vn'] + cp + ['-f', 'mp4', str(tp)], capture_output=True, timeout=3600, **g['_no_window_kwargs'](low_priority=True))
+                if r.returncode == 0 and tp.exists() and tp.stat().st_size > 20000:
+                    os.replace(tp, p); sc = round(time.time() - t0, 1); js(p.with_suffix('.json'), {'sec': sc})
+                    try: win._wd_log(f"🎤 唱歌實驗室 #{sid} 抽聲音 {pt['dur'] / 60:.0f} 分鐘 → {p.stat().st_size / 1e6:.0f} MB，花 {sc} 秒（{f.drive or f.parent}）")
+                    except Exception: pass
+                    return
             raise RuntimeError('抽不出聲音：' + (r.stderr or b'').decode('utf-8', 'replace')[-120:])
         except Exception as e: x['err'] = f'{e}'[:200]; x['t'] = time.time()
     x['th'] = threading.Thread(target=run, name='TikLiveLabAud', daemon=True); x['th'].start(); return {'wait': 1, 'msg': x['msg']}
@@ -268,7 +271,10 @@ def results(win, sid, rg=None):
     cons = []                                                                   # 過半數方法都找到的歌（還沒聽過之前，先拿它當答案）
     for w, g in alls:
         if not any(same(g, c) for c in cons) and len({x for x, h in alls if same(g, h)}) * 2 > nf: cons.append(g)
+    gt = [float(x['full']) for r in out for x in r['tm'] if x['s'] == 'get' and tuple(int(z) for z in (r.get('ver') or '0').split('.')) >= (1, 1, 0)]
     for r in out:
+        for x in r['tm']:                                                       # 以前那次卡住的「拿聲音」：換成修好以後量到的（還沒量就用半小時 10 秒估），不然沒辦法比
+            if x['s'] == 'get' and tuple(int(z) for z in (r.get('ver') or '0').split('.')) < (1, 1, 0): x['full'] = gt[-1] if gt else round(0.006 * float(x.get('n') or 0), 1)
         S = r['songs']; hit = 0; miss = 0; bad = 0
         for g in S:
             g['fb'] = 1 if any(same(g, y) for y in yes) else (-1 if any(same(g, y) for y in no) else 0); g['ag'] = len({w for w, h in alls if w != r['wf'] and same(g, h)})   # 有幾種別的方法也找到這一首
@@ -375,7 +381,7 @@ def finish(win, d):
                 for k in ('a', 'b', 'v', 'off'):
                     if g.get(k) is not None: g[k] = round(g[k] + rg[0], 1)
                 g['b'] = min(g['b'], rg[1]); g['tx'] = [[round(t + rg[0], 1), x] for t, x in g.get('tx') or []]
-        r = {'run': run, 'rg': rg, 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'w': j['wf'], 't': round(time.time()), 'ok': bool(d.get('ok')), 'err': str(d.get('err') or '')[:300], 'sec': res.get('sec') or round(sum(x['sec'] for x in tm), 1), 'est': round(e, 1), 'dur': res.get('dur') or j['dur'], 'aud': res.get('aud') or 0, 'n': len(res.get('songs') or []), 'ver': res.get('ver', '')}
+        r = {'run': run, 'old': int(bool(j['wf'].get('old'))), 'rg': rg, 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'w': j['wf'], 't': round(time.time()), 'ok': bool(d.get('ok')), 'err': str(d.get('err') or '')[:300], 'sec': res.get('sec') or round(sum(x['sec'] for x in tm), 1), 'est': round(e, 1), 'dur': res.get('dur') or j['dur'], 'aud': res.get('aud') or 0, 'n': len(res.get('songs') or []), 'ver': res.get('ver', '')}
         if d.get('stopped'): s['msg'] = f"停掉了：{j['wf']['nm']}"
         else:
             if not r['ok']: r['tm'] = tm
@@ -386,7 +392,8 @@ def finish(win, d):
             kp = (res.get('ctx') or {}).get('keep')
             if kp: rates(win).setdefault('_keep', []).append(kp); rates(win)['_keep'] = rates(win)['_keep'][-20:]
             if tm: learn(win, tm, r['aud'] or r['dur'], res.get('songs') if r['ok'] else None)
-            try: win._wd_log(f"🎤 唱歌實驗室 #{j['sid']} {s['msg']}")
+            d1 = '、'.join(f"{core()['ns']['STEP_NM'].get(x['s'], x['s'])} {x['sec']:.0f}{'（用之前的）' if x.get('c') else ''}{'/' + x['dev'] if x.get('dev') else ''}" for x in tm); d2 = (res.get('ctx') or {}).get('par')
+            try: win._wd_log(f"🎤 唱歌實驗室 #{j['sid']} {s['msg']}｜{d1}" + (f"｜同時做 {d2}" if d2 else ''))
             except Exception: pass
         if not s['q']: s['hold'] = min(s['hold'], time.time() + 25)
     return {'ok': True}
@@ -573,17 +580,34 @@ def feedback(win, d):
     js(root(win) / 'fb.json', fbk(win)); return {'ok': True, 'message': '記下來了'}
 
 
+def flow_models(f): return {f.get(k) for k in ('sep', 'pre', 'tagv', 'tagm', 'asr') if f.get(k)} | ({'campp'} if f.get('who') else set())
+
+
+def unused(win):
+    """只有收起來的舊工作流在用、現在的都用不到的模型（TikLive 自己的 Whisper 不算，那是轉字幕在用的）."""
+    F = [dict(f) for f in core()['ns']['FLOWS']] + [dict(f) for f in cfg(win).get('flows') or []]; keep = set().union(*[flow_models(f) for f in F if not f.get('old')]); M = models(win); h = (L(win)['ag'] or {}).get('models') or []
+    return [{'id': m, 'nm': M.get(m, {}).get('nm', m), 'mb': M.get(m, {}).get('mb', 0)} for m in h if m not in keep and not M.get(m, {}).get('own')]
+
+
 def flow_set(win, d):
     c = cfg(win); op = d.get('op'); N = core()['ns']; M = models(win)
+    if op == 'purge':
+        s = L(win); u = unused(win)
+        if s['cur'] or s['q']: return {'ok': False, 'message': '還在跑，跑完再刪'}
+        if u and time.time() - s['agt'] > 25: return {'ok': False, 'message': '3060 沒連上，先啟動才刪得到模型'}
+        if u: s['cmd'] = {'op': 'rmm', 'ids': [x['id'] for x in u]}
+        c['oldgone'] = 1; cfg_save(win); return {'ok': True, 'message': '舊的工作流拿掉了' + (f"，3060 上的模型一起刪：{'、'.join(x['nm'] for x in u)}（{sum(x['mb'] for x in u)} MB）" if u else '；沒有只給它們用的模型要刪')}
+    if op == 'oldback': c['oldgone'] = 0; cfg_save(win); return {'ok': True, 'message': '舊的工作流叫回來了（模型用到時會自己再下載）'}
     if op == 'order': c['order'] = [str(x)[:20] for x in d.get('ids') or []][:200]; cfg_save(win); return {'ok': True}
     if op == 'del': c['flows'] = [f for f in c.get('flows') or [] if f['id'] != d.get('id')]; cfg_save(win); return {'ok': True, 'message': '刪掉了（以前的結果還在）'}
-    f = d.get('f') or {}; g = {'id': str(f.get('id') or '')[:20], 'nm': str(f.get('nm') or '').strip()[:40] or '我的工作流', 'd': str(f.get('d') or '')[:120]}
+    f = d.get('f') or {}; g = {'par': int(bool(f.get('par'))), 'spd': (float(f['spd']) if str(f.get('spd') or '') in ('1.25', '1.5', '1.75', '2', '2.0') else 0), 'id': str(f.get('id') or '')[:20], 'nm': str(f.get('nm') or '').strip()[:40] or '我的工作流', 'd': str(f.get('d') or '')[:120]}
     for k, kd in (('sep', 'sep'), ('pre', 'tag'), ('tagv', 'tag'), ('tagm', 'tag'), ('asr', 'asr')):
         v = str(f.get(k) or ''); g[k] = v if v in M and M[v]['kind'] == kd else ''
     for k in ('pitch', 'whole', 'lyr', 'who'): g[k] = int(bool(f.get(k)))
     if not g['sep']: g['tagv'] = ''
     if not (g['pitch'] or g['tagv'] or g['tagm'] or (g['asr'] and g['whole'])): return {'ok': False, 'message': '至少要選一種判斷（音高、AI 聽、或整場聽歌詞）'}
-    if g['id'].startswith('w') or not g['id']: g['id'] = 'u' + os.urandom(3).hex()
+    if not g['sep']: g['spd'] = 0
+    if not g['id'].startswith('u'): g['id'] = 'u' + os.urandom(3).hex()
     c['flows'] = [x for x in c.get('flows') or [] if x['id'] != g['id']] + [g]; cfg_save(win); return {'ok': True, 'message': '存好了', 'id': g['id']}
 
 
@@ -629,7 +653,7 @@ def route(win, sock, method, name, q, body, A):
     if method == 'GET':
         if n == 'page': win._phone_send(sock, '200 OK', (HERE / 'singlab_page.py').read_text(encoding='utf-8').split("HTML = r'''", 1)[1].rsplit("'''", 1)[0]); return True
         if n == 'state': J(state(win)); return True
-        if n == 'flows': bg(lambda: {'ok': True, 'F': flows(win), 'M': models(win), 'S': core()['ns']['STEP_NM'], 'ck': cfg(win).get('ck') or []}); return True
+        if n == 'flows': bg(lambda: {'ok': True, 'F': flows(win), 'M': models(win), 'S': core()['ns']['STEP_NM'], 'ck': cfg(win).get('ck') or [], 'un': unused(win), 'gone': bool(cfg(win).get('oldgone'))}); return True
         if n == 'est': d_ = float(q.get('dur') or 3600); bg(lambda: {'ok': True, 'E': {f['id']: est(win, f, d_) for f in flows(win)}}); return True
         if n == 'hosts': bg(lambda: hosts(win)); return True
         if n == 'sess': u = str(q.get('u') or ''); bg(lambda: sess(win, u)); return True
