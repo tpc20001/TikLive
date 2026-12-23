@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.33"
+APP_VERSION = "1.5.34"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -47202,7 +47202,7 @@ exit /b 1
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
                         if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
-                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
+                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else ''}")   # V1.5.31 看得到慢在哪
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -48629,12 +48629,25 @@ exit /b 1
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
                     except Exception: es = None
+                y = None; t_ai = time.time()
+                if str(x.get('ai') or '') == '1' and self._ai_exe():            # V1.5.34 🤖 AI 跟看動作同時做（以前看完動作才開始）
+                    y = {'cancel': False, 'sing': x.get('sing')}
+                    def ai_run_(y=y):
+                        try: y['r'] = self._hlp_ai_scan(y, mp4, ff, auto=True, dur=float(x.get('dur') or 0))
+                        except Exception as e_: y['ai_err'] = str(e_)[:160]
+                        y['secs'] = round(time.time() - t_ai)
+                    yt = threading.Thread(target=ai_run_, name='TikLiveHlpAi', daemon=True); yt.start()
                 R = self._jh_scan_file(ff, mp4, 0, helper=lambda ts=0: (self._hlp_jh_prog(x, ts), self._hlp_cap_wait(), bool(x.get('cancel')))[2])   # V1.4.13 超過你設的上限就慢下來
-                if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
-                x['tsp']['s'] = round(time.time() - x['t1']); t_ai = time.time()
+                if R is None:
+                    if y: y['cancel'] = True; yt.join(20)
+                    x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
+                x['tsp']['s'] = round(time.time() - x['t1'])
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
-                if str(x.get('ai') or '') == '1' and self._ai_exe() and not x.get('cancel'):   # V1.4.35 🤖 同一支影片接著給 AI 看（找人、姿勢、CLIP、節拍）
-                    x['ai_res'] = self._hlp_ai_scan(x, mp4, ff, auto=True, dur=float(x.get('dur') or 0)); x['tsp']['a'] = round(time.time() - t_ai)
+                if y:                                                           # V1.4.35 🤖 同一支影片給 AI 看（找人、姿勢、CLIP、節拍）
+                    while yt.is_alive():
+                        x['pct'] = y.get('pct', 0); x['step'] = y.get('step') or '🤖 AI'; y['cancel'] = bool(x.get('cancel')); yt.join(1)
+                    x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
+                    if y.get('ai_err'): x['ai_err'] = y['ai_err']
                 x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
@@ -48771,6 +48784,17 @@ exit /b 1
         threading.Thread(target=run, name='TikLiveAiInst', daemon=True).start()
         return {'ok': True, 'message': '開始下載 AI 判斷元件（約 400 MB，只要下載一次）'}
 
+    def _ai_fast_exe(self):
+        """V1.5.34 (執行檔, app/aicore.py)：用這台已經有的 tlm_sing 執行環境跑加速版（不用重新下載 1.2 GB）；沒有、或連續 3 次跑不起來 → None＝用原本的 tlm_ai."""
+        try:
+            if int(self.__dict__.get('_ai_fast_bad') or 0) >= 3: return None
+            core = Path(__file__).resolve().parent / 'aicore.py'; e0 = _side_module('singlab').a_exe(self)
+            if not e0 or not core.exists(): return None
+            e1 = e0.with_name('tlm_aifast' + e0.suffix)                         # 換一個名字：唱歌工人是用檔名看有沒有在跑的，不要混在一起
+            if not e1.exists() or e1.stat().st_size != e0.stat().st_size: shutil.copy2(e0, e1)
+            return e1, core
+        except Exception: return None
+
     def _hlp_ai_scan(self, x, src, ff, win='', auto=True, thumbs='', dur=0):
         """叫 tlm_ai 看一支影片（或 YouTube 網址）；超過效能上限、ComfyUI 在跑、玩遊戲 → 叫它暫停；取消 → 叫它停. 回結果 dict 或 None."""
         ex = self._ai_exe()
@@ -48787,6 +48811,8 @@ exit /b 1
             except Exception: vv_ = (0,)
             if vv_ >= (1, 0, 4): cmd += ['--sing']
         kw = _no_window_kwargs(low_priority=True)                               # 比一般低一點（但不是最低：要餵顯示卡）
+        fast = None if x.get('_noai_fast') else self._ai_fast_exe()             # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
+        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]))); cmd = [str(fast[0]), 'test', str(fast[1])]
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
@@ -48813,8 +48839,13 @@ exit /b 1
             if p.returncode != 0:
                 try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')[-300:]
                 except Exception: er = ''
+                if fast and not x.get('cancel') and not _app_closing():
+                    self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1
+                    try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')
+                    except Exception: pass
+                    return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
                 x['ai_err'] = f'AI 沒跑完（{p.returncode}）{er}'[:200]; return None
-            try: return json.loads(out.read_text(encoding='utf-8'))
+            try: r_ = json.loads(out.read_text(encoding='utf-8')); x['ai_secs'] = r_.get('secs'); x['ai_fast'] = 1 if r_.get('fast') else 0; return r_
             except Exception as e_: x['ai_err'] = f'AI 結果讀不到：{e_}'[:160]; return None
         finally:
             try: p.kill()

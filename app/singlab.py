@@ -585,7 +585,9 @@ def a_run(win, d):
                     if m.startswith('/') or '..' in m.replace('\\', '/').split('/'): raise RuntimeError('壓縮檔內容怪怪的，不解')
                 z.extractall(nd)
             zp.unlink()
-            if a_alive(): subprocess.run(['taskkill', '/F', '/IM', 'tlm_sing.exe'], capture_output=True, timeout=30, creationflags=0x08000000); time.sleep(1.5)
+            for nm in ('tlm_sing.exe', 'tlm_aifast.exe'):
+                if os.name == 'nt': subprocess.run(['taskkill', '/F', '/IM', nm], capture_output=True, timeout=30, creationflags=0x08000000)
+            time.sleep(1.5)
             shutil.rmtree(D / 'tlm_sing', ignore_errors=True); os.replace(nd / 'tlm_sing', D / 'tlm_sing'); shutil.rmtree(nd, ignore_errors=True); (D / 'tlm_sing' / 'ver.txt').write_text(v)
             s.update(msg=launch(), inst='ok', pct=100)
         except Exception as e: s.update(msg=f'沒裝成：{e}'[:200], inst='err')
