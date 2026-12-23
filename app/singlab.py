@@ -65,11 +65,23 @@ def core(win=None):
     return _CORE
 
 
+def fno(win):
+    """工作流編號（使用者 12/23：之後報號碼）：內建照加進來的先後 01、02…，自己組的接在後面；編號固定不變."""
+    c = cfg(win); N = {f['id']: i + 1 for i, f in enumerate(core()['ns']['FLOWS'])}; U = c.setdefault('uno', {})
+    for f in c.get('flows') or []:
+        if f['id'] not in U: U[f['id']] = max([50] + list(U.values())) + 1; cfg_save(win)        # 自己組的從 51 開始：以後內建再加也不會撞號
+    N.update(U); return {k: f'{v:02d}' for k, v in N.items()}
+
+
+def fnm(win, i, nm=''):
+    f = next((x for x in core()['ns']['FLOWS'] if x['id'] == i), None) or next((x for x in cfg(win).get('flows') or [] if x['id'] == i), None); return (fno(win).get(i, '') + ' ' + ((f or {}).get('nm') or nm or '')).strip()
+
+
 def flows(win):
     N = core()['ns']; c = cfg(win); F = [dict(f, sys=1) for f in N['FLOWS']] + [dict(f) for f in (c.get('flows') or [])]; od = c.get('order') or []
     F.sort(key=lambda f: od.index(f['id']) if f['id'] in od else 999)
-    if c.get('oldgone'): F = [f for f in F if not f.get('old')]
-    for f in F: f['steps'] = [[a, b, u] for a, b, u in N['flow_steps'](f)]
+    NO = fno(win)
+    for f in F: f['no'] = NO.get(f['id'], ''); f['steps'] = [[a, b, u] for a, b, u in N['flow_steps'](f)]
     return F
 
 
@@ -188,7 +200,7 @@ def audio(win, sid, i):
     if x and x.get('err') and time.time() - x['t'] < 60: return {'err': x['err']}
     if x and not x.get('err') and x['th'].is_alive(): return {'wait': 1, 'msg': x['msg'] + (f" {min(99, 100 * (time.time() - x['t']) / x['d']):.0f}%" if x.get('d') else '')}
     if x and x.get('url'): return {'ok': True, 'url': x.pop('url')}
-    x = s['aud'][k] = {'t': time.time(), 'msg': '1060 在抽聲音'}
+    x = s['aud'][k] = {'t': time.time(), 'msg': '1060 在抽聲音', 'auto': bool(s['cur'] and s['cur']['job'].get('auto') and int(s['cur']['job']['sid']) == int(sid))}
     def run():
         try:
             g = G(win)
@@ -207,7 +219,9 @@ def audio(win, sid, i):
                 tot += z.stat().st_size
                 if tot > 4e9: z.unlink()
             for cp in (['-c:a', 'copy'], ['-c:a', 'aac', '-b:a', '128k']):
-                r = subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + cut + ['-i', str(f), '-map', '0:a:0', '-vn'] + cp + ['-f', 'mp4', str(tp)], capture_output=True, timeout=3600, **g['_no_window_kwargs'](low_priority=True))
+                cm = [str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + cut + ['-i', str(f), '-map', '0:a:0', '-vn'] + cp + ['-f', 'mp4', str(tp)]
+                if x.get('auto'): r = g['_run_low_io'](cm, timeout=3500, stderr=subprocess.PIPE, governed=not win._is_ssd_path(f), **g['_no_window_kwargs'](idle=True))      # 自動的：硬碟最低優先權、硬碟很忙就暫停，監看和錄影先用
+                else: r = subprocess.run(cm, capture_output=True, timeout=3600, **g['_no_window_kwargs'](low_priority=True))
                 if r.returncode == 0 and tp.exists() and tp.stat().st_size > 20000:
                     os.replace(tp, p); sc = round(time.time() - t0, 1); js(p.with_suffix('.json'), {'sec': sc})
                     try: win._wd_log(f"🎤 唱歌實驗室 #{sid} 抽聲音 {pt['dur'] / 60:.0f} 分鐘 → {p.stat().st_size / 1e6:.0f} MB，花 {sc} 秒（{f.drive or f.parent}）")
@@ -263,7 +277,7 @@ def results(win, sid, rg=None):
         if r['sid'] == sid and rec_rg(r) == rg: R[r['wf']] = r
     FB = fbk(win).get(str(sid)) or {}; out = []; yes = []; no = []
     for r in R.values():
-        d = jl(root(win) / 'runs' / f"{r['run']}.json", {}) or {}; S = d.get('songs') or []; out.append(dict(r, songs=S, cur=d.get('cur'), hz=d.get('hz'), tm=d.get('tm') or r.get('tm') or [], ctx=d.get('ctx'), dev=d.get('dev')))
+        d = jl(root(win) / 'runs' / f"{r['run']}.json", {}) or {}; S = d.get('songs') or []; out.append(dict(r, nm=fnm(win, r['wf'], r.get('nm')), old=int(bool((F.get(r['wf']) or {}).get('old'))), songs=S, cur=d.get('cur'), hz=d.get('hz'), tm=d.get('tm') or r.get('tm') or [], ctx=d.get('ctx'), dev=d.get('dev')))
     V = [x for x in FB.get('v') or [] if not rg or (x['b'] > rg[0] + 20 and x['a'] < rg[1] - 20)]      # 只測一段：只看這一段裡你按過的
     for x in V: (yes if x['v'] > 0 else no).append(x)            # 你按過 👍（真的在唱）／👎（不是）的時間；補標「這裡漏了」也算 👍
     alls = [(r['wf'], g) for r in out for g in r['songs'] if r.get('ok')]
@@ -349,6 +363,7 @@ def start(win, d):
     with s['lk']:
         for f in W:
             if any(j['sid'] == sid and j['wf']['id'] == f['id'] and rec_rg(j) == rg for j in s['q'] + ([s['cur']['job']] if s['cur'] else [])): continue
+            if s['cur'] and s['cur']['job'].get('auto'): s['cur']['stop'] = 1       # 手動測試優先：自動的先讓（之後會重做）
             s['q'].append({'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': sid, 'u': r[0][0], 'wf': {k: v for k, v in f.items() if k != 'sys'}, 'parts': [{k: v for k, v in p.items() if k != 'yt'} for p in P], 'dur': round(dur + (2 if rg else 60), 1), 'rg': rg, 'o': {'min': int(d.get('min') or 40), 'gap': 45}, 'est': est(win, f, dur), 't': round(time.time())}); n += 1
         q_save(win)
     hold_on(win)
@@ -374,7 +389,9 @@ def finish(win, d):
         c = s['cur']; j = c['job'] if c and c['job']['run'] == run else None
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
         if j is None: return {'ok': True}
-        s['cur'] = None; q_save(win); res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
+        s['cur'] = None; q_save(win)
+        if j.get('auto'): auto_finish(win, j, d); return {'ok': True}
+        res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
         rg = rec_rg(j)
         if rg:
             for g in res.get('songs') or []:
@@ -388,7 +405,7 @@ def finish(win, d):
             old = [x for x in index(win) if x['sid'] == j['sid'] and x['wf'] == j['wf']['id'] and rec_rg(x) == rg]
             for x in old[:-2]: index(win).remove(x); (root(win) / 'runs' / f"{x['run']}.json").unlink(missing_ok=True)                 # 同一場同一種留最近 3 次
             if res: js(root(win) / 'runs' / f'{run}.json', res)
-            index(win).append(r); idx_save(win); s['msg'] = f"{j['wf']['nm']}：" + (f"{r['n']} 首，花 {r['sec'] / 60:.1f} 分鐘（估 {e / 60:.1f}）" if r['ok'] else '✖ ' + r['err'])
+            index(win).append(r); idx_save(win); s['msg'] = f"{fnm(win, j['wf']['id'], j['wf']['nm'])}：" + (f"{r['n']} 首，花 {r['sec'] / 60:.1f} 分鐘（估 {e / 60:.1f}）" if r['ok'] else '✖ ' + r['err'])
             kp = (res.get('ctx') or {}).get('keep')
             if kp: rates(win).setdefault('_keep', []).append(kp); rates(win)['_keep'] = rates(win)['_keep'][-20:]
             if tm: learn(win, tm, r['aud'] or r['dur'], res.get('songs') if r['ok'] else None)
@@ -411,6 +428,7 @@ def poll(win, d):
         st = d.get('st') or {}; s['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh', 'log')}; s['ag']['st'] = st; s['agt'] = now
         if d.get('lyr'): s['lyr'] = {'t': round(now), 'L': d['lyr']}
         o = {'ok': True, 'core': C['sha'], 'sig': hmac.new(cfg(win)['key'].encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
+        J0 = s['cur']['job'] if s['cur'] else None
         if s['cmd'] and (not st.get('boot') or s['cmd']['op'] == 'quit'): o['cmd'] = s['cmd']; s['cmd'] = None
         c = s['cur']
         if c:
@@ -421,11 +439,15 @@ def poll(win, d):
                 if c.get('stop'): o['stop'] = c['job']['run']
             elif st.get('idle') and now - c['seen'] > 25:                          # 工人重開過、這個工作不見了 → 再排一次（最多 1 次）
                 s['cur'] = None
-                if not c.get('stop') and not c['job'].get('re'): c['job']['re'] = 1; s['q'].insert(0, c['job'])
+                if not c.get('stop') and not c['job'].get('re') and not c['job'].get('auto'): c['job']['re'] = 1; s['q'].insert(0, c['job'])
                 q_save(win)
         if not s['cur'] and s['q'] and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd'):
             j = s['q'].pop(0); s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
-    if s['cur'] or s['q']: hold_on(win)
+        elif not s['cur'] and not s['q'] and not J0 and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd') and not (s.get('keep') and s['keep'] > now):
+            try: j = auto_next(win)                                                # 🎤 沒有手動測試的時候：做勾了唱歌的主播（跟跳舞並排，不叫別的停）
+            except Exception as e: j = None; s['aerr'] = f'{type(e).__name__}: {e}'[:160]
+            if j: s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
+    if s['q'] or (s['cur'] and not s['cur']['job'].get('auto')): hold_on(win)
     elif s.get('keep') and s['keep'] > now: hold_on(win)
     return o
 
@@ -441,9 +463,9 @@ def state(win):
             if i == k:
                 kt = c.get('kt', {}).get(str(k), now); g = now - kt; a = x[2] * (1 - f); b = g / f * (1 - f) if f > 0.08 and g > 3 else a; left += b * min(1, f * 2) + a * (1 - min(1, f * 2))
             else: left += x[2]
-        cu = {'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'k': k, 'f': f, 'msg': c.get('msg'), 'el': round(el), 'left': round(left), 'est': E, 'stop': c.get('stop'), 'lost': now - c['seen'] > 20}
+        cu = {'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'auto': int(bool(j.get('auto'))), 'wf': j['wf']['id'], 'nm': fnm(win, j['wf']['id'], j['wf']['nm']), 'k': k, 'f': f, 'msg': c.get('msg'), 'el': round(el), 'left': round(left), 'est': E, 'stop': c.get('stop'), 'lost': now - c['seen'] > 20}
     a = s['ag'] or {}
-    return {'ok': True, 'now': round(now), 'on': on, 'ag': {k: a.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh')} if a else None, 'log': (a.get('log') or [])[-8:], 'cur': cu, 'q': [{'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': j['wf']['nm'], 'est': round(sum(x[2] for x in j['est']))} for j in s['q']],
+    return {'ok': True, 'now': round(now), 'on': on, 'ag': {k: a.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh')} if a else None, 'log': (a.get('log') or [])[-8:], 'cur': cu, 'q': [{'run': j['run'], 'rg': j.get('rg'), 'sid': j['sid'], 'u': j['u'], 'wf': j['wf']['id'], 'nm': fnm(win, j['wf']['id'], j['wf']['nm']), 'est': round(sum(x[2] for x in j['est']))} for j in s['q']],
             'hold': max(0, round(s['hold'] - now)), 'hr': s.get('hr', ''), 'keep': bool(s.get('keep') and s['keep'] > now), 'msg': s['msg'], 'nrun': len(index(win)), 'lyr': s['lyr'], 'inst': s.get('inst'), 'hlp': bool(win._hlp_base())}
 
 
@@ -459,10 +481,11 @@ def hubs(win):
 def agent_op(win, d):
     s = L(win); op = str(d.get('op') or '')
     if op == 'start':
+        s['quit_t'] = 0
         try: r = win._hlp_http('helper/labrun', data={'hubs': hubs(win), 'key': cfg(win)['key']}, timeout=25)
         except Exception as e: return {'ok': False, 'message': '連不到 3060 的小幫手（' + win._hlp_err_text(e) + '）。第一次要先開著小幫手讓它裝好；裝過以後，也可以在 3060 桌面點「TikLive 唱歌實驗室」。'}
         return r
-    if op == 'quit': s['cmd'] = {'op': 'quit'}; return {'ok': True, 'message': '叫 3060 的工人結束（要再用就按啟動）'}
+    if op == 'quit': s['quit_t'] = time.time(); s['cmd'] = {'op': 'quit'}; return {'ok': True, 'message': '叫 3060 的工人結束（要再用就按啟動）'}
     if op == 'lyr': s['cmd'] = {'op': 'lyr'}; s['lyr'] = None; return {'ok': True, 'message': '3060 在一個一個試歌詞網站，約 10～30 秒'}
     if op == 'clean': s['cmd'] = {'op': 'clean'}; return {'ok': True, 'message': '叫 3060 清暫存'}
     if op == 'keep':
@@ -572,6 +595,175 @@ def a_run(win, d):
     return {'ok': True, 'message': '3060 開始下載唱歌實驗室的執行環境（只要一次），好了會自己啟動', 'inst': 1}
 
 
+# ---------------- 🎤 精彩：勾了「唱歌」的主播自動找（使用者 12/23：跟跳舞一模一樣的邏輯，用「⚡1 三種同時做」） ----------------
+# 流程：排隊（最新的先 → 往回做還在電腦裡的 → YouTube 舊場次，跟跳舞共用同一個開關）→ 3060 聽 → 結果存 jh/sg2/場次.json → 1060 剪成一首一首（_jh_sing_round 每一輪來剪）→ 精彩裡的 🎤 歌曲卡
+AUTO_WF = 'f1'
+
+
+def a_done(win): return win._jh_load('sg2done', {})
+
+
+def auto_cands(win, fresh=False):
+    """[(sid, u, 'lo'／'yt', 下播時間)]；90 秒算一次."""
+    s = L(win); c = s.get('acand')
+    if c and not fresh and time.time() - c[0] < 90: D = a_done(win); return [x for x in c[1] if not a_skip(D.get(str(x[0])))]
+    U = sorted(win._sg2_users() - win._jh_pz()); out = []; yt = {}
+    if U:
+        from datetime import datetime
+        D = a_done(win); vi = win._vb_index() or {}; ytm = win._yt_linkmap() or {}; yon = win._jh_cfg().get('ai_yt', True) is not False and time.time() > float(s.get('yt_off') or 0); now = time.time()
+        for sid, u, sa, ea, st in win._web_db(f"SELECT id, username, started_at, ended_at, status FROM sessions WHERE username COLLATE NOCASE IN ({','.join('?' * len(U))}) AND ended_at IS NOT NULL ORDER BY id DESC", tuple(U)) or []:
+            sid = int(sid)
+            if str(st or '').upper() in ('RUNNING', 'LIVE') or a_skip(D.get(str(sid))): continue
+            try: te = datetime.fromisoformat(str(ea)).timestamp(); du = te - datetime.fromisoformat(str(sa)).timestamp()
+            except Exception: continue
+            if now - te < 1200 or du < 300: continue                             # 剛下播的等 20 分鐘（影片還在轉）
+            fs = [Path(str(p)) for p in vi.get(sid) or [] if str(p).lower().endswith('.mp4')]
+            if fs and all(f.exists() for f in fs): out.append((sid, str(u), 'lo', te))
+            elif sid in ytm and yon: yt.setdefault(str(u), []).append((sid, str(u), 'yt', te))
+        L_ = list(yt.values())                                                    # YouTube：每位輪流一場、各自新的先（跟跳舞一樣）
+        while L_:
+            for q in L_: out.append(q.pop(0))
+            L_ = [q for q in L_ if q]
+    s['acand'] = (time.time(), out); return out
+
+
+def a_skip(d): return bool(d) and (d.get('st') in ('cut', 'done', 'none') or int(d.get('try') or 0) >= 3 or time.time() < float(d.get('nx') or 0))
+
+
+def a_mark(win, sid, **k):
+    D = a_done(win)
+    with win._jh_S()['lk']: D[str(sid)] = dict({x: y for x, y in (D.get(str(sid)) or {}).items() if x in ('try', 'u')}, t=round(time.time()), **k)
+    win._jh_save('sg2done')
+
+
+def auto_next(win):
+    """3060 閒著 → 下一場的工作（沒有回 None）."""
+    c = win._jh_cfg()
+    if c.get('on', True) is False or c.get('ai', True) is False: return None
+    from datetime import datetime
+    f = next(x for x in core()['ns']['FLOWS'] if x['id'] == AUTO_WF); f = dict(f, steps=[[a, b, u] for a, b, u in core()['ns']['flow_steps'](f)]); w = {k: v for k, v in f.items() if k not in ('steps', 'sys', 'old')}
+    for sid, u, src, te in auto_cands(win)[:20]:
+        try: rng = win._hist_ranges(sid) or []
+        except Exception: rng = []
+        if src == 'lo' and time.time() - te < 3 * 86400 and any(not str(r[2]).lower().endswith('.mp4') for r in rng): a_mark(win, sid, st='wait', u=u, nx=time.time() + 1800); continue     # 還有一段沒轉成 MP4：等
+        P, kind = parts_of(win, sid)
+        if not P: a_mark(win, sid, st='wait', u=u, nx=time.time() + 6 * 3600); continue
+        r = win._web_db('SELECT started_at, ended_at FROM sessions WHERE id=?', (sid,))
+        try: dur = (datetime.fromisoformat(str(r[0][1])) - datetime.fromisoformat(str(r[0][0]))).total_seconds()
+        except Exception: dur = 0
+        dur = max([dur] + [p['a'] + p['dur'] for p in P])
+        return {'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': sid, 'u': u, 'wf': w, 'parts': [{k: v for k, v in p.items() if k != 'yt'} for p in P], 'dur': round(dur + 60, 1), 'rg': None, 'o': {'min': 40, 'gap': 45}, 'est': est(win, f, dur), 't': round(time.time()), 'auto': 1, 'ck': 'auto', 'src': kind}
+    return None
+
+
+def auto_finish(win, j, d):
+    sid, u = j['sid'], j['u']; res = d.get('res') or {}; tm = res.get('tm') or d.get('tm') or []; s = L(win)
+    for p in j['parts']:                                                          # 這場的聲音用完就刪（不佔 1060 的 SSD）
+        for e in ('.m4a', '.json'):
+            try: (root(win) / 'aud' / f"{sid}_{p['i']}{e}").unlink()
+            except OSError: pass
+    if d.get('stopped'):
+        if not s['q']: a_mark(win, sid, st='wait', u=u, nx=time.time() + 3600)     # 你按停的：一小時後再排（讓給手動測試的不算，馬上會重排）
+        return
+    n0 = int((a_done(win).get(str(sid)) or {}).get('try') or 0)
+    if not d.get('ok'):
+        er = str(d.get('err') or '')[:160]; a_mark(win, sid, st='err', u=u, err=er, nx=time.time() + 1800 * (n0 + 1)); a_done(win)[str(sid)]['try'] = n0 + 1; win._jh_save('sg2done')
+        if j.get('src') == 'yt':                                                   # YouTube 連續失敗 3 場 → 先停 6 小時，不要一直撞
+            s['ytbad'] = s.get('ytbad', 0) + 1
+            if s['ytbad'] >= 3: s['yt_off'] = time.time() + 6 * 3600; s['ytbad'] = 0; s.pop('acand', None)
+        win._jh_log(f'🎤 @{u} #{sid} 聽唱歌沒成功（第 {n0 + 1} 次）：{er}'); return
+    if j.get('src') == 'yt': s['ytbad'] = 0
+    S = res.get('songs') or []; p = win._jh_d() / 'sg2'; p.mkdir(parents=True, exist_ok=True); js(p / f'{sid}.json', {'songs': S, 'dur': res.get('dur'), 'ver': res.get('ver'), 't': round(time.time())})
+    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), src=j.get('src'))
+    if tm: learn(win, tm, res.get('aud') or j['dur'], S)
+    d1 = '、'.join(f"{core()['ns']['STEP_NM'].get(x['s'], x['s'])} {x['sec']:.0f}" for x in tm if x['sec'] >= 1)
+    win._jh_log(f"🎤 @{u} #{sid} 聽完 {(res.get('aud') or 0) / 60:.0f} 分鐘：{len(S)} 首，花 {sc / 60:.1f} 分鐘（{d1} 秒）" + ('｜等 1060 剪' if S else ''))
+
+
+def auto_cut(win, S, t_end):
+    """精彩每一輪（跟剪跳舞同一條線、同一套讓路規矩）：把聽完的場次剪成一首一首；本機沒影片了就記 YouTube 的時間."""
+    from datetime import datetime
+    G_ = G(win); D = a_done(win)
+    for k in sorted([k for k, v in D.items() if v.get('st') == 'cut'], key=int, reverse=True):
+        sid = int(k); v = D[k]; u = str(v.get('u') or ''); R = jl(win._jh_d() / 'sg2' / f'{sid}.json', {}); SG = R.get('songs') or []; n = 0; miss = 0
+        if win._jh_why_not() or time.time() > t_end: return
+        try: rng = win._hist_ranges(sid) or []
+        except Exception: rng = []
+        files = {Path(str(p)).name: Path(str(p)) for p in (win._vb_index().get(sid) or [])}; have = win._jh_keys(sid); ff = ff_of(win); od = None
+        r = win._web_db('SELECT live_start_epoch, started_at FROM sessions WHERE id=?', (sid,))
+        try: t0 = float(r[0][0]) if r[0][0] else datetime.fromisoformat(str(r[0][1])).timestamp()
+        except Exception: t0 = time.time()
+        yp = None
+        for g in SG:
+            a, b = float(g['a']), float(g['b']); key = f'g2s{int(a)}'
+            if key in have: n += 1; continue
+            it = {'k': 'sing', 'sg2': 1, 'u': u, 'sid': sid, 'song': g.get('nm') or '', 'art': g.get('art') or '', 'tx': ' '.join(x[1] for x in (g.get('tx') or [])[:2])[:60], 'unk': 0 if g.get('ok') == 2 else 1, 'bg': 1 if g.get('bg') else 0, 'key': key}
+            seg = next(((ra, rb, nm, off) for ra, rb, nm, off in rng if ra - 1 <= a <= rb and nm in files and str(nm).lower().endswith('.mp4') and files[nm].exists()), None)
+            if seg and ff:
+                if win._jh_why_not(): return
+                if not win._jh_space_ok(b - a): return
+                ra, rb, nm, off = seg; fa = max(0.0, float(off) + (a - ra)); fb = float(off) + (min(b, rb) - ra); od = od or win._jh_outdir(u, sid, t0)
+                out = od / f"{datetime.fromtimestamp(t0 + a).strftime('%H%M%S')}_唱歌_{re.sub(r'[^0-9A-Za-z一-鿿]+', '', it['song'] or '未知歌曲')[:20]}_{int(round(b - a))}秒.mp4"
+                win._jh_S()['cur'] = f"@{u} 🎤 剪 {it['song'] or '一首歌'}"; ok, st, out = win._jh_cut(ff, files[nm], fa, fb, out)
+                if ok: win._jh_add(dict(it, t=round(ra + st - float(off), 1), d=round(fb - st, 1), f=str(out))); n += 1; continue
+            if yp is None:
+                y = sorted(win._yt_linkmap().get(sid) or [], key=lambda q: (q[0], q[2])); yp = [(float(q[0]), (re.search(r'(?:v=|youtu\.be/)([\w-]{11})', str(q[1])) or [0, ''])[1]) for q in y]
+            z = next(((ya, vid) for ya, vid in reversed(yp) if vid and ya <= a + 1), None)
+            if z: s0 = max(0, int(a - z[0])); win._jh_add(dict(it, t=round(a, 1), d=round(b - a, 1), f=f'yt:{z[1]}@{s0}', src='yt', ytv={'id': z[1], 's': s0, 'e': s0 + int(b - a) + 1})); n += 1
+            else: miss += 1
+        c = int(v.get('ct') or 0) + 1
+        if miss and c < 5: v['ct'] = c; win._jh_save('sg2done'); continue           # 有沒剪成的：下一輪再試（最多 5 次）
+        v.update(st='done', cn=n, ms=miss); win._jh_save('sg2done'); win._jh_log(f'🎤 @{u} #{sid}：唱歌卡片 {n} 首' + (f'（{miss} 首剪不出來）' if miss else ''))
+
+
+def auto_start(win):
+    """1060 每一輪：有要聽的、3060 的工人沒在跑 → 請小幫手把它開起來（沒裝會自己裝）."""
+    s = L(win); now = time.time()
+    if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600 or not win._sg2_users(): return
+    if not auto_cands(win): return
+    s['as_t'] = now; r = agent_op(win, {'op': 'start'})
+    try: win._jh_log('🎤 有唱歌要聽 → 開 3060 的工人：' + str(r.get('message') or '')[:120])
+    except Exception: pass
+
+
+def auto_status(win):
+    """精彩／幫手畫面：現在在聽誰、後面排誰（只用算好的，不查硬碟）."""
+    s = L(win); ac = s.get('acand')
+    if (not ac or time.time() - ac[0] > 120) and win._sg2_users() and not s.get('acr'):        # 太舊了：背景重算（這裡不等、不查硬碟）
+        s['acr'] = 1
+        def go():
+            try: auto_cands(win, True)
+            except Exception as e: s['aerr'] = f'{type(e).__name__}: {e}'[:160]
+            finally: s['acr'] = 0
+        threading.Thread(target=go, name='TikLiveSg2Q', daemon=True).start()
+    c = s['cur']; NM = getattr(win, 'streamer_names', {}) or {}; D = a_done(win); q = [x for x in (s.get('acand') or (0, []))[1] if not a_skip(D.get(str(x[0]))) and not (c and c['job']['sid'] == x[0])]; o = {'n': len(q), 'q': [{'sid': x[0], 'nm': NM.get(x[1], x[1]), 'yt': int(x[2] == 'yt')} for x in q[:3]], 'on': time.time() - s['agt'] < 30, 'cut': sum(1 for v in D.values() if v.get('st') == 'cut'), 'per': {}}
+    for x in q: o['per'][x[1]] = o['per'].get(x[1], 0) + 1
+    if c and c['job'].get('auto'): S = core()['ns']['STEP_NM']; E = c['job']['est']; k = max(0, min(len(E) - 1, int(c.get('k') or 0))); o['cur'] = {'sid': c['job']['sid'], 'u': c['job']['u'], 'nm': NM.get(c['job']['u'], c['job']['u']), 'st': S.get(E[k][0], E[k][0]), 'f': round(100 * float(c.get('f') or 0)), 'msg': c.get('msg') or ''}
+    if s.get('aerr'): o['err'] = s['aerr']
+    return o
+
+
+def auto_user(win, u):
+    """主播頁：最近幾場唱歌做到哪."""
+    D = a_done(win); return sorted([{'sid': int(k), 'st': v.get('st'), 'n': v.get('n', 0), 'err': v.get('err', ''), 'sec': v.get('sec', 0)} for k, v in D.items() if v.get('u') == u and v.get('st') != 'wait'], key=lambda x: -x['sid'])[:8]
+
+
+def a_ctl(win):
+    """3060 小幫手：玩遊戲、太熱、ComfyUI 在跑 → 寫個小檔叫唱歌的工人先停（跟看跳舞的讓路規矩一樣）. 10 秒一次、在自己的執行緒."""
+    s = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0}); now = time.time()
+    if os.name != 'nt' or now - s.get('ctl_t', 0) < 8 or not a_exe(win): return
+    s['ctl_t'] = now
+    def run():
+        w = ''
+        try:
+            if win._hlp_game(): w = '有全螢幕遊戲'
+            elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
+            elif (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
+            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w})
+        except Exception: pass
+    threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
+
+
 # ---------------- 網頁 ----------------
 def feedback(win, d):
     """v：1 真的在唱、-1 不是、0 收回；mk＝你自己標「這裡有唱、但沒抓到」."""
@@ -596,8 +788,8 @@ def flow_set(win, d):
         if s['cur'] or s['q']: return {'ok': False, 'message': '還在跑，跑完再刪'}
         if u and time.time() - s['agt'] > 25: return {'ok': False, 'message': '3060 沒連上，先啟動才刪得到模型'}
         if u: s['cmd'] = {'op': 'rmm', 'ids': [x['id'] for x in u]}
-        c['oldgone'] = 1; cfg_save(win); return {'ok': True, 'message': '舊的工作流拿掉了' + (f"，3060 上的模型一起刪：{'、'.join(x['nm'] for x in u)}（{sum(x['mb'] for x in u)} MB）" if u else '；沒有只給它們用的模型要刪')}
-    if op == 'oldback': c['oldgone'] = 0; cfg_save(win); return {'ok': True, 'message': '舊的工作流叫回來了（模型用到時會自己再下載）'}
+        if not u: return {'ok': True, 'message': '3060 上沒有用不到的模型'}
+        return {'ok': True, 'message': f"刪掉 3060 上用不到的模型：{'、'.join(x['nm'] for x in u)}（{sum(x['mb'] for x in u)} MB）。舊的工作流還在，之後要跑會自己再下載"}
     if op == 'order': c['order'] = [str(x)[:20] for x in d.get('ids') or []][:200]; cfg_save(win); return {'ok': True}
     if op == 'del': c['flows'] = [f for f in c.get('flows') or [] if f['id'] != d.get('id')]; cfg_save(win); return {'ok': True, 'message': '刪掉了（以前的結果還在）'}
     f = d.get('f') or {}; g = {'par': int(bool(f.get('par'))), 'spd': (float(f['spd']) if str(f.get('spd') or '') in ('1.25', '1.5', '1.75', '2', '2.0') else 0), 'id': str(f.get('id') or '')[:20], 'nm': str(f.get('nm') or '').strip()[:40] or '我的工作流', 'd': str(f.get('d') or '')[:120]}
@@ -653,7 +845,7 @@ def route(win, sock, method, name, q, body, A):
     if method == 'GET':
         if n == 'page': win._phone_send(sock, '200 OK', (HERE / 'singlab_page.py').read_text(encoding='utf-8').split("HTML = r'''", 1)[1].rsplit("'''", 1)[0]); return True
         if n == 'state': J(state(win)); return True
-        if n == 'flows': bg(lambda: {'ok': True, 'F': flows(win), 'M': models(win), 'S': core()['ns']['STEP_NM'], 'ck': cfg(win).get('ck') or [], 'un': unused(win), 'gone': bool(cfg(win).get('oldgone'))}); return True
+        if n == 'flows': bg(lambda: {'ok': True, 'F': flows(win), 'M': models(win), 'S': core()['ns']['STEP_NM'], 'ck': cfg(win).get('ck') or [], 'un': unused(win)}); return True
         if n == 'est': d_ = float(q.get('dur') or 3600); bg(lambda: {'ok': True, 'E': {f['id']: est(win, f, d_) for f in flows(win)}}); return True
         if n == 'hosts': bg(lambda: hosts(win)); return True
         if n == 'sess': u = str(q.get('u') or ''); bg(lambda: sess(win, u)); return True

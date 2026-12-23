@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.1.0'
+CORE_VER = '1.2.0'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -36,17 +36,17 @@ FLOWS = [
     {'id': 'w1', 'old': 1, 'nm': '📝 歌詞優先（不拆人聲，最省時間）', 'd': '整場直接聽成文字，看字拖多長、對不對得上歌詞。', 'sep': '', 'tagm': 'ced_mini', 'tagv': '', 'pitch': 0, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 0},
     {'id': 'w2', 'old': 1, 'nm': '🎚 拆人聲＋看音高', 'd': '拆出人聲，看音高有沒有停在一個音上。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': '', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
     {'id': 'w3', 'old': 1, 'nm': '🤖 拆人聲＋AI 聽人聲', 'd': '拆出人聲，AI 只聽人聲判斷是唱還是講。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 0, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
-    {'id': 'w4', 'nm': '🏆 三種一起看（音高＋AI＋字長）', 'd': '拆人聲後三個判斷投票，再對歌詞、比聲紋。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
+    {'id': 'w4', 'old': 1, 'nm': '🏆 三種一起看（音高＋AI＋字長）', 'd': '拆人聲後三個判斷投票，再對歌詞、比聲紋。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
     {'id': 'w5', 'old': 1, 'nm': '⚡ 先篩再細看', 'd': '先快速聽一遍丟掉純聊天，只拆可能有歌的部分。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_yue', 'whole': 0, 'lyr': 1, 'who': 0},
     {'id': 'w6', 'old': 1, 'nm': '💎 高品質拆人聲＋三種一起看', 'd': '用比較細的拆人聲模型，慢但人聲最乾淨。', 'sep': 'mdx_voc', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1},
     {'id': 'w7', 'old': 1, 'nm': '🎙 拆人聲＋Whisper 聽歌詞', 'd': '找到段落後用 TikLive 已裝的 Whisper 聽人聲，再對歌詞。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'whisper', 'whole': 0, 'lyr': 1, 'who': 0},
     # 使用者 12/23：以「三種一起看」為核心的加速版（判斷方法一樣，做的方式不同）
-    {'id': 'f1', 'nm': '⚡1 三種同時做', 'd': '跟「三種一起看」完全一樣的判斷，只是音高、AI、歌詞同時跑，歌名也同時查。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
-    {'id': 'f2', 'nm': '⚡2 歌詞改用顯示卡聽', 'd': '⚡1 再把聽歌詞從 CPU 換到顯示卡（第一次要下載 1 GB 的模型）。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
-    {'id': 'f3', 'nm': '⚡3 先丟掉純聊天', 'd': '先快速聽一遍，純聊天的部分不拆人聲、也不聽歌詞。聊天越多越省。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
-    {'id': 'f4', 'nm': '⚡4 聲音加速 1.5 倍', 'd': '聲音先加速 1.5 倍再拆人聲、聽歌詞，時間再換算回來。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
-    {'id': 'f5', 'nm': '⚡5 聲音加速 2 倍', 'd': '更快，但字會糊，歌名可能對不到。用來看加速到哪裡會開始不準。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 2.0},
-    {'id': 'f6', 'nm': '⚡6 全部加在一起', 'd': '先丟掉純聊天＋聲音加速 1.5 倍＋歌詞用顯示卡＋同時做。應該最快。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
+    {'id': 'f1', 'nm': '⚡ 三種同時做', 'd': '現在用的這組：拆人聲後，音高、AI、字拖多長三種判斷同時跑，再對歌詞查歌名、比聲紋。精彩的 🎤 唱歌也是用它。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f2', 'old': 1, 'nm': '⚡ 歌詞改用顯示卡聽', 'd': '08 再把聽歌詞從 CPU 換到顯示卡（第一次要下載 1 GB 的模型）。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f3', 'old': 1, 'nm': '⚡ 先丟掉純聊天', 'd': '先快速聽一遍，純聊天的部分不拆人聲、也不聽歌詞。聊天越多越省。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f4', 'old': 1, 'nm': '⚡ 聲音加速 1.5 倍', 'd': '聲音先加速 1.5 倍再拆人聲、聽歌詞，時間再換算回來。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
+    {'id': 'f5', 'old': 1, 'nm': '⚡ 聲音加速 2 倍', 'd': '更快，但字會糊，歌名可能對不到。用來看加速到哪裡會開始不準。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 2.0},
+    {'id': 'f6', 'old': 1, 'nm': '⚡ 全部加在一起', 'd': '先丟掉純聊天＋聲音加速 1.5 倍＋歌詞用顯示卡＋同時做。應該最快。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_mini', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
 ]
 # 每一步的第一次估算（每 1 秒聲音要幾秒；RTX 3060 的粗估，跑過一次就換成實際的）；u：a＝整場長度，s＝唱歌的長度，n＝幾首
 STEP_NM = {'get': '拿聲音', 'pre': '快速篩選', 'sep': '拆人聲', 'pitch': '看音高', 'tagv': 'AI 聽人聲', 'tagm': 'AI 聽整軌', 'asr': '聽歌詞', 'par': '音高＋AI＋歌詞 同時做', 'seg': '切成一首一首', 'lyr': '查歌名、對歌詞時間', 'who': '比聲紋'}
@@ -77,6 +77,18 @@ def flow_steps(w):
 
 
 class Cancel(Exception): pass
+
+
+def yield_why():
+    """這台現在該不該讓路：小幫手開著就看它寫的小檔；沒開就自己看 ComfyUI 有沒有在跑. 回原因（空＝不用）."""
+    try:
+        z = json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
+        if time.time() - float(z.get('t') or 0) < 40: return str(z.get('why') or '先等') if z.get('pause') else ''
+    except Exception: pass
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8188/queue', timeout=1) as r: q = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+        return 'ComfyUI 在跑' if (q.get('queue_running') or q.get('queue_pending')) else ''
+    except Exception: return ''
 
 
 # ================= 小工具 =================
@@ -616,12 +628,21 @@ class Runner:
     """job＝{run,sid,wf{…},parts[{i,a,dur,path 或 url}],dur,o{…}}；cb(步驟第幾個, 進度 0～1, 說明)；停：stop() 回 True 就丟 Cancel."""
     def __init__(s, job, data, ff, models, tab, cb=None, stop=None, log=None, wh=None, get=None):
         s.j = job; s.w = job['wf']; s.data = data; s.ff = ff; s.M = models; s.cb = cb or (lambda *a: None); s.stop = stop or (lambda: False); s.log = log or print; s.wh = wh or {}; s.get = get
-        s.dur = float(job.get('dur') or 0); s.parts = job['parts']; s.o = job.get('o') or {}; s.dir = os.path.join(data, 'cache', str(job['sid'])); os.makedirs(s.dir, exist_ok=True); s.tmp = os.path.join(data, 'tmp'); os.makedirs(s.tmp, exist_ok=True)
-        s.steps = flow_steps(s.w); s.tm = []; s.k = -1; s.lyr = None; s.tab = tab; s.dev = {}; s.t_dl = 0.0; s.ctx = {}
+        s.dur = float(job.get('dur') or 0); s.parts = job['parts']; s.o = job.get('o') or {}; s.dir = os.path.join(data, 'cache', str(job.get('ck') or job['sid'])); os.makedirs(s.dir, exist_ok=True); s.tmp = os.path.join(data, 'tmp'); os.makedirs(s.tmp, exist_ok=True)
+        s.steps = flow_steps(s.w); s.tm = []; s.k = -1; s.lyr = None; s.tab = tab; s.dev = {}; s.t_dl = 0.0; s.ctx = {}; s.pzc = 0.0; s.pzl = threading.Lock()
 
     def prog(s, f, msg=''):
         if s.stop(): raise Cancel()
         s.cb(s.k, float(f), msg)
+        if s.j.get('auto') and time.time() - s.pzc > 3:                            # 自動的：玩遊戲、太熱、ComfyUI 在跑就先停
+            with s.pzl:
+                t0 = time.time()
+                while time.time() - s.pzc > 3:
+                    w = yield_why()
+                    if not w: s.pzc = time.time(); break
+                    if s.stop(): raise Cancel()
+                    s.cb(s.k, float(f), f'⏸ 讓路中（{w}）'); time.sleep(3)
+                if time.time() - t0 > 2.5: s.t_dl += time.time() - t0                   # 停的時間不算進速度
 
     def model(s, mid):
         """沒有就下載（GitHub／網址），可以續傳；回檔案或資料夾路徑."""
@@ -987,6 +1008,7 @@ def agent_main(ctx):
         if os.name == 'nt':
             try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000001)
             except Exception: es = None
+        if job.get('ck'): shutil.rmtree(os.path.join(data, 'cache', str(job['ck'])), ignore_errors=True)
         try:
             if tab is None: tab = hub.req('tab', tmo=60)
             def cb(k, f, m):
@@ -1000,6 +1022,7 @@ def agent_main(ctx):
                 try: es.SetThreadExecutionState(0x80000000)
                 except Exception: pass
         out['tm'] = locals()['R'].tm if 'R' in locals() else []
+        if job.get('ck'): shutil.rmtree(os.path.join(data, 'cache', str(job['ck'])), ignore_errors=True)       # 自動的：做完就清（整場的聲音很大）
         jdump(os.path.join(outd, job['run'] + '.json'), out); share_gpu(False); tidy()
         with lk: st.clear(); st['idle'] = 1
     tg = 0.0; rep = {}

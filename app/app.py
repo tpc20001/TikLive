@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.31"
+APP_VERSION = "1.5.32"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -13320,7 +13320,15 @@ class MainWindow(QMainWindow):
     def _jh_sing_on(self, u):
         return '1' if str(u or '') in self._jh_sgu() else ''
 
+    def _sg2_users(self):
+        """V1.5.32 使用者 12/23：精彩長按主播勾「🎤 唱歌」的（新方法：唱歌實驗室的「⚡1 三種同時做」；舊的 sing_ai／sing_users 那套不再用）."""
+        try: return {str(x) for x in (self._jh_cfg().get('sg2') or [])}
+        except Exception: return set()
+
     def _jh_sing_set(self, u, on):
+        u = str(u or '').lstrip('@').strip(); r = self._jh_aiflags(u, sing=bool(on)); return dict(r, sing=sorted(self._sg2_users()))
+
+    def _jh_sing_set_old(self, u, on):
         if not self._jh_sing_ai_on(): return {'ok': False, 'message': '🎤 唱歌 AI 先停用中（之後另外做好再匯進來）'}
         u = str(u or '').strip(); CF = self._jh_cfg(); L = [x for x in (CF.get('sing_users') or []) if x != u]
         if on:
@@ -13549,6 +13557,8 @@ class MainWindow(QMainWindow):
         return n, got
 
     def _jh_sing_round(self, S, t_end):
+        try: _side_module('singlab').auto_cut(self, S, t_end)                   # V1.5.32 🎤 新方法：3060 聽完的場次 → 剪成一首一首
+        except Exception as ex: self._jh_log(f'🎤 剪唱歌出錯：{type(ex).__name__} {ex}')
         U = self._jh_sgu(); fo = self._jh_focus()
         if not U and not fo: return
         SD = self._jh_load('sdone', {}); WT = S.setdefault('swt', {})
@@ -15262,6 +15272,8 @@ class MainWindow(QMainWindow):
         return {'ok': True, 'message': f'開始試跑：最近 {len(L)} 場 YouTube 交給 3060 的 AI 看（一場大概幾分鐘～十幾分鐘；精華設定的 AI 區塊看進度）'}
 
     def _hlp_ai_lane_start(self, info):
+        try: _side_module('singlab').auto_start(self)                           # V1.5.32 🎤 有唱歌要聽、3060 的工人沒開 → 開起來
+        except Exception: pass
         ai = (info or {}).get('ai') or {}
         try: vv = tuple(int(x) for x in str(ai.get('ver') or '0').split('.'))
         except Exception: vv = (0,)
@@ -15634,7 +15646,7 @@ class MainWindow(QMainWindow):
         per = {}; son_ = self._jh_sing_ai_on()
         for it in list(I.values()):
             if it.get('hid') or it.get('del') or it.get('k') == 'combo': continue   # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算；V1.5.08 🗑 刪掉的不算
-            if it.get('k') == 'sing' and not son_: continue                     # V1.5.08 唱歌 AI 停用中：以前試驗切的唱歌片段不算（巫娜那 31 段）
+            if it.get('k') == 'sing' and not son_ and not it.get('sg2'): continue                     # V1.5.08 唱歌 AI 停用中：以前試驗切的唱歌片段不算（巫娜那 31 段）
             u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN:
@@ -15664,7 +15676,7 @@ class MainWindow(QMainWindow):
                 rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name'])); groups.append({'g': 'O', 'rows': rows})
         except Exception: pass
         S = self._jh_S(); done = self._jh_load('done', {})
-        return {'ok': True, 'aiw': self._jh_aiw(), 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': list(self._jh_sgu()), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
+        return {'ok': True, 'aiw': self._jh_aiw(), 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': sorted(self._sg2_users()), 'sg2': _side_module('singlab').auto_status(self), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
                 'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
@@ -15705,15 +15717,15 @@ class MainWindow(QMainWindow):
             except Exception: pass
         st_ = Counter(v.get('st') for k, v in D.items() if v.get('u') == u or (not v.get('u') and k in mine))   # V1.2.87 這位處理過幾場、幾場沒有（手機錄屏／影片）
         if not self._jh_sing_ai_on():                                           # V1.4.94 唱歌 AI 停用：主播頁跟大家一樣（唱歌片段檔案留著，只是不列）
-            for s_ in out: s_['items'] = [x for x in s_.get('items') or [] if x.get('k') != 'sing']
-        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in self._jh_sgu(), 'sgai': self._jh_sing_ai_on(),
+            for s_ in out: s_['items'] = [x for x in s_.get('items') or [] if x.get('k') != 'sing' or x.get('sg2')]   # V1.5.32 新方法做的照列
+        return {'ok': True, 'u': u, 'name': self.streamer_names.get(u, u), 'g': self._jh_grades().get(u, ''), 'sessions': out, 'sens': float((cfg.get('sens') or {}).get(u) or 1.0), 'sing': u in self._sg2_users(), 'sgai': True, 'sg2': _side_module('singlab').auto_user(self, u), 'sgq': _side_module('singlab').auto_status(self),
                 'proc': {'done': st_.get('done', 0), 'none': st_.get('none', 0), 'err': st_.get('err', 0)}, 'q': int((self._jh_S().get('cq') or {}).get(u) or 0),
                 'sgd': (lambda SD_: sorted([dict(v_.get('dg') or {}, sid=int(k_), n=int(v_.get('n') or 0)) for k_, v_ in SD_.items() if v_.get('u') == u and str(k_).isdigit()], key=lambda d_: -d_['sid'])[:6])(self._jh_load('sdone', {}))}   # V1.4.84 🎤 每場聽了多久、唱歌分數（找不到時看得出為什麼）
 
     def _jh_newlist(self):
         """V1.2.86 GET jh/new：全部還沒看過的（新的場次先、同一場照時間），首頁「▶ 看全部新的」."""
         I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); G = self._jh_grades()
-        L = [dict(x) for x in I.values() if not x.get('hid') and x.get('k') != 'combo' and x.get('id') not in SN and G.get(x.get('u'))]   # V1.2.89 合集不重複放
+        L = [dict(x) for x in I.values() if not x.get('hid') and x.get('k') != 'combo' and (x.get('k') != 'sing' or x.get('sg2')) and x.get('id') not in SN and G.get(x.get('u'))]   # V1.2.89 合集不重複放
         L.sort(key=lambda x: (-int(x.get('sid') or 0), float(x.get('t') or 0)))
         for x in L[:500]:
             x.pop('f', None); x['seen'] = False; x['name'] = self.streamer_names.get(x.get('u'), x.get('u'))
@@ -20816,7 +20828,7 @@ try { NLConnect | Out-Null; Unset
             return {str(u) for u in R_ if str(u) not in T}
         except Exception: return set()
 
-    def _jh_aiflags(self, u, dance=None, talk=None):
+    def _jh_aiflags(self, u, dance=None, talk=None, sing=None):
         """V1.5.17 精彩長按主播：💃 跳舞（AI 看）／💬 有趣的話 各自勾. 主播清單的粉紅 AI 圈＝至少一個有勾."""
         u = str(u or '').lstrip('@').strip(); CF = self._jh_cfg(); nm = self.streamer_names.get(u, u)
         self._talkon()
@@ -20828,11 +20840,15 @@ try { NLConnect | Out-Null; Unset
             L = [x for x in (CF.get('talkon') or []) if x != u]
             if talk: L.append(u)
             CF['talkon'] = L
+        if sing is not None:                                                    # V1.5.32 🎤 唱歌（預設關，自己勾才有）
+            L = [x for x in (CF.get('sg2') or []) if x != u]
+            if sing: L.append(u)
+            CF['sg2'] = L; (self.__dict__.get('_slab') or {}).pop('acand', None)
         self._jh_save('cfg'); self._jh_S().pop('ai_ytc', None)
-        d_, t_ = u not in self._noai(), u in self._talkon()
-        try: self._wd_log(f'精彩設定 {nm}（@{u}）：💃 跳舞 {"開" if d_ else "關"}、💬 有趣的話 {"開" if t_ else "關"}')
+        d_, t_, s_ = u not in self._noai(), u in self._talkon(), u in self._sg2_users()
+        try: self._wd_log(f'精彩設定 {nm}（@{u}）：💃 跳舞 {"開" if d_ else "關"}、💬 有趣的話 {"開" if t_ else "關"}、🎤 唱歌 {"開" if s_ else "關"}')
         except Exception: pass
-        return {'ok': True, 'dance': d_, 'talk': t_, 'message': f'{nm}：💃 跳舞 {"開" if d_ else "關"}・💬 有趣的話 {"開" if t_ else "關"}' + ('（AI 圈會消失）' if not (d_ or t_) else '')}
+        return {'ok': True, 'dance': d_, 'talk': t_, 'sing': s_, 'message': f'{nm}：💃 跳舞 {"開" if d_ else "關"}・💬 有趣的話 {"開" if t_ else "關"}・🎤 唱歌 {"開" if s_ else "關"}' + ('（AI 圈會消失）' if not (d_ or t_ or s_) else '')}
 
     def _host_noai(self, u, on, src=''):
         u = str(u or '').lstrip('@').strip(); roster = set(self._roster_ids())
@@ -20846,6 +20862,7 @@ try { NLConnect | Out-Null; Unset
         L = [x for x in (CF.get('talkon') or []) if x != u]
         if not on: L.append(u)
         CF['talkon'] = L
+        if on: CF['sg2'] = [x for x in (CF.get('sg2') or []) if x != u]         # V1.5.32 不用 AI＝唱歌也不聽
         self._jh_save('cfg'); nm = self.streamer_names.get(u, u)
         S = self._jh_S(); S.pop('ai_ytc', None)                                # YouTube 清單下次重排
         try: self._wd_log(f'{"🤖✖ 不用 AI 判斷" if on else "🤖 恢復 AI 判斷"}：{nm}（@{u}）（{src or "網頁"}）')
@@ -47194,7 +47211,7 @@ exit /b 1
         try: back = int(st.get('back_n') or 0)
         except Exception: back = 0
         return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
-                'ai': self._hlp_ai_stat(),
+                'ai': self._hlp_ai_stat(), 'sg2': _side_module('singlab').auto_status(self),
                 'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
                 'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
                 'h_cur': str((self.__dict__.get('_hlp_s') or {}).get('cur') or ''), 'h_err': str((self.__dict__.get('_hlp_s') or {}).get('last_err') or ''), 'why_stt': self._hlp_why()[0], 'why_jh': self._hlp_why()[1],
@@ -48084,6 +48101,8 @@ exit /b 1
         except Exception: pass
         try:
             if (self._jh_S() or {}).get('busy'): ks.add('jh')
+        except Exception: pass
+        try: _side_module('singlab').a_ctl(self)                                # V1.5.32 🎤 叫唱歌的工人讓路（遊戲、太熱、ComfyUI）
         except Exception: pass
         try:                                                                    # V1.5.28 🎤 唱歌實驗室的工人在用顯示卡（它自己寫的小檔）
             z = json.loads((self.SB_DIR.parent / 'TikLive' / 'singlab.json').read_text(encoding='utf-8'))
@@ -50027,7 +50046,7 @@ exit /b 1
         PZL_ = [list(x) for x in (self._pzlog().get(u) or [])[-30:]]                # V1.1.62 封存／解封紀錄
         try: PFQ_ = self._pf_quick(u)                                          # V1.3.08 長按選單：主播資料前幾項
         except Exception: PFQ_ = []
-        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai() and u in self._notalk(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        return {'ok': True, 'u': u, 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai() and u in self._notalk() and u not in self._sg2_users(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}
 
