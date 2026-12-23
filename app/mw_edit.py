@@ -601,7 +601,7 @@ class MainWindow:
         """{sid: [project]} from the SSD folder and the library (cached 20 s; worker threads)."""
         c = self.__dict__.setdefault('_edit_sc', {'t': 0, 'm': {}})
         if not fresh and time.time() - c['t'] < 20: return c['m']
-        m = {}
+        m = {}; CH = self.__dict__.setdefault('_edit_ch', {}); keep = set()
         for root in self._edit_roots():
             try: ds = [d for d in root.iterdir() if d.is_dir()]
             except Exception: continue
@@ -609,15 +609,24 @@ class MainWindow:
                 mm = self._EDIT_DIR_RE.search(d.name)
                 if not mm: continue
                 sid = int(mm.group(1)); eid = mm.group(2)
-                try: meta = json.loads((d / 'project.json').read_text(encoding='utf-8'))
-                except Exception: meta = {}
-                info = {x.get('f'): x for x in meta.get('files') or [] if isinstance(x, dict)}
-                fl = []
-                try:
-                    for f in d.iterdir():
-                        if f.suffix.lower() == '.mp4' and not f.name.endswith('.part.mp4'):
-                            x = dict(info.get(f.name) or {'f': f.name, 'kind': 'seg'}); x['sz'] = f.stat().st_size; fl.append(x)
-                except Exception: pass
+                try:                                                            # V1.5.37 資料夾和 project.json 都沒變 → 用上次讀的（以前打開回放頁、剪輯頁都把全部專案重讀一遍）
+                    a_ = os.stat(d); 
+                    try: b_ = os.stat(d / 'project.json'); k_ = (a_.st_mtime_ns, b_.st_mtime_ns, b_.st_size)
+                    except OSError: k_ = (a_.st_mtime_ns, 0, 0)
+                except OSError: k_ = None
+                h_ = CH.get(str(d)); keep.add(str(d))
+                if h_ and k_ and h_[0] == k_ and time.time() - a_.st_mtime > 10: meta, fl = h_[1], [dict(x) for x in h_[2]]
+                else:
+                    try: meta = json.loads((d / 'project.json').read_text(encoding='utf-8'))
+                    except Exception: meta = {}
+                    info = {x.get('f'): x for x in meta.get('files') or [] if isinstance(x, dict)}
+                    fl = []
+                    try:
+                        for f in d.iterdir():
+                            if f.suffix.lower() == '.mp4' and not f.name.endswith('.part.mp4'):
+                                x = dict(info.get(f.name) or {'f': f.name, 'kind': 'seg'}); x['sz'] = f.stat().st_size; fl.append(x)
+                    except Exception: k_ = None
+                    if k_: CH[str(d)] = (k_, meta, [dict(x) for x in fl])
                 pr = next((p for p in m.get(sid, []) if p['id'] == eid), None)
                 if pr is None:
                     pr = {'id': eid, 'sid': sid, 'name': meta.get('name') or '', 't': meta.get('t') or 0, 'segs': meta.get('segs') or [], 'opt': meta.get('opt') or {},
@@ -627,6 +636,7 @@ class MainWindow:
                 pr['files'] += [x for x in fl if x['f'] not in have]
                 pr['files'].sort(key=lambda x: (x.get('kind') == 'all', int(x.get('i') or 0), x['f']))
         for L in m.values(): L.sort(key=lambda p: -float(p['t'] or 0))
+        for k in [k for k in list(CH) if k not in keep]: CH.pop(k, None)
         c.update(t=time.time(), m=m); return m
 
     def _edit_counts(self):

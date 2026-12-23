@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.36"
+APP_VERSION = "1.5.37"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -10127,7 +10127,7 @@ class MainWindow(QMainWindow):
             if time.time() - float(getattr(QApplication.instance(), '_tlm_dh_t', 0) or 0) >= 600:
                 try: setattr(QApplication.instance(), '_tlm_dh_t', time.time())
                 except Exception: pass
-                threading.Thread(target=self._disk_hist_write, daemon=True).start()
+                _bg_do(self._disk_hist_write)
         except Exception: pass
         try:
             pf = _PerfInfo.get(); sm = getattr(self, 'sysmon', None); d = sm.data if sm else {}
@@ -12006,7 +12006,7 @@ class MainWindow(QMainWindow):
                 try:
                     with open(LOG_DIR / 'net_history.jsonl', 'a', encoding='utf-8') as f: f.write(line)
                 except Exception: pass
-            threading.Thread(target=_w, daemon=True).start()
+            _bg_do(_w)
         except Exception: pass
         self._netlog_acc = {'t0': time.time(), 'rx': 0.0, 'tx': 0.0, 'n': 0}
 
@@ -23848,6 +23848,47 @@ try:                                                                            
 except Exception: _APP_SRC_SHA = ''
 
 
+def _bg_do(fn):
+    """V1.5.37 每分鐘一次的小事（寫一行紀錄之類）：共用一條執行緒排隊做，不要每次都開新的（電腦忙的時候，光等新執行緒開好就讓畫面卡過 9 秒）."""
+    import queue as q_
+    q = globals().setdefault('_BG_Q', q_.SimpleQueue()); q.put(fn)
+    if not any(t.name == 'TikLiveBgDo' for t in threading.enumerate()):
+        def run():
+            while True:
+                f = q.get()
+                try: f()
+                except Exception: pass
+        threading.Thread(target=run, name='TikLiveBgDo', daemon=True).start()
+
+
+
+def _nvml_rows():
+    """V1.5.37 直接問 NVIDIA 驅動（nvml.dll）：名稱、使用率、溫度、瓦數，不用每 4 秒開一次 nvidia-smi（一天兩萬多次）. 回 None＝這台不行，改用 nvidia-smi."""
+    N = globals().setdefault('_NVML', {})
+    try:
+        if N.get('bad', 0) > time.time(): return None
+        d = N.get('dll')
+        if d is None:
+            p = next((x for x in (os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'nvml.dll'), r'C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll') if os.path.exists(x)), '')
+            d = ctypes.CDLL(p) if p else None
+            if d is None or d.nvmlInit_v2() != 0: N['bad'] = time.time() + 3600; return None
+            N['dll'] = d
+        n = ctypes.c_uint(0); out = []
+        if d.nvmlDeviceGetCount_v2(ctypes.byref(n)) != 0: raise OSError('count')
+        for i in range(n.value):
+            h = ctypes.c_void_p(); nm = ctypes.create_string_buffer(128); u = (ctypes.c_uint * 2)(); t = ctypes.c_uint(0); w = ctypes.c_uint(0)
+            if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(i), ctypes.byref(h)) != 0: raise OSError('handle')
+            d.nvmlDeviceGetName(h, nm, ctypes.c_uint(128))
+            a = d.nvmlDeviceGetUtilizationRates(h, ctypes.byref(u)); b = d.nvmlDeviceGetTemperature(h, ctypes.c_uint(0), ctypes.byref(t)); c = d.nvmlDeviceGetPowerUsage(h, ctypes.byref(w))
+            if a and b: raise OSError('read')
+            out.append([nm.value.decode('utf-8', 'ignore'), str(u[0]) if a == 0 else '[N/A]', str(t.value) if b == 0 else '[N/A]', f'{w.value / 1000:.2f}' if c == 0 else '[N/A]'])
+        return out
+    except Exception:
+        N.pop('dll', None); N['bad'] = time.time() + 600                 # 驅動剛更新之類：10 分鐘後再試，這段時間用 nvidia-smi
+        return None
+
+
+
 def _lz(mod, name):
     """V1.5.35 主程式瘦身：少用的功能搬到 app/mw_*.py，第一次用到才載入；app.py 裡只留一行轉接（名字、參數、預設值都不變，其他地方照叫）."""
     m = _SIDE_MODULES.get(mod)
@@ -26840,6 +26881,9 @@ class SysMonitor:
         except Exception: pass
 
     def _nvidia(self):
+        if os.name == 'nt':
+            v_ = _nvml_rows()
+            if v_ is not None: return v_
         if self._nvsmi is None:
             self._nvsmi = shutil.which('nvidia-smi') or next((p for p in (r'C:\Windows\System32\nvidia-smi.exe', r'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe') if os.path.exists(p)), '')
         if not self._nvsmi: return []
@@ -26851,6 +26895,10 @@ class SysMonitor:
 
     def _lhm(self):
         """Temperatures from LibreHardwareMonitor / OpenHardwareMonitor (only when one of them is running)."""
+        # V1.5.37 每次都要開 PowerShell（很吃 CPU）：有裝 → 30 秒一次（以前 10 秒）；沒裝 → 找不到 3 次後 30 分鐘才再找一次（以前每分鐘開兩個）
+        now_ = time.time()
+        if now_ < float(self.__dict__.get('_lhm_wait') or 0): return
+        self._lhm_wait = now_ + 28
         for ns in ([self._lhm_ns] if self._lhm_ns else ['root/LibreHardwareMonitor', 'root/OpenHardwareMonitor']):
             try:
                 cmd = ("Get-CimInstance -Namespace %s -ClassName Sensor -ErrorAction Stop | Where-Object {$_.SensorType -eq 'Temperature'} | "
@@ -26859,7 +26907,7 @@ class SysMonitor:
                 txt = r.stdout.decode('utf-8', 'ignore').strip()
                 if r.returncode != 0 or not txt: continue
                 rows = json.loads(txt); rows = rows if isinstance(rows, list) else [rows]
-                self._lhm_ns = ns; t = {}
+                self._lhm_ns = ns; self._lhm_miss = 0; t = {}
                 for x in rows:
                     ident = str(x.get('Identifier') or '').lower(); v = x.get('Value')
                     if v is None: continue
@@ -26877,6 +26925,8 @@ class SysMonitor:
             except Exception:
                 continue
         self._lhm_ns = None; self.data['temp_src'] = ''
+        self._lhm_miss = int(self.__dict__.get('_lhm_miss') or 0) + 1
+        if self._lhm_miss >= 3: self._lhm_wait = time.time() + 1800
 
     def _loop(self):
         if os.name != 'nt': return

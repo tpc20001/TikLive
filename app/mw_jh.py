@@ -1951,7 +1951,7 @@ class MainWindow:
         except Exception: pass
         S = self._jh_S(); done = self._jh_load('done', {})
         return {'ok': True, 'aiw': self._jh_aiw(), 'noai': sorted(self._noai()), 'notalk': sorted(self._notalk()), 'sing': sorted(self._sg2_users()), 'sg2': _side_module('singlab').auto_status(self), 'oth': self._others_sum(), 'favn': sum(1 for x in I.values() if x.get('fav') and not x.get('hid')), 'groups': groups, 'new': sum(r['new'] for gr in groups for r in gr['rows']), 'busy': bool(S['busy']), 'cur': S.get('cur') or '', 'msg': S.get('msg') or '',
-                'qn': int(S.get('qn') or 0), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
+                'qn': int(S.get('qn') or 0), 'r24': sum(1 for v_ in list(done.values()) if isinstance(v_, dict) and float(v_.get('t') or 0) > time.time() - 86400), 'done': len(done), 'pz': str(S.get('pz') or ''), 'slow': bool(self.__dict__.get('_jh_slow')), 'cfg': {k: v for k, v in self._jh_cfg().items() if k != 'sens'}, 'log': list(reversed(S.get('log') or []))[:10],
                 'allg': self._jh_allg(), 'gb': round(sum(int(x.get('sz') or 0) for x in I.values()) / 1e9, 2), 'free': self._jh_free_gb()}
 
     def _jh_user(self, u):
@@ -2234,7 +2234,7 @@ class MainWindow:
                         except Exception: pass
                     t_ = p.with_suffix('.tmp'); t_.write_text('\n'.join(keep) + '\n', encoding='utf-8'); os.replace(t_, p)
             except Exception: pass
-        threading.Thread(target=run, daemon=True, name='TikLiveGsdRec').start()
+        _bg_do(run)
 
     def _gsd_info(self, days):
         """背景（GET gpusd，只讀）：每天 ①錄到幾小時（要轉字幕的量）②轉完幾場字幕 ③顯示卡閒／輕／忙的時間比例（這版開始才有）."""
