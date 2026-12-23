@@ -1269,7 +1269,7 @@ class MainWindow:
                     if int(res_.get('files') or 0): n += 1; nf += int(res_.get('files') or 0); nb += int(res_.get('bytes') or 0)
                     else: n0 += 1
                     if int(res_.get('files') or 0): self._ytd_skip(sid, ok=True)
-                    elif any('截圖沒截完' in str(e_) for e_ in res_.get('errors') or []): self._ytd_skip(sid, ok=False)
+                    else: self._ytd_skip(sid, ok=False)                        # V1.5.41 截不夠、或沒有可以移的 MP4（#08408 每 5 分鐘白做一次）→ 都隔天再試
             self._wd_log(f'YouTube：{n} 場已上傳好的 MP4 移到暫放資料夾（{nf} 個、{nb / 1e9:.1f} GB；先截 60 張、網址留在場次裡）' + (f'；{n0} 場沒有可以移的 MP4' if n0 else '') + (f'；{nC} 場還在 C 槽先不移' if nC else ''))
             try: self.__dict__.get('_vb_idx', {}).update(t=0)
             except Exception: pass
