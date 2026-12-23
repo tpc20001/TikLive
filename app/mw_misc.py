@@ -1080,10 +1080,39 @@ class MainWindow:
         V['lines'] = L
         return V
 
+    def _res_daycmp(self):
+        """V1.5.38 最近 24 小時跟前 24 小時比：CPU、主程式記憶體、顯示卡、畫面卡住、精華做了幾場（變差的標出來）."""
+        now = time.time(); D = [self._res_rows(now - 86400, now), self._res_rows(now - 172800, now - 86400)]
+        if min(len(x) for x in D) < 300: return ''
+        av = lambda R, f: (lambda v: sum(v) / len(v) if v else None)([x for x in map(f, R) if x is not None])
+        fz = [0, 0]; fs = [0.0, 0.0]
+        try:
+            for m in re.finditer(r'\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] 視窗沒有回應 ([\d.]+) 秒', (LOG_DIR / 'ui_freeze_log.txt').read_text(encoding='utf-8', errors='ignore')[-400000:]):
+                a = (now - datetime.strptime(m.group(1), '%Y-%m-%d %H:%M:%S').timestamp()) / 86400; i = 0 if a < 1 else 1 if a < 2 else -1
+                if i >= 0: fz[i] += 1; fs[i] = max(fs[i], float(m.group(2)))
+        except Exception: pass
+        dn = [0, 0]
+        try:
+            for v in list(self._jh_load('done', {}).values()):
+                a = (now - float((v or {}).get('t') or 0)) / 86400; i = 0 if a < 1 else 1 if a < 2 else -1
+                if i >= 0: dn[i] += 1
+        except Exception: pass
+        L = []
+        for lab, f, u, bad in (('CPU', lambda r: r['cpu'][0] if r.get('cpu') else None, '%', 8), ('主程式記憶體', lambda r: r.get('me'), ' GB', 1.0), ('顯示卡', lambda r: r['gpu'][0][0] if r.get('gpu') else None, '%', 999)):
+            b, a = av(D[1], f), av(D[0], f)
+            if a is not None and b is not None: L.append(f"{lab} {b:.1f} → {a:.1f}{u}" + (' ⚠' if a - b >= bad else ''))
+        L.append(f'畫面卡住 {fz[1]} → {fz[0]} 次' + (f'（最久 {fs[0]:.0f} 秒）' if fz[0] else '') + (' ⚠' if fz[0] > fz[1] + 3 else ''))
+        L.append(f'精華做完 {dn[1]} → {dn[0]} 場')
+        return '📅 前一天 → 最近一天：' + '、'.join(L)
+
     def _res_api(self, h):
         """GET res/hist：最近 h 小時每分鐘紀錄（最多 720 點，多了就合併）＋結論."""
         h = max(1, min(192, int(h or 24))); t1 = time.time(); R = self._res_rows(t1 - h * 3600, t1)
         V = self._res_verdict(R); st = max(1, len(R) // 720); P = []
+        try:
+            dc_ = self._res_daycmp() if h >= 24 else ''
+            if dc_: V['lines'] = [dc_] + list(V.get('lines') or [])
+        except Exception: pass
         for i in range(0, len(R), st):
             G = R[i:i + st]; r = G[-1]
             P.append({'t': G[0]['t'], 'cpu': max(x['cpu'][0] for x in G if x.get('cpu')) if any(x.get('cpu') for x in G) else None,

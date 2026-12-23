@@ -2187,9 +2187,12 @@ class MainWindow:
                 import hashlib; k_=md_ or hashlib.md5(body).digest(); C_=self.__dict__.setdefault('_gz_page_c',{})
                 z_=C_.get(k_)
                 if z_ is None:
-                    z_=gzip.compress(body,9)   # V1.1.100 整頁只壓一次 → 用最高壓縮（手機下載更小）
-                    if len(C_)>=6: C_.pop(next(iter(C_)))
-                    C_[k_]=z_
+                    z_=gzip.compress(body,1)   # V1.5.38 更新後第一次開：先快壓（0.02 秒）馬上給，背景再壓最小的（9 級 0.25 秒，以前在畫面執行緒做）
+                    def zz_(b_=body,k_=k_):
+                        x_=gzip.compress(b_,9)
+                        if len(C_)>=6: C_.pop(next(iter(C_)),None)
+                        C_[k_]=x_
+                    _bg_do(zz_)
                 body=z_
             else: body=gzip.compress(body,4 if len(body)>262144 else 6)   # V1.1.100 大的資料用快一點的壓縮（畫面執行緒少一半時間、只大約 3%）
             extra+='Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n'

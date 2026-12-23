@@ -1292,6 +1292,17 @@ try { NLConnect | Out-Null; Unset
         try:                                                                    # V1.5.33 記憶體是誰在用（背景抽樣）
             mc_ = _side_module('memcensus'); mr_ = mc_.run(self, globals(), dict(_SIDE_MODULES)); files['mem_census.json'] = json.dumps(mr_, ensure_ascii=False, indent=1); summ = summ.rstrip() + '\n\n' + mc_.brief(mr_) + '\n'
         except Exception as ex: summ += f'\n（記憶體抽樣失敗：{ex}）'
+        try:
+            dc_ = self._res_daycmp()
+            if dc_: summ = summ.rstrip() + '\n' + dc_ + '\n'
+        except Exception as ex: summ += f'\n（跟前一天比失敗：{ex}）'
+        try:                                                                    # V1.5.38 FFmpeg 換版要知道（V1.5.31 的 -readrate 就是新版行為變了才變慢 10 倍）
+            ff_ = str(self._experiment_ffmpeg() or ''); vf_ = Path(PACKAGE_ROOT) / '_DB_SSD' / 'ff_ver.txt'
+            v_ = subprocess.run([ff_, '-version'], capture_output=True, timeout=20, **_no_window_kwargs()).stdout.decode('utf-8', 'ignore').split('\n')[0].strip()[:120] if ff_ else ''
+            o_ = vf_.read_text(encoding='utf-8').strip() if vf_.exists() else ''
+            if v_: summ = summ.rstrip() + f'\n🎞 FFmpeg：{v_}' + (f'\n⚠ FFmpeg 換版了（原本 {o_}）：如果轉檔、看影片突然變慢，先懷疑這個' if o_ and o_ != v_ else '') + '\n'
+            if v_ and v_ != o_: vf_.write_text(v_, encoding='utf-8')
+        except Exception as ex: summ += f'\n（讀 FFmpeg 版本失敗：{ex}）'
         try:                                                                    # TK_V1.0.99 Windows 事件記錄簿（電腦自己重開、藍白畫面、硬體錯誤…）
             ws, wf = self._winev_collect(t0, t1)
             if wf: files['windows_events.txt'] = wf
