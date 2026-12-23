@@ -482,7 +482,7 @@ def agent_op(win, d):
     s = L(win); op = str(d.get('op') or '')
     if op == 'start':
         s['quit_t'] = 0
-        try: r = win._hlp_http('helper/labrun', data={'hubs': hubs(win), 'key': cfg(win)['key']}, timeout=25)
+        try: r = win._hlp_http('helper/labrun', data={'hubs': hubs(win), 'key': cfg(win)['key'], 'stuck': int(bool(d.get('stuck')))}, timeout=25)
         except Exception as e: return {'ok': False, 'message': '連不到 3060 的小幫手（' + win._hlp_err_text(e) + '）。第一次要先開著小幫手讓它裝好；裝過以後，也可以在 3060 桌面點「TikLive 唱歌實驗室」。'}
         return r
     if op == 'quit': s['quit_t'] = time.time(); s['cmd'] = {'op': 'quit'}; return {'ok': True, 'message': '叫 3060 的工人結束（要再用就按啟動）'}
@@ -555,7 +555,9 @@ def a_run(win, d):
     js(D / 'agent.json', {'hubs': H, 'key': key, 'data': str(data), 'ff': str(ff_of(win) or 'ffmpeg'), 'wh': wh})
     def launch():
         ex = a_exe(win)
-        if a_alive(): return '工人已經在跑了'
+        if a_alive():
+            if not int(d.get('stuck') or 0): return '工人已經在跑了'
+            if os.name == 'nt': subprocess.run(['taskkill', '/F', '/IM', 'tlm_sing.exe'], capture_output=True, timeout=30, creationflags=0x08000000); time.sleep(1.5)      # V1.5.39 開著但 15 分鐘沒跟 1060 講過話＝卡住了 → 關掉重開（做到一半的會重排）
         fl = 0x00000008 | 0x00000200
         for f in (fl | 0x01000000, fl):
             try: subprocess.Popen([str(ex), 'agent', str(D / 'agent.json')], cwd=str(ex.parent), creationflags=f if os.name == 'nt' else 0, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); break
@@ -722,8 +724,8 @@ def auto_start(win):
     """1060 每一輪：有要聽的、3060 的工人沒在跑 → 請小幫手把它開起來（沒裝會自己裝）."""
     s = L(win); now = time.time()
     if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600 or not win._sg2_users(): return
-    if not auto_cands(win): return
-    s['as_t'] = now; r = agent_op(win, {'op': 'start'})
+    if not s['cur'] and not auto_cands(win): return
+    s['as_t'] = now; r = agent_op(win, {'op': 'start', 'stuck': bool(s['agt']) and now - s['agt'] > 900})
     try: win._jh_log('🎤 有唱歌要聽 → 開 3060 的工人：' + str(r.get('message') or '')[:120])
     except Exception: pass
 

@@ -2210,7 +2210,7 @@ class MainWindow:
         lk2 = self.__dict__.setdefault('_hlp_jl2', threading.Lock()); got = None; x['step'] = '排隊，等前一支看完'
         while got is None and not x.get('cancel'):                              # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
             if lk.acquire(False): got = lk; break
-            try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(45.0, self._hlp_cap() * 0.5)
+            try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(60.0, self._hlp_cap() * 0.7)
             except Exception: spare = False
             if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
             time.sleep(2)
