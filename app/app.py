@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.34"
+APP_VERSION = "1.5.35"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -50214,7 +50214,7 @@ exit /b 1
         for tid, fr in FR.items():
             st_ = traceback.extract_stack(fr); fn = [f.name for f in st_]
             if not any(x in ('_vb_list', '_vg_edit_counts', '_vg_ready_rows', '_vb_index_build2', '_vgi_candidates2', '_edit_scan') for x in fn): continue
-            own = [f'{f.name}:{f.lineno}' for f in st_ if str(f.filename).replace('\\', '/').rsplit('/', 1)[-1] in ('app.py', 'webpc_api.py', 'core.py')]
+            own = [f'{f.name}:{f.lineno}' for f in st_ if str(f.filename).replace('\\', '/').rsplit('/', 1)[-1].startswith(('app.py', 'webpc_api.py', 'core.py', 'mw_'))]
             out.append({'th': names.get(tid, str(tid)), 'at': own[-7:] + [f'{st_[-1].name}:{st_[-1].lineno}']})   # TK_V0.9.10 只列我們程式的那幾層（看得出是誰在等）
         try:
             if out:
@@ -55777,18 +55777,33 @@ def _pylight_apply(G, plan):
     G.update(NS)
     for cls, d in CA:
         for k, v in d.items(): setattr(cls, k, v)
-    for obj, c, dd in todo:
-        obj.__code__ = c
-        if dd is not None: obj.__defaults__, obj.__kwdefaults__ = dd
     for parts, f in adds:
         if len(parts) == 1: G[parts[0]] = f
         else: setattr(G[parts[0]], parts[1], f)
+    for obj, c, dd in todo:                                                     # V1.5.35 新函式先放好，才換舊函式（換好的那一瞬間就可能被別的執行緒叫到）
+        obj.__code__ = c
+        if dd is not None: obj.__defaults__, obj.__kwdefaults__ = dd
     return ''
 
 
 try:                                                                            # V1.2.18 跑著的這份 app.py 的指紋（輕量更新用：確認磁碟上的還是同一份）
     import hashlib as _hl_; _APP_SRC_SHA = _hl_.sha256(Path(__file__).read_bytes()).hexdigest()
 except Exception: _APP_SRC_SHA = ''
+
+
+def _lz(mod, name):
+    """V1.5.35 主程式瘦身：少用的功能搬到 app/mw_*.py，第一次用到才載入；app.py 裡只留一行轉接（名字、參數、預設值都不變，其他地方照叫）."""
+    m = _SIDE_MODULES.get(mod)
+    return (m if m is not None else _lz_load(mod))[name]
+
+
+def _lz_load(mod):
+    """讀 app/mw_*.py 裡的 class MainWindow，用 app.py 自己的全域變數執行（跟寫在 app.py 裡一樣）；編好的存 __pycache__，下次開更快."""
+    import importlib.machinery
+    p = Path(__file__).resolve().parent / f'{mod}.py'; ns = {}
+    exec(importlib.machinery.SourceFileLoader(f'tlm_{mod}', str(p)).get_code(f'tlm_{mod}'), globals(), ns)
+    m = dict(vars(ns['MainWindow'])); _SIDE_MODULES[mod] = m
+    return m
 
 
 def _side_module(name):

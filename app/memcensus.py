@@ -71,7 +71,7 @@ def run(win, app_globals, sides=None, budget=20.0):
     for k, v in list(app_globals.items()):
         if not k.startswith('__'): add('程式最外層', k, v)
     for name, m in list((sides or {}).items()):
-        for k, v in list(vars(m).items()):
+        for k, v in list((m if isinstance(m, dict) else vars(m)).items()):
             if not k.startswith('__') and v is not app_globals: add(name, k, v)
     for c in {type(win)} | {type(e) for e in E}:
         for k, v in list(vars(c).items()): add('類別 ' + c.__name__, k, v)
