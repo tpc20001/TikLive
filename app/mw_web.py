@@ -900,8 +900,16 @@ class MainWindow:
             if len(L) <= n: return L
             st = len(L) / float(n); out = [L[int(i * st)] for i in range(n)]; out[-1] = L[-1]; return out
         lk = []; acc = 0; rt = 0
-        for a, c, r in self._web_db('SELECT ts,COALESCE(count,1),COALESCE(room_total,0) FROM likes WHERE session_id=? ORDER BY ts', (sid,)):
+        ui_ = {}; lkn = []; bk = {}                                             # V1.5.40 每個人的按讚累積：一分鐘併一筆（手機的 ❤ 按讚 分頁）
+        for a, c, r, un, nk in self._web_db(f'SELECT ts,COALESCE(count,1),COALESCE(room_total,0),username,{nick} FROM likes WHERE session_id=? ORDER BY ts', (sid,)):
             acc += int(c or 0); rt = max(rt, int(r or 0)); lk.append([R(a), max(acc, rt)])
+            un = str(un or nk or '')
+            if un not in ui_: ui_[un] = len(lkn); lkn.append(str(nk or un))
+            else: lkn[ui_[un]] = str(nk or lkn[ui_[un]])
+            q_ = (int(R(a) // 60), ui_[un])
+            if q_ in bk: bk[q_][0] = R(a); bk[q_][2] += int(c or 0)
+            else: bk[q_] = [R(a), ui_[un], int(c or 0)]
+        lku = sorted(bk.values(), key=lambda z: z[0])
         sh = [R(a) for (a,) in self._web_db('SELECT ts FROM shares WHERE session_id=? ORDER BY ts LIMIT 20000', (sid,))]
         fo = [R(a) for (a,) in self._web_db('SELECT ts FROM follows WHERE session_id=? ORDER BY ts LIMIT 20000', (sid,))]
         seen = set(); uo = []; jn = set(); rj = []; nrep = 0
@@ -936,7 +944,7 @@ class MainWindow:
         return {'id':sid,'u':u,'name':self.streamer_names.get(u,u),'avatar':avatar_path(u).exists(),'live_start':live,'total':round(total,1),'ended':bool(en),
                 'start':datetime.fromtimestamp(live).strftime('%Y-%m-%d %H:%M'),'dur':fmt_elapsed(total),'viewers':tv,'peak':peak,
                 'files':fl,'segs':segs,'stream':ff and any(f['kind'] in ('video','flv') for f in files),
-                'chat':chat,'gifts':gifts,'joins':joins,'songs':songs,'vs':vs,'top':top,'lk':thin(lk),'sh':sh,'fo':fo,'uo':thin(uo),'rj':thin(rj),'lv':self._web_lv_ok(u,sid) if not en else False,'snaps':snaps,'snap_layout':self._shot_layout(sid),'yt':[{'L0':y[0],'url':y[1],'k':y[2]} for y in (self._yt_linkmap().get(int(sid)) or [])]}
+                'chat':chat,'gifts':gifts,'joins':joins,'songs':songs,'vs':vs,'top':top,'lk':thin(lk),'lkn':lkn,'lku':lku,'sh':sh,'fo':fo,'uo':thin(uo),'rj':thin(rj),'lv':self._web_lv_ok(u,sid) if not en else False,'snaps':snaps,'snap_layout':self._shot_layout(sid),'yt':[{'L0':y[0],'url':y[1],'k':y[2]} for y in (self._yt_linkmap().get(int(sid)) or [])]}
 
     def _web_lv_ok(self, u, sid):
         """V0.6.53 這場還在直播、而且正在錄影 → 回放畫面可以用「直播畫面（可回看）」（LIVE 時移）。"""
@@ -1161,6 +1169,10 @@ class MainWindow:
         except Exception: songs=[]
         top=[list(r) for r in self._web_db('SELECT COALESCE(NULLIF(MAX(nickname),""),username),SUM(diamonds),COUNT(*),username FROM gifts WHERE session_id=? GROUP BY username ORDER BY SUM(diamonds) DESC LIMIT 10',(sid,))]
         tot=self._web_db('SELECT COALESCE(SUM(diamonds),0),COUNT(*) FROM gifts WHERE session_id=?',(sid,)); ncom=self._web_db('SELECT COUNT(*) FROM comments WHERE session_id=?',(sid,))
+        try:                                                                    # V1.5.40 ❤ 按讚累積（每個人總共幾下、最近 5 分鐘幾下）
+            likes=[[str(a or ''),int(b or 0),int(c or 0),str(u_ or '')] for a,b,c,u_ in self._web_db('SELECT COALESCE(NULLIF(MAX(nickname),""),username),SUM(COALESCE(count,1)),SUM(CASE WHEN ts>? THEN COALESCE(count,1) ELSE 0 END),username FROM likes WHERE session_id=? GROUP BY username ORDER BY 2 DESC LIMIT 100',(time.time()-300,sid))]
+            like_room=int((self._web_db('SELECT MAX(COALESCE(MAX(room_total),0),COALESCE(SUM(COALESCE(count,1)),0)) FROM likes WHERE session_id=?',(sid,)) or [[0]])[0][0] or 0)
+        except Exception: likes=[]; like_room=0
         fmt=lambda ts: datetime.fromtimestamp(float(ts)).strftime('%H:%M:%S') if ts else ''
         try: start=float(lse) if lse else datetime.fromisoformat(str(st)).timestamp()
         except Exception: start=None
@@ -1168,7 +1180,7 @@ class MainWindow:
         except Exception: end=None
         return {'id':sid,'u':u,'name':self.streamer_names.get(u,u),'start':datetime.fromtimestamp(start).strftime('%Y-%m-%d %H:%M') if start else '',
                 'dur':fmt_elapsed((end or time.time())-start) if start else '','ended':bool(en),'viewers':tv,'peak':peak,
-                'diamonds':tot[0][0] if tot else 0,'gift_n':tot[0][1] if tot else 0,'comments':ncom[0][0] if ncom else 0,
+                'diamonds':tot[0][0] if tot else 0,'gift_n':tot[0][1] if tot else 0,'comments':ncom[0][0] if ncom else 0,'likes':likes,'like_room':like_room,
                 'chat':[[fmt(a),b,c,u_] for a,b,c,u_ in chat],'gifts':[[fmt(a),b,c,d,e,f,g,u_] for a,b,c,d,e,f,g,u_ in gifts],'joins':[[fmt(a),b,u_] for a,b,u_ in joins],'top':top,
                 'songs':[[fmt(a),b,_song_hash(c),u_] for a,b,c,u_ in songs]}
 

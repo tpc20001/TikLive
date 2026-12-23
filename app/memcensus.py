@@ -1,5 +1,5 @@
 """V1.5.33 主程式記憶體是誰在用：每次出 LOG（6 小時一次）在背景抽樣估一次，寫進 mem_census.json.
-只讀、只抽樣（每個容器最多看 40 個再乘回去），每看完一項就讓 5 毫秒，整個最多 20 秒；不用 gc.get_objects（1500 萬個物件會卡畫面）."""
+只讀、只抽樣（每個容器最多看 40 個再乘回去），每看完一項就讓 5 毫秒，整個最多 90 秒；不用 gc.get_objects（1500 萬個物件會卡畫面）."""
 import itertools, sys, time, types
 from collections import deque
 
@@ -20,13 +20,13 @@ def est(o, seen, dep=0, lim=9):
         if isinstance(o, dict):
             n = len(o)
             if not n: return z
-            L = list(itertools.islice(o.items(), N))
+            L = list(itertools.islice(o.items(), 0, n if n < 200_000 else 200_000, max(1, min(n, 200_000) // N)))[:N * 2]   # 平均抽，不只看最前面
             return z + int(sum(est(k, seen, dep + 1, lim) + est(v, seen, dep + 1, lim) for k, v in L) * n / len(L))
         if isinstance(o, (list, tuple, set, frozenset, deque)):
             n = len(o)
             if not n: return z
             if isinstance(o, (list, tuple)) and n > N: L = [o[i * n // N] for i in range(N)]
-            else: L = list(itertools.islice(o, N))
+            else: L = list(itertools.islice(o, 0, min(n, 200_000), max(1, min(n, 200_000) // N)))[:N * 2]
             return z + int(sum(est(x, seen, dep + 1, lim) for x in L) * n / len(L))
         nb = getattr(o, 'nbytes', None)
         if isinstance(nb, int): return z + nb
@@ -49,46 +49,50 @@ def _n(o):
     except Exception: return None
 
 
-def proc():
-    """Windows 自己算的：實際用的、只有我用的."""
-    try:
-        import psutil
-        m = psutil.Process().memory_info(); return {'rss': m.rss, 'private': getattr(m, 'private', None) or getattr(m, 'vms', None), 'peak': getattr(m, 'peak_wset', None)}
+def proc(win):
+    """跟資源監視器同一個數字（tasklist 量到的）."""
+    try: return {'rss': int((win.__dict__.get('_memx_c') or {}).get('me') or 0)}
     except Exception: return {}
 
 
-def run(win, app_globals, sides=None, budget=20.0):
+def run(win, app_globals, sides=None, budget=90.0, apps=None):
     t0 = time.time(); seen = {id(win), id(app_globals)}; rows = []
 
     def add(where, k, o):
         if time.time() - t0 > budget: return
         b = est(o, seen)
-        if b > 200_000: rows.append((b, where, k, type(o).__name__, _n(o)))
-        time.sleep(0.005)
+        if b > 200_000: rows.append((b, where, k, type(o).__name__, _n(o))); time.sleep(0.003)
+        elif b > 5000: time.sleep(0.0005)
     E = list((win.__dict__.get('engines') or {}).values()); seen.update(id(e) for e in E)
+    if apps is not None: seen.add(id(apps))
+    A = {}                                                                      # V1.5.40 監控的先看（V1.5.33 排最後，時間到了根本沒看到）：超過 40 位就平均抽 40 位再乘回去
+    P = E if len(E) <= 40 else [E[i * len(E) // 40] for i in range(40)]; mul = len(E) / max(1, len(P))
+    for e in P:
+        if time.time() - t0 > budget * 0.45: break
+        for k, v in list(getattr(e, '__dict__', {}).items()):
+            b = est(v, seen); a = A.setdefault(k, [0, 0]); a[0] += b * mul; a[1] = max(a[1], b)
+            time.sleep(0.001)
+    for k, (b, mx) in A.items():
+        if b > 200_000: rows.append((b, f'每位監控（{len(E)} 位加起來）', k, f'最大一位 {mx / 1e6:.1f} MB', None))
+    for k, v in list(getattr(apps, '__dict__', {}).items()): add('跨更新一直留著的（QApplication）', k, v)
     for k, v in list(win.__dict__.items()):
         if k != 'engines': add('主程式', k, v)
     for k, v in list(app_globals.items()):
         if not k.startswith('__'): add('程式最外層', k, v)
-    for name, m in list((sides or {}).items()):
+    M = dict(sides or {})
+    for k, m in list(sys.modules.items()):                                      # 自己的其他檔、直播連線套件
+        if m is not None and (k.split('.')[0] in ('core', 'webpc_api', 'TikTokLive', 'httpx', 'betterproto', 'av') or 'TikLiveMonitor' in str(getattr(m, '__file__', '') or '')): M.setdefault(k, m)
+    for name, m in list(M.items()):
         for k, v in list((m if isinstance(m, dict) else vars(m)).items()):
             if not k.startswith('__') and v is not app_globals: add(name, k, v)
     for c in {type(win)} | {type(e) for e in E}:
         for k, v in list(vars(c).items()): add('類別 ' + c.__name__, k, v)
-    A = {}
-    for e in E:                                                                 # 每一位監控：同一個欄位加在一起
-        if time.time() - t0 > budget: break
-        for k, v in list(getattr(e, '__dict__', {}).items()):
-            b = est(v, seen); a = A.setdefault(k, [0, 0]); a[0] += b; a[1] = max(a[1], b)
-        time.sleep(0.002)
-    for k, (b, mx) in A.items():
-        if b > 200_000: rows.append((b, f'每位監控（{len(E)} 位加起來）', k, f'最大一位 {mx / 1e6:.1f} MB', None))
-    rows.sort(key=lambda r: -r[0]); tot = sum(r[0] for r in rows); p = proc()
+    rows.sort(key=lambda r: -r[0]); tot = sum(r[0] for r in rows); p = proc(win)
     return {'proc_mb': {k: round(v / 1e6) for k, v in p.items() if v}, 'py_blocks': sys.getallocatedblocks(), 'found_mb': round(tot / 1e6), 'took_s': round(time.time() - t0, 1),
             'top': [{'mb': round(b / 1e6, 1), 'where': w, 'name': k, 'type': t, 'n': n} for b, w, k, t, n in rows[:60]]}
 
 
 def brief(r):
     p = r.get('proc_mb') or {}
-    return (f"🧮 記憶體是誰在用（抽樣估計）：整個 {p.get('rss', 0) / 1000:.1f} GB（自己的 {p.get('private', 0) / 1000:.1f}）；Python 有 {r.get('py_blocks', 0) / 1e4:,.0f} 萬塊；找得到的 {r.get('found_mb', 0) / 1000:.1f} GB；最大："
-            + '、'.join(f"{x['name']} {x['mb']:,.0f} MB" for x in (r.get('top') or [])[:8]))
+    return (f"🧮 記憶體是誰在用（抽樣估計）：整個 {p.get('rss', 0) / 1000:.1f} GB；Python 有 {r.get('py_blocks', 0) / 1e4:,.0f} 萬塊；找得到的 {r.get('found_mb', 0) / 1000:.1f} GB；最大："
+            + '、'.join(f"{x['name']} {x['mb']:,.0f} MB" for x in (r.get('top') or [])[:12]))

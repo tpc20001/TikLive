@@ -146,7 +146,7 @@ class MainWindow:
             I0 = (self._hlp_ping() or {}).get('ai') or {}
             try: vv = tuple(int(x) for x in str(I0.get('ver') or '0').split('.'))
             except Exception: vv = (0,)
-            if I0.get('have') and vv < self.AI_WANT:                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
+            if I0.get('have') and (I0.get('ver') or I0.get('err')) and vv < self.AI_WANT:   # V1.5.40 3060 剛開、還沒問到版本（空的）不算壞掉                               # V1.4.50 使用者：「一律自動」→ 3060 的 AI 元件舊了就自己更新到最新（這條線停著時才換，不會換到一半）
                 if I0.get('inst') != 'run' and time.time() - float(S.get('ai_upd_t') or 0) > 1800:
                     S['ai_upd_t'] = time.time()
                     try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log(f"🤖 3060 的 AI 元件 V{I0.get('ver') or '?'} 太舊 → 自動更新到最新版")
@@ -390,13 +390,13 @@ class MainWindow:
         ai = (info or {}).get('ai') or {}
         try: vv = tuple(int(x) for x in str(ai.get('ver') or '0').split('.'))
         except Exception: vv = (0,)
-        if ai and (not ai.get('ok') or vv < self.AI_WANT) and ai.get('inst') != 'run' and (ai.get('have') or ai.get('inst') == 'err' or ai.get('ver')):
+        if ai and (ai.get('ver') or ai.get('err') or ai.get('inst') == 'err') and (not ai.get('ok') or vv < self.AI_WANT) and ai.get('inst') != 'run' and (ai.get('have') or ai.get('inst') == 'err' or ai.get('ver')):
             S = self.__dict__.setdefault('_hlp_s', {})                          # V1.4.53 元件舊了／壞了／上次沒換成 → 自動再裝（30 分鐘試一次）；以前「壞掉」時整條線就停住不動
             if time.time() - float(S.get('ai_upd_t') or 0) > 1800 and not self.__dict__.get('_hlp_al_run'):
                 S['ai_upd_t'] = time.time()
                 try:
                     self._hlp_http('helper/aiinst', data={}, timeout=30)
-                    self._jh_log(f"🤖 3060 的 AI 元件 {('V' + ai.get('ver')) if ai.get('ver') else '不能用'}（{ai.get('msg') or ''}）→ 自動更新到最新版")
+                    self._jh_log(f"🤖 3060 的 AI 元件 {('V' + ai.get('ver')) if ai.get('ver') else '不能用'}（{ai.get('err') or ai.get('msg') or ''}）→ 自動更新到最新版")
                 except Exception as ex: self._jh_log(f'🤖 叫 3060 更新 AI 元件沒成功：{ex}')
             if not ai.get('ok'): return
         if self.__dict__.get('_hlp_al_run') or not ai.get('ok'): return
@@ -1185,7 +1185,7 @@ class MainWindow:
                 if _app_closing() or time.time() - t_ > 900: return False
                 time.sleep(2)
         try:
-            stg = self._hlp_stage(paths, sid, u)                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
+            t_up = 0.0; t_ = time.time(); stg = self._hlp_stage(paths, sid, u); t_stg = time.time() - t_                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
                 onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = self._hlp_fjid('jh', onm, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
@@ -1199,7 +1199,8 @@ class MainWindow:
                         off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
-                ai_ = '1' if ((info.get('ai') or {}).get('ok') and self._jh_cfg().get('ai', True) is not False) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI
+                t_up += time.time() - tb; ia_ = info.get('ai') or {}
+                ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI
                 r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
@@ -1222,7 +1223,7 @@ class MainWindow:
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
                         if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
-                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else ''}")   # V1.5.31 看得到慢在哪
+                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else ''}" + (f"｜AI 沒做：{z_.get('ae')}" if z_.get('ae') else '') + f"｜搬到 C 槽 {t_stg / 60:.1f}、傳過去 {t_up / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -2241,7 +2242,9 @@ class MainWindow:
                     while yt.is_alive():
                         x['pct'] = y.get('pct', 0); x['step'] = y.get('step') or '🤖 AI'; y['cancel'] = bool(x.get('cancel')); yt.join(1)
                     x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
-                    if y.get('ai_err'): x['ai_err'] = y['ai_err']
+                    if y.get('ai_err'): x['ai_err'] = y['ai_err']; x['tsp']['ae'] = str(y['ai_err'])[:120]
+                elif str(x.get('ai') or '') != '1': x['tsp']['ae'] = '1060 沒叫它看（AI 元件還沒好）'
+                else: x['tsp']['ae'] = '3060 沒有 AI 元件（正在裝？）'
                 x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
@@ -2399,7 +2402,13 @@ class MainWindow:
             except Exception: pass
         x['step'] = '🤖 AI 準備中'
         try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
-        except Exception as e_: x['ai_err'] = str(e_)[:160]; return None
+        except Exception as e_:
+            if fast:                                                            # V1.5.40 加速版連開都開不起來（被防毒擋之類）→ 一樣換回原本的
+                self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1
+                try: self._wd_log(f'🤖 加速版 AI 打不開（{str(e_)[:120]}）→ 這次用原本的')
+                except Exception: pass
+                return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+            x['ai_err'] = str(e_)[:160]; return None
         t0 = time.time(); tq = 0.0; pz = False
         try:
             while p.poll() is None:

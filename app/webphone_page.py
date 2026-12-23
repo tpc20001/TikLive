@@ -149,7 +149,7 @@ textarea{width:100%;height:120px;border-radius:10px;border:1px solid var(--line)
 .devb{border:0;cursor:pointer;font:inherit}
 /* V1.1.26 平板版：橫著看回放時，右邊分成 4 格（直線貫穿上下，左右兩欄各自上下調） */
 .tq{display:none}
-@media (orientation:landscape){body.tabm .rpr.tqon>.rtabs,body.tabm .rpr.tqon>#rl,body.tabm .rpr.tqon>#follow{display:none!important}body.tabm .rpr.tqon>.tq{display:flex}}
+@media (orientation:landscape),(min-width:640px) and (min-height:540px) and (min-aspect-ratio:17/20){body.tabm .rpr.tqon>.rtabs,body.tabm .rpr.tqon>#rl,body.tabm .rpr.tqon>#follow{display:none!important}body.tabm .rpr.tqon>.tq{display:flex}}
 .tq{flex:1;min-height:0;height:100%;position:relative;--tqx:50%;--tqyL:55%;--tqyR:45%}
 .tqc{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
 #tqL{width:var(--tqx)}#tqR{flex:1}
@@ -186,7 +186,7 @@ textarea{width:100%;height:120px;border-radius:10px;border:1px solid var(--line)
 body.rp{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}body.rp nav,body.rp header .bar{display:none}body.rp header{border:0}
 body.rp main{flex:1;min-height:0;padding:0;display:flex;flex-direction:column}
 .rpw{flex:1;min-height:0;display:flex;flex-direction:column}.rpl{flex:none;display:flex;flex-direction:column}.rpr{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
-@media (orientation:landscape) and (min-width:700px){.rpw{flex-direction:row}.rpl{width:var(--lw,58%);border-right:1px solid var(--line)}.rpl .stage{flex:1}.stage video{max-height:none!important;height:100%}}
+@media (orientation:landscape) and (min-width:700px),(min-width:640px) and (min-height:540px) and (min-aspect-ratio:17/20){.rpw{flex-direction:row}.rpl{width:var(--lw,58%);border-right:1px solid var(--line)}.rpl .stage{flex:1}.stage video{max-height:none!important;height:100%}}
 .rph{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
 .rph .back{font-size:24px;padding:0 6px 0 0;line-height:1}.rph .av{width:30px;height:30px;font-size:12px}
 .rph b{display:block;color:var(--strong);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rph small{color:var(--sub);font-size:11.5px}.rph .t{flex:0 1 auto;min-width:0}.rpnv{display:flex;align-items:center;gap:5px;flex:0 0 auto;margin-right:auto}.rpnv button{width:42px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card,#1b2029);color:var(--strong);font-size:22px;line-height:1;padding:0;cursor:pointer}.rpnv button:disabled{opacity:.3;cursor:default}.rpnv span{font-size:11px;color:var(--sub);min-width:34px;text-align:center;position:relative;line-height:1.1}.rpnv span[data-pf]::after{content:attr(data-pf);display:block;font-size:9.5px;color:#45d483;opacity:.85}.rph.nvw{flex-wrap:wrap}.rph.nvw .rpnv{order:9;flex-basis:calc(100% - 52px);margin:2px 0 0 42px}.rph.nvw .rpnv button{height:30px;width:46px}@media (max-width:600px){.rph{flex-wrap:wrap}.rpnv{order:9;flex-basis:calc(100% - 52px);margin:2px 0 0 42px}.rpnv button{height:30px;width:46px}}
@@ -230,10 +230,10 @@ body.rp main{flex:1;min-height:0;padding:0;display:flex;flex-direction:column}
 .gfr1{display:flex;align-items:baseline;gap:8px;min-width:0}.gfr1 .nm{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gfr1 .uid{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* TK_V0.9.55 名字和 @帳號 同一行 */
 .gfh{display:flex;gap:6px;overflow-x:auto;margin-top:6px;padding-bottom:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y}.gfh::-webkit-scrollbar{display:none}.gfb{flex:none;max-width:46vw;border:1px solid rgba(255,255,255,.55);border-radius:9px;padding:4px 9px;display:flex;flex-direction:column;line-height:1.3}.gfb b{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gfb small{font-size:11.5px;color:var(--sub);white-space:nowrap}   /* TK_V0.9.51 送禮者：每位主播一格，太多就左右滑 */
 .stage.ytm>video{display:none!important}.ytbox{flex:1 1 100%;width:100%;height:40vh;height:40dvh;background:#000}.ytbox>div,.ytbox iframe{width:100%!important;height:100%!important;display:block;border:0}.stage.vcustom .ytbox{height:var(--vh)}.stage.vbig .ytbox{height:62vh;height:62dvh}
-@media (orientation:landscape) and (min-width:700px){.rpl .stage .ytbox{height:100%}}   /* TK_V0.9.49 YouTube 播放器：跟本機影片一樣大、拉中間那條可以調大小 */
+@media (orientation:landscape) and (min-width:700px),(min-width:640px) and (min-height:540px) and (min-aspect-ratio:17/20){.rpl .stage .ytbox{height:100%}}   /* TK_V0.9.49 YouTube 播放器：跟本機影片一樣大、拉中間那條可以調大小 */
 .split{flex:none;height:14px;display:flex;align-items:center;justify-content:center;cursor:row-resize;touch-action:none;background:var(--panel);border-bottom:1px solid var(--line)}
 .split i{width:46px;height:4px;border-radius:3px;background:var(--line2)}.split:hover i,.split.drag i{background:var(--accent)}
-@media (orientation:landscape) and (min-width:700px){.split{height:auto;width:12px;cursor:col-resize;border-bottom:0;border-right:1px solid var(--line)}.split i{width:4px;height:46px}.rpl{border-right:0!important}}
+@media (orientation:landscape) and (min-width:700px),(min-width:640px) and (min-height:540px) and (min-aspect-ratio:17/20){.split{height:auto;width:12px;cursor:col-resize;border-bottom:0;border-right:1px solid var(--line)}.split i{width:4px;height:46px}.rpl{border-right:0!important}}
 .stage.vbig .fsui{display:block}.stage.vbig:not(.fs) .fsx,.stage.vbig:not(.fs) .fsb{display:none}
 .stage.vbig:not(.fs) .fsc{bottom:8px;right:35%}.stage.vbig:not(.fs) .fsc div{font-size:12.5px;padding:3px 8px}
 .stage.fs{position:fixed;inset:0;z-index:100;min-height:0;background:#000}
@@ -1151,7 +1151,7 @@ html[data-mode=light] .gfxb:not(.gxbig):not(.gxhuge) .gxn{color:#e5107a;text-sha
 /* V0.7.16 手機每一頁最上面正中間「📊 系統」＋浮動電腦效能 */
 #sysFab{position:fixed;top:calc(env(safe-area-inset-top,0px) + 7px);left:50%;transform:translateX(-50%);z-index:9810;display:flex;gap:6px;pointer-events:none}
 #sysFab button{pointer-events:auto;height:24px;padding:0 8px;border-radius:12px;border:1px solid rgba(140,150,165,.5);background:rgba(18,22,30,.88);color:#fff;font-weight:800;font-size:11px;width:auto!important;margin:0;cursor:pointer;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
-html.fabRow header .bar{margin-top:32px}
+html.fabRow header .bar{margin-top:32px}html.fabRow .rph{padding-top:38px}
 #sysFab button.on{background:#1f8ef1;border-color:#1f8ef1}
 #sysPop{position:fixed;inset:0;z-index:9800;background:rgba(0,0,0,.28)}
 .sysPopW{position:absolute;left:15%;width:70%;top:calc(env(safe-area-inset-top,0px) + 38px);height:50%;display:flex;flex-direction:column;background:var(--bg,#0d1015);color:var(--fg,#e8ecf2);border:1px solid rgba(140,150,165,.45);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.6);overflow:hidden}
@@ -1749,7 +1749,7 @@ button.lvsCurN b::after{content:" ▾";font-size:11px;opacity:.6}
 .lvsT{touch-action:manipulation}.lvsG{touch-action:pan-y manipulation}   /* 點一下馬上反應（不等「點兩下放大」） */
 .lvsB,.lvsBox{overscroll-behavior:contain}
 .lvsSide{display:contents}   /* TK_V1.0.77 手機直放照舊；平板橫放（寬 ≥ 900、橫向）→ 場次小圖＋等級按鈕移到左邊直的一欄，−2 在最上面、初剪在最下面 */
-@media (orientation:landscape) and (min-width:900px){   /* TK_V1.0.78 平板橫放：場次小圖在左、等級按鈕在右（右手好按） */
+@media (orientation:landscape) and (min-width:900px),(min-width:640px) and (min-height:540px) and (min-aspect-ratio:17/20){   /* TK_V1.0.78 平板橫放：場次小圖在左、等級按鈕在右（右手好按） */
  .lvsPage.lvsPage{display:grid;grid-template-columns:clamp(150px,15vw,220px) minmax(0,1fr) clamp(96px,9vw,130px);grid-template-rows:auto auto auto minmax(0,1fr) auto;column-gap:8px}
  .lvsPage>.lvsTop,.lvsPage>.lvsTool,.lvsPage>.lvsBox,.lvsPage>.lvsSel{grid-column:2}
  .lvsPage>.lvsTop{grid-row:1}.lvsPage>.lvsTool:nth-of-type(2){grid-row:2}.lvsPage>.lvsTool:nth-of-type(3){grid-row:3}.lvsPage>.lvsBox{grid-row:4}.lvsPage>.lvsSel{grid-row:5}
@@ -2352,7 +2352,7 @@ async function pollRoom(u){
   const box=$("#rbox"),stick=!box||box.scrollHeight-box.scrollTop-box.clientHeight<60;
   gfxLoad();GFX.hostFn=()=>null;                                                         // V0.6.46 送禮動畫（直播畫面開著就畫在影片上）
   if(!$("#rhero")){GFX.room.key="";V().innerHTML=`<button class="back" onclick="history.back()">‹ 返回</button><div class="panel" id="rhero"></div>
-<div class="box"><div class="rtabs" id="rtabs"><button data-k="chat">留言</button><button data-k="gifts">禮物</button><button data-k="songs">🎵 點歌<em id="rsgN"></em></button><button data-k="joins">進入</button><button data-k="top">排行</button></div>
+<div class="box"><div class="rtabs" id="rtabs"><button data-k="chat">留言</button><button data-k="gifts">禮物</button><button data-k="songs">🎵 點歌<em id="rsgN"></em></button><button data-k="joins">進入</button><button data-k="likes">❤ 按讚</button><button data-k="top">排行</button></div>
 <div id="rbox" style="max-height:62vh;overflow-y:auto"></div></div>`;
     $("#rtabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;RT=b.dataset.k;pollRoom(u);};}
   document.querySelectorAll("#rtabs button").forEach(b=>b.classList.toggle("on",b.dataset.k===RT));
@@ -2362,7 +2362,7 @@ async function pollRoom(u){
 <div class="st"><b>${k(s.viewers)}</b><span>累積觀眾</span></div><div class="st"><b>${k(s.peak)}</b><span>最高在線</span></div><div class="st"><b>${s.top.length}</b><span>送禮人數</span></div></div>
 ${s.live&&s.rec?`<a class="btn" id="lvopen" href="#rp/${s.id}">📺 看直播畫面（可往回看，跟歷史回放同一個畫面）</a><button class="btn s" type="button" onclick="if(typeof fxhMark==='function')fxhMark(${+s.id},-1)" title="你在 TikTok 或別的地方看直播、剛好看到精彩的：按一下，現在這一刻往前 15 秒～2 分鐘，下播後自己剪成一支（在「🎬 精彩」）">📌 標記現在這一刻（下播後自己剪成片段）</button>`:s.live?'<div class="snote" style="margin:10px 0 0">這場沒有在錄影，所以沒有直播畫面</div>':""}
 <a class="btn s" href="#rp/${s.id}">⏪ 從頭回放這場（影片／聲音＋留言）</a>`;
-  const b=$("#rbox");
+  const b=$("#rbox");if(RT!=="likes")b.dataset.t="";
   const SG=s.songs||[],sgN=$("#rsgN");if(sgN)sgN.textContent=SG.length?" "+SG.length:"";   /* V1.1.01 點歌單 */
   if(RT==="songs"){const cnt={},who={};SG.forEach(x=>{const kk=String(x[2]).toLowerCase();cnt[kk]=(cnt[kk]||0)+1;});
     const hot=Object.entries(cnt).filter(([,n])=>n>1).sort((p,q)=>q[1]-p[1]).slice(0,5);
@@ -2370,6 +2370,7 @@ ${s.live&&s.rec?`<a class="btn" id="lvopen" href="#rp/${s.id}">📺 看直播畫
       SG.map(c=>{const n=cnt[String(c[2]).toLowerCase()];return `<div class="ev sg"${c[3]?` data-gu="${esc(c[3])}"`:""}><i>${c[0]}</i><u>${esc(c[1])}</u><span class="sgT">${esc(c[2])}${n>1?` <em class="sgX">×${n}</em>`:""}</span></div>`;}).join("")
       :'<div class="empty">這場還沒有人點歌（留言裡用 # 開頭或中間有 #歌名 就會記下來）</div>';
     if(stick)b.scrollTop=b.scrollHeight;if(s.live)later(()=>pollRoom(u),(+UI.roomSec||5)*1000);return;}
+  if(RT==="likes"){const y=b.dataset.t==="likes"?b.scrollTop:0,L=s.likes||[];b.innerHTML=`<div class="more">整間累積 ❤ ${k(s.like_room||0)}（+N＝最近 5 分鐘）</div>`+(L.map((x,j)=>lkRow(j,x[0],x[1],x[2],x[3])).join("")||'<div class="empty">還沒有人按讚</div>');b.scrollTop=y;b.dataset.t="likes";if(s.live)later(()=>pollRoom(u),(+UI.roomSec||5)*1000);return;}
   b.innerHTML=RT==="top"?(s.top.map((t,i)=>`<div class="ev rk"${t[3]?` data-gu="${esc(t[3])}"`:""}><i>${i+1}</i><u style="max-width:60%">${esc(t[0])}</u><span></span><b>💎 ${k(t[1])}</b></div>`).join("")||'<div class="empty">還沒有人送禮</div>')
     :(evRows(RT,s[RT==="chat"?"chat":RT])||'<div class="empty">還沒有資料</div>');
   if(stick)b.scrollTop=b.scrollHeight;
@@ -2693,7 +2694,7 @@ const LSET=[
   {t:"開啟時",items:[
    {k:"rpMode",t:"優先播放",type:"seg",opts:[["auto","自動"],["video","影片"],["afile","錄音檔"],["stream","只聽聲音"],["text","只看文字"]],h:"沒有的話自動改用下一種"},
    {k:"autoplay",t:"打開就開始播",type:"seg",opts:ON_OFF,h:"有些手機會擋自動播放，那時還是要按一下 ▶"},
-   {k:"rpTab",t:"右邊先顯示",type:"seg",opts:[["chat","留言"],["gifts","禮物"],["joins","進入"],["top","排行"],["info","資訊"]]},
+   {k:"rpTab",t:"右邊先顯示",type:"seg",opts:[["chat","留言"],["gifts","禮物"],["joins","進入"],["likes","按讚"],["top","排行"],["info","資訊"]]},
    {k:"vsize",t:"影片大小",type:"seg",opts:[["n","一般"],["b","放大"]],get:()=>lsGet("tlm_vsize","n")==="b"?"b":"n",set:v=>lsSet("tlm_vsize",v)},
    {k:"cover",t:"全螢幕畫面",type:"seg",opts:[[0,"完整"],[1,"填滿"]],get:()=>lsGet("tlm_cover","0")==="1"?1:0,set:v=>lsSet("tlm_cover",String(+v))}]},
   {t:"播放與跳轉",items:[
@@ -4055,9 +4056,9 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
       /* 一次只開一個：按另一顆＝切換，再按同一顆＝關 */
     if(!w)sysPopOpen(x.dataset.t);else if(w.dataset.t===x.dataset.t)sysPopClose();else w._tab(x.dataset.t);};document.body.appendChild(b);
   /* V1.5.33 使用者 12/23 截圖：上面那排按鈕疊到標題、「手機」按鈕 → 會疊到就自己佔一排 */
-  const fit=()=>{const h=document.documentElement,B_=document.querySelector("header .bar");if(!B_)return;h.classList.remove("fabRow");const f=b.getBoundingClientRect();if(!f.width||f.bottom<1)return;
+  const fit=()=>{const h=document.documentElement,B_=[...document.querySelectorAll(".rph")].filter(x=>x.offsetParent||x.getClientRects().length).pop()||document.querySelector("header .bar");if(!B_)return;h.classList.remove("fabRow");const f=b.getBoundingClientRect();if(!f.width||f.bottom<1)return;
     const hit=[...B_.querySelectorAll("*")].some(e=>{if(e.children.length||b.contains(e))return false;const r=e.getBoundingClientRect();return r.width>1&&r.height>1&&r.left<f.right+2&&r.right>f.left-2&&r.top<f.bottom-3&&r.bottom>f.top+3;});h.classList.toggle("fabRow",hit);};
-  let ft=0;const fs=()=>{clearTimeout(ft);ft=setTimeout(fit,120);};new MutationObserver(fs).observe(b,{childList:true});addEventListener("resize",fs);addEventListener("hashchange",fs);[300,1500,4000].forEach(t=>setTimeout(fit,t));
+  let ft=0;const fs=()=>{clearTimeout(ft);ft=setTimeout(fit,120);};new MutationObserver(fs).observe(b,{childList:true});addEventListener("resize",fs);addEventListener("hashchange",()=>{[150,900,2500].forEach(t=>setTimeout(fit,t));});[300,1500,4000].forEach(t=>setTimeout(fit,t));
   edbPoll();setInterval(()=>{if(!document.hidden)edbPoll();},8000);
   (typeof api==="function"?api:J)("/api/pc/helper/info").then(j=>{if(j&&j.role==="helper")hlpSelfOpen();}).catch(()=>{});   /* V1.3.96 幫手版：一打開就是精簡畫面 */
   (typeof api==="function"?api:J)("/api/pc/helper/cfg").then(j=>{if(!j||!j.ok||!j.url)return;const h=document.createElement("button");h.type="button";h.title="幫手電腦在做什麼（精簡畫面）";h.textContent="🤝 幫手";h.onclick=e=>{e.stopPropagation();hlpLiveOpen();};b.appendChild(h);}).catch(()=>{});}   /* V1.3.95 有設定幫手電腦才出現 */
@@ -4478,9 +4479,15 @@ function rowHtml(kind,e,cur,fut){const live=RP.d.live_start,tt=UI.evTime==="live
   if(kind==="joins")return `<div class="ev j${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span>進入直播間</span></div>`;
   if(kind==="songs")return `<div class="ev sg${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span class="sgT">${esc(e[2])}</span></div>`;   /* V1.1.01 */
   return `<div class="ev${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span>${esc(e[2])}</span></div>`;}
+/* V1.5.40 ❤ 按讚累積：每個人到現在播放的時間總共按幾下（跟電腦版「點讚」一樣），最近 5 分鐘有按的標 +N */
+function lkRow(j,nm,tot,rec,u){return `<div class="ev rk"${u?` data-gu="${esc(u)}"`:""}><i>${j+1}</i><u style="max-width:60%">${esc(nm)}</u><span style="color:var(--sub);font-size:12px">${rec?`+${k(rec)}`:""}</span><b style="color:var(--like,#ff5b8a)">❤ ${k(tot)}</b></div>`;}
+function lkHtml(d,t,n){const A=d.lku||[],N=d.lkn||[],m=new Map();for(let j=0;j<n;j++){const e=A[j],o=m.get(e[1])||[0,0];o[0]+=e[2];if(e[0]>t-300)o[1]+=e[2];m.set(e[1],o);}
+  const L=[...m.entries()].sort((a,b)=>b[1][0]-a[1][0]),x=bs(d.lk||[],t),room=x?d.lk[x-1][1]:0;
+  return `<div class="more">到 ${clock(d.live_start+t)} 為止：${L.length.toLocaleString()} 人按過讚，整間累積 ❤ ${k(room)}（+N＝最近 5 分鐘）</div>`+(L.slice(0,200).map((z,j)=>lkRow(j,N[z[0]]||"？",z[1][0],z[1][1])).join("")||'<div class="empty">這個時間點前還沒有人按讚</div>');}
 function renderList(force){
   const d=RP.d,t=RP.t,box=$("#rl");if(!box)return;const tab=RP.tab;
   if(tab==="info"){if(force||RP.lastTab!==tab){RP.lastTab=tab;box.innerHTML=infoHtml();}return;}
+  if(tab==="likes"){const i=bs(d.lku||[],t);if(!force&&i===RP.lastI&&RP.lastTab===tab)return;const y=RP.lastTab===tab?box.scrollTop:0;RP.lastI=i;RP.lastTab=tab;box.innerHTML=lkHtml(d,t,i);box.scrollTop=y;return;}
   if(tab==="top"){const i=bs(d.gifts,t);if(!force&&i===RP.lastI&&RP.lastTab===tab)return;RP.lastI=i;RP.lastTab=tab;
     const m=new Map();for(let j=0;j<i;j++){const g=d.gifts[j];const o=m.get(g[1])||[0,0];o[0]+=g[4];o[1]++;m.set(g[1],o);}
     const L=[...m.entries()].sort((a,b)=>b[1][0]-a[1][0]).slice(0,50);
@@ -4503,7 +4510,7 @@ function listHtml(tab,arr,from,to,i,t){
   return h;}
 function nowLine(t){return `<div class="nowline">▶ 播放位置 ${clock(RP.d.live_start+t)}</div>`;}
 function listGrow(dir){
-  const box=$("#rl"),tab=RP.tab,arr=RP.d[tab];if(!arr||tab==="top"||tab==="info")return;
+  const box=$("#rl"),tab=RP.tab,arr=RP.d[tab];if(!arr||tab==="top"||tab==="info"||tab==="likes")return;
   const i=bs(arr,RP.t),h0=box.scrollHeight,s0=box.scrollTop;
   if(dir<0&&RP.wf>0)RP.wf=Math.max(0,RP.wf-300);else if(dir>0&&RP.wt<arr.length)RP.wt=Math.min(arr.length,RP.wt+300);else return;
   box.innerHTML=listHtml(tab,arr,RP.wf,RP.wt,i,RP.t);
@@ -4521,10 +4528,10 @@ function devMode(){let m="";try{m=localStorage.getItem("tlm_dev")||"";}catch(e){
   const s=Math.min(screen.width||0,screen.height||0);return s>=600&&("ontouchstart" in window||navigator.maxTouchPoints>0)?"tablet":"phone";}
 function devApply(){const t=devMode()==="tablet";document.body.classList.toggle("tabm",t);const b=document.getElementById("devb");if(b)b.textContent=t?"▭ 平板":"📱 手機";}
 function devInit(){devApply();const b=document.getElementById("devb");if(b)b.onclick=()=>{const n=devMode()==="tablet"?"phone":"tablet";try{localStorage.setItem("tlm_dev",n);}catch(e){}devApply();
-  if(typeof toast==="function")toast(n==="tablet"?"▭ 平板版：橫著看回放時，右邊分成 4 格（可以拖線調大小、每格選要看什麼）":"📱 手機版",3500);if(RP&&typeof tqPaint==="function"){tqSetup();paint(true);}};}
+  if(typeof toast==="function")toast(n==="tablet"?"▭ 平板版：橫著、或折疊手機打開看回放時，右邊分成 4 格（可以拖線調大小、每格選要看什麼）":"📱 手機版",3500);if(RP&&typeof tqPaint==="function"){tqSetup();paint(true);}};}
 setTimeout(()=>{try{devInit();}catch(e){}},0);
 /* V1.1.26 平板回放 4 格：0 左上、1 左下、2 右上、3 右下；中間一條直線貫穿上下，左右兩欄的橫線各自調 */
-const TQ_OPT=[["chat","💬 留言"],["gifts","🎁 禮物"],["songs","🎵 點歌"],["joins","👋 進入"],["top","🏆 排行"],["info","ℹ 資訊"]];
+const TQ_OPT=[["chat","💬 留言"],["gifts","🎁 禮物"],["songs","🎵 點歌"],["joins","👋 進入"],["likes","❤ 按讚"],["top","🏆 排行"],["info","ℹ 資訊"]];
 let TQ=null;
 function tqLoad(){let o={};try{o=JSON.parse(localStorage.getItem("tlm_tq")||"{}")||{};}catch(e){}
   return {tabs:Array.isArray(o.tabs)&&o.tabs.length===4?o.tabs:["chat","songs","gifts","joins"],x:o.x||50,yL:o.yL||58,yR:o.yR||42};}
@@ -4538,7 +4545,7 @@ function tqSetup(){const rpr=document.querySelector(".rpr");if(!rpr||!RP)return;
   rpr.appendChild(q);const lay=()=>{q.style.setProperty("--tqx",TQ.x+"%");q.style.setProperty("--tqyL",TQ.yL+"%");q.style.setProperty("--tqyR",TQ.yR+"%");};lay();
   q.querySelectorAll(".tqp").forEach(el=>{const i=+el.dataset.p,P=TQ.p[i],sel=el.querySelector("select"),box=el.querySelector(".tqb"),fb=el.querySelector(".tqf");
     sel.value=P.tab;sel.onchange=()=>{P.tab=sel.value;P.lastTab="";P.follow=true;fb.style.display="none";tqSave();tqPane(i,true);};
-    box.onscroll=()=>{if(performance.now()-(P.autoT||0)<250||P.tab==="info"||P.tab==="top")return;if(P.follow){P.follow=false;fb.style.display="block";}};
+    box.onscroll=()=>{if(performance.now()-(P.autoT||0)<250||P.tab==="info"||P.tab==="top"||P.tab==="likes")return;if(P.follow){P.follow=false;fb.style.display="block";}};
     fb.onclick=()=>{P.follow=true;fb.style.display="none";P.lastTab="";tqPane(i,true);};
     box.onclick=e=>{const r=e.target.closest(".ev[data-t]");if(!r)return;const jo=rpJump(),g=r.classList.contains("g");TQ.p.forEach((p,j)=>{p.follow=true;p.lastTab="";const f=q.querySelector(`.tqp[data-p="${j}"] .tqf`);if(f)f.style.display="none";});
       seek(Math.max(0,parseFloat(r.dataset.t)+jo-(g?0.5:0)),true);toast("跳到 "+((r.querySelector("i")||{}).textContent||"")+"（"+(jo>=0?"+":"−")+Math.abs(jo)+" 秒"+(g?"，送禮動畫馬上出現":"")+"）");};});
@@ -4552,6 +4559,7 @@ function tqPane(i,force){if(!TQ||!RP)return;const q=document.getElementById("tq"
   const P=TQ.p[i],box=el.querySelector(".tqb"),d=RP.d,t=RP.t,tab=P.tab,em=el.querySelector(".tqhd em");
   if(d[tab]&&Array.isArray(d[tab])){const n=bs(d[tab],t);em.textContent=k(n)+" / "+k(d[tab].length);}else em.textContent="";
   if(tab==="info"){if(force||P.lastTab!==tab){P.lastTab=tab;box.innerHTML=infoHtml();}return;}
+  if(tab==="likes"){const n=bs(d.lku||[],t);em.textContent=k((x=>x?d.lk[x-1][1]:0)(bs(d.lk||[],t)));if(!force&&n===P.lastI&&P.lastTab===tab)return;const y=P.lastTab===tab?box.scrollTop:0;P.lastI=n;P.lastTab=tab;box.innerHTML=lkHtml(d,t,n);box.scrollTop=y;return;}
   if(tab==="top"){const n=bs(d.gifts,t);if(!force&&n===P.lastI&&P.lastTab===tab)return;P.lastI=n;P.lastTab=tab;
     const m=new Map();for(let j=0;j<n;j++){const g=d.gifts[j];const o=m.get(g[1])||[0,0];o[0]+=g[4];o[1]++;m.set(g[1],o);}
     const L=[...m.entries()].sort((a,b)=>b[1][0]-a[1][0]).slice(0,50);
@@ -4577,7 +4585,7 @@ function paint(force){
     const V12={live:hms(t),viewers:k(vw),total_viewers:k(Math.max(at(RP.tv),0)),peak:k(at(RP.pk)),unique_observed:k(at(d.uo||[])),comments:k(ic),
       gifts:k(ig),diamonds:k(dia),repeat:k(at(d.rj||[])),likes:k(at(d.lk||[])),shares:k(cnt(d.sh||[])),follows:k(cnt(d.fo||[]))};
     for(const [k2] of RC12){const e=document.getElementById("rc_"+k2);if(e&&e.textContent!==V12[k2])e.textContent=V12[k2];}if(RP.rsOn)for(const [k2] of RC12){const e=document.getElementById("rs_"+k2);if(e&&e.textContent!==V12[k2])e.textContent=V12[k2];}
-    fsPaint();try{sxSubPaint(t);}catch(x){}try{snPaint(t);}catch(x){}const tb=$("#rtabs");tb.querySelector('[data-k=chat] em').textContent=k(ic);tb.querySelector('[data-k=gifts] em').textContent=k(ig);tb.querySelector('[data-k=joins] em').textContent=k(ij);const sgE=tb.querySelector('[data-k=songs] em');if(sgE&&d.songs)sgE.textContent=k(bs(d.songs,t));}
+    fsPaint();try{sxSubPaint(t);}catch(x){}try{snPaint(t);}catch(x){}const tb=$("#rtabs");tb.querySelector('[data-k=chat] em').textContent=k(ic);tb.querySelector('[data-k=gifts] em').textContent=k(ig);tb.querySelector('[data-k=joins] em').textContent=k(ij);const sgE=tb.querySelector('[data-k=songs] em');if(sgE&&d.songs)sgE.textContent=k(bs(d.songs,t));const lkE=tb.querySelector('[data-k=likes] em');if(lkE)lkE.textContent=V12.likes;}
   renderList(force);try{tqPaint(force);}catch(x){}}   /* V1.1.26 平板 4 格 */
 function tick(){if(!RP)return;
   if(RP.mode==="text"){if(RP.playing){const n=performance.now();RP.t=Math.min(RP.d.total,RP.t+(n-RP.tick0)/1000);RP.tick0=n;if(RP.t>=RP.d.total){RP.playing=false;btns();}}}
@@ -4698,7 +4706,7 @@ async function viewRP(id,at,how){
 <div class="aud">${avHtml(d.u,d.avatar,d.name)}<div style="min-width:0"><b>${esc(d.name)}</b><span id="audtxt"></span></div></div><button class="big" id="big">▶</button><div class="smsg" id="smsg"></div><div class="swp" id="swp"><b id="swpD"></b><small id="swpT"></small><i><u id="swpB"></u></i></div><div class="fsui"><div class="fsx"><button id="fsfit">填滿</button><button id="fschat">💬</button><button id="fsx">✕</button></div><div class="fsc" id="fsc"></div><div class="fsb"><button id="fspp">▶</button><button id="fsbk">−${+UI.skip||10}</button><div class="ft" id="fst"></div><button id="fsfw">+${+UI.skip||10}</button></div></div></div><div id="hcp"></div>
 <div class="ctl"><button id="pp">▶</button><button id="bk">−${+UI.skip||10}</button><button id="fw">+${+UI.skip||10}</button><div class="tm"><b id="tcur">00:00:00</b> / ${hms(d.total)}<small id="treal"></small></div><button id="rplive" class="rplive" hidden title="回到直播（約 10 秒延遲）">LIVE</button><button id="rsbtn" class="rsbtn2" title="切換 12 格：下面／A 卡片（影片左右）／E 模糊背景（影片左右）／隱藏"></button><button id="md"></button><button id="rpph" hidden title="切換：TikLive 錄的影片 ⇄ 手機錄屏（時間軸對好了）">📱 手機</button><button id="fs">⤢</button><div class="szm" id="szm"><button data-s="n">一般大小</button><button data-s="b">放大影片</button><button data-s="f">全螢幕</button></div></div>
 <canvas id="tl"></canvas><div id="htl"></div><div id="hact"></div><div id="hclips"></div><div class="rcards" id="rcards">${RC12.map(([k2,t])=>`<div><span>${t}</span><b id="rc_${k2}">0</b></div>`).join("")}</div></div><div class="split" id="split" title="拖曳調整影片／留言大小（點兩下恢復）"><i></i></div>
-<div id="hpfRp"></div><div class="rpr"><div class="rtabs" id="rtabs"><button data-k="chat" class="on">留言<em></em></button><button data-k="gifts">禮物<em></em></button><button data-k="songs">點歌<em></em></button><button data-k="joins">進入<em></em></button><button data-k="top">排行</button><button data-k="info">資訊</button></div>
+<div id="hpfRp"></div><div class="rpr"><div class="rtabs" id="rtabs"><button data-k="chat" class="on">留言<em></em></button><button data-k="gifts">禮物<em></em></button><button data-k="songs">點歌<em></em></button><button data-k="joins">進入<em></em></button><button data-k="likes">❤ 按讚<em></em></button><button data-k="top">排行</button><button data-k="info">資訊</button></div>
 <div class="rlist" id="rl"></div><button class="follow" id="follow">↓ 回到播放位置</button></div></div>`;miniStart();TQ=null;try{tqSetup();}catch(x){}$("#rped").onclick=()=>edOpen(d.id,RP?RP.t:null);$("#rpMark").onclick=()=>{if(typeof fxhMark==="function")fxhMark(d.id,RP?RP.t:0);};   /* V1.2.73 📌 */try{RP.htl=htlMount($("#htl"),{sid:d.id,key:"m",total:()=>RP?RP.d.total:1,t:()=>RP?RP.t:0,playing:()=>!!(RP&&RP.playing),seek:(t,p)=>{if(!RP)return;RP.follow=true;seek(t,p);}});}catch(x){}   /* V0.6.85 縮圖時間軸 */try{hpfRp($("#hpfRp"),d);}catch(x){}   /* V1.3.48 這場講到的主播資料 */try{haMount($("#hact"),{sid:d.id,u:d.u,name:d.name,pause:()=>{try{me().pause();}catch(x){}}});}catch(x){}   /* V0.6.86 保存等級、只錄聲音、刪除 */try{cpMount($("#hcp"),$("#stage"),{sid:d.id,pause:()=>{try{me().pause();}catch(x){}},media:()=>me()});}catch(x){}   /* V0.7.14 剪好的放在完整影片右邊，下面 « ●•••• » 切換 */try{sxSubInit(d.id,()=>$("#stage"),$(".ctl"));}catch(x){}   /* V0.6.52 字幕 */
   try{RP.sn=snMount($("#stage"),d.id,d.snaps,t=>seek(t,RP.playing),t=>clock(d.live_start+t),d.snap_layout);}catch(x){RP.sn=false;}   /* V0.6.62 只錄聲音的快照 */
   try{rpNav(d);}catch(x){}   /* V1.1.46 這位主播的上一場／下一場 */
@@ -4750,7 +4758,7 @@ async function viewRP(id,at,how){
   $("#rtabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;RP.tab=b.dataset.k;RP.follow=true;$("#follow").style.display="none";
     document.querySelectorAll("#rtabs button").forEach(x=>x.classList.toggle("on",x===b));renderList(true);};
   const rl=$("#rl");
-  rl.onscroll=()=>{if(performance.now()-(RP.autoT||0)<250)return;if(RP.tab==="info"||RP.tab==="top")return;
+  rl.onscroll=()=>{if(performance.now()-(RP.autoT||0)<250)return;if(RP.tab==="info"||RP.tab==="top"||RP.tab==="likes")return;
     RP.follow=false;$("#follow").style.display="block";
     if(rl.scrollTop<120)listGrow(-1);else if(rl.scrollHeight-rl.scrollTop-rl.clientHeight<120)listGrow(1);};
   rl.onclick=e=>{const r=e.target.closest(".ev[data-t]");if(!r)return;RP.follow=true;$("#follow").style.display="none";const jo=rpJump(),g=r.classList.contains("g");

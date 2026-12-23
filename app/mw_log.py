@@ -1290,7 +1290,7 @@ try { NLConnect | Out-Null; Unset
                                                        'deep_test': dp}, ensure_ascii=False, indent=1, default=str)
         summ = self._logx_summary(t0, t1, ev, mem, ci)
         try:                                                                    # V1.5.33 記憶體是誰在用（背景抽樣）
-            mc_ = _side_module('memcensus'); mr_ = mc_.run(self, globals(), dict(_SIDE_MODULES)); files['mem_census.json'] = json.dumps(mr_, ensure_ascii=False, indent=1); summ = summ.rstrip() + '\n\n' + mc_.brief(mr_) + '\n'
+            mc_ = _side_module('memcensus'); mr_ = mc_.run(self, globals(), dict(_SIDE_MODULES), apps=QApplication.instance()); files['mem_census.json'] = json.dumps(mr_, ensure_ascii=False, indent=1); summ = summ.rstrip() + '\n\n' + mc_.brief(mr_) + '\n'
         except Exception as ex: summ += f'\n（記憶體抽樣失敗：{ex}）'
         try:
             dc_ = self._res_daycmp()

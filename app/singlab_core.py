@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.2.0'
+CORE_VER = '1.2.1'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -539,7 +539,8 @@ class Lyr:
                 if z / (len(U) - 1) >= 0.5: H.append((li, max(0, min(len(A) - 1, k)), min(1.0, z / (len(U) - 1)), tx))
         if not H: return {'n': 0, 'm': len(LY), 'r': 0.0, 'off': None}
         if LY[0][0] is None: n = len({tx for _, _, _, tx in H}); m = len({x[1] for x in LY}); return {'n': n, 'm': m, 'r': n / max(1, m), 'off': None}
-        D = sorted((A[i][0] - LY[li][0], li, c) for li, i, c, _ in H); bst = (0, 0)
+        D = sorted((A[i][0] - LY[li][0], li, c) for li, i, c, _ in H if LY[li][0] is not None); bst = (0, 0)
+        if not D: return {'n': 0, 'm': len(LY), 'r': 0.0, 'off': None}
         for d, _, _ in D:
             g = {}
             for e, li, c in D:
@@ -547,7 +548,8 @@ class Lyr:
             z = sum(g.values())
             if z > bst[0]: bst = (z, d)
         ok = [(e, li, c) for e, li, c in D if bst[1] - 0.3 <= e <= bst[1] + 3.2]; off = float(np.median([e for e, _, _ in ok])); n = len({li for _, li, _ in ok}); a0, a1 = A[0][0] - 3, A[-1][0] + 3
-        m = sum(1 for t, _, _ in LY if a0 <= t + off <= a1); return {'n': n, 'm': max(1, m), 'r': min(1.0, n / max(1, m)), 'off': round(off, 2), 'l0': LY[0][0] + off, 'l1': LY[-1][0] + off}
+        LT = [z for z in LY if z[0] is not None]                                # 有的歌詞夾著幾句沒有時間的：不算進頭尾
+        m = sum(1 for t, _, _ in LT if a0 <= t + off <= a1); return {'n': n, 'm': max(1, m), 'r': min(1.0, n / max(1, m)), 'off': round(off, 2), 'l0': LT[0][0] + off, 'l1': LT[-1][0] + off}
 
     def score(s, r): return 0 if not r else r['n'] * (0.35 + r['r']) * (1.0 if r.get('off') is not None else 0.6)
     def good(s, r): return bool(r) and ((r['n'] >= 5 and r['r'] >= 0.3) or (r['n'] >= 3 and r['r'] >= 0.6))
