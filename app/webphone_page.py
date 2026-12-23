@@ -1151,6 +1151,7 @@ html[data-mode=light] .gfxb:not(.gxbig):not(.gxhuge) .gxn{color:#e5107a;text-sha
 /* V0.7.16 手機每一頁最上面正中間「📊 系統」＋浮動電腦效能 */
 #sysFab{position:fixed;top:calc(env(safe-area-inset-top,0px) + 7px);left:50%;transform:translateX(-50%);z-index:9810;display:flex;gap:6px;pointer-events:none}
 #sysFab button{pointer-events:auto;height:24px;padding:0 8px;border-radius:12px;border:1px solid rgba(140,150,165,.5);background:rgba(18,22,30,.88);color:#fff;font-weight:800;font-size:11px;width:auto!important;margin:0;cursor:pointer;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+html.fabRow header .bar{margin-top:32px}
 #sysFab button.on{background:#1f8ef1;border-color:#1f8ef1}
 #sysPop{position:fixed;inset:0;z-index:9800;background:rgba(0,0,0,.28)}
 .sysPopW{position:absolute;left:15%;width:70%;top:calc(env(safe-area-inset-top,0px) + 38px);height:50%;display:flex;flex-direction:column;background:var(--bg,#0d1015);color:var(--fg,#e8ecf2);border:1px solid rgba(140,150,165,.45);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.6);overflow:hidden}
@@ -4053,6 +4054,10 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
   b.onclick=e=>{if(e.target.closest("[data-q]")){e.stopPropagation();if(typeof qsOpen==="function")qsOpen();return;}if(e.target.closest("[data-cu]")){e.stopPropagation();cuPopOpen();return;}   /* V1.4.14 幫手版：☁ 更新浮窗 */const x=e.target.closest("[data-t]");if(!x)return;e.stopPropagation();const w=document.getElementById("sysPop");   /* TK_V1.0.35 🔍 快速找 */
       /* 一次只開一個：按另一顆＝切換，再按同一顆＝關 */
     if(!w)sysPopOpen(x.dataset.t);else if(w.dataset.t===x.dataset.t)sysPopClose();else w._tab(x.dataset.t);};document.body.appendChild(b);
+  /* V1.5.33 使用者 12/23 截圖：上面那排按鈕疊到標題、「手機」按鈕 → 會疊到就自己佔一排 */
+  const fit=()=>{const h=document.documentElement,B_=document.querySelector("header .bar");if(!B_)return;h.classList.remove("fabRow");const f=b.getBoundingClientRect();if(!f.width||f.bottom<1)return;
+    const hit=[...B_.querySelectorAll("*")].some(e=>{if(e.children.length||b.contains(e))return false;const r=e.getBoundingClientRect();return r.width>1&&r.height>1&&r.left<f.right+2&&r.right>f.left-2&&r.top<f.bottom-3&&r.bottom>f.top+3;});h.classList.toggle("fabRow",hit);};
+  let ft=0;const fs=()=>{clearTimeout(ft);ft=setTimeout(fit,120);};new MutationObserver(fs).observe(b,{childList:true});addEventListener("resize",fs);addEventListener("hashchange",fs);[300,1500,4000].forEach(t=>setTimeout(fit,t));
   edbPoll();setInterval(()=>{if(!document.hidden)edbPoll();},8000);
   (typeof api==="function"?api:J)("/api/pc/helper/info").then(j=>{if(j&&j.role==="helper")hlpSelfOpen();}).catch(()=>{});   /* V1.3.96 幫手版：一打開就是精簡畫面 */
   (typeof api==="function"?api:J)("/api/pc/helper/cfg").then(j=>{if(!j||!j.ok||!j.url)return;const h=document.createElement("button");h.type="button";h.title="幫手電腦在做什麼（精簡畫面）";h.textContent="🤝 幫手";h.onclick=e=>{e.stopPropagation();hlpLiveOpen();};b.appendChild(h);}).catch(()=>{});}   /* V1.3.95 有設定幫手電腦才出現 */

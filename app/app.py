@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.32"
+APP_VERSION = "1.5.33"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -17982,9 +17982,11 @@ try { NLConnect | Out-Null; Unset
             return bool(d) and d == pr and pr != (Path(str(self.video_root())).drive or '').upper()
         except Exception: return False
 
-    def _yt_delete_ready(self, sids=None, _q=False):
+    def _yt_delete_ready(self, sids=None, _q=False, _user=False):
         """刪已經上傳好的場次的 MP4（跟整理 MP4 同一套：先截 20 張、只刪 MP4、剪輯成品不碰）."""
         ok = set(self._yt_ready_sids()); want = [s for s in (sids or sorted(ok)) if int(s) in ok]
+        if not _user:
+            sk_ = self._ytd_skip(); want = [s for s in want if int(s) not in sk_]   # V1.5.33 截圖截不夠的先跳過（你自己指定的照做）
         if not want: return {'ok': False, 'message': '沒有已經上傳好、還有 MP4 的場次'}
         nC = 0
         try:                                                                    # V1.2.55 MP4 全都還在 C 的場次先不排（排了也搬不了，LOG：每小時白試 400 多場）
@@ -18025,6 +18027,8 @@ try { NLConnect | Out-Null; Unset
                     res_ = self._purge_state().get('result') or {}                # V1.2.55 算真的搬了幾個（原本「開始」就算一場：LOG 寫 420 場，其實 0 個）
                     if int(res_.get('files') or 0): n += 1; nf += int(res_.get('files') or 0); nb += int(res_.get('bytes') or 0)
                     else: n0 += 1
+                    if int(res_.get('files') or 0): self._ytd_skip(sid, ok=True)
+                    elif any('截圖沒截完' in str(e_) for e_ in res_.get('errors') or []): self._ytd_skip(sid, ok=False)
             self._wd_log(f'YouTube：{n} 場已上傳好的 MP4 移到暫放資料夾（{nf} 個、{nb / 1e9:.1f} GB；先截 60 張、網址留在場次裡）' + (f'；{n0} 場沒有可以移的 MP4' if n0 else '') + (f'；{nC} 場還在 C 槽先不移' if nC else ''))
             try: self.__dict__.get('_vb_idx', {}).update(t=0)
             except Exception: pass
@@ -19738,7 +19742,7 @@ try { NLConnect | Out-Null; Unset
                 for k, (pc, s, t) in enumerate(plan):
                     out = tmpd / self._shot10_name(s['wall0'] + (t - s['off']), max(1, round(pc)))
                     if s['path'].lower().endswith('.flv'): flv.setdefault(s['path'], (s, []))[1].append((max(1, round(pc)), t))
-                    elif self._shot10_grab(ff, s['path'], t, out): made += 1
+                    elif self._shot10_grab_near(ff, s, t, out): made += 1
                     S_['done'] = k + 1; S_['msg'] = f'截圖中 {k + 1}/{n}'
                 for f, (s, want) in flv.items(): made += self._shot10_pass(ff, f, want, s['wall0'], tmpd)
                 newf = [f for f in tmpd.iterdir() if self._SNAP_RE.match(f.name) and f.stat().st_size > 300] if tmpd.exists() else []
@@ -20018,6 +20022,31 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         return False
 
+    def _shot10_grab_near(self, ff, s, t, out):
+        """V1.5.33 那一秒解不出來（影片中間有壞的、斷線接起來的地方）→ 試前後幾秒."""
+        a = float(s.get('off') or 0); b = a + float(s.get('len') or 0)
+        for dt in (0.0, -4.0, 4.0, -15.0, 15.0):
+            x = t + dt
+            if dt and not (a <= x <= b - 0.5): continue
+            if self._shot10_grab(ff, s['path'], x, out): return True
+        return False
+
+    def _ytd_skip(self, sid=None, ok=None):
+        """V1.5.33 傳好 YouTube 要移走、但截圖一直截不夠的場次：不要每 8 分鐘重試（12/23 有 6 場一下午重做 53 輪，還擋住精華）.
+        失敗第 1 次隔 1 天、第 2 次 3 天、之後 30 天. sid＝記一次結果；不給＝回現在要跳過的 {sid}."""
+        p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'ytdel_skip.json'; D = self.__dict__.get('_ytds')
+        if D is None:
+            try: D = json.loads(p.read_text(encoding='utf-8'))
+            except Exception: D = {}
+            self.__dict__['_ytds'] = D = D if isinstance(D, dict) else {}
+        if sid is None: return {int(k) for k, v in D.items() if time.time() < float((v or {}).get('u') or 0)}
+        k = str(int(sid))
+        if ok: gone = D.pop(k, None) is not None
+        else: n = int((D.get(k) or {}).get('n') or 0) + 1; D[k] = {'n': n, 'u': round(time.time() + {1: 1, 2: 3}.get(n, 30) * 86400)}; gone = True
+        if gone:
+            try: tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(D), encoding='utf-8'); os.replace(tp, p)
+            except Exception: pass
+
     def _shot10_pass(self, ff, src, want, wall0, d):
         """One straight read of a file (FLV can't seek well), only keyframes decoded: the first keyframe at or after each wanted second.
         want [(pct, second)] → number of pictures written into d."""
@@ -20092,7 +20121,7 @@ try { NLConnect | Out-Null; Unset
                     out = d / self._shot10_name(s['wall0'] + (t - s['off']), pc)
                     if out.exists(): made += 1
                     elif s['path'].lower().endswith('.flv'): flv.setdefault(s['path'], (s, []))[1].append((pc, t))
-                    elif self._shot10_grab(ff, s['path'], t, out): made += 1
+                    elif self._shot10_grab_near(ff, s, t, out): made += 1
                 for f, (s, want) in flv.items(): made += self._shot10_pass(ff, f, want, s['wall0'], d)
                 self.__dict__.get('_snap_dc', {}).pop(sid, None)
         except Exception as ex: return {'ok': False, 'made': made, 'msg': str(ex)}
@@ -21590,7 +21619,7 @@ try { NLConnect | Out-Null; Unset
         if act == 'a1':                                                         # 已經在 YouTube：照原本方式刪（截圖、收藏不刪、隔離區）
             S_ = [x['sid'] for x in L.get('A1') or []]
             if not S_: return {'ok': False, 'message': '沒有'}
-            r = self._yt_delete_ready(S_); return {'ok': bool(r.get('ok', True)), 'message': f"{len(S_)} 場：" + str(r.get('message') or '開始照原本方式刪（先移隔離區、跟 YouTube 確認後刪）')}
+            r = self._yt_delete_ready(S_, _user=True); return {'ok': bool(r.get('ok', True)), 'message': f"{len(S_)} 場：" + str(r.get('message') or '開始照原本方式刪（先移隔離區、跟 YouTube 確認後刪）')}
         if act == 'a2':                                                         # 還沒上 YouTube：排上傳，傳好自動刪；V1.5.05 使用者：B（對不到／主播已刪、F）也一起走這條，對不到的記進 Others
             S_ = [x['sid'] for x in L.get('A2') or []] + [x['sid'] for x in L.get('B') or [] if not x.get('rd')]
             if not S_: return {'ok': False, 'message': '沒有'}
@@ -30171,6 +30200,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
                                                        'engine_status': dict(Counter(self.engine_status.values())), 'uptime_s': round(time.time() - getattr(self, '_t_started', time.time())), 'poll_mix': self.__dict__.get('_poll_mix'), 'cooldown': self.__dict__.get('_cool'), 'conn_gov': (lambda: self._cg_info())() if hasattr(self, '_cg_info') else None, 'wal_mb': round((Path(str(DB_PATH) + '-wal').stat().st_size if Path(str(DB_PATH) + '-wal').exists() else 0) / 1e6),
                                                        'deep_test': dp}, ensure_ascii=False, indent=1, default=str)
         summ = self._logx_summary(t0, t1, ev, mem, ci)
+        try:                                                                    # V1.5.33 記憶體是誰在用（背景抽樣）
+            mc_ = _side_module('memcensus'); mr_ = mc_.run(self, globals(), dict(_SIDE_MODULES)); files['mem_census.json'] = json.dumps(mr_, ensure_ascii=False, indent=1); summ = summ.rstrip() + '\n\n' + mc_.brief(mr_) + '\n'
+        except Exception as ex: summ += f'\n（記憶體抽樣失敗：{ex}）'
         try:                                                                    # TK_V1.0.99 Windows 事件記錄簿（電腦自己重開、藍白畫面、硬體錯誤…）
             ws, wf = self._winev_collect(t0, t1)
             if wf: files['windows_events.txt'] = wf
@@ -35519,19 +35551,38 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def _web_media(self, sock, sid, i):
         """MP4 / M4A of a session with byte ranges (the phone can jump anywhere). Sent in pieces, never all at once."""
-        try: _,files,_=self._web_replay_files(sid); f=files[i]
-        except Exception: self._phone_send(sock,'404 Not Found','not found'); return
-        if f['kind']=='flv': self._phone_send(sock,'415 Unsupported','flv'); return
-        ext=f['path'].suffix.lower()
-        ctype={'.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.m4a':'audio/mp4','.mp3':'audio/mpeg'}.get(ext,'application/octet-stream')
-        self._web_send_file(sock,f['path'],ctype)
+        def run():                                                             # V1.5.33 找檔案、讀大小、開檔都在背景（硬碟忙時畫面卡過 6 秒）
+            try: _,files,_=self._web_replay_files(sid); f=files[i]
+            except Exception: self._ui_call.emit(lambda: self._phone_send(sock,'404 Not Found','not found')); return
+            if f['kind']=='flv': self._ui_call.emit(lambda: self._phone_send(sock,'415 Unsupported','flv')); return
+            ext=f['path'].suffix.lower()
+            ctype={'.mp4':'video/mp4','.m4v':'video/mp4','.mov':'video/quicktime','.m4a':'audio/mp4','.mp3':'audio/mpeg'}.get(ext,'application/octet-stream')
+            self._web_send_file_bg(sock,f['path'],ctype)
+        threading.Thread(target=run,name='TikLiveMediaFind',daemon=True).start()
 
-    def _web_send_file(self, sock, path, ctype, touch=True, cache=0, dlname=''):
+    def _web_send_file_bg(self, sock, path, ctype, **kw):
+        """V1.5.33 背景先讀大小、開好檔案，再回畫面執行緒傳（開檔不會卡畫面）；連線已經斷了就關檔."""
+        def run():
+            try: size=path.stat().st_size; fh=open(path,'rb')
+            except Exception: size,fh=0,None
+            def go():
+                try: self._web_send_file(sock,path,ctype,_open=(size,fh),**kw)
+                except RuntimeError:                                            # 手機已經斷線：連線物件沒了
+                    try: fh and fh.close()
+                    except Exception: pass
+            self._ui_call.emit(go)
+        if threading.current_thread() is threading.main_thread(): threading.Thread(target=run,name='TikLiveFileOpen',daemon=True).start()
+        else: run()
+
+    def _web_send_file(self, sock, path, ctype, touch=True, cache=0, dlname='', _open=None):
+        if _open is None: self._web_send_file_bg(sock,path,ctype,touch=touch,cache=cache,dlname=dlname); return   # V1.5.33 開檔一律在背景
         if touch:                                                # V0.6.46 touch=False: a small gift animation file, not someone watching a video
             try: _IoGovernor.get().reading()                         # V0.5.72 someone is watching: convert gently
             except Exception: pass
             self._media_t = time.time()                              # V0.6.41 真的在看影片／聽錄音（不是網頁每幾秒的更新）
-        try: size=path.stat().st_size; fh=open(path,'rb')
+        try:
+            size,fh=_open if _open else (path.stat().st_size,open(path,'rb'))
+            if fh is None: raise OSError
         except Exception: self._phone_send(sock,'404 Not Found','not found'); return
         rng=str((getattr(sock,'_hdr',{}) or {}).get('range','')).strip()
         m=re.match(r'bytes=(\d*)-(\d*)$',rng); a,b=0,size-1; code='200 OK'; extra=''
@@ -39566,13 +39617,38 @@ $r | ConvertTo-Json -Depth 4 -Compress
         if len(C)>300: C.clear()
         C[k]=(time.time(),[dict(x) for x in r]); return r
 
+    def _sess_dirs(self, root, sid):
+        """V1.5.33 影片資料夾裡 session_場次_* 的資料夾. 以前每問一場就把每位主播的資料夾翻一遍（幾千個）→ 一次記下全部、60 秒內共用；
+        正在錄的場次照舊直接找（剛開的新資料夾才不會漏）."""
+        sid=int(sid)
+        if sid in self._busy_session_ids(): return list(root.glob(f'*/session_{sid}_*'))+list(root.glob(f'session_{sid}_*'))
+        C=self.__dict__.setdefault('_sdm',{}); k=str(root); c=C.get(k)
+        if not c or time.time()-c[0]>60:
+            lk=self.__dict__.setdefault('_sdm_lk',threading.Lock())
+            with lk:
+                c=C.get(k)
+                if not c or time.time()-c[0]>60:
+                    M={}
+                    def add(p):
+                        m=re.match(r'session_(\d+)_',p.name)
+                        if m: M.setdefault(int(m.group(1)),[]).append(Path(p.path)); return True
+                    try:
+                        for e in os.scandir(root):
+                            try:
+                                if not add(e) and e.is_dir():
+                                    for x in os.scandir(e.path): add(x)
+                            except OSError: pass
+                    except OSError: pass
+                    c=C[k]=(time.time(),M)
+        return list(c[1].get(sid,()))
+
     def _video_parts_find(self, session_id):
         """[{path, start_epoch, end_epoch, offset}] video of a session that still exists on disk.
         offset = where this part starts inside a merged MP4 (0 for separate files)."""
         out=[]
         for root in self._video_roots():
             if not root.exists(): continue
-            for d in [x for s_ in self._sid_aliases(session_id) for x in list(root.glob(f'*/session_{s_}_*'))+list(root.glob(f'session_{s_}_*'))]:   # V1.1.25 合併過的場次：舊編號的資料夾也算
+            for d in [x for s_ in self._sid_aliases(session_id) for x in self._sess_dirs(root,s_)]:   # V1.1.25 合併過的場次：舊編號的資料夾也算
                 meta=session_meta_path(d)
                 try: payload=json.loads(meta.read_text(encoding='utf-8')) if meta.exists() else {}
                 except Exception: payload={}
@@ -55461,7 +55537,35 @@ def _thr_kind(name):
     return re.sub(r'[-_ ]?\d+$', '', n) or '?'
 
 
-def _pylight_plan(old_src, new_src):
+def _pylight_slim(old_src, new_src):
+    """V1.5.33 兩份程式裡文字一模一樣的函式 → 兩邊都換成一行空殼（行數不變），解析時只剩真的有改的部分：4.6 MB → 幾百 KB，不會一口氣卡住畫面 6 秒."""
+    D = re.compile(r'^((?:    )?)(?:async )?def (\w+)\('); TQ = re.compile('\'\'\'|"""')
+    def blocks(L):
+        out = {}; i = 0; n = len(L); cnt = Counter()
+        while i < n:
+            m = D.match(L[i])
+            if not m: i += 1; continue
+            k = len(m.group(1)); j = i + 1; q = ''                              # q：正在多行字串裡面（裡面的字可以靠最左邊，不算函式結束）
+            for x in TQ.findall(L[i]): q = '' if q == x else q or x
+            while j < n:
+                y = L[j]
+                if not q and y.strip() and len(y) - len(y.lstrip(' ')) <= k and y.strip()[0] not in ')]}': break
+                if "'''" in y or '"""' in y:
+                    for x in TQ.findall(y): q = '' if q == x else q or x
+                j += 1
+            while j > i + 1 and not L[j - 1].strip(): j -= 1
+            key = (m.group(1), m.group(2), cnt[(m.group(1), m.group(2))]); cnt[key[:2]] += 1; out[key] = (i, j); i = j
+        return out
+    A, B = old_src.split('\n'), new_src.split('\n'); a, b = blocks(A), blocks(B); C, E = list(A), list(B)
+    for k, (i, j) in b.items():
+        o = a.get(k)
+        if not o or j - i < 2 or A[o[0]:o[1]] != B[i:j]: continue
+        st = f'{k[0]}def {k[1]}(): pass'
+        for L, (x, y) in ((C, o), (E, (i, j))): L[x] = st; L[x + 1:y] = [''] * (y - x - 1)
+    return '\n'.join(C), '\n'.join(E)
+
+
+def _pylight_plan(old_src, new_src, full=False):
     """V1.2.19 只改了 Python 函式內容的版本：算出要換哪些函式的程式碼（不重建畫面）.
     回傳 (plan, why)：plan＝{'swap': [(qualname, code)], 'add': [(qualname, code)]}；不行就 plan=None、why＝原因."""
     import ast
@@ -55475,9 +55579,13 @@ def _pylight_plan(old_src, new_src):
     NOREL = ('__init__', 'build_ui', 'apply_theme_stylesheet')
     def ui_only(name): return name in NOREL or name.startswith(('page_', 'build_', '_build', 'make_'))
     try:
-        O = ast.parse(old_src); time.sleep(0.02)                                # V1.2.71 每一大步中間讓一下（解析一份 3 MB 的程式是一口氣做完的，畫面執行緒要等）
-        N = ast.parse(new_src); time.sleep(0.02)
-    except SyntaxError as ex: return None, f'語法：{ex}'
+        s1, s2 = old_src, new_src
+        if not full:
+            try: s1, s2 = _pylight_slim(old_src, new_src); time.sleep(0.02)
+            except Exception: full = True
+        O = ast.parse(s1); time.sleep(0.02)                                # V1.2.71 每一大步中間讓一下（解析一份 3 MB 的程式是一口氣做完的，畫面執行緒要等）
+        N = ast.parse(s2); time.sleep(0.02)
+    except SyntaxError as ex: return _pylight_plan(old_src, new_src, True) if not full else (None, f'語法：{ex}')
     swap, add, ex, tw, defs = [], [], [], set(), {}
     OL = old_src.split('\n'); NL = new_src.split('\n')
     def seg(L, x):                                                          # V1.2.71 這一段的原始文字（含裝飾那幾行）。文字一模一樣＝一定沒改 → 不用再把整棵語法樹印出來比
@@ -55554,10 +55662,12 @@ def _pylight_plan(old_src, new_src):
             if (o is not None and n is not None and isinstance(o, ast.Assign) and isinstance(n, ast.Assign) and tnames(o) and tnames(o) == tnames(n)
                     and [ast.dump(t) for t in o.targets] == [ast.dump(t) for t in n.targets] and lit(o.value) and lit(n.value)):   # V1.2.26 常數改了數字／文字
                 ex.append((pre, ast.unparse(n), sorted(tnames(n)))); tw.update(pre + k for k in tnames(n)); i += 1; j += 1; continue
+            if o is not None and isinstance(o, FD) and o.name not in {x.name for x in nb if isinstance(x, FD)}: i += 1; continue   # V1.5.33 拿掉的函式：舊的留著沒人叫，不影響（下次開程式就沒了）
             return f'{pre or "最外層"}有不是函式的地方改了（第 {getattr(n or o, "lineno", "?")} 行附近）'
         return None
     r = walk([x for x in O.body if not isver(x)], [x for x in N.body if not isver(x)], '')
     if r: return None, r
+    if tw and not full: return _pylight_plan(old_src, new_src, True)            # V1.5.33 有改常數：要看全部函式的預設值，用完整的算
     if tw:                                                                  # V1.2.26 改了的常數如果開程式時就被拿去算別的（預設值、別的常數）→ 換了也不會跟著變 → 不行
         used = set()
         def mref(nodes, pre):

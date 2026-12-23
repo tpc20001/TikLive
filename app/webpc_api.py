@@ -1409,7 +1409,7 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._sbk_make('手動')); return True
     if name == 'yt/pri': J(win._yt_pri(int(d.get('sid') or 0), bool(d.get('on', True)))); return True   # TK_V1.0.10 下一個傳這場
     if name == 'yt/del':                                                  # V0.8.20 背景做（要拿上傳的鎖，不卡畫面）
-        sids_ = [int(x) for x in (d.get('sids') or []) if str(x).strip().isdigit()] or None; _bg(win, sock, lambda: win._yt_delete_ready(sids_)); return True
+        sids_ = [int(x) for x in (d.get('sids') or []) if str(x).strip().isdigit()] or None; _bg(win, sock, lambda: win._yt_delete_ready(sids_, _user=bool(sids_))); return True
     if name == 'yt/retry': _bg(win, sock, win._yt_retry); return True
     if name == 'yt/refind': _bg(win, sock, lambda: win._yt_refind_gone(manual=True)); return True    # TK_V0.9.83 「檔案不見了」的重新找
     if name == 'ytc/add': J(win._ytc_add(d.get('sid'), d.get('a'), d.get('b'), d.get('name') or '')); return True      # V0.8.24 從 YouTube 抓片段
