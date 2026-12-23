@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.30"
+APP_VERSION = "1.5.31"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -4401,6 +4401,37 @@ class MainWindow(QMainWindow):
             p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=timeout, **kw)
             return p.returncode, p.stderr.decode('utf-8', 'ignore')
         except Exception as ex: return -1, str(ex)
+
+    @staticmethod
+    def _clip_run_low(cmd, kw, timeout=180):
+        """V1.5.31 跟 _clip_run 一樣，多了最低硬碟優先權（別人要用硬碟就讓）."""
+        p = None
+        try:
+            p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, **kw); _io_low_proc(p)
+            _o, e = p.communicate(timeout=timeout); return p.returncode, (e or b'').decode('utf-8', 'ignore')
+        except Exception as ex:
+            try: p.kill(); p.communicate(timeout=10)
+            except Exception: pass
+            return -1, str(ex)
+
+    def _ff_pace(self, P, ts, rate, drv='', hb=None, stop=None):
+        """V1.5.31 背景看影片自己控速度（代替壞掉的 FFmpeg -readrate）：看到第 ts 秒了，最快 rate 倍速；先不讀 → FFmpeg 寫不出來就自己停.
+        P＝自己的小本子（一支影片一個）；drv＝那顆傳統硬碟（忙超過 thumb.max_disk 就先停，讓錄影、監看先用）；hb＝看門狗的心跳."""
+        now = time.time()
+        if not P: P.update(bud=0.0, bt=now, ck=now)
+        if drv and now - P['ck'] > 2:
+            P['ck'] = now; t0 = now
+            while time.time() - t0 < 600 and not _app_closing() and not (stop and stop()):
+                try:
+                    lim = float(self.cfg('thumb.max_disk') or 80); d = (getattr(getattr(self, 'sysmon', None), 'data', {}) or {})
+                    b = next((float(v) for k, v in (d.get('disk_busy') or {}).items() if str(k).upper()[:2] == drv), 0.0)
+                except Exception: break
+                if lim >= 100 or b < lim: break
+                time.sleep(1)
+                if hb: hb[0] = time.time()
+            if time.time() - t0 > 0.5: P['bt'] = P['ck'] = time.time(); P['wait'] = P.get('wait', 0) + time.time() - t0
+        now = time.time(); P['bud'] += rate * max(0.0, now - P['bt']); P['bt'] = now; ahead = ts - P['bud']
+        if ahead > 20: time.sleep(min(1.0, ahead / rate))
 
     def _clip_keyframe(self, ff, src, a, kw):
         """The last keyframe at or before a (seconds in the source), found by decoding only keyframes of the 15 s before it."""
@@ -11367,10 +11398,7 @@ class MainWindow(QMainWindow):
             p = files.get(nm)
             if p is None or not p.exists(): continue
             for gpu in ((True, False) if (nv and self.cfg('hl.gpu') and not st.get('gpu_bad')) else (False,)):   # V0.7.42.003 先用 NVIDIA 解（失敗自動改回 CPU，之後都用 CPU）
-                rr = []
-                try:                                                                # V0.7.42.015 E 槽（機械硬碟）上的檔：最多 60 倍速讀（約 20 MB/s），不讓硬碟一直 100%；C 槽不限
-                    if self._ff_has_readrate(ff) and not self._is_ssd_path(p): rr = ['-readrate', '60']
-                except Exception: rr = []
+                rr = []; drv_ = self._jh_hdd_drv(p); PC = {}                       # V1.5.31 機械硬碟上的檔最多 60 倍速（約 20 MB/s）、硬碟忙就停：改成自己控（_ff_pace），-readrate 在新版 FFmpeg 壞掉
                 cmd = [ff, '-hide_banner', '-nostdin', '-loglevel', 'info'] + (['-hwaccel', 'cuda'] if gpu else []) + rr + ['-skip_frame', 'nokey', '-i', str(p), '-an', '-sn', '-dn',
                            '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo', '-vsync', '0', '-f', 'rawvideo', 'pipe:1']
                 try:
@@ -11399,6 +11427,7 @@ class MainWindow(QMainWindow):
                         blk = pr.stdout.read(N)
                         if not blk or len(blk) < N: break
                         raw.append(blk); hb[0] = time.time()
+                        if drv_ and len(pts) >= len(raw) and pts[len(raw) - 1] is not None: self._ff_pace(PC, pts[len(raw) - 1], 60.0, drv_, hb, stop)
                         if (stop and stop()) or time.time() - t0 > 2400: pr.kill(); break
                 finally:
                     try: pr.wait(timeout=10)
@@ -11491,10 +11520,7 @@ class MainWindow(QMainWindow):
                 shutil.rmtree(tmp, ignore_errors=True)
                 try: tmp.mkdir(parents=True, exist_ok=True)
                 except Exception: _clean(); return [], {}
-                rr = []
-                try:
-                    if self._ff_has_readrate(ff) and not self._is_ssd_path(p): rr = ['-readrate', '60']
-                except Exception: rr = []
+                rr = []; drv_ = self._jh_hdd_drv(p); PC = {}; sp_ = 60.0 if mode == 'cpu' else 12.0      # V1.5.31 自己控速度（_ff_pace）；用顯示卡解的每一格都要解，最多 12 倍速，不佔滿 1060 的解碼器
                 if mode == 'cpu':                                               # 只解關鍵格：每一格都是真的（不補重複格）
                     hw = ['-skip_frame', 'nokey']; fc = '[0:v]split=2[a][b];'
                 elif mode == 'cuda':                                            # 畫面留在顯示卡，每 2 秒才拿一張回來
@@ -11530,6 +11556,7 @@ class MainWindow(QMainWindow):
                         blk = pr.stdout.read(N)
                         if not blk or len(blk) < N: break
                         raw.append(blk); hb[0] = time.time()
+                        if len(pts) >= len(raw) and pts[len(raw) - 1] is not None and (drv_ or mode != 'cpu'): self._ff_pace(PC, pts[len(raw) - 1], sp_, drv_, hb, stop)
                         try: st['cur']['f2'] = int(st['cur'].get('f2b') or 0) + len(raw)   # TK_V0.8.34.017 進度（檔案總管「這場先做」看得到）
                         except Exception: pass
                         if stop and stop(): killed[0] = True; pr.kill(); break
@@ -13755,10 +13782,9 @@ class MainWindow(QMainWindow):
         elif b - a > 240:                                                        # V1.2.91 長的跳舞段落：照抄、限速讀（不搶硬碟）、時間照長度給；抄不成也不重壓（長片重壓太吃顯示卡／CPU）
             kf = self._clip_keyframe(ff, str(src), max(0.0, a), kw); st = kf if kf is not None and a - kf <= 15 else max(0.0, a)
             tmo = int(max(300, (b - st) / 30.0 * 1.5 + 120))
-            for rr in (['-readrate', '40'], []):
-                rc, e_ = self._clip_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin'] + rr + ['-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?',
+            for rr in ([],):                                                    # V1.5.31 -readrate 在新版 FFmpeg 壞掉（10 分鐘的段落要剪 5 分鐘以上、會逾時剪不成）→ 改成照抄＋最低硬碟優先權（監看、錄影要用硬碟時它讓）
+                rc, e_ = self._clip_run_low([ff, '-hide_banner', '-loglevel', 'error', '-nostdin'] + rr + ['-ss', f'{st:.3f}', '-i', str(src), '-t', f'{b - st:.3f}', '-map', '0:v:0?', '-map', '0:a:0?',
                                          '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-use_editlist', '0', '-movflags', '+faststart', '-y', str(tmp)], kw, tmo)
-                if rc != 0 and rr and 'readrate' in str(e_): continue                # 舊版 FFmpeg 沒有 -readrate
                 break
             ok = rc == 0 and tmp.exists() and tmp.stat().st_size > 10000 and self._clip_video_ok(ff, tmp, kw)
         else:
@@ -13848,12 +13874,13 @@ class MainWindow(QMainWindow):
         tail0 = ['-i', str(path), '-map', '0:v:0', '-an', '-sn', '-vf', 'scale=36:64:flags=area,format=gray,split[s][d];[d]tblend=all_mode=difference[dd];[s][dd]vstack,showinfo']   # V1.3.90 上半張＝畫面本身（看 PK 黑邊、坐／站）、下半張＝跟上一張相減（動作量）
         vs = self.__dict__.get('_jh_vs') or ['-fps_mode', 'passthrough']             # V1.3.05 新版 FFmpeg：-vsync 可能不認得 → 先用 -fps_mode，不行再換回 -vsync 0
         self.__dict__['_jh_ser'] = []
-        for rr in ([['-readrate', str(rate)]] if rate else []) + [[], 'vs']:
+        for rr in [[], 'vs']:                                                   # V1.5.31 不用 -readrate：FFmpeg 8.1 設 60 實際只有約 1～5 倍速；下面本來就自己控速度（rate 倍速＋硬碟／電腦忙就停）
             if rr == 'vs':
                 if F or not any('fps_mode' in x or 'vsync' in x or 'Unrecognized' in x for x in ER): break
                 vs = ['-vsync', '0'] if vs[0] == '-fps_mode' else ['-fps_mode', 'passthrough']; rr = []
             tail = tail0 + vs + ['-f', 'rawvideo', '-pix_fmt', 'gray', 'pipe:1']
             p = subprocess.Popen(cmd0 + rr + tail, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_no_window_kwargs(idle=True))
+            if rate: _io_low_proc(p)                                             # V1.5.31 1060 自己看：硬碟最低優先權，錄影、監看先用
             TS = []; ER = []
             def rd(pp=p):
                 for ln in pp.stderr:
@@ -47082,6 +47109,7 @@ exit /b 1
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
                         if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
+                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -48502,15 +48530,16 @@ exit /b 1
         try:
             with got:
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
-                x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '開始看動作'
+                x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '開始看動作'; x['tsp'] = {'q': round(time.time() - float(x.get('t') or time.time())), 'dur': round(float(x.get('dur') or 0))}
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
                     except Exception: es = None
                 R = self._jh_scan_file(ff, mp4, 0, helper=lambda ts=0: (self._hlp_jh_prog(x, ts), self._hlp_cap_wait(), bool(x.get('cancel')))[2])   # V1.4.13 超過你設的上限就慢下來
                 if R is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
+                x['tsp']['s'] = round(time.time() - x['t1']); t_ai = time.time()
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
                 if str(x.get('ai') or '') == '1' and self._ai_exe() and not x.get('cancel'):   # V1.4.35 🤖 同一支影片接著給 AI 看（找人、姿勢、CLIP、節拍）
-                    x['ai_res'] = self._hlp_ai_scan(x, mp4, ff, auto=True, dur=float(x.get('dur') or 0))
+                    x['ai_res'] = self._hlp_ai_scan(x, mp4, ff, auto=True, dur=float(x.get('dur') or 0)); x['tsp']['a'] = round(time.time() - t_ai)
                 x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
@@ -48783,7 +48812,7 @@ exit /b 1
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
         if x.get('st') == 'done':
-            if x.get('kind') == 'jh': o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
+            if x.get('kind') == 'jh': o['tsp'] = x.get('tsp'); o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
             elif x.get('kind') in ('ai', 'aiurl'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'
             else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
