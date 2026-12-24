@@ -53,13 +53,23 @@ class P:
     def _hlp_err_text(self, ex): return _tx(self.__dict__['_w'], type(self.__dict__['_w'])._hlp_err_text(self, ex))
 
     def _hlp_ping(self, fresh=False):
-        r = type(self.__dict__['_w'])._hlp_ping(self, fresh); S = self.__dict__['_hlp_s']
+        d = self.__dict__; f = type(d['_w'])._hlp_ping; c0 = d.get('_hlp_pc'); r = f(self, fresh)
+        if r is None and d.get('_hlp_pc') is not c0 and self._hlp_cfg().get('ts'):   # 區網網址連不到（筆電帶出門）→ 換 Tailscale 網址；反過來也一樣
+            d['_alt'] = not d.get('_alt'); r = f(self, True)
+            if r is None: d['_alt'] = not d['_alt']
+        S = self.__dict__['_hlp_s']
         if r and r.get('nm'): self.__dict__['_nm'] = str(r['nm'])[:24]
         if S.get('warn'): S['warn'] = _tx(self.__dict__['_w'], S['warn'])
         return r
 
+    def _hlp_base(self):
+        b = type(self.__dict__['_w'])._hlp_base(self); t = str(self._hlp_cfg().get('ts') or '').rstrip('/')
+        return t if b and t and self.__dict__.get('_alt') else b
+
     def _hlp_http(self, path, data=None, raw=None, timeout=20):
         t0 = time.time(); r = type(self.__dict__['_w'])._hlp_http(self, path, data=data, raw=raw, timeout=timeout)
+        t = str(r.get('ts') or '')[:300] if path == 'helper/peer' and isinstance(r, dict) else ''
+        if t and t != self._hlp_cfg().get('ts') and re.match(r'https?://[\w.\-]+(:\d+)?/[\w\-]*$', t): cfg_set(self.__dict__['_w'], {'ts': t}, True)
         if raw is not None and len(raw) > (1 << 20):                            # 可能走外網：最多只用到設定的速度，家裡的網路留給錄影和 YouTube 上傳
             w = len(raw) / (max(1, min(200, float(self._hlp_cfg().get('bw') or 20))) * 1e6) - (time.time() - t0)
             if w > 0: time.sleep(min(16.0, w))
@@ -146,9 +156,13 @@ def tick(win):
     if on(win) and not win._hlp_role(): P(win)._hlp_lane_tick()
 
 
-def cfg_set(win, d):
+def cfg_set(win, d, own=False):
     c = dict(win._hlp_cfg()); o = c.get('h2') if isinstance(c.get('h2'), dict) else {}; h = dict(o)
-    if 'url' in d: h['url'] = str(d.get('url') or '').strip()[:300]
+    if 'url' in d:
+        u = str(d.get('url') or '').strip()[:300]
+        if u != h.get('url'): h.pop('ts', None); state(win).pop('_alt', None)   # 換了一台 → 舊的 Tailscale 網址不能再用
+        h['url'] = u
+    if own: h['ts'] = d['ts']                                                   # 只有它自己報的才收，網頁不能改
     if str(d.get('hpw') or ''): h['pw'] = str(d['hpw'])[:200]
     for k in ('on', 'stt', 'jh'):
         if k in d: h[k] = bool(d[k])
@@ -163,7 +177,9 @@ def cfg_set(win, d):
     try:
         p = win._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(G(win)['json'].dumps(c, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
     except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
-    win.__dict__['_hlp_c'] = c; state(win).pop('_hlp_pc', None)
+    win.__dict__['_hlp_c'] = c
+    if own: return {'ok': True}
+    state(win).pop('_hlp_pc', None)
     return {'ok': True, 'message': '第二台幫手存好了' + ('，一分鐘內開始分工作' if h.get('url') and h.get('on', True) else '')}
 
 

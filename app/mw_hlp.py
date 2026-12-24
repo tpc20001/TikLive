@@ -1050,7 +1050,11 @@ class MainWindow:
 
     def _hlp_cfg_pub(self):
         c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
-        return {'ok': True, 'h2': _side_module('hlp2').pub(self), 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
+        try: self._tailscale_refresh()                                          # V1.5.48 幫手頁直接給 Tailscale 網址（換地方也連得到）
+        except Exception: pass
+        try: ts_ = self.tailscale_url()
+        except Exception: ts_ = ''
+        return {'ok': True, 'ts': ts_, 'h2': _side_module('hlp2').pub(self), 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
                 'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio', 'jh_done', 'jh_fail', 'jh_gb', 'warn')}, 'me': self._hlp_info()}
 
     def _hlp_base(self):
@@ -1422,7 +1426,9 @@ class MainWindow:
         self.__dict__['_hlp_peer'] = dict(st, rx=time.time())
         B = self.__dict__.get('_hlp_back') or {}
         for k in [k for k, t in B.items() if time.time() - t > 86400]: B.pop(k, None)
-        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}, 'back': list(B)}
+        try: self._tailscale_refresh(); ts_ = self.tailscale_url()             # V1.5.48 告訴 1060 這台的 Tailscale 網址（要密碼才問得到）：帶去公司時它自己換過去
+        except Exception: ts_ = ''
+        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}, 'back': list(B), 'ts': ts_}
 
     def _hlp_want_set(self, d):
         """幫手這邊：勾／取消「分擔轉字幕」「分擔精華看動作」→ 1060 下次送狀態（15 秒內）時照做."""

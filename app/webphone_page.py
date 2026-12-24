@@ -3195,7 +3195,7 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
   const me=j.me||{},S=j.stat||{},ago=t=>t?Math.max(0,Math.round((Date.now()/1000-t)/60))+" 分鐘前":"—",myUrl=location.origin+(typeof B==="string"?B:"");
   root.innerHTML=`<div class="hlpW"><div class="dtlT"><b>🤝 幫手電腦</b></div>
   <div class="resV"><p>家裡另一台電腦（例如 3060）裝同一套 TikLive，平常讓它睡覺。你需要快一點的時候按 <b>⏰ 喚醒</b>，它醒來後這台的轉字幕會交給它全速做（錄音取出成 WAV、經區網傳過去，轉好傳回 SRT）。<b>程式不會自己叫醒它</b>；它沒醒、連不到或出錯，這台照舊自己慢慢轉，錄影完全不受影響。</p></div>
-  <div class="hlpBox"><b>① 幫手那一台</b><p>在幫手電腦上打開這一頁，把下面這行網址抄起來（Tailscale 或區網的網址都可以），再到它的「語音轉字幕」頁把元件裝好、設好網頁密碼。</p><p>這一台的網址：<code>${ew(myUrl)}</code> · 這台能轉字幕：${me.stt?`✔（${ew(me.gpu)}、${ew(me.model)}）`:"✖ 還沒裝好"}${me.busy?` · 正在幫忙 ${me.busy} 個`:""}</p></div>
+  <div class="hlpBox"><b>① 幫手那一台</b><p>在幫手電腦上打開這一頁，把下面這行網址抄起來（Tailscale 或區網的網址都可以），再到它的「語音轉字幕」頁把元件裝好、設好網頁密碼。</p><p>這一台的網址${j.ts?"（Tailscale，在哪裡都連得到，抄這個）":""}：<code>${ew(j.ts||myUrl)}</code>${j.ts&&j.ts!==myUrl?`<br><small>只在同一個家裡網路用：<code>${ew(myUrl)}</code></small>`:j.ts?"":"<br><small>⚠ 這台還沒連上 Tailscale：這個 192.168 的網址只有在同一個網路才連得到，帶出門就斷線</small>"} · 這台能轉字幕：${me.stt?`✔（${ew(me.gpu)}、${ew(me.model)}）`:"✖ 還沒裝好"}${me.busy?` · 正在幫忙 ${me.busy} 個`:""}</p></div>
   <div class="hlpBox"><b>🔀 這台的角色</b><p>${me.role==="helper"?"這台現在是 <b>🤝 幫手版</b>：不監控主播、畫面精簡。":"這台現在是一般版（24 小時錄影那台就是這個）。"}</p><div class="hlpBt">${me.role==="helper"?'<button class="pill" data-a="roleoff">改回一般版</button><button class="pill" data-a="self">看幫手畫面</button>':'<button class="pill" data-a="roleon">把這台設成 🤝 幫手版（3060 那台按這個）</button>'}</div></div>
   <div class="hlpBox"><b>② 這一台（24 小時錄影的）</b>
     <label>幫手電腦的網址<input class="hlpI" data-k="url" placeholder="例如 http://192.168.1.20:8765/xxxx" value="${ew(j.url)}"></label>
