@@ -880,8 +880,8 @@ class MainWindow:
         except Exception: g = ''
         try: g = g or str(self._stt_gpu_name() or '')
         except Exception: pass
-        m = re.search(r'(?:RTX|GTX)\s*(\d{4})', g, re.I)
-        if m: self.__dict__['_hlp_nm_v'] = m.group(1); return m.group(1)
+        L_ = re.findall(r'(?:RTX|GTX)\s*(\d{4})', g, re.I); n_ = next((x for x in L_ if x in ('1060', '3060', '4080')), L_[0] if L_ else '')   # V1.5.60 一台裝兩張卡（3060 之後可能加 1080 Ti）：先認這三台的代號，3060 不會變成「1080」
+        if n_: self.__dict__['_hlp_nm_v'] = n_; return n_
         import socket as _sk
         return re.sub(r'[^0-9A-Za-z_\-]+', '', _sk.gethostname())[:24] or '這台'
 

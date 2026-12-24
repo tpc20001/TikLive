@@ -64,7 +64,7 @@ def me(win):
     if S.get('me'): return S['me']
     try: g = ' '.join(str(r[0]) for r in (G(w)['_nvml_rows']() or []))
     except Exception: g = ''
-    m = re.search(r'(?:RTX|GTX)\s*(\d{4})', g, re.I); n = m.group(1) if m else ''
+    L_ = re.findall(r'(?:RTX|GTX)\s*(\d{4})', g, re.I); n = next((x for x in L_ if x in MACH), L_[0] if L_ else '')   # V1.5.60 一台裝兩張卡：先認 1060／3060／4080
     if not n:
         import socket
         n = {'DESKTOP-797CHJD': '1060', 'THE_TOWER_3060': '3060', 'LAPTOP-ACTDRP6N': '4080'}.get(socket.gethostname().upper(), '')
