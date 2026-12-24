@@ -1119,6 +1119,7 @@ def route(win, sock, method, rest, q, body):
         act_ = str(d.get('act') or ''); _bg(win, sock, lambda: win._wel_web_do(act_)); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）
         J(win._ai_install()); return True
+    if name == 'helper/aiyt': J(G['_side_module']('hlp2').yt_start(win, d)); return True   # V1.5.50 這台自己從 YouTube 下載 480P 來看
     if name == 'helper/aiurl':                                           # V1.4.35 🤖 1060 給 YouTube 串流網址，這台的 AI 邊讀邊看（要密碼）
         J(win._hlp_ai_url(d)); return True
     if name == 'helper/cancel':
