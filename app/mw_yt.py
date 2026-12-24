@@ -1870,7 +1870,8 @@ class MainWindow:
             try: D = json.loads(p.read_text(encoding='utf-8'))
             except Exception: D = {}
             self.__dict__['_ytds'] = D = D if isinstance(D, dict) else {}
-        if sid is None: return {int(k) for k, v in D.items() if time.time() < float((v or {}).get('u') or 0)}
+        if not D.get('_v'): D.clear(); D['_v'] = 1                              # V1.5.43 截不滿的規則改了（YouTube 有就照移）→ 以前記的重新來一次
+        if sid is None: return {int(k) for k, v in D.items() if k != '_v' and time.time() < float((v or {}).get('u') or 0)}
         k = str(int(sid))
         if ok: gone = D.pop(k, None) is not None
         else: n = int((D.get(k) or {}).get('n') or 0) + 1; D[k] = {'n': n, 'u': round(time.time() + {1: 1, 2: 3}.get(n, 30) * 86400)}; gone = True

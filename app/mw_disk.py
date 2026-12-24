@@ -274,6 +274,8 @@ class MainWindow:
                         if not do_all and not isg_: continue                     # TK_V0.9.54 G 級：不管設定，刪之前一定先有 60 張
                         st['stage'] = f'先截 {120 if isg_ else 60} 張圖 {i + 1}/{len(sids)}'                 # TK_V0.9.23 要刪的截 60 張（取代原本的 20 張）；MP4 不完整才退回 20 張
                         r_ = self._shot60_session(s_)
+                        if not r_.get('ok') and hold and why == 'yt' and not isg_ and self._shot10_count(s_) >= 1:
+                            res['errors'].append(f'#{s_:05d} 截圖沒截滿（{r_.get("msg", "")}），YouTube 已經有 → 照樣移走'); continue   # V1.5.43 使用者 12/24：YouTube 有就刪，截到幾張算幾張（一張都沒有＝可能是暫時的問題，先不動）
                         if not r_.get('ok'): keep.append(s_); res['errors'].append(f'#{s_:05d} 截圖沒截完（{r_.get("msg", "")}），這場的 MP4 先不刪')
                         elif r_.get('made'): res['shots'] = res.get('shots', 0) + 1
             except Exception as ex: res['errors'].append(f'20 張圖：{ex}')
