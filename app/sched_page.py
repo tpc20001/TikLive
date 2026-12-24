@@ -74,7 +74,7 @@ function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.leng
   return `<section class="mc${on?"":" off"}" style="--c:${COL[m]||"#64748b"}"><h2><span class="bd">${E(m[0])}</span>${E(m)}<small>${who}</small><button class="rs" data-rs="${E(m)}" ${S.can?"":"disabled"}>留給我 ${M.reserve_now}%</button></h2>
   <div class="mts">${mt("CPU",sy.cpu)}${mt("顯示卡",sy.gpu)}${mt("顯存",vr?vr[0]/vr[1]*100:null,vr?vr[0]+" / "+vr[1]+" GB":"")}${mt("記憶體",sy.ram)}<div data-dk="${E(m)}" title="點一下看每一顆">${mt("硬碟",dm)}</div></div>
   ${dk[m]&&D.length?`<div class="dks">${D.map(d=>`<span class="${lv(d.busy)}">${E(d.n)} 槽 ${d.busy}%</span>`).join("")}${vr?`<span>顯存 ${vr[0]} / ${vr[1]} GB</span>`:""}</div>`:""}
-  ${A.length?A.map(a=>appB(m,a)).join(""):'<div class="none">這台還沒有軟體回報</div>'}</section>`;}
+  ${M.hint?`<div class="none" style="color:#fbbf24">${E(M.hint)}</div>`:""}${A.length?A.map(a=>appB(m,a)).join(""):(M.hint?"":'<div class="none">這台還沒有軟體回報</div>')}</section>`;}
 function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now()/1000+skew)):0;
   $("#st").className="dot "+(live?"ok":"bad");$("#st").textContent=live?(S.enabled?"調度中":"只看，不控制"):"連不到中央";
   $("#bst").innerHTML=b&&left>0?`⚡ 絕對優先：${E(b.app)}${b.action?"／"+E(b.action):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";

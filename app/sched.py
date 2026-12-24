@@ -347,6 +347,8 @@ def state(win, can=False):
                              'tier': g['tier'] if g else _tier(C, app, a['id']), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or []))})
             out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
+    for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
+        if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
 
 
@@ -725,7 +727,7 @@ def step(win):
     if central_on(win):
         r = ingest(win, rep); c.update(r=r, ok=now, url='', fails=0, why=''); return r.get('next_s') or 5
     cc = S.get('cc')
-    if not cc or now - cc['t'] > 900: c['why'] = '還沒收到 1060 傳來的中央網址（1060 的 TikLive 要 V1.5.52 以上、而且有把這台設成幫手）'; return 15
+    if not cc or now - cc['t'] > 900: c['why'] = '還沒收到 1060 傳來的中央網址（1060 的 TikLive 要 V1.5.58 以上、而且有把這台設成幫手；1060 更新後 15 秒內會收到）'; return 15
     us = list(cc['urls']); g = c.get('url')
     if g in us: us = [g] if int(c.get('fails') or 0) < 3 else [g] + [u for u in us if u != g]
     for u in us:
@@ -736,6 +738,19 @@ def step(win):
         except Exception as ex: c['why'] = f'連不到中央（{type(ex).__name__}）'
     c['fails'] = int(c.get('fails') or 0) + 1
     return 5 if c['fails'] < 6 else 30
+
+
+def cli_note(win):
+    """幫手 → 1060（走原本那條要密碼的線）：我是哪一台、連上中央了沒、沒連上的原因。只有這三樣."""
+    w = real(win); c = st(w).get('cli') or {}; ok = time.time() - float(c.get('ok') or 0) < DEAD
+    return {'me': me(w), 'ok': ok, 'why': '' if ok else str(c.get('why') or '回報線還沒開始')[:100], 'ver': str(G(w).get('APP_VERSION') or '')}
+
+
+def cli_seen(win, d):
+    """1060：記下幫手說的（調度 App 那台的格子會寫出來；LOG 也寫）."""
+    if not isinstance(d, dict): return
+    m = _id(d.get('me'), 16)
+    if m: st(win).setdefault('hnote', {})[m] = {'ok': bool(d.get('ok')), 'why': _txt(d.get('why'), 100), 'ver': _txt(d.get('ver'), 16), 't': time.time()}
 
 
 def resp(win):
@@ -918,6 +933,8 @@ def log_line(win):
             with S['lk']: R = {k: v for k, v in S['rep'].items() if now - v['t'] < DEAD}
             old = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if v.get('obey') is False); noui = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if int(v.get('ui') or 0) < SPEC)
             s += f"；還沒照中央：{'、'.join(old) or '沒有'}；舊畫面還在：{'、'.join(noui) or '沒有'}；公版畫面開過 {int(S.get('n_view') or 0)} 次、金鑰不對 {int(S.get('n_401') or 0)} 次、太頻繁擋掉 {int(S.get('n_drop') or 0)} 次"
+            hn = [f"{m} {'連上了' if v['ok'] else '沒連上（' + v['why'] + '）'}" for m, v in sorted((S.get('hnote') or {}).items()) if now - v['t'] < 300]
+            s += f"；幫手自己說：{'、'.join(hn) or '還沒收到（幫手要 V1.5.58 以上才會說）'}"
             b = A.get('boost')
             if b: s += f"；絕對優先 {b.get('app')}"
             held = sorted({f'{k[1]}@{k[0]}' for k, v in A['act'].items() if not v.get('go')})

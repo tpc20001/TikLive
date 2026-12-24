@@ -1057,12 +1057,20 @@ class MainWindow:
         h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
         if h['X-Pw']: h['X-TLM-PW'] = h['X-Pw']                                 # V1.4.21 幫手設了網頁密碼、網址沒帶代碼時：讀資料（GET）也要帶密碼，不然 401
         if raw is not None: body = raw; h['Content-Type'] = 'application/octet-stream'
-        elif data is not None: d = dict(data); d['pw'] = h['X-Pw']; body = json.dumps(d).encode('utf-8'); h['Content-Type'] = 'application/json'
+        elif data is not None:
+            d = dict(data); d['pw'] = h['X-Pw']
+            if str(path) == 'helper/peer' and not d.get('sched'):               # V1.5.58 🚦 告訴幫手中央在哪：放在這裡才一定送得到（那個 15 秒一次的迴圈是開程式時的舊版本，熱更新換不到它；V1.5.52 加在迴圈裡的那行，沒重開的 1060 從來沒跑過 → 幫手一直「沒有回報」）
+                try: d['sched'] = _side_module('sched').push(self)
+                except Exception: pass
+            body = json.dumps(d).encode('utf-8'); h['Content-Type'] = 'application/json'
         else: body = None
         rq = urllib.request.Request(b + '/api/pc/' + path, data=body, headers=h, method='POST' if body is not None else 'GET')
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))                   # 區網直連，不走代理
         t0_ = time.time()
         with op.open(rq, timeout=timeout) as r: out = json.loads(r.read().decode('utf-8', 'replace') or '{}')
+        if str(path) == 'helper/peer':                                          # V1.5.58 🚦 幫手順便說它連上中央了沒（沒連上的原因會顯示在調度 App、寫進 LOG）
+            try: _side_module('sched').cli_seen(self, out.get('sc') if isinstance(out, dict) else None)
+            except Exception: pass
         if raw is not None and len(raw) > (1 << 20):                            # V1.4.22 滑鼠在 3060 那邊：傳檔放慢到 10 MB/s（大檔塞滿網路，滑鼠會卡、還會被彈回來）
             try:
                 if self._kvm_state().get('mode') in ('remote', 'controlled'):  # V1.4.27 不管是哪台在控制哪台（你的鍵盤在 3060 → 1060 這邊是「被控制」）
@@ -1413,7 +1421,9 @@ class MainWindow:
         for k in [k for k, t in B.items() if time.time() - t > 86400]: B.pop(k, None)
         try: self._tailscale_refresh(); ts_ = self.tailscale_url()             # V1.5.48 告訴 1060 這台的 Tailscale 網址（要密碼才問得到）：帶去公司時它自己換過去
         except Exception: ts_ = ''
-        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}, 'back': list(B), 'ts': ts_}
+        try: sc_ = _side_module('sched').cli_note(self)                         # V1.5.58 🚦 這台連上中央了沒（給 1060 看；只有「有沒有連上、原因」）
+        except Exception: sc_ = None
+        return {'ok': True, 'want': self.__dict__.get('_hlp_want') or {}, 'back': list(B), 'ts': ts_, 'sc': sc_}
 
     def _hlp_want_set(self, d):
         """幫手這邊：勾／取消「分擔轉字幕」「分擔精華看動作」→ 1060 下次送狀態（15 秒內）時照做."""
