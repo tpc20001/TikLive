@@ -47,7 +47,8 @@ def hold(win):
 
 
 def central_on(win):
-    try: return not real(win)._hlp_role()
+    """中央只在「24 小時錄影那台的主程式」：不是幫手版、也不是測試機."""
+    try: w = real(win); return (not w._hlp_role()) and w.pc_role() == 'main'
     except Exception: return False
 
 
@@ -722,14 +723,14 @@ def helper_actions(w):
     for x in list((w.__dict__.get('_hlp_j') or {}).values()):
         s = x.get('st')
         if s not in ('run', 'wait'): continue
-        a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None}); a[s] += 1
-        if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100)
-    if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None}
+        a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}); a[s] += 1
+        if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100); a['ph'] = '下載中' if '下載' in str(x.get('step') or '') else ''
+    if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': ''}
     pz = paused(w); out = []
     for i, lab in (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段')):
-        a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
+        a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and pz: s = 'wait'
-        out.append(_act(i, lab, 'compute', s, prog=a['pct'], note=f"排隊 {a['wait']}" if a['wait'] and a['run'] else ''))
+        out.append(_act(i, lab, 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t)))
     return out
 
 
