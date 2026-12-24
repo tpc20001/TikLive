@@ -11,6 +11,7 @@ def page(win, base, G):   # V1.1.96 同樣的組合只組一次（送出時也�
     themes = json.dumps(G['THEMES'], ensure_ascii=False)
     v = (h.replace('__BASE__', base).replace('__THEMES__', themes).replace('__MODE__', G['THEME_MODE'].get('mode', 'dark'))
             .replace('__PCNAME__', win.pc_role_name()).replace('__PCDIG__', (win.pc_digit() + '｜') if win.pc_digit() else '').replace('__APPVER__', str(G.get('APP_VERSION', ''))))
+    if win._hlp_role() and win._hlp_nm() != '3060': v = v.replace('3060', win._hlp_nm())   # V1.5.47
     _PG_C.clear(); _PG_C.update(k=k, v=v); return v
 
 

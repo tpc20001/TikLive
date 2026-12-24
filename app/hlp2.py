@@ -13,7 +13,12 @@ _BIND = ('_stt_job', '_jh_feat')
 def G(win): return sys.modules[type(win).__module__].__dict__
 
 
-def _tx(t): return str(t).replace('3060', NAME).replace('🤝 幫手', f'🤝 {NAME} 幫手')
+def nm(win):
+    """第二台叫什麼：它自己報的（看顯示卡）；還沒連過就先叫 4080."""
+    return str((win.__dict__.get('_hlp2_st') or {}).get('_nm') or (win._hlp_cfg().get('h2') or {}).get('nm') or NAME)
+
+
+def _tx(w, t): n = nm(w); return str(t).replace('3060', n).replace('🤝 幫手', f'🤝 {n} 幫手')
 
 
 def state(win):
@@ -43,13 +48,14 @@ class P:
     def _hlp_cfg_set(self, d): return cfg_set(self.__dict__['_w'], d)
     def _hlp_role(self): return self.__dict__['_w']._hlp_role()
     def _hlp_wake_hint(self): return None
-    def _jh_log(self, t): return self.__dict__['_w']._jh_log(_tx(t))
-    def _wd_log(self, t): return self.__dict__['_w']._wd_log(_tx(t))
-    def _hlp_err_text(self, ex): return _tx(type(self.__dict__['_w'])._hlp_err_text(self, ex))
+    def _jh_log(self, t): return self.__dict__['_w']._jh_log(_tx(self.__dict__['_w'], t))
+    def _wd_log(self, t): return self.__dict__['_w']._wd_log(_tx(self.__dict__['_w'], t))
+    def _hlp_err_text(self, ex): return _tx(self.__dict__['_w'], type(self.__dict__['_w'])._hlp_err_text(self, ex))
 
     def _hlp_ping(self, fresh=False):
         r = type(self.__dict__['_w'])._hlp_ping(self, fresh); S = self.__dict__['_hlp_s']
-        if S.get('warn'): S['warn'] = _tx(S['warn'])
+        if r and r.get('nm'): self.__dict__['_nm'] = str(r['nm'])[:24]
+        if S.get('warn'): S['warn'] = _tx(self.__dict__['_w'], S['warn'])
         return r
 
     def _hlp_http(self, path, data=None, raw=None, timeout=20):
@@ -60,7 +66,7 @@ class P:
         return r
 
     def _hlp_peer_stat(self):
-        r = type(self.__dict__['_w'])._hlp_peer_stat(self); r['as'] = NAME; return r
+        r = type(self.__dict__['_w'])._hlp_peer_stat(self); return r
 
     def _hlp_stt_lane(self):                                                    # 字幕：一次一場（排隊 6 場以上才幫，跟 3060 一樣）
         nd = [0]
@@ -77,7 +83,7 @@ class P:
         if ai.get('inst') != 'run' and (not ai.get('have') or ai.get('err') or (ai.get('ver') and v < self.AI_WANT)) and time.time() - float(S.get('ai_upd_t') or 0) > 3600:
             S['ai_upd_t'] = time.time()
             try: self._hlp_http('helper/aiinst', data={}, timeout=30); self._jh_log('🤖 3060 的 AI 元件：自動安裝／更新')
-            except Exception as ex: S['last_err'] = _tx(ex)[:120]
+            except Exception as ex: S['last_err'] = _tx(self.__dict__['_w'], ex)[:120]
         c = self._jh_cfg()
         if not ai.get('ok') or self.__dict__.get('_hlp_al_run') or c.get('ai', True) is False or not c.get('on', True) or not on(self.__dict__['_w']): return
         self.__dict__['_hlp_al_run'] = True
@@ -152,7 +158,7 @@ def cfg_set(win, d):
             except Exception: h[k] = df
     h.setdefault('stt', True); h.setdefault('pre', 2)
     def key(u): return re.sub(r'^https?://', '', str(u or '').split('?')[0].split('#')[0]).split('/')[0].lower()
-    if h.get('url') and key(h['url']) == key(c.get('url')): return {'ok': False, 'message': '這個網址跟第一台幫手是同一台，要填 4080 那台的網址'}
+    if h.get('url') and key(h['url']) == key(c.get('url')): return {'ok': False, 'message': '這個網址跟第一台幫手是同一台，要填另一台的網址'}
     c['h2'] = h
     try:
         p = win._hlp_path(); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(G(win)['json'].dumps(c, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
@@ -165,7 +171,7 @@ def pub(win):
     """給畫面看的（密碼不回傳、不連線，只看上次問到的）."""
     c = win._hlp_cfg().get('h2'); c = c if isinstance(c, dict) else {}; d = win.__dict__.get('_hlp2_st') or {}; S = d.get('_hlp_s') or {}; q = d.get('_hlp_pc')
     i = q[1] if q and time.time() - q[0] < 180 else None
-    return {'name': NAME, 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
+    return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
             'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'ver': (i or {}).get('ver', ''), 'ai': (i or {}).get('ai') or {}, 'jobs': (i or {}).get('jobs') or [],
             'cur': S.get('cur') or '', 'ai_cur': S.get('ai_cur') or '', 'stat': {k: S.get(k) for k in ('done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
 

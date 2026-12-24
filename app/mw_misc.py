@@ -925,7 +925,7 @@ class MainWindow:
         try: self.setWindowTitle(f"TikLive Monitor V{APP_VERSION}　·　{self.pc_role_name()}")   # V1.4.10 輕量更新也改標題列的版本號（之前只有重建視窗才改）
         except Exception: pass
         try:
-            if self._tray: self._tray.setToolTip(f"TikLive {'幫手版（3060）' if self._hlp_role() else 'Monitor'} V{APP_VERSION}")
+            if self._tray: self._tray.setToolTip(f"TikLive {f'幫手版（{self._hlp_nm()}）' if self._hlp_role() else 'Monitor'} V{APP_VERSION}")
         except Exception: pass
 
     def _upd_pyplan(self):

@@ -1379,7 +1379,7 @@ try { NLConnect | Out-Null; Unset
             now = time.time(); r = self._logx_build(now - float(hours) * 3600, now)
             f = self._logx_dir() / r['name']; raw = f.read_bytes()
             if len(raw) > 45 * 1024 * 1024: raise RuntimeError(f'LOG 太大（{len(raw) / 1e6:.0f} MB），先不傳')
-            pc = re.sub(r'[^0-9A-Za-z_\-]+', '_', {'24/7': 'main', '測試機': 'test', '3060 幫手': 'helper'}.get(self.pc_role_name(), self.pc_role_name())) or 'pc'
+            pc = ('helper' if self._hlp_nm() == '3060' else 'helper_' + self._hlp_nm()) if self._hlp_role() else re.sub(r'[^0-9A-Za-z_\-]+', '_', {'24/7': 'main', '測試機': 'test', '3060 幫手': 'helper'}.get(self.pc_role_name(), self.pc_role_name())) or 'pc'
             stamp = datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M')
             st, j = self._logup_put(repo, f'logs/{pc}/{stamp}.zip', raw, f'LOG {pc} {stamp}（{why}，V{APP_VERSION}）', tk)
             if st not in (200, 201):

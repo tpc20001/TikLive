@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.46"
+APP_VERSION = "1.5.47"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -14227,13 +14227,15 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def pc_digit(self):
         """V1.4.64 試算表「共用規則」規則 1：電腦標記 3060＝橘色 3、1060＝綠色 1（4080＝紫色 4，TikLive 沒裝在那台）. 圖示、網頁標題、PWA 名稱都帶."""
         try:
-            if self._hlp_role(): return '3'
+            if self._hlp_role(): n_ = self._hlp_nm(); return n_[0] if n_ in ('3060', '4080') else ''
         except Exception: pass
         return '1' if self.pc_role() == 'main' else ''
 
+    def _hlp_nm(self): return _lz('mw_hlp', '_hlp_nm')(self)
+
     def pc_role_name(self):
         try:
-            if self._hlp_role(): return str((self.__dict__.get('_hlp_peer') or {}).get('as') or '3060') + ' 幫手'                             # V1.3.99 幫手版：不要顯示「測試機」（新裝的沒有 DATA_LOCATION.txt 才被當成測試機）
+            if self._hlp_role(): return self._hlp_nm() + ' 幫手'                             # V1.3.99 幫手版：不要顯示「測試機」（新裝的沒有 DATA_LOCATION.txt 才被當成測試機）
         except Exception: pass
         return '24/7' if self.pc_role()=='main' else '測試機'
 

@@ -900,6 +900,19 @@ class MainWindow:
         except Exception: pass
         return {'ok': True, 'message': '這台改成🤝 幫手版：不監控、畫面精簡' if on else '這台改回一般版'}
 
+    def _hlp_nm(self):
+        """V1.5.47 這台幫手叫什麼：看自己的顯示卡（RTX 3060 → 3060、RTX 4080 Laptop → 4080）；問不到就用電腦名稱. 每台自己認，不用設定."""
+        n = self.__dict__.get('_hlp_nm_v')
+        if n: return n
+        try: g = ' '.join(str(r[0]) for r in (_nvml_rows() or []))
+        except Exception: g = ''
+        try: g = g or str(self._stt_gpu_name() or '')
+        except Exception: pass
+        m = re.search(r'(?:RTX|GTX)\s*(\d{4})', g, re.I)
+        if m: self.__dict__['_hlp_nm_v'] = m.group(1); return m.group(1)
+        import socket as _sk
+        return re.sub(r'[^0-9A-Za-z_\-]+', '', _sk.gethostname())[:24] or '這台'
+
     def _hlp_role_ui(self):
         """主執行緒：幫手版 → 開一個小視窗只顯示「幫手在做什麼」，大視窗藏起來；按「完整畫面」才打開原本的."""
         dlg = self.__dict__.get('_hlp_dlg')
@@ -919,10 +932,10 @@ class MainWindow:
             try: dlg.show(); dlg.raise_(); dlg.activateWindow(); return
             except Exception: pass
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, QCheckBox
-        dlg = QDialog(None); dlg.setWindowTitle('🤝 TikLive 幫手版（3060）'); dlg.resize(520, 420)        # V1.4.03 簡單畫面：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾
+        dlg = QDialog(None); NM_ = self._hlp_nm(); dlg.setWindowTitle(f'🤝 TikLive 幫手版（{NM_}）'); dlg.resize(520, 420)        # V1.4.03 簡單畫面：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾
         v = QVBoxLayout(dlg); t = QLabel('🤝 這台是幫手電腦（不監控主播）'); t.setStyleSheet('font-size:20px;font-weight:700'); v.addWidget(t)
         lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:16px;line-height:1.6'); v.addWidget(lb, 1)
-        c1 = QCheckBox('3060 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox('3060 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
+        c1 = QCheckBox(f'{NM_} 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox(f'{NM_} 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
         for cb in (c1, c2): cb.setStyleSheet('font-size:16px'); v.addWidget(cb)
         from PySide6.QtWidgets import QSlider                                   # V1.4.13 TikLive 在這台最多用到幾 %（要玩遊戲就拉低）
         cl = QLabel(''); cl.setStyleSheet('font-size:15px'); v.addWidget(cl)
@@ -943,7 +956,7 @@ class MainWindow:
             if not u: msg.setText('找不到這台的網址（Tailscale 沒開？）'); return
             try: QApplication.clipboard().setText(u)
             except Exception: pass
-            msg.setText(f'已複製：{u}\n用 LINE 傳給自己 → 手機瀏覽器打開 → 選單「加到主畫面」，就會多一個「3060 幫手」（橘色 3）。' + ('' if u.startswith('http://100.') or u.startswith('https://') else '\n⚠ 這是家裡區網的網址，出門連不到；開 Tailscale 後再按一次就會換成 100 開頭的。'))
+            msg.setText(f'已複製：{u}\n用 LINE 傳給自己 → 手機瀏覽器打開 → 選單「加到主畫面」，就會多一個「{self._hlp_nm()} 幫手」。' + ('' if u.startswith('http://100.') or u.startswith('https://') else '\n⚠ 這是家裡區網的網址，出門連不到；開 Tailscale 後再按一次就會換成 100 開頭的。'))
         b3.clicked.connect(phone)
         def full():
             self.__dict__['_hlp_full'] = True
@@ -999,7 +1012,7 @@ class MainWindow:
         try: QApplication.instance().setWindowIcon(ic)
         except Exception: pass
         try:
-            if self._tray: self._tray.setIcon(ic); self._tray.setToolTip(f"TikLive {'幫手版（3060）' if on else 'Monitor'} V{APP_VERSION}")
+            if self._tray: self._tray.setIcon(ic); self._tray.setToolTip(f"TikLive {f'幫手版（{self._hlp_nm()}）' if on else 'Monitor'} V{APP_VERSION}")
         except Exception: pass
 
     def _hlp_qt_open(self):
@@ -1012,7 +1025,7 @@ class MainWindow:
                f"<br>🖱 無邊界滑鼠：{'已接上 ' + str(k.get('peer') or '') if k.get('conn') else (k.get('why') or ('等對方連線' if k.get('alive') else '沒在跑'))}" +
                '<br><br>喚醒、分擔轉字幕、填對方網址和密碼：按「打開完整設定」（瀏覽器開這台的網頁版 → 工具 → 🤝 幫手電腦）。')
         box = QMessageBox(self); box.setWindowTitle('🤝 幫手電腦'); box.setTextFormat(Qt.RichText); box.setText(txt)
-        b_role = box.addButton('改回一般版' if hp else '把這台設成 🤝 幫手版（3060 按這個）', QMessageBox.AcceptRole)
+        b_role = box.addButton('改回一般版' if hp else '把這台設成 🤝 幫手版（3060、4080 這種來幫忙的電腦按這個）', QMessageBox.AcceptRole)
         b_web = box.addButton('打開完整設定', QMessageBox.ActionRole); box.addButton('關閉', QMessageBox.RejectRole)
         if not hp and n: b_role.setEnabled(False); b_role.setToolTip('這台正在監控主播：幫手版只給另一台、沒有監控的電腦用')
         box.exec(); c = box.clickedButton()
@@ -1436,6 +1449,13 @@ class MainWindow:
     def _hlp_light_lines(self):
         """Qt 小視窗用：幾行字."""
         L = self._hlp_light(); P = L['peer']; I = L['me']; out = []
+        try:                                                                    # V1.5.47 小視窗開著時更新：標題和勾選的字也換成這台的名字
+            d_ = self.__dict__.get('_hlp_dlg'); n_ = self._hlp_nm()
+            if d_ is not None and n_ not in d_.windowTitle():
+                from PySide6.QtWidgets import QCheckBox
+                d_.setWindowTitle(f'🤝 TikLive 幫手版（{n_}）')
+                for cb in d_.findChildren(QCheckBox): cb.setText(cb.text().replace('3060', n_))
+        except Exception: pass
         if not P.get('rx'): out.append('🖥 1060：還沒連過來（1060 要在「🤝 幫手電腦」填這台的網址和密碼）')
         else:
             ag = P.get('ago') or 0
@@ -1446,7 +1466,7 @@ class MainWindow:
             out.append(f"　⏳ 轉字幕排隊 {P.get('stt_q', 0)} 場" + (f"（還有 {P.get('stt_back')} 場等著補轉）" if P.get('stt_back') else ''))
             out.append(f"　💃 精華：{P.get('jh_cur') or ('沒在做' if P.get('jh_on', True) else '已暫停')}" + (f"（先停：{P.get('jh_pz')}）" if P.get('jh_pz') else '') + f"・還有 {P.get('jh_q', 0)} 場")
         J = I.get('jobs') or []
-        out.append('💻 3060（這台）：' + ('、'.join((f"{'💃 看精華動作' if x.get('st') == 'run' else '⏳ 等著看動作'}（{x.get('gb') or '?'} GB）" if x.get('k') == 'jh' else f"{'🎙 轉字幕' if x.get('st') == 'run' else '⏳ 等著轉字幕'}（{x.get('min') or '?'} 分鐘）{x.get('pct', 0)}%") for x in J) if J else '閒著'))
+        out.append(f'💻 {self._hlp_nm()}（這台）：' + ('、'.join((f"{'💃 看精華動作' if x.get('st') == 'run' else '⏳ 等著看動作'}（{x.get('gb') or '?'} GB）" if x.get('k') == 'jh' else f"{'🎙 轉字幕' if x.get('st') == 'run' else '⏳ 等著轉字幕'}（{x.get('min') or '?'} 分鐘）{x.get('pct', 0)}%") for x in J) if J else '閒著'))
         if not I.get('stt'): out.append('　✖ 轉字幕元件還沒裝好（完整畫面 → 語音轉字幕）')
         elif str(I.get('gpu')) == 'CPU': out.append('　⚠ 現在用 CPU 轉字幕：到「語音轉字幕」裝顯示卡版')
         if L.get('awake'): out.append(L['awake'])
@@ -1826,7 +1846,7 @@ class MainWindow:
             self._hlp_gpu_share(J)
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
+            return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'nm': self._hlp_nm() if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'ai': self._ai_pub(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
@@ -1854,7 +1874,7 @@ class MainWindow:
             if cur + len(body) > int(size) or int(size) > 64 << 30: return {'ok': False, 'message': '大小不對'}
             if cur == 0:                                                        # V1.4.32 暫存硬碟剩不到 50 GB（收完這支之後）→ 先不收，1060 自己做
                 try:
-                    if shutil.disk_usage(str(d)).free - int(size) < 50 * 1024 ** 3: return {'ok': False, 'message': f'3060 的暫存硬碟（{d.drive or d}）剩不到 50 GB，先不收'}
+                    if shutil.disk_usage(str(d)).free - int(size) < 50 * 1024 ** 3: return {'ok': False, 'message': f'{self._hlp_nm()} 的暫存硬碟（{d.drive or d}）剩不到 50 GB，先不收'}
                 except Exception: pass
             with open(p, 'ab') as f: f.write(body)
             rb_ = self.__dict__.setdefault('_hlp_rxb', [0, time.time()]); rb_[0] += len(body)   # V1.4.13 網路收了多少（儀表板）

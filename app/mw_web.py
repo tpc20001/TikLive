@@ -1105,7 +1105,7 @@ class MainWindow:
         try: hp_=self._hlp_role()
         except Exception: hp_=False
         if hp_:                                                                 # V1.4.07 3060 幫手版加到手機主畫面：自己的名字、橘色 3、打開就是幫手的精簡畫面
-            return json.dumps({'name':'3 TikLive 幫手・3060','short_name':'3 TikLive 幫手','id':'/tiklive-helper','start_url':base+'/','scope':'/','display':'standalone','orientation':'any',
+            return json.dumps({'name':(self.pc_digit()+' TikLive 幫手・'+self._hlp_nm()).strip(),'short_name':(self.pc_digit()+' TikLive 幫手').strip(),'id':'/tiklive-helper','start_url':base+'/','scope':'/','display':'standalone','orientation':'any',
                                'background_color':th['bg'],'theme_color':th.get('nav','#0a0e13'),
                                'icons':[{'src':'/icon-192.png','sizes':'192x192','type':'image/png','purpose':'any'},{'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'any'},
                                         {'src':'/icon-512.png','sizes':'512x512','type':'image/png','purpose':'maskable'}]},ensure_ascii=False)
@@ -1130,9 +1130,10 @@ class MainWindow:
         if name=='sw.js':
             self._phone_send(sock,'200 OK',WEB_SW_JS,'text/javascript; charset=utf-8'); return
         sz_='512' if name=='icon-512.png' else ('180' if name=='apple-touch-icon.png' else '192')
-        try: bd_='3' if self._hlp_role() else ('1' if self.pc_role()=='main' else '')   # V1.4.06 手機圖示：1060 綠色「1」、3060 橘色「3」
+        try: bd_=(self.pc_digit() or '3') if self._hlp_role() else ('1' if self.pc_role()=='main' else '')   # V1.4.06 手機圖示：1060 綠色「1」、3060 橘色「3」
         except Exception: bd_=''
-        if bd_: data=self.WEB_ICO_BADGE[bd_+'_'+sz_]
+        if bd_=='4': data=json.loads((Path(__file__).resolve().parent/'ico4.json').read_text(encoding='utf-8'))[sz_]   # V1.5.47 4080＝紫色 4
+        elif bd_: data=self.WEB_ICO_BADGE[bd_+'_'+sz_]
         elif self.pc_role()=='test': data=WEB_ICON_512_T if name=='icon-512.png' else (WEB_ICON_180_T if name=='apple-touch-icon.png' else WEB_ICON_192_T)
         else: data=WEB_ICON_512 if name=='icon-512.png' else (WEB_ICON_180 if name=='apple-touch-icon.png' else WEB_ICON_192)
         self._phone_send(sock,'200 OK',base64.b64decode(data),'image/png',cache=604800)
@@ -1153,7 +1154,9 @@ class MainWindow:
              f"--hist:{th['hist_active_border']};--histbg:{th['hist_bg']};--gift:{th['gift_label']};--sel:{th['selection']};--alt:{th['alt_row']};"
              f"--cmt:{th['series_comments']};--like:{th['series_likes']};--join:{th['series_joins']};")
         nm=self.pc_role_name(); rc=self.pc_role()
-        return (_phone_html().replace('__BASE__',base).replace('/*__THEME__*/',css).replace('__MODE__',THEME_MODE.get('mode','dark'))
+        h_=_phone_html()
+        if self._hlp_role() and self._hlp_nm()!='3060': h_=h_.replace('3060',self._hlp_nm())   # V1.5.47 幫手頁面上的字用這台自己的名字
+        return (h_.replace('__BASE__',base).replace('/*__THEME__*/',css).replace('__MODE__',THEME_MODE.get('mode','dark'))
                 .replace('__PCNAME__',nm).replace('__PCDIG__',(self.pc_digit()+'｜') if self.pc_digit() else '').replace('__PCROLE__',rc).replace('__APPVER__',APP_VERSION).replace('/*__THEMES__*/',f'const THEMES={themes};'))
 
     def _web_session(self, sid, chat_limit):
@@ -1385,7 +1388,7 @@ class MainWindow:
             except Exception: k = {}
             try: c = self._kvm_cfg()
             except Exception: c = {}
-            if hp: R['hlp'] = ('這台就是幫手（3060）。', False)
+            if hp: R['hlp'] = (f'這台就是幫手（{self._hlp_nm()}）。', False)
             elif not base: R['hlp'] = ('還沒設定幫手電腦：按「⚙ 設定」。', True)
             elif I: R['hlp'] = (f"✔ 3060 醒著（V{I.get('ver') or '?'}）" + (f"，效能上限 {I.get('cap_eff')}%" if I.get('cap_eff') else ''), False)
             else: R['hlp'] = ('3060 沒回應（睡著或關機）：要它幫忙時按「⏰ 喚醒 3060」。', True)
