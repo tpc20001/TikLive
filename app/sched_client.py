@@ -9,14 +9,15 @@
     if D.wait_go('ai_brain'):      # 中央點頭（或中央不在＝保底）才會回 True
         …做一小段…
         D.pace('ai_brain', 這一小段花了幾秒)   # 照中央給的份量歇一下
-    D.view_url()                   # 「🚦」按鈕要開的網址（公版畫面，只能看）
+    D.btn()                        # 「🚦」按鈕要的東西：{'mode','tip','dot','url'}（公版畫面的網址，只能看）
+    D.poke()                       # 動作的狀態剛變（開始、做完）：馬上回報一次，不用等 5 秒
 
 規矩（跟規格書一樣，寫死在這裡，三套才會一模一樣）：
   ・每 5 秒回報一次（中央說 2 秒就 2 秒）；所有動作都列，沒在跑的報 idle。
   ・連續 20 秒連不到中央、或中央說調度關著 → mode() 不是 'central' → go() 一律 True、share() 回保底值。絕不卡死。
   ・這個檔不會改任何設定：金鑰只能回報和看。
 """
-import hashlib, hmac, json, os, re, socket, subprocess, threading, time, urllib.request
+import hashlib, hmac, json, os, re, socket, subprocess, threading, time, urllib.error, urllib.request
 
 SPEC = 3
 DEAD = 20.0                                                                     # 幾秒連不到中央就當它不在
@@ -65,6 +66,17 @@ class Dispatch:
         self.actions = actions; self.sys_fn = sys_fn; self.idle_fn = idle_fn; self.ui = SPEC if old_ui_removed else 1
         self.r = None; self.ok_t = 0.0; self.url = ''; self.fails = 0; self.why = '' if self.ready() else '還沒設定中央網址和金鑰'
         self.safe = 80; self.peers = []; self.mine = {}; self._stop = False; self._th = None; self._lk = threading.Lock()
+        self._ev = threading.Event(); self._last = 0.0; self.acked = {}                # acked：中央最近一次回答，是看到每個動作在什麼狀態時回的
+
+    def configure(self, urls=None, key=None, machine=None):
+        """使用者在設定頁改了網址或金鑰：不用重開，下一次回報就用新的."""
+        with self._lk:
+            if urls is not None: self.urls = [u.rstrip('/') for u in urls if re.fullmatch(r'https?://[\w.\-]{1,120}(:\d{1,5})?/?', str(u or '').strip())]; self.url = ''; self.fails = 0
+            if key is not None: self.key = str(key or '').strip()
+            if machine: self.machine = str(machine)
+            self.r = None; self.ok_t = 0.0; self.why = '' if self.ready() else '還沒設定中央網址和金鑰'
+        if self.ready(): self.start(); self.poke()
+        return self
 
     # ---- 狀態 ----
     def ready(self): return bool(self.urls and re.fullmatch(r'[0-9a-f]{32,64}', self.key) and self.machine)
@@ -94,13 +106,18 @@ class Dispatch:
         if self.mode() == 'central': return max(1, min(100, int((self.r or {}).get('cpu_share', 100))))
         return max(5, int(self.safe / (len(self.peers) + 1)))
 
-    def wait_go(self, aid, timeout=None, poll=1.0, cancel=None):
-        """等中央點頭。回 True＝可以跑（含保底）；False＝被取消或等太久。呼叫前要先讓 actions() 把這個動作報成 wait."""
-        t0 = time.time()
-        while not self.go(aid):
+    def wait_go(self, aid, timeout=None, poll=0.2, cancel=None):
+        """等中央點頭。回 True＝可以跑（含保底）；False＝被取消或等太久。
+        呼叫前要先讓 actions() 把這個動作報成 wait：中央要「看過它在等」之後回的 go 才算數（不然拿到的是它還閒著時的答案）。
+        15 秒內中央都沒看到它在等（多半是 actions() 沒報成 wait）→ 當作沒接好，放行，不卡死."""
+        t0 = time.time(); self.poke()
+        while True:
+            if self.mode() != 'central': return True
+            seen = self.acked.get(aid) in ('wait', 'run')
+            if seen and self._a(aid).get('go', True): return True
+            if not seen and time.time() - t0 > 15: self.why = f'{aid} 沒有報成 wait，先放行'; return True
             if (cancel and cancel()) or (timeout is not None and time.time() - t0 > timeout): return False
             time.sleep(poll)
-        return True
 
     def pace(self, aid, worked_s, max_sleep=5.0):
         """跑一段、歇一段：剛做了 worked_s 秒，照份量歇一下（share 100 就不歇）。回歇了幾秒."""
@@ -112,6 +129,11 @@ class Dispatch:
         """「🚦」按鈕開的網址：中央的公版畫面（只能看）。# 後面那段不會送到伺服器。這個網址不要寫進任何檔案或紀錄."""
         u = self.url or (self.urls[0] if self.urls else '')
         return f"{u}/view{'?griddeck=1' if compact else ''}#v={view_key(self.key)}" if u and self.key else ''
+
+    def btn(self, compact=False):
+        """「🚦」按鈕要的全部（網頁版：自己開一個只讀的路由，直接回這個；url 當場算，不要存）."""
+        m = self.mode()
+        return {'mode': m, 'tip': self.status_text(), 'dot': BTN['dot'][m], 'url': self.view_url(compact), 'icon': BTN['icon']}
 
     def status_text(self):
         """按鈕旁邊（或滑過去）的那一行字：三套一模一樣."""
@@ -141,10 +163,14 @@ class Dispatch:
                                     headers={'Content-Type': 'application/json', 'X-Sched-Key': self.key, 'User-Agent': self.app})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(rq, timeout=timeout) as r: return json.loads(r.read(200000).decode('utf-8'))
 
+    def poke(self):
+        """動作的狀態剛變（要開始、做完了）：叫背景線馬上回報一次，中央才會立刻重算（不然要等到下一個 5 秒）。最快半秒一次."""
+        self._ev.set()
+
     def step(self):
         """回報一次；回下次幾秒後再報。平常由 start() 的背景線自己叫."""
         if not self.ready(): return 30
-        rep = self.report(); us = list(self.urls)
+        self._last = time.time(); rep = self.report(); us = list(self.urls)
         if self.url in us: us = [self.url] if self.fails < 3 else [self.url] + [u for u in us if u != self.url]
         for u in us:
             try:
@@ -152,10 +178,13 @@ class Dispatch:
                 if isinstance(r, dict) and r.get('ok'):
                     with self._lk:
                         self.r = r; self.ok_t = time.time(); self.url = u; self.fails = 0; self.why = ''
+                        self.acked = {str(a['id']): a.get('state', 'idle') for a in rep['actions']}
                         if r.get('safe_cap') is not None: self.safe = max(5, min(100, int(r['safe_cap'])))
                         self.peers = [str(x) for x in (r.get('peers') or [])][:8]
                     return max(2, min(30, float(r.get('next_s') or 5)))
                 self.why = str((r or {}).get('message') or '中央不收')[:80]
+            except urllib.error.HTTPError as ex:
+                self.why = {401: '金鑰不對（到調度 App 最下面「🔑」重新複製）', 429: '回報太頻繁，中央先不理'}.get(ex.code, f'中央回 {ex.code}')
             except Exception as ex: self.why = f'連不到中央（{type(ex).__name__}）'
         self.fails += 1
         return 5 if self.fails < 6 else 30
@@ -163,17 +192,21 @@ class Dispatch:
     def _loop(self):
         time.sleep(1)
         while not self._stop:
+            self._ev.clear()                                                    # 先清再報：回報途中有人 poke，報完會馬上再報一次
             try: nx = self.step()
             except Exception as ex: self.why = f'{type(ex).__name__}'; nx = 10
             t = time.time() + nx
-            while not self._stop and time.time() < t: time.sleep(0.25)
+            while not self._stop and time.time() < t:
+                if self._ev.wait(0.25):                                         # 有人 poke：馬上報（跟上一次至少隔半秒，不會狂打中央）
+                    if time.time() - self._last >= 0.5: break
+                    time.sleep(0.1)
 
     def start(self):
         if self._th is None and self.ready():
             self._th = threading.Thread(target=self._loop, name='Dispatch', daemon=True); self._th.start()
         return self
 
-    def stop(self): self._stop = True
+    def stop(self): self._stop = True; self._ev.set()
 
     def ping(self, url, timeout=4):
         """設定畫面的「測試」按鈕：這個網址通不通（不用金鑰）."""

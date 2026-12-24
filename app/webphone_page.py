@@ -3192,7 +3192,7 @@ async function kgLoad(root){const W=root.querySelector("#kgW");if(!W||!root.isCo
 /* V1.5.52 🚦 效能調度：這裡只能看；能調的只有調度 App（1060 另一個埠） */
 function schedHtml(j){const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);if(!j||!j.ok)return '<div class="hlpBox">讀不到</div>';
   const u=(j.urls||[])[0]||"",V=j.view||[],https=location.protocol==="https:",v=V.find(x=>!https||x.startsWith("https:"))||"";
-  let h=`<div class="hlpBox"><b>🚦 效能調度</b><p>${j.central?"中央就在這台（1060）。":`這台是 ${ew(j.me)}，中央在 1060。`}${j.linked?(j.enabled?" 調度<b>開著</b>：照中央分的份量跑。":" 調度<b>關著</b>（只看）：每套照自己原本的方式跑。"):` <span style="color:#f59e0b">還沒連上中央：${ew(j.why)}</span>（沒連上時照原本的方式跑，不會停）`}${j.srv_err?`<br><span style="color:#f59e0b">伺服器沒開起來：${ew(j.srv_err)}</span>`:""}</p>
+  let h=`<div class="hlpBox"><b>🚦 效能調度</b><p>${j.central?"中央就在這台（1060）。":`這台是 ${ew(j.me)}，中央在 1060。`}${j.linked?(j.enabled?" 調度<b>開著</b>：照中央分的份量跑。":" 調度<b>關著</b>（只看）：每套照自己原本的方式跑。"):` <span style="color:#f59e0b">還沒連上中央：${ew(j.why)}</span>（沒連上時照原本的方式跑，不會停）`}${j.central&&j.srv===false?(j.srv_err?`<br><span style="color:#f59e0b">伺服器沒開起來：${ew(j.srv_err)}（每分鐘會自己再試一次）</span>`:`<br><span style="color:#f59e0b">伺服器正在開，幾秒後就好</span>`):""}${j.srv_note?`<br><small>${ew(j.srv_note)}</small>`:""}</p>
   ${j.linked&&!j.central?`<p>現在留給你 ${ew(j.reserve_now)}%${j.enabled?`、TikLive 可以用 CPU ${ew(j.cpu_share)}%`:""}</p>`:""}${j.boost?`<p>⚡ 絕對優先：${ew(j.boost.app)}</p>`:""}
   <div class="hlpBt">${V[0]?`<a class="pill" href="${ew(v||V[0])}" target="_blank" rel="noopener">🚦 看三台（只能看）</a>`:""}${u?`<a class="pill" href="${ew(u)}/" target="_blank" rel="noopener">要調整：開調度 App</a>`:""}</div>
   ${u?`<p><small>這裡只能看。要調「留給我」、順位、絕對優先，都到調度 App。手機要裝成 App：用 https 開頭那個網址打開 → 選單「安裝應用程式」。</small></p>`:""}</div>`;

@@ -6,6 +6,7 @@
   連不到中央 20 秒、或調度關著 → resp() 回 None → 各自照原本的方式跑（budget.json、拉桿）。絕不因為中央壞了就停擺。
 隱私：回報只有數字、動作名稱、狀態；不放主播名字、檔名、密碼、金鑰。
 熱更新：伺服器和回報線每次都去拿最新的這個檔來做事（_side_module），所以更新後不用重開。
+伺服器是自己用 socket 寫的（V1.5.57）：EXE 裡沒有 http.server／socketserver，EXE 又不換，所以不能用。新加 import 之前先跑 hx2/depchk.py。
 """
 import copy, ctypes, hashlib, hmac, json, os, re, secrets, sys, threading, time
 from pathlib import Path
@@ -414,6 +415,20 @@ def _keyed(win, h):
     return bool(k) and hmac.compare_digest(k.encode('utf-8', 'ignore'), key(win).encode())
 
 
+def _rate(win, h):
+    """V1.5.57 自保：同一個來源 10 秒內超過 200 個請求就先不理（哪一套壞掉狂打，也拖不動 1060）。正常是每套 2～5 秒一次."""
+    S = st(win); R = S.setdefault('rate', {}); now = time.time()
+    try: ip = str(h.headers.get('X-Forwarded-For') or '').split(',')[0].strip()[:45] or str(h.client_address[0])
+    except Exception: ip = '?'
+    b = R.get(ip)
+    if not b or now - b[0] > 10: b = R[ip] = [now, 0]
+    b[1] += 1
+    if len(R) > 256:
+        for k in [k for k, v in list(R.items()) if now - v[0] > 10]: R.pop(k, None)
+    if b[1] > 200: S['n_drop'] = int(S.get('n_drop') or 0) + 1; return True
+    return False
+
+
 def handle(win, h, method):
     from urllib.parse import urlsplit, parse_qs
     u = urlsplit(h.path); p = u.path.rstrip('/') or '/'; q = {k: v[0] for k, v in parse_qs(u.query).items()}; body = b''
@@ -427,10 +442,12 @@ def handle(win, h, method):
         return d if isinstance(d, dict) else None
     w = real(win); S = st(w)
     if not central_on(w): return _send(h, 404, {'ok': False, 'message': '這台不是中央'})
+    if _rate(w, h): return _send(h, 429, {'ok': False, 'message': '太頻繁了，等幾秒再來'})
     if method == 'GET':
         if p in ('/', '/index.html'):
             return _send(h, 200, G(w)['_side_module']('sched_page').page(w, q), 'text/html; charset=utf-8')
         if p == '/view':                                                        # V1.5.56 公版畫面（只能看）：四套軟體都開這一頁，所以長得一模一樣
+            S['n_view'] = int(S.get('n_view') or 0) + 1
             return _send(h, 200, G(w)['_side_module']('sched_page').page(w, q, True), 'text/html; charset=utf-8')
         if p == '/client.py':                                                   # V1.5.56 公版客戶端（只有程式，沒有任何資料、金鑰）
             try: return _send(h, 200, (Path(__file__).resolve().parent / 'sched_client.py').read_bytes(), 'text/plain; charset=utf-8', cache=300)
@@ -447,14 +464,14 @@ def handle(win, h, method):
         if p == '/api/sched/ping': return _send(h, 200, {'ok': True, 'v': 2, 'app': 'Dispatch', 'spec': SPEC, 'report_s': 5, 'dead_s': int(DEAD), 'ver': str(G(w).get('APP_VERSION') or '')})
         if p == '/api/sched/state':
             a = _authed(w, h)
-            if not a and not _keyed(w, h) and not _viewed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入（或帶金鑰）'})
+            if not a and not _keyed(w, h) and not _viewed(w, h): S['n_401'] = int(S.get('n_401') or 0) + 1; return _send(h, 401, {'ok': False, 'message': '要先登入（或帶金鑰）'})
             return _send(h, 200, state(w, can=a))
         if p == '/api/sched/key':
             if not _authed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入'})
             return _send(h, 200, {'ok': True, 'key': key(w), 'urls': urls(w)})
         return _send(h, 404, {'ok': False, 'message': '沒有這一頁'})
     if p == '/api/sched/report':
-        if not _keyed(w, h): return _send(h, 401, {'ok': False, 'message': '金鑰不對'})
+        if not _keyed(w, h): S['n_401'] = int(S.get('n_401') or 0) + 1; return _send(h, 401, {'ok': False, 'message': '金鑰不對'})
         return _send(h, 200, ingest(w, J()))
     if p == '/api/sched/login':
         d = J() or {}; now = time.time(); F = S['fails']; F[:] = [t for t in F if now - t < 300]
@@ -485,44 +502,160 @@ def handle(win, h, method):
     return _send(h, 404, {'ok': False, 'message': '沒有這一頁'})
 
 
+# ---------- 自己寫的最小伺服器（V1.5.57）----------
+# V1.5.52～56 用 Python 內建的 http.server：測試的電腦有，但 TikLive 的 EXE 裡沒有包這個模組（EXE 不換），
+# 所以真機上「伺服器沒開起來」。這裡只用 socket 和 threading（EXE 裡一定有）：一條連線＝一個請求，做完就關。
+PORTS = (IPORT, 9161, 9261, 19061)                                              # 9061 開不了（被占用、被 Windows 保留）就照順序換下一個
+_REASON = {200: 'OK', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 408: 'Request Timeout', 411: 'Length Required',
+           413: 'Payload Too Large', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 500: 'Internal Server Error', 503: 'Service Unavailable'}
+
+
+class _Hdr(dict):
+    def get(self, k, d=None): return dict.get(self, str(k).lower(), d)          # 標頭名字不分大小寫
+
+
+class _Req:
+    """一個請求。介面跟 http.server 的一樣（path、headers、rfile、wfile、send_response…），所以 handle()、_send() 都不用改."""
+    def __init__(self, c, addr, method, path, hdr, rest):
+        self.c = c; self.client_address = addr; self.command = method; self.path = path; self.headers = hdr; self._rest = rest; self._out = b''; self.rfile = self; self.wfile = self; self.sent = False
+
+    def read(self, n):
+        n = max(0, int(n)); b = self._rest[:n]; self._rest = self._rest[n:]
+        while len(b) < n:
+            d = self.c.recv(min(65536, n - len(b)))
+            if not d: break
+            b += d
+        return b
+
+    def send_response(self, code): self._out = f'HTTP/1.1 {int(code)} {_REASON.get(int(code), "OK")}\r\n'.encode('ascii')
+
+    def send_header(self, k, v): self._out += f'{k}: {v}\r\n'.replace('\n', ' ').replace('\r', ' ').rstrip().encode('latin-1', 'replace') + b'\r\n'
+
+    def end_headers(self): self._out += b'Connection: close\r\n\r\n'
+
+    def write(self, b): self.c.sendall(self._out + bytes(b)); self._out = b''; self.sent = True      # 標頭和內容一次送出去
+
+    def send_error(self, code):
+        if self.sent: return
+        self.send_response(code); self.send_header('Content-Length', '0'); self.end_headers(); self.write(b'')
+
+
+def conn(win, c, addr):
+    """一條連線：讀一個請求 → 交給 handle() → 關掉。出任何錯都只影響這一條連線."""
+    import socket
+    S = st(win); t0 = time.time()
+    try:
+        c.settimeout(10.0); buf = b''
+        while b'\r\n\r\n' not in buf:
+            if len(buf) > 16384 or time.time() - t0 > 15: return                # 標頭太大、或一直不送完：不理
+            d = c.recv(8192)
+            if not d: return
+            buf += d
+        head, _, rest = buf.partition(b'\r\n\r\n')
+        if len(head) > 16384: return
+        L = head.decode('latin-1').split('\r\n'); p = L[0].split(' ')
+        hd = _Hdr()
+        for ln in L[1:]:
+            k, sep, v = ln.partition(':')
+            if sep: hd[k.strip().lower()] = v.strip()
+        h = _Req(c, addr, p[0], p[1] if len(p) > 1 else '/', hd, rest)
+        if len(p) < 2 or not p[1].startswith('/'): return h.send_error(400)
+        if p[0] not in ('GET', 'POST'): return h.send_error(405)
+        if 'chunked' in str(hd.get('Transfer-Encoding') or '').lower(): return h.send_error(411)
+        try: handle(win, h, p[0])
+        except Exception as ex:
+            S['req_err'] = f'{type(ex).__name__}: {ex}'[:160]; S['n_500'] = int(S.get('n_500') or 0) + 1
+            try: h.send_error(500)
+            except Exception: pass
+    except Exception: pass                                                      # 對方斷線、逾時
+    finally:
+        try:                                                                    # 好好收尾：先說「我送完了」，把對方多送的讀掉再關（不然 Windows 可能把剛送的回應丟掉）
+            c.shutdown(socket.SHUT_WR); c.settimeout(0.5)
+            for _ in range(16):
+                if not c.recv(4096): break
+        except Exception: pass
+        try: c.close()
+        except Exception: pass
+
+
+def _conn_th(H, c, addr):
+    try:
+        w = H.get('win'); G(w)['_side_module']('sched').conn(w, c, addr)        # 每次都拿最新的程式（熱更新後不用重開）
+    except Exception:
+        try: c.close()
+        except Exception: pass
+    finally:
+        with H['lk']: H['nconn'] = max(0, int(H.get('nconn') or 0) - 1)
+
+
 def start(win):
-    """開伺服器（已經開著就只換成現在的主視窗）. 只起一條背景線；埠被占用就記下原因、下一分鐘再試."""
+    """開伺服器（已經開著就只換成現在的主視窗）. 只起一條背景線收連線；埠開不了就照 PORTS 換下一個，全部不行記下原因、下一分鐘再試."""
     H = hold(win); H['win'] = win
     if H.get('srv') or H.get('starting'): return
-    H['starting'] = True
+    H['starting'] = True; H.setdefault('lk', threading.Lock())
     def run():
+        s = None; S = st(win)
         try:
-            from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-            class Hd(BaseHTTPRequestHandler):
-                timeout = 20
-                def log_message(self, *a): pass
-                def _go(self, m):
-                    w = H.get('win')
-                    try: G(w)['_side_module']('sched').handle(w, self, m)
-                    except Exception as ex:
-                        try: st(w)['srv_err'] = f'{type(ex).__name__}: {ex}'[:160]; self.send_error(500)
-                        except Exception: pass
-                def do_GET(self): self._go('GET')
-                def do_POST(self): self._go('POST')
-            class Sv(ThreadingHTTPServer):
-                daemon_threads = True; allow_reuse_address = os.name != 'nt'; request_queue_size = 32   # Windows 不開「重複使用」：同一個埠不會被開兩次
-                def handle_error(self, request, client_address): pass
-            s = Sv(('0.0.0.0', IPORT), Hd); H['srv'] = s; st(win)['srv_err'] = ''
-            try: real(win)._wd_log(f'🚦 效能調度中心開著（這台的 {IPORT} 埠）')
+            import socket
+            errs = []; port = 0
+            for port in PORTS:
+                try:
+                    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    if os.name != 'nt': s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)     # Windows 不開「重複使用」：同一個埠不會被開兩次
+                    s.bind(('0.0.0.0', port)); s.listen(64); s.settimeout(1.0); break
+                except Exception as ex:
+                    errs.append(f'{port} 埠：{type(ex).__name__} {ex}'[:100])
+                    try: s.close()
+                    except Exception: pass
+                    s = None
+            if s is None: S['srv_err'] = ('每個埠都開不了（' + '；'.join(errs))[:300] + '）'; return
+            H['srv'] = s; H['port'] = port; H['nconn'] = 0; S['srv_err'] = ''; S['srv_note'] = f'{IPORT} 埠開不了（{errs[0]}），改用 {port}' if errs else ''
+            try: real(win)._wd_log(f'🚦 效能調度中心開著（這台的 {port} 埠）' + (f'；{S["srv_note"]}' if errs else ''))
             except Exception: pass
-            s.serve_forever(poll_interval=1.0)
-        except Exception as ex: st(win)['srv_err'] = f'{type(ex).__name__}: {ex}'[:160]
-        finally: H['starting'] = False; H.pop('srv', None)
+            bad = 0
+            while H.get('srv') is s and not G(win)['_app_closing']():
+                try: c, a = s.accept()
+                except (socket.timeout, TimeoutError): continue
+                except OSError:                                                 # Windows：對方連上又馬上斷，accept 也會出錯 → 不是伺服器壞掉，繼續收；連續一直錯才放棄（下一分鐘會重開）
+                    bad += 1
+                    if bad > 30 or H.get('srv') is not s: break
+                    time.sleep(0.05); continue
+                bad = 0
+                with H['lk']:
+                    full = int(H.get('nconn') or 0) >= 48                       # 自保：同時最多 48 條連線
+                    if not full: H['nconn'] = int(H.get('nconn') or 0) + 1
+                if full:
+                    try: c.close()
+                    except Exception: pass
+                    continue
+                try: threading.Thread(target=_conn_th, args=(H, c, a), name='TikLiveSchedReq', daemon=True).start()
+                except Exception:
+                    with H['lk']: H['nconn'] = max(0, int(H.get('nconn') or 0) - 1)
+                    try: c.close()
+                    except Exception: pass
+        except Exception as ex: S['srv_err'] = f'{type(ex).__name__}: {ex}'[:160]
+        finally:
+            H['starting'] = False
+            if s is not None:
+                if H.get('srv') is s: H.pop('srv', None)
+                try: s.close()
+                except Exception: pass
     threading.Thread(target=run, name='TikLiveSched', daemon=True).start()
+
+
+def port(win):
+    """伺服器真正聽的埠（平常是 9061）."""
+    try: return int(hold(win).get('port') or IPORT)
+    except Exception: return IPORT
 
 
 def urls(win):
     """中央的網址（給幫手、給畫面）：Tailscale https → Tailscale http → 區網."""
-    w = real(win); S = st(w); out = []; dns = str(getattr(w, '_ts_dns', '') or ''); ip = str(getattr(w, '_ts_host', '') or '')
+    w = real(win); S = st(w); out = []; dns = str(getattr(w, '_ts_dns', '') or ''); ip = str(getattr(w, '_ts_host', '') or ''); P_ = port(w)
     if dns and S.get('ts_ok'): out.append(f'https://{dns}:{PORT}')
-    if dns: out.append(f'http://{dns}:{IPORT}')
-    if ip: out.append(f'http://{ip}:{IPORT}')
-    try: out.append(f'http://{w._lan_ip()}:{IPORT}')
+    if dns: out.append(f'http://{dns}:{P_}')
+    if ip: out.append(f'http://{ip}:{P_}')
+    try: out.append(f'http://{w._lan_ip()}:{P_}')
     except Exception: pass
     return list(dict.fromkeys(out))
 
@@ -531,13 +664,13 @@ def _ts_setup(win):
     """背景：Tailscale 的 https 9060 → 這台的 9061. 只有你已經替 TikLive 開過 Tailscale https（外網）才做；只有自己的裝置連得到（不是公開）."""
     w = real(win); S = st(w)
     try:
-        dns = str(getattr(w, '_ts_dns', '') or '').lower(); tag = f'{dns}:{PORT}'
+        dns = str(getattr(w, '_ts_dns', '') or '').lower(); tag = f'{dns}:{PORT}'; P_ = port(w)
         rc, out = w._tailscale_run(['serve', 'status', '--json'], 8)
-        if rc == 0 and tag in str(out).lower(): S['ts_ok'] = True; return
-        rc, out = w._tailscale_run(['serve', '--bg', f'--https={PORT}', str(IPORT)], 40)
+        if rc == 0 and tag in str(out).lower() and f':{P_}' in str(out): S['ts_ok'] = True; return       # 已經轉好了（而且是轉到現在真正聽的那個埠）
+        rc, out = w._tailscale_run(['serve', '--bg', f'--https={PORT}', str(P_)], 40)
         rc2, out2 = w._tailscale_run(['serve', 'status', '--json'], 8)
         S['ts_ok'] = bool(rc2 == 0 and tag in str(out2).lower())
-        w._wd_log(f'🚦 調度 App 的 Tailscale https：' + (f'開好了 https://{dns}:{PORT}' if S['ts_ok'] else f'沒開成（先用 http 的 {IPORT} 埠）：{str(out).strip()[-120:]}'))
+        w._wd_log(f'🚦 調度 App 的 Tailscale https：' + (f'開好了 https://{dns}:{PORT}' if S['ts_ok'] else f'沒開成（先用 http 的 {P_} 埠）：{str(out).strip()[-120:]}'))
     except Exception as ex: S['ts_err'] = str(ex)[:120]
     finally: S['ts_run'] = False
 
@@ -551,7 +684,7 @@ def tick(win):
             S['ts_ref'] = now
             try: w._tailscale_refresh()
             except Exception: pass
-        if not S.get('ts_ok') and not S.get('ts_run') and getattr(w, '_ts_https', False) and getattr(w, '_ts_dns', '') and now - float(S.get('ts_try') or 0) > 6 * 3600:
+        if H.get('srv') and not S.get('ts_ok') and not S.get('ts_run') and getattr(w, '_ts_https', False) and getattr(w, '_ts_dns', '') and now - float(S.get('ts_try') or 0) > 6 * 3600:
             S['ts_try'] = now; S['ts_run'] = True; threading.Thread(target=_ts_setup, args=(w,), name='TikLiveSchedTs', daemon=True).start()
     if H.get('cli') is not w:
         H['cli'] = w; threading.Thread(target=_loop, args=(w, H), name='TikLiveSchedCli', daemon=True).start()
@@ -761,6 +894,11 @@ def info(win):
     us = urls(w) if main else list((S.get('cc') or {}).get('urls') or [])
     o = {'ok': True, 'me': me(w), 'central': main, 'linked': ok, 'why': '' if ok else str(c.get('why') or '還沒開始'), 'enabled': bool(r.get('enabled')) if ok else None, 'urls': us,
          'reserve_now': r.get('reserve_now') if ok else None, 'cpu_share': r.get('cpu_share') if ok else None, 'boost': r.get('boost') if ok else None, 'srv_err': S.get('srv_err') or ''}
+    if main:                                                                    # V1.5.57 有人打開這一頁、伺服器還沒開 → 馬上開（不用等下一分鐘）
+        H = hold(w); o['srv'] = bool(H.get('srv')); o['port'] = port(w); o['srv_note'] = S.get('srv_note') or ''
+        if not o['srv']:
+            try: start(w)
+            except Exception: pass
     k_ = key(w) if main else str((S.get('cc') or {}).get('key') or '')           # V1.5.56 公版畫面（只能看）的網址：# 後面那段不會送到伺服器，只能看、不能改
     o['view'] = [f'{u}/view#v={vkey(k_)}' for u in us] if k_ else []
     if main: o['state'] = state(w)
@@ -774,5 +912,15 @@ def log_line(win):
     s = f"🚦 調度：這台是 {me(w)}、" + ('中央' if central_on(w) else '客戶端') + f"、{'連著' if ok else '沒連上（' + str(c.get('why') or '') + '）'}"
     if central_on(w):
         A = calc(w, 5.0); H = hold(w)
-        s += f"；伺服器{'開著' if H.get('srv') else '沒開（' + str(S.get('srv_err') or '') + '）'}、https {'有' if S.get('ts_ok') else '沒有'}、調度{'開著' if A['on'] else '關著（只看）'}；最近 20 秒有回報：" + ('、'.join(f'{k[1]}@{k[0]}' for k in sorted({x[:2] for x in A['act']})) or '沒有')
+        s += f"；伺服器{'開著（' + str(port(w)) + ' 埠' + ('；' + str(S.get('srv_note')) if S.get('srv_note') else '') + '）' if H.get('srv') else '沒開（' + str(S.get('srv_err') or '還沒開始') + '）'}" + (f"、處理請求出過錯 {int(S.get('n_500') or 0)} 次（最後一次：{S.get('req_err')}）" if S.get('req_err') else '') + f"、https {'有' if S.get('ts_ok') else '沒有'}、調度{'開著' if A['on'] else '關著（只看）'}；最近 20 秒有回報：" + ('、'.join(f'{k[1]}@{k[0]}' for k in sorted({x[:2] for x in A['act']})) or '沒有')
+        try:                                                                    # V1.5.57 真機驗收要看的：誰還在用舊的方式、公版畫面開過幾次、金鑰不對幾次、被擋掉幾次
+            now = time.time()
+            with S['lk']: R = {k: v for k, v in S['rep'].items() if now - v['t'] < DEAD}
+            old = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if v.get('obey') is False); noui = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if int(v.get('ui') or 0) < SPEC)
+            s += f"；還沒照中央：{'、'.join(old) or '沒有'}；舊畫面還在：{'、'.join(noui) or '沒有'}；公版畫面開過 {int(S.get('n_view') or 0)} 次、金鑰不對 {int(S.get('n_401') or 0)} 次、太頻繁擋掉 {int(S.get('n_drop') or 0)} 次"
+            b = A.get('boost')
+            if b: s += f"；絕對優先 {b.get('app')}"
+            held = sorted({f'{k[1]}@{k[0]}' for k, v in A['act'].items() if not v.get('go')})
+            if held: s += f"；現在被叫停：{'、'.join(held)}"
+        except Exception: pass
     return s

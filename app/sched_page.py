@@ -52,12 +52,12 @@ body.gd{font-size:13px}body.gd .tl.idle,body.gd .ap.off,body.gd .mc.off .ap{disp
 "use strict";
 const $=s=>document.querySelector(s),E=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const COL={"1060":"#22c55e","3060":"#f97316","4080":"#8b5cf6"},TN={3:"高",2:"中",1:"低"},ORD=["TikLive","SortCut","ComfyRemote","FusionStitch"];
-let S=null,live=false,dk={},busy=false,skew=0,VK="";const RO=document.body.classList.contains("ro");
+let S=null,live=false,dk={},busy=false,skew=0,VK="",BADK=false;const RO=document.body.classList.contains("ro");
 /* 公版（只能看）：網址 # 後面帶「只能看的金鑰」→ 記在這個分頁、馬上從網址列拿掉；它只能讀狀態，改不了任何東西 */
 try{const m=/[#&]v=([0-9a-f]{20,64})/.exec(location.hash||"");if(m){VK=m[1];try{sessionStorage.setItem("sv",VK);}catch(e){}history.replaceState(null,"",location.pathname+location.search);}else if(RO){try{VK=sessionStorage.getItem("sv")||"";}catch(e){}}}catch(e){}
 if(RO){$("#rot").textContent="（只能看）";document.title="效能調度（只能看）";}
 async function api(p,body){const o={credentials:"same-origin",cache:"no-store",headers:{}};if(RO&&VK)o.headers["X-Sched-View"]=VK;if(body!==undefined){o.method="POST";o.headers["Content-Type"]="application/json";o.headers["X-Sched"]="1";o.body=JSON.stringify(body);}
-  const r=await fetch(p,o);let j=null;try{j=await r.json();}catch(e){}if(r.status===401&&p!=="api/sched/login"){$("#login").classList.add("on");}return j||{ok:false,message:"沒有回應（"+r.status+"）"};}
+  const r=await fetch(p,o);let j=null;try{j=await r.json();}catch(e){}if(r.status===401&&p!=="api/sched/login"){if(RO&&VK)BADK=true;else $("#login").classList.add("on");}else if(r.ok)BADK=false;return j||{ok:false,message:"沒有回應（"+r.status+"）"};}
 function dur(s){s=Math.round(s);if(s<90)return s+" 秒";if(s<5400)return Math.round(s/60)+" 分";return (Math.round(s/360)/10)+" 小時";}
 function lv(v){return v==null?"":v>=95?"r":v>=90?"o":"";}
 function mt(k,v,t){return `<div class="mt ${lv(v)}" title="${E(t||"")}"><i style="width:${v==null?0:Math.max(0,Math.min(100,v))}%"></i><b>${k}</b><span>${v==null?"—":Math.round(v)+"%"}</span></div>`;}
@@ -84,7 +84,8 @@ function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now
   const ON={};for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.on)ON[a.app]=Math.max(ON[a.app]||0,a.ui||0,1);
   $("#roll").innerHTML="接上中央："+ORD.map(a=>`<b class="${ON[a]?"y":"n"}">${a} ${ON[a]?(ON[a]>=3?"✔":"✔（舊畫面還在）"):"✖"}</b>`).join("　");
   $("#ft").textContent="中央在 "+S.me+" 的 TikLive V"+S.ver;}
-async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){if(RO)j.can=false;S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}}
+async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){if(RO)j.can=false;S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}
+  if(BADK){$("#st").className="dot bad";$("#st").textContent="金鑰換過了：請回原本的軟體，再按一次 🚦";}}
 function pop(html){const p=$("#pop");p.innerHTML=`<div class="box">${html}</div>`;p.classList.add("on");}
 function shut(){$("#pop").classList.remove("on");$("#pop").innerHTML="";load();}
 async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有改成</h2><p>${E(r.message||"")}</p><button class="pill" data-x="1">好</button>`);return false;}await load();return true;}
@@ -94,9 +95,9 @@ document.addEventListener("click",async e=>{const t=e.target.closest("button,[da
   if(t.dataset.tr){const n=+t.dataset.v>1?+t.dataset.v-1:3;await act("api/sched/set",{tiers:{[t.dataset.tr]:n}});return;}
   if(t.dataset.bx){const b=S.boost;if(t.dataset.bx==="off")await act("api/sched/boost",{off:true});else if(b)await act("api/sched/boost",{app:b.app,action:b.action,minutes:Math.ceil(Math.max(0,b.until-(Date.now()/1000+skew))/60)+30});return;}
   if(t.dataset.rs){const m=t.dataset.rs,c=(S.settings.machines||{})[m]||{reserve_active:20,reserve_idle:5,idle_after_min:10};
-    pop(`<h2>${E(m)}：留多少給我</h2><p>留下來的不會被背景工作用掉。沒人用的時候可以少留，但要夠遠端連回來。</p><div class="row"><label>有人用時留 %<input id="r1" type="number" min="0" max="90" value="${c.reserve_active}"></label><label>沒人用時留 %<input id="r2" type="number" min="0" max="90" value="${c.reserve_idle}"></label></div><label>鍵盤滑鼠幾分鐘沒動，算沒人用<input id="r3" type="number" min="1" max="240" value="${c.idle_after_min}"></label><div class="row"><button class="pill on" data-sv="${E(m)}">儲存</button><button class="pill" data-x="1">取消</button></div>`);return;}
+    pop(`<h2>${E(m)}：留多少給我</h2><p>留下來的不會被背景工作用掉。沒人用的時候可以少留，但要夠遠端連回來。</p><div class="row"><label>有人用時留 %<input id="r1" type="number" min="0" max="90" value="${c.reserve_active}"></label><label>沒人用時留 %<input id="r2" type="number" min="0" max="90" value="${c.reserve_idle}"></label></div><label>鍵盤滑鼠幾分鐘沒動，算沒人用<input id="r3" type="number" min="1" max="240" value="${c.idle_after_min}"></label><p>連不到中央時的保底：這台上的軟體加起來最多用 ${100-c.reserve_active}%（＝100 − 有人用時留的），同一台有幾套就平分。</p><div class="row"><button class="pill on" data-sv="${E(m)}">儲存</button><button class="pill" data-x="1">取消</button></div>`);return;}
   if(t.dataset.sv){const ok=await act("api/sched/set",{machines:{[t.dataset.sv]:{reserve_active:+$("#r1").value,reserve_idle:+$("#r2").value,idle_after_min:+$("#r3").value}}});if(ok)shut();return;}
-  if(t.id==="sw"){pop(S.enabled?`<h2>把調度關掉？</h2><p>關掉以後只是看，每套軟體照自己原本的方式跑。</p><div class="row"><button class="pill on" data-en="0">關掉</button><button class="pill" data-x="1">取消</button></div>`:`<h2>把調度打開？</h2><p>打開以後，有接上的軟體會照這裡分的份量跑。還沒接上的軟體不受影響，所以最好等要一起管的軟體都接上再開。</p><div class="row"><button class="pill on" data-en="1">打開</button><button class="pill" data-x="1">取消</button></div>`);return;}
+  if(t.id==="sw"){pop(S.enabled?`<h2>把調度關掉？</h2><p>關掉以後只是看，每套軟體照自己原本的方式跑。</p><div class="row"><button class="pill on" data-en="0">關掉</button><button class="pill" data-x="1">取消</button></div>`:`<h2>把調度打開？</h2><p>打開以後，有接上的軟體會照這裡分的份量跑。還沒接上的軟體不受影響，照它原本的方式跑。</p><p>${E($("#roll").textContent)}</p><div class="row"><button class="pill on" data-en="1">打開</button><button class="pill" data-x="1">取消</button></div>`);return;}
   if(t.dataset.en){const ok=await act("api/sched/set",{enabled:t.dataset.en==="1"});if(ok)shut();return;}
   if(t.dataset.bm){const ok=await act("api/sched/boost",{app:t.dataset.app,minutes:+t.dataset.bm});if(ok)shut();return;}
   if(t.dataset.f==="out"){await api("api/sched/logout",{});S=null;$("#grid").innerHTML="";$("#login").classList.add("on");return;}
