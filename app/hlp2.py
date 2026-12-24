@@ -45,7 +45,9 @@ class P:
     def _hlp_cfg(self):
         c = self.__dict__['_w']._hlp_cfg().get('h2'); c = c if isinstance(c, dict) else {}
         # 關掉開關 → 正在跑的線做完手上那場就停；在外面的網路／只做 YouTube → 不從 1060 傳檔（家裡上傳留給 YouTube）
-        return c if c.get('on', True) and c.get('mode') != 'yt' and not (self.far() and c.get('mode') != 'all') else dict(c, jh=False, stt=False)
+        return c if c.get('on', True) and (self.mode() == 'all' or self.mode() == 'auto' and not self.far()) else dict(c, jh=False, stt=False)
+
+    def mode(self): return self.raw().get('mode') or 'yt'                        # V1.5.51 使用者 12/25：「4080 不做 1060 的了，全部做 YouTube，以後也不會再做」
 
     def raw(self): c = self.__dict__['_w']._hlp_cfg().get('h2'); return c if isinstance(c, dict) else {}
 
@@ -55,8 +57,8 @@ class P:
         return bool(d.get('_far')) or time.time() < float(d.get('_slow') or 0)
 
     def _hlp_why(self):
-        if self.raw().get('mode') == 'yt': return ('只做 YouTube 舊場次',) * 2
-        if self.far() and self.raw().get('mode') != 'all': return ('在外面的網路：不傳檔，只看 YouTube 舊場次',) * 2
+        if self.mode() == 'yt': return ('只做 YouTube 舊場次',) * 2
+        if self.far() and self.mode() != 'all': return ('在外面的網路：不傳檔，只看 YouTube 舊場次',) * 2
         return type(self.__dict__['_w'])._hlp_why(self)
 
     def _hlp_cfg_set(self, d): return cfg_set(self.__dict__['_w'], d)
@@ -122,16 +124,31 @@ class P:
 
     def _yt_tick(self):
         """每分鐘：第二台醒著、AI 裝好 → 開 YouTube 舊場次那條線（兩場一起：一場在下載、一場在看）."""
-        d = self.__dict__
+        d = self.__dict__; S = d['_hlp_s']
         try:
             i = self._hlp_ping()
-            if not i or i.get('role') != 'helper': return
+            if not i: S['yt_why'] = '連不到'; return
+            if i.get('role') != 'helper': S['yt_why'] = '那台還沒設成幫手版'; return
+            self._stt_auto(i)
             if self.raw().get('jh', True) is False or self._hlp_cfg().get('jh', True) is False: self._hlp_ai_lane_start(i)   # 不傳檔的時候，AI 元件也要顧
             c = self._jh_cfg()
-            if not (i.get('ai') or {}).get('ok') or self.raw().get('yt', True) is False or c.get('ai', True) is False or not c.get('on', True) or time.time() < float(d['_hlp_s'].get('yt_off') or 0): return
+            y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else 'YouTube 連續下載失敗，休息 2 小時' if time.time() < float(S.get('yt_off') or 0) else ''
+            if y: S['yt_why'] = y; return
             for k in ('_y1', '_y2'):
                 if not d.get(k): d[k] = True; threading.Thread(target=self._ai_lane, args=(False, k), name='TikLiveHlp2Yt', daemon=True).start(); time.sleep(3)
+        except Exception as ex: S['yt_why'] = f'出錯：{type(ex).__name__} {ex}'[:120]
         finally: d['_yt_ck'] = False
+
+    def _stt_auto(self, i):
+        """V1.5.51 使用者 12/25：「4080 沒有裝字幕，不知道怎麼裝」→ 勾了轉字幕、在家裡的網路 → 1060 叫它自己裝（辨識程式＋模型約 0.6 GB，再裝顯示卡加速約 0.7 GB）；一步一小時最多叫一次."""
+        S = self.__dict__['_hlp_s']
+        if self.mode() == 'yt' or self.raw().get('stt', True) is False or (i.get('stt') and i.get('gpu') != 'CPU'): S['stt_why'] = ''; return
+        if self.far(): S['stt_why'] = '在外面的網路，回家再裝'; return
+        k = 'cuda' if i.get('stt') else 'install'; S['stt_why'] = '正在裝顯示卡加速（約 670 MB）' if i.get('stt') else '正在裝轉字幕（約 600 MB）'
+        if time.time() - float(S.get('stt_t_' + k) or 0) < 3600: return
+        S['stt_t_' + k] = time.time()
+        try: r = self._hlp_http('stt/' + k, data={}, timeout=30); self._jh_log(f"🎙 3060 {S['stt_why']}：{r.get('message') or ''}")
+        except Exception as ex: S['stt_why'] = f'叫它裝轉字幕沒成功：{str(ex)[:80]}'
 
     def _ai_next(self, seen, loc):
         """下一場舊場次（loc＝這台還有 MP4；不然 YouTube）；跳過 3060 正在做的、這輪試過的、另一條線拿走的."""
@@ -152,33 +169,18 @@ class P:
                 CL[sid] = time.time()
                 if int((S1.get('ai_now') or {}).get('sid') or 0) == int(sid): CL.pop(sid, None); continue
             got = (sid, u, fs)
-        if not loc: self.__dict__['_hlp_s']['ytq'] = n
+        if not loc:
+            Z = self.__dict__['_hlp_s']; Z['ytq'] = n
+            if not got: Z['yt_why'] = f'YouTube 上沒看過 AI 的舊場次：{len(C)} 場' + (f'，其中 {len(C) - n} 場已經看完、或那位主播不給 AI 看、或今天沒成功' if C else '（都看完了）')
         return got
 
-    def _hlp_ai_yt(self, sid, u):
-        """第二台自己從 YouTube 下載 480P 來看，看完就刪（1060 只給影片編號，不出流量）. 全部看完才存；回 True／False／None（幫手出事）."""
-        w = self.__dict__['_w']; S = self.__dict__['_hlp_s']; L = sorted(w._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2])); R = []
-        for i, (L0, url, _k) in enumerate(L):
-            m = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
-            if not m: continue
-            yr = self.raw().get('yr') or (1 if self.far() else 5)
-            try:
-                r = self._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': self._jh_name(u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
-                if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
-            except Exception as ex: S['last_err'] = str(ex)[:120]; return None
-            t0 = time.time(); res = self._hlp_ai_wait(r['id'], limit=8 * 3600)
-            if res is None: return None
-            if res: res.update(sec=round(time.time() - t0), at=round(time.time()), av=G(w)['APP_VERSION']); R.append((i, m.group(1), url, L0, res))
-            else: return False                                                  # 有一部沒成功：整場下次再來，不要只存一半
-        for i, vid, url, L0, res in R: w._jh_ai_put(sid, f'yt{i + 1}', res, yt={'url': url, 'vid': vid, 'ra': float(L0)})
-        if R: self._jh_log(f'@{u} #{sid} 🤖 3060 看完 YouTube 上的 {len(R)} 部')
-        return bool(R)
+    def _hlp_ai_yt(self, sid, u): return yt_one(self, self.__dict__['_w'], sid, u, self.raw().get('yr') or (1 if self.far() else 5))
 
     def _ai_lane(self, loc, flag='_hlp_al_run'):
         w = self.__dict__['_w']; S = self.__dict__['_hlp_s']; seen = set(); closing = G(w)['_app_closing']; cur = S.setdefault('cur2', {})
         try:
             while not closing() and on(w) and w._jh_cfg().get('ai', True) is not False and len(seen) < 60:
-                if w._jh_sing_hold(): return                                    # 專注某一場：別的先停
+                if loc and w._jh_sing_hold(): return                            # 專注某一場：別的先停（YouTube 舊場次不搶 3060，不用停）
                 if loc and self._hlp_cfg().get('jh', True) is False: return
                 if not loc and (self.raw().get('yt', True) is False or time.time() < float(S.get('yt_off') or 0)): return
                 if loc and w._hlp_jh_pending() and self.__dict__.get('_hlp_jl_run'): cur[flag] = '⏸ 舊場次先等新下播的'; time.sleep(60); continue
@@ -186,19 +188,20 @@ class P:
                 if not i or not (i.get('ai') or {}).get('ok'): return
                 n = self._ai_next(seen, loc)
                 if not n: return
+                if not loc: S['yt_why'] = ''
                 sid, u, fs = n; seen.add(sid)
                 try:
                     cur[flag] = ('🤖 看跳舞' if loc else '▶ YouTube') + f' #{sid} @{u}'
                     ok = self._hlp_remote_ai(fs, sid, u) if loc else self._hlp_ai_yt(sid, u)
                     if ok:
                         w._jh_ai_apply(sid, rescore=True); S['ai_done'] = int(S.get('ai_done') or 0) + 1
-                        if not loc: k = w._jh_ai_yt_items(sid, u); S['yt_done'] = int(S.get('yt_done') or 0) + 1; S['yt_seg'] = int(S.get('yt_seg') or 0) + int(k or 0); S['yt_bad'] = 0
+                        if not loc: S['yt_seg'] = int(S.get('yt_seg') or 0) + int(w._jh_ai_yt_items(sid, u) or 0)
                     elif ok is None: return
-                    elif not loc:
-                        S.setdefault('yt_fl', {})[sid] = time.time(); S['yt_bad'] = int(S.get('yt_bad') or 0) + 1; self._jh_log(f"@{u} #{sid} ▶ 3060 看 YouTube 沒成功：{S.get('last_err') or ''}")
-                        if S['yt_bad'] >= 4: S['yt_bad'] = 0; S['yt_fl'].clear(); S['yt_off'] = time.time() + 7200; self._jh_log('▶ 3060 連續 4 場讀不到 YouTube → 休息 2 小時再試'); return
                 except Exception as ex: self._jh_log(f'@{u} #{sid} 🤖 3060 補跑 AI 沒成功：{ex}')
                 finally: self.__dict__['_claim'].pop(sid, None)
+        except Exception as ex:
+            if not loc: S['yt_why'] = f'出錯：{type(ex).__name__} {ex}'[:120]
+            self._jh_log(f'🤖 3060 舊場次的線出錯：{type(ex).__name__} {ex}')
         finally:
             cur.pop(flag, None); self.__dict__[flag] = False
 
@@ -287,6 +290,38 @@ def _yt_run(win, jid, x, vid, ff, rate):
             try: f.unlink()
             except Exception: pass
 
+def yt_one(h, w, sid, u, yr):
+    """幫手自己從 YouTube 下載 480P 來看，看完就刪（1060 只給影片編號，不出流量）. 全部看完才存；回 True／False／None（幫手出事）."""
+    S = h.__dict__.setdefault('_hlp_s', {}); L = sorted(w._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2])); R = []
+    for i, (L0, url, _k) in enumerate(L):
+        m = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
+        if not m: continue
+        try:
+            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
+            if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
+        except Exception as ex: S['last_err'] = str(ex)[:120]; S['yt_why'] = f'交給它沒成功：{str(ex)[:100]}'; return None
+        t0 = time.time(); res = h._hlp_ai_wait(r['id'], limit=8 * 3600)
+        if res is None: return None
+        if res: res.update(sec=round(time.time() - t0), at=round(time.time()), av=G(w)['APP_VERSION']); R.append((i, m.group(1), url, L0, res))
+        else: return _yt_bad(h, sid, u)                                     # 有一部沒成功：整場下次再來，不要只存一半
+    for i, vid, url, L0, res in R: w._jh_ai_put(sid, f'yt{i + 1}', res, yt={'url': url, 'vid': vid, 'ra': float(L0)})
+    if R: h._jh_log(f'@{u} #{sid} 🤖 3060 看完 YouTube 上的 {len(R)} 部')
+    S['yt_bad'] = 0; S['yt_done'] = int(S.get('yt_done') or 0) + (1 if R else 0); S['yt_why'] = ''
+    return bool(R) or _yt_bad(h, sid, u)
+
+def _yt_bad(h, sid, u):
+    """這場沒成功：隔一天再試；連續 4 場 → 全部休息 2 小時（YouTube 擋下載、網路壞掉）."""
+    S = h.__dict__['_hlp_s']; S.setdefault('yt_fl', {})[sid] = time.time(); S['yt_bad'] = int(S.get('yt_bad') or 0) + 1
+    h._jh_log(f"@{u} #{sid} ▶ 3060 看 YouTube 沒成功：{S.get('last_err') or ''}")
+    if S['yt_bad'] >= 4: S['yt_bad'] = 0; S['yt_fl'].clear(); S['yt_off'] = time.time() + 7200; h._jh_log('▶ 3060 連續 4 場讀不到 YouTube → 休息 2 小時再試')
+    return False
+
+
+def yt_ok(S, sid):
+    """這場今天可以試嗎（mw_hlp 的 3060 線也用）."""
+    return time.time() >= float(S.get('yt_off') or 0) and time.time() - (S.get('yt_fl') or {}).get(sid, 0) > 86400
+
+
 def on(win):
     c = win._hlp_cfg().get('h2')
     return bool(isinstance(c, dict) and c.get('on', True) and c.get('url'))
@@ -315,7 +350,7 @@ def cfg_set(win, d, own=False):
     if str(d.get('hpw') or ''): h['pw'] = str(d['hpw'])[:200]
     for k in ('on', 'stt', 'jh', 'yt'):
         if k in d: h[k] = bool(d[k])
-    if 'mode' in d: h['mode'] = str(d['mode']) if d['mode'] in ('yt', 'all') else ''
+    if 'mode' in d: h['mode'] = str(d['mode']) if d['mode'] in ('auto', 'all') else 'yt'
     if 'yr' in d:
         try: h['yr'] = max(0, min(100, int(float(d['yr']))))
         except Exception: h['yr'] = 0
@@ -347,22 +382,22 @@ def first(win):
     q = win.__dict__.get('_hlp_pc'); i = q[1] if q and time.time() - q[0] < 180 else None; S = win.__dict__.get('_hlp_s') or {}
     if not win._hlp_cfg().get('url'): return None
     return {'name': str((i or {}).get('nm') or '3060'), 'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'jobs': _jb(i), 'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': S.get('ai_cur') or '',
-            'stat': {k: S.get(k) for k in ('done', 'jh_done', 'ai_done', 'last_err')}}
+            'stat': dict({k: S.get(k) for k in ('done', 'jh_done', 'ai_done', 'yt_done', 'yt_seg', 'last_err')}, ytq=S.get('ai_ytq'))}
 
 
 def second(win):
     """第二台（4080）給 3060 的畫面看；還沒設定回 None."""
     p = pub(win)
-    return dict({k: p[k] for k in ('name', 'on', 'awake', 'gpu', 'cur', 'ai_cur', 'use', 'far')}, jobs=_jb(p), stat={k: p['stat'].get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'done', 'jh_done', 'ai_done', 'last_err')}) if p['url'] else None
+    return dict({k: p[k] for k in ('name', 'on', 'awake', 'gpu', 'cur', 'ai_cur', 'use', 'far')}, jobs=_jb(p), stat={k: p['stat'].get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_why', 'stt_why', 'done', 'jh_done', 'ai_done', 'last_err')}) if p['url'] else None
 
 
 def pub(win):
     """給畫面看的（密碼不回傳、不連線，只看上次問到的）."""
     c = win._hlp_cfg().get('h2'); c = c if isinstance(c, dict) else {}; d = win.__dict__.get('_hlp2_st') or {}; S = d.get('_hlp_s') or {}; q = d.get('_hlp_pc')
     i = q[1] if q and time.time() - q[0] < 180 else None
-    return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'yt': c.get('yt', True), 'mode': c.get('mode', ''), 'yr': c.get('yr', 0), 'far': P(win).far() if d else False, 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
+    return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'yt': c.get('yt', True), 'mode': c.get('mode') or 'yt', 'yr': c.get('yr', 0), 'far': P(win).far() if d else False, 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
             'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'ver': (i or {}).get('ver', ''), 'ai': (i or {}).get('ai') or {}, 'jobs': (i or {}).get('jobs') or [],
-            'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': '；'.join((S.get('cur2') or {}).values()), 'stat': {k: S.get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_off', 'done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
+            'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': '；'.join((S.get('cur2') or {}).values()), 'stat': {k: S.get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_why', 'stt_why', 'yt_off', 'done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
 
 
 def test(win):

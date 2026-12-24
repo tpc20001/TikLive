@@ -90,6 +90,7 @@ class MainWindow:
                 CF['sgoff94'] = 1; CF['focus'] = 0; CF['focus91'] = 1
                 SG_ = set(CF.get('sing_users') or []); CF['ai_pri'] = [x for x in (CF.get('ai_pri') or []) if x not in SG_]
                 self._jh_save('cfg'); self.__dict__.pop('_jh_shc', None); self._jh_log('🎤 唱歌 AI 先停用（功能和名單保留）：專注模式關掉、巫娜回到跟大家一樣')
+            if not CF.get('yt51'): CF['yt51'] = 1; CF['ai_yt'] = True; self._jh_save('cfg')   # V1.5.51 使用者 12/25：「3060 也要開放 YouTube，做完本地的就自己去找 YouTube 的」
             if not CF.get('vg15_sid'):                                          # V1.5.13 從現在起的新場次：預覽圖每 15 秒一張
                 try: CF['vg15_sid'] = int((self._web_db("SELECT MAX(id) FROM sessions", ()) or [[0]])[0][0] or 0); self._jh_save("cfg")
                 except Exception: pass
@@ -157,7 +158,7 @@ class MainWindow:
             if self._jh_cfg().get('ai_yt', True) is not False:                  # V1.4.59 YouTube 清單一天整理一次（使用者：一天找一次有沒有漏掉新的就好）；新上傳的那天會排到最前面
                 yc = S.get('ai_ytc')
                 if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), self._hlp_ai_cands(False))
-                NA_ = self._noai() | self._jh_pz(); CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists() and r[2] not in NA_]
+                NA_ = self._noai() | self._jh_pz(); ok_ = _side_module('hlp2').yt_ok; CY = [r for r in yc[1] if not self._jh_ai_p(r[1]).exists() and r[2] not in NA_ and ok_(S, r[1])]
             S['ai_ytq'] = len(CY)
             C = [(True,) + tuple(r) for r in CL] + [(False,) + tuple(r) for r in CY]
             try:                                                                # V1.5.07 🧹 冗餘舊場次的 AI 也穿插：每 2 支一般的插 1 支舊的（不再全部排最後）
@@ -233,7 +234,8 @@ class MainWindow:
                     else: ok = self._hlp_ai_yt(sid, u)
                     if ok:
                         self._jh_ai_apply(sid, rescore=True)
-                        if not local: self._jh_ai_yt_items(sid, u)
+                        if not local: S['yt_seg'] = int(S.get('yt_seg') or 0) + int(self._jh_ai_yt_items(sid, u) or 0)
+                    elif ok is False and not local and time.time() < float(S.get('yt_off') or 0): S['ai_why'] = '⏸ YouTube 連續下載失敗，休息 2 小時'; return
                     elif ok is None: S['ai_why'] = '⏸ 3060 那邊出事（睡著／斷線），一分鐘後再試'; return   # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
             S['ai_now'] = None; S['ai_q'] = []; S['ai_qn'] = 0
         finally:
@@ -335,38 +337,8 @@ class MainWindow:
         return None
 
     def _hlp_ai_yt(self, sid, u):
-        """V1.4.35 🤖 只剩 YouTube 的舊場次：1060 用 yt-dlp 拿 360P 的串流網址（不下載），交給 3060 的 AI 邊讀邊看；回 True／False／None（幫手出事）."""
-        S = self.__dict__.setdefault('_hlp_s', {})
-        y, dn = self._ytdlp_paths()
-        if not (y and dn): S['ai_cur'] = '🤖 YouTube 舊場次：這台還沒裝 yt-dlp（「YouTube 上傳」頁按「安裝剪輯工具」）'; return False
-        L = sorted(self._yt_linkmap().get(int(sid)) or [], key=lambda q: (q[0], q[2]))
-        if not L: return False
-        got = 0
-        for i, (L0, url, _k) in enumerate(L):
-            S['ai_cur'] = f'#{sid} @{u} 🤖 問 YouTube 要 360P 串流 {i + 1}/{len(L)}'
-            try:
-                r = subprocess.run([str(y), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', '18/b[height<=480][vcodec^=avc1]/b[height<=480]/w', '-j', url],
-                                   capture_output=True, text=True, errors='replace', timeout=180, **_no_window_kwargs(idle=True))
-                J = json.loads((r.stdout or '').strip().splitlines()[-1])
-                su = str(J.get('url') or ''); du = float(J.get('duration') or 0)
-                if not su: raise RuntimeError(((r.stderr or '').strip().splitlines() or ['拿不到網址'])[-1][:160])
-            except Exception as ex:
-                self._jh_log(f'@{u} #{sid} 🤖 YouTube 串流網址拿不到：{ex}'); continue
-            try:
-                r = self._hlp_http('helper/aiurl', data={'sing': self._jh_sing_on(u), 'url': su, 'dur': du, 'label': f'🤖▶ #{sid} @{u} {i + 1}/{len(L)}'[:80],
-                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
-                if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
-            except Exception as ex:
-                S['last_err'] = str(ex)[:120]; return None
-            S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 YouTube {i + 1}/{len(L)}'; tS_ = time.time()
-            res = self._hlp_ai_wait(r['id'], limit=5 * 3600)
-            if isinstance(res, dict) and res: res['sec'] = round(time.time() - tS_); res['at'] = round(time.time()); res['av'] = APP_VERSION
-            if res is None: return None
-            if res:
-                m_ = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
-                self._jh_ai_put(sid, f'yt{i + 1}', res, yt={'url': url, 'vid': m_.group(1) if m_ else '', 'ra': float(L0)}); got += 1
-        if got: self._jh_log(f'@{u} #{sid} 🤖 YouTube 上的 {got} 部看完了')
-        return got > 0
+        """AI 看 YouTube 上的舊場次. V1.5.51 跟第二台同一套：幫手自己下載 480P 來看、看完刪（以前是 1060 拿串流網址給它，1060 也要裝下載工具）. 回 True／False／None（幫手出事）."""
+        return _side_module('hlp2').yt_one(self, self, sid, u, 5)
 
     def _hlp_rcu(self, op):
         """V1.4.37 在 1060（手機／平板的 1060 App）幫 3060 檢查／套用雲端更新：轉給 3060 的「☁ 更新」（cloud、cloud/set），密碼用幫手設定裡那組.

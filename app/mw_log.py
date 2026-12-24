@@ -1553,6 +1553,10 @@ try { NLConnect | Out-Null; Unset
             if JD_ or JI_:
                 c_ = Counter((v.get('g'), v.get('st')) for v in JD_.values()); k_ = Counter(x.get('k') for x in JI_.values() if not x.get('hid'))
                 fb_ = Counter(int(x.get('fb') or 0) for x in JI_.values() if x.get('k') == 'dance')
+                try:                                                            # V1.5.51 第二台幫手做了什麼、為什麼沒做
+                    H2_ = _side_module('hlp2').pub(self)
+                    if H2_['url']: o.append(f"🤝 第二台幫手 {H2_['name']}：{'醒著' if H2_['awake'] else '連不到'}{'、在外面的網路' if H2_['far'] else ''}；" + '、'.join(f'{k}={v}' for k, v in H2_['stat'].items() if v not in (None, '')))
+                except Exception: pass
                 o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、💬 {k_.get('talk', 0)}、🎞 {k_.get('combo', 0)}；字幕看過 {len(self._jh_load('tdone', {}))} 場；"
                          + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}"
                          + (lambda R_: f"；最近 {len(R_)} 支：檔案找不到 {sum(1 for x in R_ if not Path(str(x.get('f') or '')).is_file())} 支、格式 " + '、'.join(f'{k} ×{n}' for k, n in Counter(x.get('fmt') or '沒記' for x in R_).most_common(4)))(sorted([x for x in JI_.values() if not x.get('hid')], key=lambda x: -float(x.get('made') or 0))[:40])   # V1.3.88
