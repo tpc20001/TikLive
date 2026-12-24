@@ -931,6 +931,7 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_info()); return True
     if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
         J(win._hlp_stat(str(q.get('id', '')))); return True
+    if name == 'sched/info' and method == 'GET': J(G['_side_module']('sched').info(win)); return True   # V1.5.52 🚦 效能調度（只能看）
     if name == 'helper/light' and method == 'GET':                       # V1.4.03 幫手版簡單畫面（只讀）
         J(win._hlp_light()); return True
     if name == 'helper/kvm' and method == 'GET':                         # V1.3.97 🖱 無邊界滑鼠狀態（只讀）

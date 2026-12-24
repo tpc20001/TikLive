@@ -1,0 +1,739 @@
+"""🚦 效能調度中心（V1.5.52，使用者 12/25；規格：專案文件「效能調度中心規格（跨軟體）」v2）.
+
+中央：只在 1060 的主程式跑（不是幫手版的那台）。自己另外聽一個埠（IPORT，http），Tailscale 的 https（PORT）轉進來。
+  資料全放記憶體；設定有改才寫檔（C:\\ProgramData\\Dispatch）；算一次只是幾十個動作的加減，1060 忙的時候用上一次算好的。
+客戶端：每一台的 TikLive 每 5 秒回報自己在做什麼。1060 自己直接交給中央（不走網路）；幫手用 1060 傳過來的網址和金鑰。
+  連不到中央 20 秒、或調度關著 → resp() 回 None → 各自照原本的方式跑（budget.json、拉桿）。絕不因為中央壞了就停擺。
+隱私：回報只有數字、動作名稱、狀態；不放主播名字、檔名、密碼、金鑰。
+熱更新：伺服器和回報線每次都去拿最新的這個檔來做事（_side_module），所以更新後不用重開。
+"""
+import copy, ctypes, hashlib, hmac, json, os, re, secrets, sys, threading, time
+from pathlib import Path
+
+PORT = 9060
+IPORT = 9061
+DEAD = 20.0
+MACH = ('1060', '3060', '4080')
+DEF = {'v': 2, 'enabled': False,
+       'machines': {m: {'reserve_active': 20, 'reserve_idle': 5, 'idle_after_min': 10} for m in MACH},
+       'floor': 5, 'tier_weight': {'3': 4, '2': 2, '1': 1}, 'default_tier': 2,
+       'tiers': {'ComfyRemote/*': 3, 'TikLive/*': 2, 'SortCut/*': 1, 'FusionStitch/*': 1},
+       'locked_top': ['TikLive@1060'], 'boost': None, 'boost_default_min': 60}
+
+
+def G(win): return sys.modules[type(real(win)).__module__].__dict__
+
+
+def real(win): return win.__dict__.get('_w') or win                              # hlp2 的代理人 → 真的主視窗
+
+
+def st(win):
+    w = real(win); d = w.__dict__.get('_sched_st')
+    if d is None: d = w.__dict__['_sched_st'] = {'lk': threading.RLock(), 'rep': {}, 'cat': None, 'cfg': None, 'key': None, 'sess': None, 'fails': [], 'calc': None, 'yield': {}, 'cli': {}}
+    return d
+
+
+def hold(win):
+    """跨熱更新留著的東西（伺服器、現在的主視窗）：放在 QApplication 上；沒有就放 sys."""
+    try: a = G(win)['QApplication'].instance()
+    except Exception: a = None
+    a = a if a is not None else sys
+    h = getattr(a, '_tlm_sched', None)
+    if not isinstance(h, dict):
+        h = {}
+        try: setattr(a, '_tlm_sched', h)
+        except Exception: sys._tlm_sched = h
+    return h
+
+
+def central_on(win):
+    try: return not real(win)._hlp_role()
+    except Exception: return False
+
+
+def me(win):
+    """我是哪一台：幫手看自己的顯示卡（V1.5.47）；主程式那台看顯示卡 → 電腦名稱 → 1060."""
+    w = real(win)
+    try:
+        if w._hlp_role(): return str(w._hlp_nm())
+    except Exception: pass
+    S = st(w)
+    if S.get('me'): return S['me']
+    try: g = ' '.join(str(r[0]) for r in (G(w)['_nvml_rows']() or []))
+    except Exception: g = ''
+    m = re.search(r'(?:RTX|GTX)\s*(\d{4})', g, re.I); n = m.group(1) if m else ''
+    if not n:
+        import socket
+        n = {'DESKTOP-797CHJD': '1060', 'THE_TOWER_3060': '3060', 'LAPTOP-ACTDRP6N': '4080'}.get(socket.gethostname().upper(), '')
+    S['me'] = n or '1060'; return S['me']
+
+
+# ---------- 檔案（只在中央那台） ----------
+def ddir(win):
+    if os.name == 'nt': return Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'Dispatch'
+    return Path(G(win)['PACKAGE_ROOT']) / '_dispatch'
+
+
+def _wr(win, name, obj):
+    d = ddir(win); d.mkdir(parents=True, exist_ok=True); tp = d / (name + '.tmp')
+    tp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding='utf-8'); os.replace(tp, d / name)
+
+
+def _rd(win, name, df):
+    try: return json.loads((ddir(win) / name).read_text(encoding='utf-8'))
+    except Exception: return df
+
+
+def _merge(a, b):
+    o = copy.deepcopy(a)
+    for k, v in (b or {}).items():
+        o[k] = _merge(o[k], v) if isinstance(v, dict) and isinstance(o.get(k), dict) else v
+    return o
+
+
+def cfg(win):
+    S = st(win)
+    if S['cfg'] is None:
+        f = _rd(win, 'config.json', None); S['cfg'] = _merge(DEF, f if isinstance(f, dict) else {}); S['cfg']['v'] = 2
+        S['cfg'].pop('key', None)
+    return S['cfg']
+
+
+def cfg_save(win):
+    try: _wr(win, 'config.json', cfg(win))
+    except Exception as ex: st(win)['file_err'] = str(ex)[:120]
+
+
+def key(win, renew=False):
+    S = st(win)
+    if S['key'] is None or renew:
+        k = '' if renew else str((_rd(win, 'key.json', {}) or {}).get('key') or '')
+        if not re.fullmatch(r'[0-9a-f]{32,64}', k):
+            k = secrets.token_hex(24)
+            try: _wr(win, 'key.json', {'key': k, 't': round(time.time())})
+            except Exception as ex: S['file_err'] = str(ex)[:120]
+        S['key'] = k
+    return S['key']
+
+
+def _sess(win):
+    S = st(win)
+    if S['sess'] is None:
+        d = _rd(win, 'sess.json', {}); now = time.time()
+        S['sess'] = {k: float(v) for k, v in (d.items() if isinstance(d, dict) else []) if re.fullmatch(r'[0-9a-f]{64}', str(k)) and float(v) > now}
+    return S['sess']
+
+
+def _cat(win):
+    S = st(win)
+    if S['cat'] is None:
+        S['cat'] = {}
+        for x in _rd(win, 'seen.json', []) or []:
+            try: S['cat'][(str(x['from']), str(x['app']))] = {'ver': str(x.get('ver') or ''), 'acts': list(x.get('acts') or []), 't': float(x.get('t') or 0)}
+            except Exception: pass
+    return S['cat']
+
+
+def _cat_note(win, frm, app, ver, acts):
+    """記住每套有哪些動作（關著也列得出來）：動作清單有變、或一天沒寫了才寫檔."""
+    S = st(win); C = _cat(win); now = time.time()
+    a2 = [{k: a[k] for k in ('id', 'label', 'kind', 'exclusive', 'machine')} for a in acts]
+    o = C.get((frm, app))
+    if o and o['acts'] == a2 and o['ver'] == ver and now - o['t'] < 86400: return
+    C[(frm, app)] = {'ver': ver, 'acts': a2, 't': now}
+    for k in [k for k, v in C.items() if now - v['t'] > 30 * 86400]: C.pop(k, None)
+    try: _wr(win, 'seen.json', [{'from': k[0], 'app': k[1], 'ver': v['ver'], 'acts': v['acts'], 't': round(v['t'])} for k, v in C.items()])
+    except Exception as ex: S['file_err'] = str(ex)[:120]
+
+
+# ---------- 收回報 ----------
+def _n(v, lo, hi, df=None):
+    try:
+        f = float(v)
+        return df if f != f else max(lo, min(hi, f))
+    except Exception: return df
+
+
+def _id(v, n=32): return re.sub(r'[^0-9A-Za-z_\-]', '', str(v if v is not None else ''))[:n]
+
+
+def _txt(v, n): return re.sub(r'[^\w\u3000-\u9fff %./+×\-()（）·、:：]', '', str(v if v is not None else ''))[:n].strip()
+
+
+def _note(v):
+    """進度說明只留數字類的（第幾個、幾 %、幾倍速）：有帳號、路徑、檔名的樣子就整個不要."""
+    raw = str(v if v is not None else ''); s = _txt(raw, 24)
+    if not s or '@' in raw or '\\' in raw or raw.count('/') > 1 or re.search(r'[A-Za-z_]{5,}|\.[A-Za-z0-9]{2,4}$', s): return ''
+    return s
+
+
+def _sys(d):
+    if not isinstance(d, dict): return None
+    o = {}
+    for k in ('cpu', 'ram', 'gpu'):
+        x = _n(d.get(k), 0, 100); o[k] = None if x is None else round(x)
+    v = d.get('vram')
+    if isinstance(v, (list, tuple)) and len(v) == 2:
+        a, b = _n(v[0], 0, 512), _n(v[1], 0, 512)
+        if a is not None and b: o['vram'] = [round(a, 1), round(b, 1)]
+    dk = []
+    for x in (d.get('disk') if isinstance(d.get('disk'), list) else [])[:16]:
+        if isinstance(x, dict):
+            nm = re.sub(r'[^A-Za-z0-9]', '', str(x.get('n') or ''))[:4]; b = _n(x.get('busy'), 0, 100)
+            if nm and b is not None: dk.append({'n': nm, 'busy': round(b)})
+    o['disk'] = dk
+    return o
+
+
+def ingest(win, d):
+    """一套軟體的一次回報 → 記下來 → 回它「可不可以跑、可以用多少」."""
+    if not isinstance(d, dict): return {'ok': False, 'message': '格式不對'}
+    S = st(win); now = time.time(); frm = _id(d.get('from'), 16); app = _id(d.get('app'), 24)
+    if not frm or not app: return {'ok': False, 'message': '少了 from 或 app'}
+    acts = []; seen = set()
+    for a in (d.get('actions') if isinstance(d.get('actions'), list) else [])[:32]:
+        if not isinstance(a, dict): continue
+        i = _id(a.get('id'))
+        if not i or i in seen: continue
+        seen.add(i)
+        acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
+                     'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600)})
+    use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16)
+    with S['lk']:
+        if (frm, app) not in S['rep'] and len(S['rep']) >= 64: return {'ok': False, 'message': '回報的軟體太多了'}
+        ow = (S['rep'].get((frm, app)) or {}).get('since') or {}
+        since = {a['id']: (ow[a['id']] if a['id'] in ow and ow[a['id']][0] == a['state'] else (a['state'], now)) for a in acts}
+        S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
+                                'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None}}
+        oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
+    _cat_note(win, frm, app, ver, acts)
+    A = calc(win, 3.0 if _busy(win) else 0.0)
+    DA = {'go': True, 'share': 100, 'unload': False}
+    Mf = A['M'].get(frm) or {}
+    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
+            'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
+            'actions': {a['id']: {k: (A['act'].get((frm, app, a['id'])) or DA)[k] for k in ('go', 'share', 'unload')} for a in acts}, 'boost': A['boost']}
+
+
+def _busy(win):
+    """1060 很忙（CPU 九成以上）→ 這幾秒先用上一次算好的，不重算."""
+    try: return float((real(win).sysmon.data or {}).get('cpu') or 0) >= 90
+    except Exception: return False
+
+
+# ---------- 怎麼分 ----------
+def _tier(C, app, aid):
+    T = C.get('tiers') or {}
+    for k in (f'{app}/{aid}', f'{app}/*'):
+        try:
+            if int(T[k]) in (1, 2, 3): return int(T[k])
+        except Exception: pass
+    return int(_n(C.get('default_tier'), 1, 3, 2))
+
+
+def calc(win, keep=0.5):
+    """全部重算一次（keep 秒內算過就用那一次）. 回 {on, boost, M:{機器:…}, act:{(from,app,id):…}, cpu:{(機器,app):%}, next:{(from,app):秒}}."""
+    S = st(win); now = time.time(); c = S.get('calc')
+    if c and now - c['t'] < keep: return c
+    C = cfg(win); on = bool(C.get('enabled')); W = C.get('tier_weight') or {}; fl = _n(C.get('floor'), 0, 50, 5)
+    def w(t): return _n(W.get(str(t)), 0.1, 100, 1.0)
+    b = C.get('boost')
+    if b and float(b.get('until') or 0) <= now: C['boost'] = b = None; cfg_save(win)
+    with S['lk']:
+        for k in [k for k, v in S['rep'].items() if now - v['t'] > 3600]: S['rep'].pop(k, None)
+        live = {k: v for k, v in S['rep'].items() if now - v['t'] < DEAD}
+    ms = list(dict.fromkeys(list(MACH) + sorted({k[0] for k in live} | {a['machine'] for v in live.values() for a in v['acts']})))
+    M = {}
+    for m in ms:
+        R = [v for k, v in live.items() if k[0] == m]; idl = [v['idle_s'] for v in R if v.get('idle_s') is not None]
+        mc = dict(DEF['machines']['1060'], **((C.get('machines') or {}).get(m) or {})); idle_s = min(idl) if idl else None
+        active = idle_s is not None and idle_s < _n(mc.get('idle_after_min'), 1, 600, 10) * 60
+        res = _n(mc.get('reserve_active'), 0, 90, 20) if active else max(_n(mc.get('reserve_idle'), 0, 90, 5), fl)
+        sy = max((v for v in R if v.get('sys')), key=lambda v: v['t'], default=None)
+        M[m] = {'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
+    L = {}
+    for (frm, app), v in live.items():
+        for a in v['acts']:
+            L.setdefault(a['machine'], []).append({'k': (frm, app, a['id']), 'app': app, 'frm': frm, 'a': a, 'tier': _tier(C, app, a['id']), 'lock': f"{app}@{a['machine']}" in (C.get('locked_top') or []),
+                                                   'boost': bool(b and b.get('app') == app and (not b.get('action') or b.get('action') == a['id'])), 'since': (v.get('since') or {}).get(a['id'], ('', now))[1], 'use': v.get('use') or {}})
+    ACT = {}; CPU = {}; NXT = {}; Y = S['yield']
+    for m in ms:
+        X = L.get(m) or []; av = M[m]['avail']; lk = [x for x in X if x['lock']]
+        # 這台有鎖定最高的（1060 的 TikLive）：別人能用的＝可分配量，再跟它自己說的「可以給別人多少」取小的
+        lcap = min([x['use']['cap'] for x in lk if x['use'].get('cap') is not None] or [100])
+        avo = max(fl, min(av, lcap)) if lk else av
+        for x in X: ACT[x['k']] = {'go': True, 'share': 100 if (x['lock'] or x['a']['kind'] != 'compute' or not on) else round(avo), 'unload': False, 'tier': x['tier'], 'lock': x['lock'], 'why': ''}
+        want = [x for x in X if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['lock']]
+        if on and want:
+            rk = lambda x: (1 if x['boost'] else 0, x['tier'])
+            ex = sorted([x for x in want if x['a']['exclusive'] or x['boost']], key=lambda x: (-rk(x)[0], -rk(x)[1], x['a']['state'] != 'run', x['since']))
+            own = None
+            if ex:
+                top = ex[0]; grp = [x for x in want if x['boost']] if (top['boost'] and not top['a']['exclusive']) else [top]
+                oth = [x for x in want if not any(x is g for g in grp)]
+                if not oth or rk(top) >= max(rk(x) for x in oth): own = (top, grp, oth)
+            if own:                                                             # 有人拿整張卡（要整張卡的工作、或絕對優先）：別人停下來讓
+                top, grp, oth = own; yk = Y.get(m)
+                if not yk or yk['k'] != top['k']: yk = Y[m] = {'k': top['k'], 't': now}
+                blk = [x for x in oth if x['a']['state'] == 'run']
+                lim = max(DEAD, min(180.0, max([x['a'].get('eta_s') or 0 for x in blk] or [0])))    # 快做完的讓它做完：最多等 3 分鐘
+                ready = not blk or now - yk['t'] > lim
+                for x in oth:
+                    ACT[x['k']].update(go=False, share=0, unload=True, why=f"讓給 {top['app']}")
+                    if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
+                sw = sum(w(x['tier']) for x in grp)
+                for x in grp:
+                    ACT[x['k']].update(go=ready, share=round(avo * w(x['tier']) / sw) if len(grp) > 1 else round(avo), why='' if ready else '等別人讓出來')
+                    if not ready: NXT[(x['frm'], x['app'])] = 2
+            else:                                                               # 照順位分；要整張卡、但順位不夠的排隊
+                sh = [x for x in want if not x['a']['exclusive']]; exr = [x for x in want if x['a']['exclusive']]
+                hi = max(sh, key=lambda z: z['tier'], default=None)
+                for x in exr:
+                    ACT[x['k']].update(go=False, share=0, why=f"等 {hi['app']}" if hi else '排隊')
+                    if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
+                blk = [x for x in exr if x['a']['state'] == 'run']; hold_ = False     # 它手上那一段還沒停：順位高的先等一下（一樣最多 3 分鐘）
+                if blk:
+                    yk = Y.get(m)
+                    if not yk or yk['k'] != ('pre', m): yk = Y[m] = {'k': ('pre', m), 't': now}
+                    hold_ = now - yk['t'] <= max(DEAD, min(180.0, max([x['a'].get('eta_s') or 0 for x in blk] or [0])))
+                else: Y.pop(m, None)
+                sw = sum(w(x['tier']) for x in sh) or 1.0
+                for x in sh:
+                    ACT[x['k']].update(share=max(1, round(avo * w(x['tier']) / sw)))
+                    if hold_: ACT[x['k']].update(go=False, why=f"等 {blk[0]['app']} 做完這一段"); NXT[(x['frm'], x['app'])] = 2
+        else: Y.pop(m, None)
+        work = {}; lapp = {x['app'] for x in lk}                                 # CPU：這台有工作的各套照順位分
+        for x in X:
+            if x['a']['state'] in ('run', 'wait') and x['app'] not in lapp: work[x['app']] = max(work.get(x['app'], 0), x['tier'])
+        bapp = b['app'] if (on and b and any(x['boost'] and x['a']['state'] in ('run', 'wait') for x in X)) else None
+        for app in {x['app'] for x in X}:
+            if not on or app in lapp: CPU[(m, app)] = 100
+            elif bapp: CPU[(m, app)] = round(avo) if app == bapp else round(fl)
+            else:
+                t = work.get(app) or _tier(C, app, '*')
+                CPU[(m, app)] = max(round(fl), round(avo * w(t) / (w(t) + sum(w(tt) for a2, tt in work.items() if a2 != app))))
+    c = S['calc'] = {'t': now, 'on': on, 'boost': dict(b) if b else None, 'M': M, 'act': ACT, 'cpu': CPU, 'next': NXT}
+    return c
+
+
+def state(win, can=False):
+    """調度 App 和其他軟體「只能看」的畫面都讀這個（沒有金鑰）."""
+    S = st(win); A = calc(win, 3.0 if _busy(win) else 0.5); C = cfg(win); now = time.time(); cat = _cat(win)
+    with S['lk']: rep = dict(S['rep'])
+    def mach(m):
+        x = A['M'].get(m) or {'active': False, 'idle_s': None, 'reserve_now': 5, 'sys': None, 'seen': 0}
+        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'sys': x['sys'], 'apps': []}
+    out = {m: mach(m) for m in A['M']}
+    for (frm, app) in sorted(set(cat) | set(rep)):
+        v = rep.get((frm, app)); onl = bool(v and now - v['t'] < DEAD); cv = cat.get((frm, app)) or {}
+        acts = v['acts'] if onl else [dict(a, state='idle', prog=None, note='') for a in (cv.get('acts') or (v or {}).get('acts') or [])]
+        by = {}
+        for a in acts: by.setdefault(a.get('machine') or frm, []).append(a)
+        for m, la in by.items():
+            rows = []
+            for a in la:
+                g = A['act'].get((frm, app, a['id'])) if onl else None
+                rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '',
+                             'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
+                             'tier': g['tier'] if g else _tier(C, app, a['id']), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or []))})
+            out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows})
+    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or '')}
+
+
+def set_cfg(win, d):
+    """調度 App 改設定：只收這四樣（留給我、順位、總開關；絕對優先走 boost）."""
+    if not isinstance(d, dict): return {'ok': False, 'message': '格式不對'}
+    C = cfg(win); n = 0
+    if 'enabled' in d: C['enabled'] = bool(d['enabled']); n += 1
+    for m, v in (d.get('machines') if isinstance(d.get('machines'), dict) else {}).items():
+        m = _id(m, 16)
+        if not m or not isinstance(v, dict): continue
+        o = C.setdefault('machines', {}).setdefault(m, dict(DEF['machines']['1060']))
+        for k, lo, hi in (('reserve_active', 0, 90), ('reserve_idle', 0, 90), ('idle_after_min', 1, 240)):
+            x = _n(v.get(k), lo, hi)
+            if x is not None: o[k] = int(round(x)); n += 1
+    for k, v in (d.get('tiers') if isinstance(d.get('tiers'), dict) else {}).items():
+        x = _n(v, 1, 3)
+        if x is not None and re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/(\*|[0-9A-Za-z_\-]{1,32})', str(k)) and (str(k) in C['tiers'] or len(C['tiers']) < 300): C['tiers'][str(k)] = int(round(x)); n += 1
+    if not n: return {'ok': False, 'message': '沒有可以改的東西'}
+    cfg_save(win); st(win)['calc'] = None
+    return {'ok': True}
+
+
+def set_boost(win, d):
+    if not isinstance(d, dict): return {'ok': False, 'message': '格式不對'}
+    C = cfg(win)
+    if d.get('off'): C['boost'] = None
+    else:
+        app = _id(d.get('app'), 24); mins = _n(d.get('minutes'), 1, 240, _n(C.get('boost_default_min'), 1, 240, 60))
+        if not app: return {'ok': False, 'message': '沒有說是哪一套'}
+        C['boost'] = {'app': app, 'action': _id(d.get('action')) or None, 'until': round(time.time() + mins * 60)}
+    cfg_save(win); st(win)['calc'] = None
+    return {'ok': True, 'boost': C['boost']}
+
+
+# ---------- 小伺服器 ----------
+def _send(h, code, obj, ct='application/json; charset=utf-8', cookie=None, cache=0):
+    b = obj if isinstance(obj, (bytes, bytearray)) else (obj.encode('utf-8') if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False).encode('utf-8'))
+    h.send_response(code); h.send_header('Content-Type', ct); h.send_header('Content-Length', str(len(b)))
+    h.send_header('Cache-Control', f'public, max-age={cache}' if cache else 'no-store'); h.send_header('X-Content-Type-Options', 'nosniff'); h.send_header('Referrer-Policy', 'no-referrer')
+    if ct.startswith('text/html'): h.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'")
+    if cookie: h.send_header('Set-Cookie', cookie)
+    h.end_headers(); h.wfile.write(b)
+
+
+def _authed(win, h):
+    """登入過的調度 App（cookie）."""
+    m = re.search(r'(?:^|;\s*)sched_s=([A-Za-z0-9_\-]{20,80})', str(h.headers.get('Cookie') or ''))
+    if not m: return False
+    e = _sess(win).get(hashlib.sha256(m.group(1).encode()).hexdigest())
+    return bool(e and e > time.time())
+
+
+def _keyed(win, h):
+    k = str(h.headers.get('X-Sched-Key') or '')
+    return bool(k) and hmac.compare_digest(k.encode('utf-8', 'ignore'), key(win).encode())
+
+
+def handle(win, h, method):
+    from urllib.parse import urlsplit, parse_qs
+    u = urlsplit(h.path); p = u.path.rstrip('/') or '/'; q = {k: v[0] for k, v in parse_qs(u.query).items()}; body = b''
+    if method == 'POST':
+        n = int(_n(h.headers.get('Content-Length'), -1, 1e9, -1))
+        if n < 0 or n > 65536: return _send(h, 413, {'ok': False, 'message': '內容太大'})
+        body = h.rfile.read(n) if n else b''
+    def J():
+        try: d = json.loads(body.decode('utf-8') or '{}')
+        except Exception: return None
+        return d if isinstance(d, dict) else None
+    w = real(win); S = st(w)
+    if not central_on(w): return _send(h, 404, {'ok': False, 'message': '這台不是中央'})
+    if method == 'GET':
+        if p in ('/', '/index.html'):
+            return _send(h, 200, G(w)['_side_module']('sched_page').page(w, q), 'text/html; charset=utf-8')
+        if p == '/manifest.webmanifest':
+            return _send(h, 200, {'name': '1 效能調度', 'short_name': '1 調度', 'start_url': './', 'scope': './', 'display': 'standalone', 'background_color': '#0b0f14', 'theme_color': '#0b0f14', 'lang': 'zh-Hant',
+                                  'icons': [{'src': 'icon-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': 'icon-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any maskable'}]}, 'application/manifest+json; charset=utf-8', cache=3600)
+        if p in ('/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'):
+            import base64
+            try: I = S.get('ico') or S.setdefault('ico', json.loads((Path(__file__).resolve().parent / 'sched_ico.json').read_text(encoding='utf-8')))
+            except Exception: return _send(h, 404, b'', 'text/plain')
+            return _send(h, 200, base64.b64decode(I['512' if '512' in p else '180' if 'apple' in p else '192']), 'image/png', cache=604800)
+        if p == '/sw.js': return _send(h, 200, "self.addEventListener('fetch',()=>{});", 'text/javascript; charset=utf-8', cache=3600)
+        if p == '/api/sched/ping': return _send(h, 200, {'ok': True, 'v': 2, 'app': 'Dispatch'})
+        if p == '/api/sched/state':
+            a = _authed(w, h)
+            if not a and not _keyed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入（或帶金鑰）'})
+            return _send(h, 200, state(w, can=a))
+        if p == '/api/sched/key':
+            if not _authed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入'})
+            return _send(h, 200, {'ok': True, 'key': key(w), 'urls': urls(w)})
+        return _send(h, 404, {'ok': False, 'message': '沒有這一頁'})
+    if p == '/api/sched/report':
+        if not _keyed(w, h): return _send(h, 401, {'ok': False, 'message': '金鑰不對'})
+        return _send(h, 200, ingest(w, J()))
+    if p == '/api/sched/login':
+        d = J() or {}; now = time.time(); F = S['fails']; F[:] = [t for t in F if now - t < 300]
+        if len(F) >= 8: return _send(h, 429, {'ok': False, 'message': '密碼錯太多次，5 分鐘後再試'})
+        try: has = bool(w._web_pw_set())
+        except Exception: has = False
+        if not has: return _send(h, 403, {'ok': False, 'message': '1060 的 TikLive 還沒設定網頁密碼，設好才能登入'})
+        if not w._web_pw_check(str(d.get('pw') or '')): F.append(now); return _send(h, 401, {'ok': False, 'message': '密碼不對'})
+        tok = secrets.token_urlsafe(32); SS = _sess(w); SS[hashlib.sha256(tok.encode()).hexdigest()] = now + 180 * 86400
+        for k in sorted(SS, key=SS.get)[:-20]: SS.pop(k, None)                  # 最多記 20 個登入
+        try: _wr(w, 'sess.json', SS)
+        except Exception: pass
+        sec = '; Secure' if str(h.headers.get('X-Forwarded-Proto') or '').lower() == 'https' else ''
+        return _send(h, 200, {'ok': True}, cookie=f'sched_s={tok}; Path=/; Max-Age=15552000; HttpOnly; SameSite=Lax{sec}')
+    # 下面都是控制：只認登入，不認金鑰；而且要是這個頁面自己送的（多一個標頭，別的網站的表單送不出來）
+    if not _authed(w, h) or str(h.headers.get('X-Sched') or '') != '1': return _send(h, 401, {'ok': False, 'message': '只有登入的調度 App 可以改'})
+    d = J()
+    if d is None: return _send(h, 400, {'ok': False, 'message': '格式不對'})
+    if p == '/api/sched/set': return _send(h, 200, set_cfg(w, d))
+    if p == '/api/sched/boost': return _send(h, 200, set_boost(w, d))
+    if p == '/api/sched/key': return _send(h, 200, {'ok': True, 'key': key(w, renew=True) if d.get('renew') else key(w)})
+    if p == '/api/sched/logout':
+        m = re.search(r'(?:^|;\s*)sched_s=([A-Za-z0-9_\-]{20,80})', str(h.headers.get('Cookie') or ''))
+        if m: _sess(w).pop(hashlib.sha256(m.group(1).encode()).hexdigest(), None)
+        try: _wr(w, 'sess.json', _sess(w))
+        except Exception: pass
+        return _send(h, 200, {'ok': True}, cookie='sched_s=; Path=/; Max-Age=0')
+    return _send(h, 404, {'ok': False, 'message': '沒有這一頁'})
+
+
+def start(win):
+    """開伺服器（已經開著就只換成現在的主視窗）. 只起一條背景線；埠被占用就記下原因、下一分鐘再試."""
+    H = hold(win); H['win'] = win
+    if H.get('srv') or H.get('starting'): return
+    H['starting'] = True
+    def run():
+        try:
+            from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+            class Hd(BaseHTTPRequestHandler):
+                timeout = 20
+                def log_message(self, *a): pass
+                def _go(self, m):
+                    w = H.get('win')
+                    try: G(w)['_side_module']('sched').handle(w, self, m)
+                    except Exception as ex:
+                        try: st(w)['srv_err'] = f'{type(ex).__name__}: {ex}'[:160]; self.send_error(500)
+                        except Exception: pass
+                def do_GET(self): self._go('GET')
+                def do_POST(self): self._go('POST')
+            class Sv(ThreadingHTTPServer):
+                daemon_threads = True; allow_reuse_address = os.name != 'nt'; request_queue_size = 32   # Windows 不開「重複使用」：同一個埠不會被開兩次
+                def handle_error(self, request, client_address): pass
+            s = Sv(('0.0.0.0', IPORT), Hd); H['srv'] = s; st(win)['srv_err'] = ''
+            try: real(win)._wd_log(f'🚦 效能調度中心開著（這台的 {IPORT} 埠）')
+            except Exception: pass
+            s.serve_forever(poll_interval=1.0)
+        except Exception as ex: st(win)['srv_err'] = f'{type(ex).__name__}: {ex}'[:160]
+        finally: H['starting'] = False; H.pop('srv', None)
+    threading.Thread(target=run, name='TikLiveSched', daemon=True).start()
+
+
+def urls(win):
+    """中央的網址（給幫手、給畫面）：Tailscale https → Tailscale http → 區網."""
+    w = real(win); S = st(w); out = []; dns = str(getattr(w, '_ts_dns', '') or ''); ip = str(getattr(w, '_ts_host', '') or '')
+    if dns and S.get('ts_ok'): out.append(f'https://{dns}:{PORT}')
+    if dns: out.append(f'http://{dns}:{IPORT}')
+    if ip: out.append(f'http://{ip}:{IPORT}')
+    try: out.append(f'http://{w._lan_ip()}:{IPORT}')
+    except Exception: pass
+    return list(dict.fromkeys(out))
+
+
+def _ts_setup(win):
+    """背景：Tailscale 的 https 9060 → 這台的 9061. 只有你已經替 TikLive 開過 Tailscale https（外網）才做；只有自己的裝置連得到（不是公開）."""
+    w = real(win); S = st(w)
+    try:
+        dns = str(getattr(w, '_ts_dns', '') or '').lower(); tag = f'{dns}:{PORT}'
+        rc, out = w._tailscale_run(['serve', 'status', '--json'], 8)
+        if rc == 0 and tag in str(out).lower(): S['ts_ok'] = True; return
+        rc, out = w._tailscale_run(['serve', '--bg', f'--https={PORT}', str(IPORT)], 40)
+        rc2, out2 = w._tailscale_run(['serve', 'status', '--json'], 8)
+        S['ts_ok'] = bool(rc2 == 0 and tag in str(out2).lower())
+        w._wd_log(f'🚦 調度 App 的 Tailscale https：' + (f'開好了 https://{dns}:{PORT}' if S['ts_ok'] else f'沒開成（先用 http 的 {IPORT} 埠）：{str(out).strip()[-120:]}'))
+    except Exception as ex: S['ts_err'] = str(ex)[:120]
+    finally: S['ts_run'] = False
+
+
+def tick(win):
+    """每分鐘（主執行緒，只看旗標、開背景線）."""
+    w = real(win); S = st(w); H = hold(w); now = time.time()
+    if central_on(w):
+        start(w); cfg(w)
+        if now - float(S.get('ts_ref') or 0) > 1800:
+            S['ts_ref'] = now
+            try: w._tailscale_refresh()
+            except Exception: pass
+        if not S.get('ts_ok') and not S.get('ts_run') and getattr(w, '_ts_https', False) and getattr(w, '_ts_dns', '') and now - float(S.get('ts_try') or 0) > 6 * 3600:
+            S['ts_try'] = now; S['ts_run'] = True; threading.Thread(target=_ts_setup, args=(w,), name='TikLiveSchedTs', daemon=True).start()
+    if H.get('cli') is not w:
+        H['cli'] = w; threading.Thread(target=_loop, args=(w, H), name='TikLiveSchedCli', daemon=True).start()
+
+
+def _loop(win, H):
+    time.sleep(3)
+    while H.get('cli') is win and not G(win)['_app_closing']():
+        try: nx = G(win)['_side_module']('sched').step(win)
+        except Exception as ex: st(win)['cli']['why'] = f'{type(ex).__name__}: {ex}'[:120]; nx = 10
+        time.sleep(max(2.0, min(30.0, float(nx or 5))))
+
+
+# ---------- 客戶端（每一台的 TikLive） ----------
+def push(win):
+    """1060 → 幫手：中央在哪、金鑰. 只走幫手那條要密碼的線；不放進狀態、不給網頁."""
+    w = real(win)
+    if not central_on(w): return None
+    return {'urls': urls(w), 'key': key(w)}
+
+
+def pushed(win, d):
+    if not isinstance(d, dict): return
+    us = [u for u in (d.get('urls') or [])[:6] if isinstance(u, str) and re.fullmatch(r'https?://[\w.\-]{1,120}(:\d{1,5})?', u)]; k = str(d.get('key') or '')
+    if us and re.fullmatch(r'[0-9a-f]{32,64}', k): st(win)['cc'] = {'urls': us, 'key': k, 't': time.time()}
+
+
+def _post(url, k, obj, timeout=4):
+    import urllib.request
+    rq = urllib.request.Request(url + '/api/sched/report', data=json.dumps(obj).encode('utf-8'), headers={'Content-Type': 'application/json', 'X-Sched-Key': k, 'User-Agent': 'TikLive'})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(rq, timeout=timeout) as r: return json.loads(r.read(200000).decode('utf-8'))
+
+
+def step(win):
+    """回報一次；回下次幾秒後再報."""
+    S = st(win); c = S['cli']; now = time.time(); rep = my_report(win)
+    S['mine'] = {a['id']: (a['kind'], a['state']) for a in rep['actions']}
+    if central_on(win):
+        r = ingest(win, rep); c.update(r=r, ok=now, url='', fails=0, why=''); return r.get('next_s') or 5
+    cc = S.get('cc')
+    if not cc or now - cc['t'] > 900: c['why'] = '還沒收到 1060 傳來的中央網址（1060 的 TikLive 要 V1.5.52 以上、而且有把這台設成幫手）'; return 15
+    us = list(cc['urls']); g = c.get('url')
+    if g in us: us = [g] if int(c.get('fails') or 0) < 3 else [g] + [u for u in us if u != g]
+    for u in us:
+        try:
+            r = _post(u, cc['key'], rep)
+            if isinstance(r, dict) and r.get('ok'): c.update(r=r, ok=time.time(), url=u, fails=0, why=''); return r.get('next_s') or 5
+            c['why'] = str((r or {}).get('message') or '中央不收')[:80]
+        except Exception as ex: c['why'] = f'連不到中央（{type(ex).__name__}）'
+    c['fails'] = int(c.get('fails') or 0) + 1
+    return 5 if c['fails'] < 6 else 30
+
+
+def resp(win):
+    """中央最近一次的回答. 超過 20 秒沒連上、或調度關著（只看）→ None＝照原本的方式跑."""
+    c = st(win).get('cli') or {}; r = c.get('r')
+    if not r or time.time() - float(c.get('ok') or 0) > DEAD or not r.get('enabled'): return None
+    return r
+
+
+def _mine(win, r):
+    A = r.get('actions') or {}
+    return [A[i] for i, (k, s) in (st(win).get('mine') or {}).items() if k == 'compute' and s in ('run', 'wait') and i in A]
+
+
+def cap(win):
+    """幫手：中央現在給 TikLive 多少 %（None＝中央沒在管，照原本的拉桿）. 1060 主程式鎖定最高，不受限."""
+    r = resp(win)
+    if not r or central_on(win): return None
+    g = [float(a.get('share') or 0) for a in _mine(win, r) if a.get('go')]; c = _n(r.get('cpu_share'), 1, 100, 100)
+    v = min(c, min(100.0, sum(g))) if g else c
+    return max(5, int(v)), f'🚦 調度中心現在給這台的 TikLive {int(v)}%'
+
+
+def paused(win):
+    """幫手：中央叫我先停（有人要整張顯示卡、或絕對優先）."""
+    r = resp(win)
+    if not r or central_on(win): return False
+    m = _mine(win, r)
+    return bool(m) and not any(a.get('go') for a in m)
+
+
+class _LII(ctypes.Structure):                                                   # 型別只在載入這個檔時建一次（V1.5.42 的教訓：不要每次呼叫都建）
+    _fields_ = [('cbSize', ctypes.c_uint), ('dwTime', ctypes.c_uint)]
+
+
+class _MEM(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_ulonglong) for n in ('total', 'free', 'used')]
+
+
+def idle_s():
+    """鍵盤滑鼠多久沒動（秒）；量不到回 None."""
+    if os.name != 'nt': return None
+    try:
+        x = _LII(); x.cbSize = ctypes.sizeof(_LII)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(x)): return None
+        return ((ctypes.windll.kernel32.GetTickCount() - x.dwTime) & 0xFFFFFFFF) / 1000.0
+    except Exception: return None
+
+
+def _vram(win):
+    """顯示記憶體 [用掉, 總共] GB（直接問驅動；10 秒問一次）."""
+    S = st(win); c = S.get('vram')
+    if c and time.time() - c[0] < 10: return c[1]
+    v = None
+    try:
+        d = (G(win).get('_NVML') or {}).get('dll')
+        if d is None: G(win)['_nvml_rows'](); d = (G(win).get('_NVML') or {}).get('dll')
+        if d is not None:
+            h = ctypes.c_void_p(); m = _MEM()
+            if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(0), ctypes.byref(h)) == 0 and d.nvmlDeviceGetMemoryInfo(h, ctypes.byref(m)) == 0 and m.total: v = [round(m.used / 2 ** 30, 1), round(m.total / 2 ** 30, 1)]
+    except Exception: v = None
+    S['vram'] = (time.time(), v); return v
+
+
+def my_sys(win):
+    w = real(win)
+    try: sm = (w.sysmon.data or {}) if getattr(w, 'sysmon', None) else {}
+    except Exception: sm = {}
+    g = [float(x.get('use') or 0) for x in (sm.get('gpus') or [])]
+    o = {'cpu': sm.get('cpu'), 'ram': sm.get('ram'), 'gpu': max(g) if g else None, 'disk': [{'n': str(k)[:1], 'busy': round(float(v))} for k, v in sorted((sm.get('disk_busy') or {}).items())][:12]}
+    v = _vram(w)
+    if v: o['vram'] = v
+    return o
+
+
+def my_report(win):
+    w = real(win); main = central_on(w)
+    o = {'v': 2, 'from': me(w), 'app': 'TikLive', 'ver': 'V' + str(G(w).get('APP_VERSION') or ''), 'sys': my_sys(w), 'actions': main_actions(w) if main else helper_actions(w)}
+    i = idle_s()
+    if i is not None: o['idle_s'] = round(i)
+    if not main:
+        try: u = w.__dict__.get('_hlp_u', {}).get('d') or {}; o['use'] = {'cpu': u.get('cpu'), 'gpu': u.get('gpu')}
+        except Exception: pass
+    return o
+
+
+def _act(i, lab, kind, state, prog=None, note=''):
+    o = {'id': i, 'label': lab, 'kind': kind, 'state': state}
+    if prog is not None and state == 'run': o['prog'] = round(max(0.0, min(100.0, float(prog))))
+    if note: o['note'] = note
+    return o
+
+
+def main_actions(w):
+    """1060 主程式在做什麼（全部鎖定最高，中央不會限制它；只是讓畫面看得到）. 只看記憶體裡的東西，不碰資料庫、不碰硬碟."""
+    out = []
+    try: n = len((w._live_now() or {}).get('live') or [])
+    except Exception: n = 0
+    out.append(_act('record', '錄影監控', 'cpu', 'run' if n else 'idle', note=f'{n} 場' if n else ''))
+    try: c = (w._yt_state() or {}).get('cur')
+    except Exception: c = None
+    out.append(_act('upload', '上傳 YouTube', 'cpu', 'run' if c else 'idle', prog=(100.0 * float(c.get('sent') or 0) / float(c['size'])) if c and c.get('size') else None))
+    try: q = G(w)['_merge_queue'](); a = bool(q.get('active')); nw = len(q.get('waiting') or [])
+    except Exception: a = False; nw = 0
+    out.append(_act('convert', '轉檔', 'cpu', 'run' if a else 'wait' if nw else 'idle', note=f'排隊 {nw}' if nw else ''))
+    try: L = w._stt_lanes() or {}; cur = [L[k] for k in ('fg', 'bg') if L.get(k)]
+    except Exception: cur = []
+    out.append(_act('stt', '轉字幕', 'compute', 'run' if cur else 'idle', prog=cur[0].get('pct') if cur else None))
+    try: b = bool((w._jh_S() or {}).get('busy'))
+    except Exception: b = False
+    out.append(_act('highlight', '精華', 'cpu', 'run' if b else 'idle'))
+    return out
+
+
+def _sing_busy(w):
+    try:
+        z = json.loads((w.SB_DIR.parent / 'TikLive' / 'singlab.json').read_text(encoding='utf-8'))
+        return bool(z.get('busy') and time.time() - float(z.get('t') or 0) < 40)
+    except Exception: return False
+
+
+def helper_actions(w):
+    """幫手在做什麼：照手上的工作（_hlp_j）歸成六種動作. 被中央叫停的，跑到一半的也報「在等」."""
+    K = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt'}; agg = {}
+    for x in list((w.__dict__.get('_hlp_j') or {}).values()):
+        s = x.get('st')
+        if s not in ('run', 'wait'): continue
+        a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None}); a[s] += 1
+        if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100)
+    if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None}
+    pz = paused(w); out = []
+    for i, lab in (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段')):
+        a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
+        if s == 'run' and pz: s = 'wait'
+        out.append(_act(i, lab, 'compute', s, prog=a['pct'], note=f"排隊 {a['wait']}" if a['wait'] and a['run'] else ''))
+    return out
+
+
+def info(win):
+    """TikLive 自己網頁上的「🚦 效能調度」（只能看）：中央在哪、這台連上了沒、中央現在給這台多少."""
+    w = real(win); S = st(w); c = S.get('cli') or {}; r = c.get('r') or {}; main = central_on(w); ok = time.time() - float(c.get('ok') or 0) < DEAD
+    us = urls(w) if main else list((S.get('cc') or {}).get('urls') or [])
+    o = {'ok': True, 'me': me(w), 'central': main, 'linked': ok, 'why': '' if ok else str(c.get('why') or '還沒開始'), 'enabled': bool(r.get('enabled')) if ok else None, 'urls': us,
+         'reserve_now': r.get('reserve_now') if ok else None, 'cpu_share': r.get('cpu_share') if ok else None, 'boost': r.get('boost') if ok else None, 'srv_err': S.get('srv_err') or ''}
+    if main: o['state'] = state(w)
+    else: o['mine'] = [{'id': i, 'kind': k, 'state': s, **((r.get('actions') or {}).get(i) or {})} for i, (k, s) in (S.get('mine') or {}).items()]
+    return o
+
+
+def log_line(win):
+    """LOG 匯出用的一行."""
+    w = real(win); S = st(w); c = S.get('cli') or {}; ok = time.time() - float(c.get('ok') or 0) < DEAD
+    s = f"🚦 調度：這台是 {me(w)}、" + ('中央' if central_on(w) else '客戶端') + f"、{'連著' if ok else '沒連上（' + str(c.get('why') or '') + '）'}"
+    if central_on(w):
+        A = calc(w, 5.0); H = hold(w)
+        s += f"；伺服器{'開著' if H.get('srv') else '沒開（' + str(S.get('srv_err') or '') + '）'}、https {'有' if S.get('ts_ok') else '沒有'}、調度{'開著' if A['on'] else '關著（只看）'}；最近 20 秒有回報：" + ('、'.join(f'{k[1]}@{k[0]}' for k in sorted({x[:2] for x in A['act']})) or '沒有')
+    return s

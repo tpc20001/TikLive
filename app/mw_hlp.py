@@ -1376,7 +1376,7 @@ class MainWindow:
         try:
             while not _app_closing() and self._hlp_base() and not self._hlp_role():
                 try:
-                    r = self._hlp_http('helper/peer', data={'st': self._hlp_peer_stat()}, timeout=6)
+                    r = self._hlp_http('helper/peer', data={'st': self._hlp_peer_stat(), 'sched': _side_module('sched').push(self)}, timeout=6)   # V1.5.52 🚦 順便告訴幫手中央在哪
                     try:                                                        # V1.4.30 3060 上按「退回 1060 做」的場次 → 這台自己做、不再送
                         for sid_ in (r or {}).get('back') or []: self._jh_S().setdefault('nohlp', set()).add(str(sid_))
                     except Exception: pass
@@ -1396,6 +1396,8 @@ class MainWindow:
         """幫手這邊：收 1060 的狀態，回使用者在這邊勾的分擔."""
         st = d.get('st') if isinstance(d.get('st'), dict) else {}
         self.__dict__['_hlp_peer'] = dict(st, rx=time.time())
+        try: _side_module('sched').pushed(self, d.get('sched'))                 # V1.5.52 🚦 中央的網址和金鑰（只放記憶體，不給網頁）
+        except Exception: pass
         B = self.__dict__.get('_hlp_back') or {}
         for k in [k for k, t in B.items() if time.time() - t > 86400]: B.pop(k, None)
         try: self._tailscale_refresh(); ts_ = self.tailscale_url()             # V1.5.48 告訴 1060 這台的 Tailscale 網址（要密碼才問得到）：帶去公司時它自己換過去
@@ -1424,7 +1426,9 @@ class MainWindow:
         P['ago'] = round(time.time() - float(P['rx'])) if P.get('rx') else None
         try: self._tailscale_refresh(); ts_ = self.tailscale_url()
         except Exception: ts_ = ''
-        return {'ok': True, 'peer': P, 'me': I, 'ts': ts_, 'awake': self._hlp_awake_line()}
+        try: sc_ = _side_module('sched').info(self)                             # V1.5.52 🚦
+        except Exception: sc_ = None
+        return {'ok': True, 'peer': P, 'me': I, 'ts': ts_, 'sched': sc_, 'awake': self._hlp_awake_line()}
 
     def _hlp_light_lines(self):
         """Qt 小視窗用：幾行字."""

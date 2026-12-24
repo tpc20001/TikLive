@@ -1067,6 +1067,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: _side_module('hlp2').tick(self)                                    # V1.5.46 🤝🤝 第二台幫手（4080）
         except Exception: pass
+        try: _side_module('sched').tick(self)                                   # V1.5.52 🚦 效能調度中心（1060 當中央；每台都回報）
+        except Exception: pass
         try: self._buddy_tick()                                                 # V1.4.05 幫手版跟 ComfyRemote 互相守護（buddy/1）
         except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG
@@ -1556,6 +1558,8 @@ try { NLConnect | Out-Null; Unset
                 try:                                                            # V1.5.51 第二台幫手做了什麼、為什麼沒做
                     H2_ = _side_module('hlp2').pub(self)
                     if H2_['url']: o.append(f"🤝 第二台幫手 {H2_['name']}：{'醒著' if H2_['awake'] else '連不到'}{'、在外面的網路' if H2_['far'] else ''}；" + '、'.join(f'{k}={v}' for k, v in H2_['stat'].items() if v not in (None, '')))
+                except Exception: pass
+                try: o.append(_side_module('sched').log_line(self))             # V1.5.52 🚦
                 except Exception: pass
                 o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、💬 {k_.get('talk', 0)}、🎞 {k_.get('combo', 0)}；字幕看過 {len(self._jh_load('tdone', {}))} 場；"
                          + f"👍 {fb_.get(1, 0)}、👎 {fb_.get(-1, 0)}；現在：{JS_.get('cur') or JS_.get('msg') or '—'}"

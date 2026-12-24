@@ -1,0 +1,111 @@
+"""🚦 調度 App 的畫面（V1.5.52）. 一頁、不放任何資料：資料都是登入後才去問 /api/sched/state."""
+
+PAGE = r'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b0f14">
+<title>效能調度</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+*{box-sizing:border-box}html,body{margin:0;background:#0b0f14;color:#e5e7eb;font:15px/1.35 system-ui,-apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 14px;background:#0b0f14ee;border-bottom:1px solid #1f2937;backdrop-filter:blur(6px)}
+header h1{margin:0;font-size:18px}.dot{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#9ca3af}.dot:before{content:"";width:9px;height:9px;border-radius:50%;background:#6b7280}
+.dot.ok:before{background:#22c55e}.dot.bad:before{background:#ef4444}.grow{flex:1}
+.pill{border:1px solid #374151;background:#111827;border-radius:999px;padding:5px 12px;font-size:13px}.pill.on{background:#14532d;border-color:#22c55e}.pill:disabled{opacity:.5;cursor:default}
+#bst{display:flex;gap:8px;align-items:center;background:#422006;border:1px solid #f59e0b;border-radius:999px;padding:3px 6px 3px 12px;font-size:13px}#bst:empty{display:none}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;padding:12px 14px;align-items:start}
+.mc{border:1.5px solid var(--c);border-radius:14px;background:color-mix(in srgb,var(--c) 6%,#0f141b);overflow:hidden}.mc.off{opacity:.62}
+.mc h2{margin:0;display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:19px;background:color-mix(in srgb,var(--c) 20%,transparent)}
+.mc h2 small{font-size:12.5px;font-weight:400;color:#cbd5e1}.bd{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;font-weight:800;font-size:16px}
+.rs{margin-left:auto;border:1px solid #475569;background:#0b0f14aa;border-radius:8px;padding:3px 8px;font-size:12.5px}
+.mts{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;padding:9px 12px 4px}
+.mt{position:relative;border-radius:8px;background:#1f2937;overflow:hidden;padding:4px 6px;min-height:40px}.mt i{position:absolute;inset:0 auto 0 0;background:#2563eb55}
+.mt.o i{background:#f59e0b77}.mt.r i{background:#ef444488}.mt b,.mt span{position:relative;display:block}.mt b{font-size:11px;font-weight:500;color:#9ca3af}.mt span{font-size:14px;font-weight:700}
+.mt.o span{color:#fbbf24}.mt.r span{color:#fca5a5}[data-dk]{cursor:pointer}
+.dks{display:flex;flex-wrap:wrap;gap:6px;padding:2px 12px 6px;font-size:12px;color:#9ca3af}.dks .o{color:#fbbf24}.dks .r{color:#fca5a5}
+.ap{border-top:1px solid #1f2937;padding:8px 12px 10px}.ap.off{opacity:.5}.ap h3{margin:0 0 6px;font-size:14.5px;display:flex;align-items:center;gap:6px}
+.ap h3 small{font-size:11.5px;color:#9ca3af;font-weight:400}.bz{margin-left:auto;display:inline-flex;align-items:center;gap:3px;border:1px solid #374151;border-radius:8px;padding:1px 7px;font-size:13px}
+.bz:has(input:checked){background:#422006;border-color:#f59e0b}.lk{margin-left:auto;font-size:12px;color:#86efac}
+.ts{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px}
+.tl{border:1px solid #263041;border-radius:10px;background:#111827;padding:6px 7px;min-height:66px;display:flex;flex-direction:column;gap:2px}
+.tl.idle{opacity:.55}.tl.run{border-color:#22c55e;background:#0f2417}.tl.wait{border-color:#f59e0b;background:#261c08}.tl.hold{border-style:dashed}
+.t1{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t2{font-size:12px;color:#cbd5e1;min-height:16px;display:flex;gap:4px;justify-content:space-between}
+.t2 em{font-style:normal;font-weight:700;color:#93c5fd}.t3{margin-top:auto;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#9ca3af}.t3 u{text-decoration:none}
+.tg{border:0;border-radius:6px;padding:1px 9px;font-size:12px;font-weight:700;color:#0b0f14}.tg.t3{background:#fca5a5}.tg.t2{background:#fde68a}.tg.t1{background:#a5b4fc}.tg.lk{background:none;color:#86efac;padding:0}.tg:disabled{cursor:default}
+.none{padding:10px 12px;color:#6b7280;font-size:13px;border-top:1px solid #1f2937}
+footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 14px 22px;color:#6b7280;font-size:12.5px}
+#login,#pop{position:fixed;inset:0;z-index:20;display:none;place-items:center;background:#000a;padding:16px}#login.on,#pop.on{display:grid}
+.box{width:min(420px,100%);background:#111827;border:1px solid #374151;border-radius:14px;padding:16px;display:grid;gap:10px}.box h2{margin:0;font-size:17px}.box p{margin:0;color:#9ca3af;font-size:13px}
+.box input,.box select{width:100%;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px 10px}.box label{display:grid;gap:4px;font-size:13px;color:#cbd5e1}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.box code{display:block;word-break:break-all;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px;font-size:12.5px;user-select:all}
+.err{color:#fca5a5;font-size:13px;min-height:18px}
+body.gd{font-size:13px}body.gd .tl.idle,body.gd .ap.off,body.gd .mc.off .ap{display:none}body.gd .mc h2{font-size:15px;padding:6px 9px}body.gd .bd{width:21px;height:21px;font-size:13px}body.gd .mt{min-height:32px}body.gd .tl{min-height:50px}body.gd header h1{font-size:15px}body.gd footer,body.gd .rs,body.gd #sw,body.gd .bz{display:none}body.gd main{padding:8px;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}body.gd .ts{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
+@media(max-width:640px){main{grid-template-columns:1fr;padding:10px}.mts{grid-template-columns:repeat(5,1fr)}}
+</style></head><body class="__GD__">
+<header><h1>🚦 效能調度</h1><span id="st" class="dot">連線中…</span><span id="bst"></span><span class="grow"></span><button id="sw" class="pill" hidden></button></header>
+<main id="grid"></main>
+<footer><button class="pill" data-f="key">🔑 給其他軟體的金鑰</button><button class="pill" data-f="out">登出</button><span id="ft"></span></footer>
+<div id="login"><form class="box" id="lf"><h2>🚦 效能調度</h2><p>用 1060 的 TikLive 網頁密碼登入。</p><input id="pw" type="password" autocomplete="current-password" placeholder="TikLive 網頁密碼"><div class="err" id="le"></div><button class="pill on">登入</button></form></div>
+<div id="pop"></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),E=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+const COL={"1060":"#22c55e","3060":"#f97316","4080":"#8b5cf6"},TN={3:"高",2:"中",1:"低"},ORD=["TikLive","SortCut","ComfyRemote","FusionStitch"];
+let S=null,live=false,dk={},busy=false,skew=0;
+async function api(p,body){const o={credentials:"same-origin",cache:"no-store"};if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-Sched":"1"};o.body=JSON.stringify(body);}
+  const r=await fetch(p,o);let j=null;try{j=await r.json();}catch(e){}if(r.status===401&&p!=="api/sched/login"){$("#login").classList.add("on");}return j||{ok:false,message:"沒有回應（"+r.status+"）"};}
+function dur(s){s=Math.round(s);if(s<90)return s+" 秒";if(s<5400)return Math.round(s/60)+" 分";return (Math.round(s/360)/10)+" 小時";}
+function lv(v){return v==null?"":v>=95?"r":v>=90?"o":"";}
+function mt(k,v,t){return `<div class="mt ${lv(v)}" title="${E(t||"")}"><i style="width:${v==null?0:Math.max(0,Math.min(100,v))}%"></i><b>${k}</b><span>${v==null?"—":Math.round(v)+"%"}</span></div>`;}
+function tile(a,x){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
+  const sub=!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||"排隊等"):"";
+  const sh=S.enabled&&x.kind==="compute"&&(run||wait)&&!x.lock&&x.share!=null&&x.go?`<em>${x.share}%</em>`:"";
+  return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>
+  <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-tr="${E(a.app)}/${E(x.id)}" data-v="${x.tier}" ${S.can?"":"disabled"} title="順位：點一下換">${TN[x.tier]||"中"}</button>`}</div></div>`;}
+function appB(m,a){const b=S.boost&&S.boost.app===a.app,lock=a.actions.some(x=>x.lock);
+  return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x)).join("")}</div></div>`;}
+function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.length?Math.max(...D.map(d=>d.busy)):null,vr=sy.vram;
+  const who=!on?"沒有回報":M.active?"有人用":(M.idle_s!=null?"沒人用 "+dur(M.idle_s):"沒人用");
+  const A=(M.apps||[]).slice().sort((p,q)=>((p.from!==m)-(q.from!==m))||((ORD.indexOf(p.app)+99)%99-(ORD.indexOf(q.app)+99)%99)||(p.app<q.app?-1:1));
+  return `<section class="mc${on?"":" off"}" style="--c:${COL[m]||"#64748b"}"><h2><span class="bd">${E(m[0])}</span>${E(m)}<small>${who}</small><button class="rs" data-rs="${E(m)}" ${S.can?"":"disabled"}>留給我 ${M.reserve_now}%</button></h2>
+  <div class="mts">${mt("CPU",sy.cpu)}${mt("顯示卡",sy.gpu)}${mt("顯存",vr?vr[0]/vr[1]*100:null,vr?vr[0]+" / "+vr[1]+" GB":"")}${mt("記憶體",sy.ram)}<div data-dk="${E(m)}" title="點一下看每一顆">${mt("硬碟",dm)}</div></div>
+  ${dk[m]&&D.length?`<div class="dks">${D.map(d=>`<span class="${lv(d.busy)}">${E(d.n)} 槽 ${d.busy}%</span>`).join("")}${vr?`<span>顯存 ${vr[0]} / ${vr[1]} GB</span>`:""}</div>`:""}
+  ${A.length?A.map(a=>appB(m,a)).join(""):'<div class="none">這台還沒有軟體回報</div>'}</section>`;}
+function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now()/1000+skew)):0;
+  $("#st").className="dot "+(live?"ok":"bad");$("#st").textContent=live?(S.enabled?"調度中":"只看，不控制"):"連不到中央";
+  $("#bst").innerHTML=b&&left>0?`⚡ 絕對優先：${E(b.app)}${b.action?"／"+E(b.action):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
+  const sw=$("#sw");sw.hidden=!S.can;sw.className="pill"+(S.enabled?" on":"");sw.textContent=S.enabled?"調度：開著":"調度：關著（只看）";
+  const ms=Object.keys(S.machines).sort((a,b)=>(["1060","3060","4080"].indexOf(a)+9)%9-(["1060","3060","4080"].indexOf(b)+9)%9||(a<b?-1:1));
+  $("#grid").innerHTML=ms.map(m=>mach(m,S.machines[m])).join("");
+  $("#ft").textContent="中央在 "+S.me+" 的 TikLive V"+S.ver;}
+async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}}
+function pop(html){const p=$("#pop");p.innerHTML=`<div class="box">${html}</div>`;p.classList.add("on");}
+function shut(){$("#pop").classList.remove("on");$("#pop").innerHTML="";load();}
+async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有改成</h2><p>${E(r.message||"")}</p><button class="pill" data-x="1">好</button>`);return false;}await load();return true;}
+document.addEventListener("click",async e=>{const t=e.target.closest("button,[data-dk]");if(!t)return;
+  if(t.dataset.x){shut();return;}
+  if(t.dataset.dk){dk[t.dataset.dk]=!dk[t.dataset.dk];draw();return;}
+  if(t.dataset.tr){const n=+t.dataset.v>1?+t.dataset.v-1:3;await act("api/sched/set",{tiers:{[t.dataset.tr]:n}});return;}
+  if(t.dataset.bx){const b=S.boost;if(t.dataset.bx==="off")await act("api/sched/boost",{off:true});else if(b)await act("api/sched/boost",{app:b.app,action:b.action,minutes:Math.ceil(Math.max(0,b.until-(Date.now()/1000+skew))/60)+30});return;}
+  if(t.dataset.rs){const m=t.dataset.rs,c=(S.settings.machines||{})[m]||{reserve_active:20,reserve_idle:5,idle_after_min:10};
+    pop(`<h2>${E(m)}：留多少給我</h2><p>留下來的不會被背景工作用掉。沒人用的時候可以少留，但要夠遠端連回來。</p><div class="row"><label>有人用時留 %<input id="r1" type="number" min="0" max="90" value="${c.reserve_active}"></label><label>沒人用時留 %<input id="r2" type="number" min="0" max="90" value="${c.reserve_idle}"></label></div><label>鍵盤滑鼠幾分鐘沒動，算沒人用<input id="r3" type="number" min="1" max="240" value="${c.idle_after_min}"></label><div class="row"><button class="pill on" data-sv="${E(m)}">儲存</button><button class="pill" data-x="1">取消</button></div>`);return;}
+  if(t.dataset.sv){const ok=await act("api/sched/set",{machines:{[t.dataset.sv]:{reserve_active:+$("#r1").value,reserve_idle:+$("#r2").value,idle_after_min:+$("#r3").value}}});if(ok)shut();return;}
+  if(t.id==="sw"){pop(S.enabled?`<h2>把調度關掉？</h2><p>關掉以後只是看，每套軟體照自己原本的方式跑。</p><div class="row"><button class="pill on" data-en="0">關掉</button><button class="pill" data-x="1">取消</button></div>`:`<h2>把調度打開？</h2><p>打開以後，有接上的軟體會照這裡分的份量跑。還沒接上的軟體不受影響，所以最好等要一起管的軟體都接上再開。</p><div class="row"><button class="pill on" data-en="1">打開</button><button class="pill" data-x="1">取消</button></div>`);return;}
+  if(t.dataset.en){const ok=await act("api/sched/set",{enabled:t.dataset.en==="1"});if(ok)shut();return;}
+  if(t.dataset.bm){const ok=await act("api/sched/boost",{app:t.dataset.app,minutes:+t.dataset.bm});if(ok)shut();return;}
+  if(t.dataset.f==="out"){await api("api/sched/logout",{});S=null;$("#grid").innerHTML="";$("#login").classList.add("on");return;}
+  if(t.dataset.f==="key"){const r=await api("api/sched/key");if(!r.ok)return;
+    pop(`<h2>🔑 給其他軟體的金鑰</h2><p>SortCut、ComfyRemote、FusionStitch 各貼一次。有這把只能回報和看，不能改設定。不要貼到聊天或試算表。</p><label>中央網址（挑那台連得到的）<code>${(r.urls||[]).map(E).join("<br>")||"（還沒有）"}</code></label><label>金鑰<code id="kv">${E(r.key)}</code></label><div class="row"><button class="pill on" data-cp="1">複製金鑰</button><button class="pill" data-nk="1">換一把新的</button><button class="pill" data-x="1">關閉</button></div><div class="err" id="ke"></div>`);return;}
+  if(t.dataset.cp){try{await navigator.clipboard.writeText($("#kv").textContent);$("#ke").textContent="✔ 複製了";}catch(x){$("#ke").textContent="複製不了，請長按金鑰自己複製";}return;}
+  if(t.dataset.nk){if(t.dataset.nk==="2"){const r=await api("api/sched/key",{renew:true});if(r.ok){$("#kv").textContent=r.key;$("#ke").textContent="✔ 換好了：其他軟體要重貼；TikLive 的幫手會自己更新";t.dataset.nk="1";t.textContent="換一把新的";}}else{t.dataset.nk="2";t.textContent="確定要換（舊的作廢）";}return;}
+});
+document.addEventListener("change",async e=>{const t=e.target;if(!t.dataset||!t.dataset.bz)return;
+  if(!t.checked){await act("api/sched/boost",{off:true});return;}
+  t.checked=false;pop(`<h2>⚡ 絕對優先：${E(t.dataset.bz)}</h2><p>它有工作的時候，同一台的其他背景工作先讓它。時間到自動取消。1060 的錄影不受影響。</p><div class="row">${[[30,"30 分"],[60,"1 小時"],[120,"2 小時"]].map(v=>`<button class="pill${v[0]===60?" on":""}" data-bm="${v[0]}" data-app="${E(t.dataset.bz)}">${v[1]}</button>`).join("")}</div><button class="pill" data-x="1">取消</button>`);});
+$("#lf").addEventListener("submit",async e=>{e.preventDefault();$("#le").textContent="";const r=await api("api/sched/login",{pw:$("#pw").value});if(r.ok){$("#pw").value="";$("#login").classList.remove("on");load();}else $("#le").textContent=r.message||"登入不了";});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)load();});
+setInterval(load,3000);setInterval(()=>{if(S&&S.boost)draw();},20000);load();
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script></body></html>'''
+
+
+def page(win, q):
+    return PAGE.replace('__GD__', 'gd' if str((q or {}).get('griddeck') or '') == '1' else '')
