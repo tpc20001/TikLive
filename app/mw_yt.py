@@ -115,6 +115,8 @@ class MainWindow:
 
     def _yt_blk_check(self, force):
         """7 天一次：所有傳好的影片問 YouTube 一次（每 50 部 1 點額度），被封鎖的記下來；解除了的拿掉."""
+        try: yc_ = _side_module('ytcut'); yc_.daily(self); yc_.retry(self)        # V1.5.54 ✂ 一天比一次 YouTube 影片的長度（變短＝被剪過）
+        except Exception: pass
         B = self._yt_blk()
         if not force and time.time() - float(B.get('t') or 0) < 7 * 86400:
             try: self._yt_blk_re(B)                                             # V1.5.10 按過「處理好了」的：90 分鐘後自己再問一次
@@ -129,7 +131,10 @@ class MainWindow:
             try:
                 c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status,contentDetails&id={','.join(vids[i:i + 50])}", headers={'Authorization': 'Bearer ' + acc})
                 if c != 200: continue
-                for v in json.loads(b.decode('utf-8')).get('items') or []:
+                vs_ = json.loads(b.decode('utf-8')).get('items') or []
+                try: _side_module('ytcut').seen(self, vs_)                       # V1.5.54 ✂
+                except Exception: pass
+                for v in vs_:
                     ok_n += 1; w_ = self._yt_blk_why(v)
                     if w_: new[v['id']] = dict((B['v'].get(v['id']) or {}), sid=sidof.get(v['id'], 0), why=w_, t=(B['v'].get(v['id']) or {}).get('t') or round(time.time()))
             except Exception: continue
@@ -149,6 +154,8 @@ class MainWindow:
         c, h, b = self._yt_http('GET', Ap + f"/youtube/v3/videos?part=status,contentDetails&id={','.join(due)}", headers={'Authorization': 'Bearer ' + acc})
         if c != 200: return
         got = {v['id']: v for v in json.loads(b.decode('utf-8')).get('items') or []}
+        try: _side_module('ytcut').seen(self, list(got.values()))               # V1.5.54 ✂ 你按「處理好了」的那幾部：順便看有沒有被剪短
+        except Exception: pass
         B = self._yt_blk(); fix = 0
         for k in due:
             x = B['v'].get(k)
@@ -788,6 +795,9 @@ class MainWindow:
         it.pop('chk_bad', None)
         try: x = (json.loads(b.decode('utf-8')).get('items') or [None])[0]
         except Exception: x = None
+        if x and it.get('state') == 'ready' and not it.get('ydur'):             # V1.5.54 ✂ 記下這部在 YouTube 上多長（之後變短＝被剪過）
+            try: it['ydur'] = _side_module('ytcut').iso(x['contentDetails']['duration']) or None
+            except Exception: pass
         if not x:                                                               # V1.2.65 LOG 11/28：同一個檔 1 小時內「找不到 → 從頭傳」4 次（一次 1～2 GB）
             now_ = time.time(); nf_ = float(it.get('nf_t') or 0)
             if not nf_: it['nf_t'] = now_; return                                # 剛傳完 YouTube 有時候一下子還查不到：先等，30 分鐘內一直找不到才算
@@ -1658,6 +1668,8 @@ class MainWindow:
         for y in L:
             if y[0] <= float(live_sec) + 1: pick = y
         t = max(0, int(float(live_sec) - pick[0]))
+        try: t = _side_module('ytcut').adj(self, pick[1], t)                    # V1.5.54 ✂ 這部在 YouTube 上被剪過 → 扣掉前面剪掉的秒數
+        except Exception: pass
         return pick[1] + ('?t=' + str(t) if t else '')
 
     def _yt_retry(self):

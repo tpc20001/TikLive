@@ -236,6 +236,14 @@ def _yt_tool(win, x, old=False):
     raise RuntimeError('YouTube 下載工具沒裝好')
 
 
+def _why(t):
+    """yt-dlp 的錯誤訊息 → 白話的原因."""
+    for pat, w in ((r'Sign in to confirm|not a bot|HTTP Error 403', '被 YouTube 擋下來'), (r'Private video|Video unavailable|has been removed|not available|does not exist', '影片不見了'), (r'HTTP Error 429|Too Many Requests', '太頻繁被限速'),
+                   (r'timed out|Temporary failure|getaddrinfo|Connection|urlopen|Unable to download', '網路不通'), (r'No space|disk full', '硬碟滿了'), (r'ffmpeg|Postprocess|merg', '合併檔案失敗')):
+        if re.search(pat, str(t), re.I): return w
+    return '其他'
+
+
 def _kill(p):
     """yt-dlp.exe 會自己再開一個小孩：只關它自己這一串（用編號，不用名字）."""
     try:
@@ -265,7 +273,8 @@ def _yt_get(win, jid, x, vid, ff, rate, tool):
         if p.poll() is None: _kill(p)
     f = D / f'{jid}.yt.mp4'
     if x.get('cancel'): raise RuntimeError('取消了')
-    if rc != 0 or not f.exists() or f.stat().st_size < 10000: raise RuntimeError('YouTube 沒下載成功：' + next((t for t in reversed(tail) if 'ERROR' in t), tail[-1] if tail else '')[:130])
+    if rc != 0 or not f.exists() or f.stat().st_size < 10000:
+        er = next((t for t in reversed(tail) if 'ERROR' in t), tail[-1] if tail else ''); raise RuntimeError(f'YouTube 沒下載成功（{_why(er)}）：' + er[:110])
     return f
 
 
@@ -312,6 +321,8 @@ def yt_one(h, w, sid, u, yr):
 def _yt_bad(h, sid, u):
     """這場沒成功：隔一天再試；連續 4 場 → 全部休息 2 小時（YouTube 擋下載、網路壞掉）."""
     S = h.__dict__['_hlp_s']; S.setdefault('yt_fl', {})[sid] = time.time(); S['yt_bad'] = int(S.get('yt_bad') or 0) + 1
+    m = re.search(r'沒下載成功（(.+?)）', str(S.get('last_err') or '')); cat = m.group(1) if m else '其他'; E = S.setdefault('yt_err', {}); E[cat] = E.get(cat, 0) + 1
+    if cat == '影片不見了': S['yt_fl'][sid] = time.time() + 6 * 86400       # 影片不見了／變私人：一個星期後才再試
     h._jh_log(f"@{u} #{sid} ▶ 3060 看 YouTube 沒成功：{S.get('last_err') or ''}")
     if S['yt_bad'] >= 4: S['yt_bad'] = 0; S['yt_fl'].clear(); S['yt_off'] = time.time() + 7200; h._jh_log('▶ 3060 連續 4 場讀不到 YouTube → 休息 2 小時再試')
     return False
@@ -397,7 +408,7 @@ def pub(win):
     i = q[1] if q and time.time() - q[0] < 180 else None
     return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'yt': c.get('yt', True), 'mode': c.get('mode') or 'yt', 'yr': c.get('yr', 0), 'far': P(win).far() if d else False, 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
             'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'ver': (i or {}).get('ver', ''), 'ai': (i or {}).get('ai') or {}, 'jobs': (i or {}).get('jobs') or [],
-            'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': '；'.join((S.get('cur2') or {}).values()), 'stat': {k: S.get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_why', 'stt_why', 'yt_off', 'done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
+            'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': '；'.join((S.get('cur2') or {}).values()), 'stat': {k: S.get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_why', 'yt_err', 'stt_why', 'yt_off', 'done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
 
 
 def test(win):

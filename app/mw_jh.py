@@ -1503,6 +1503,14 @@ class MainWindow:
         self.__dict__['_jh_ai_rt'] = time.time()
         threading.Thread(target=run, name='TikLiveAiLearn', daemon=True).start()
 
+    def _jh_ytp(self):
+        """V1.5.54 ▶ YouTube 舊場次做到哪（這次開 TikLive 以來）：3060 那條、第二台幫手那條."""
+        try:
+            S1 = self.__dict__.get('_hlp_s') or {}; H2 = _side_module('hlp2').pub(self); T = H2.get('stat') or {}
+            return {'a': {'done': int(S1.get('yt_done') or 0), 'seg': int(S1.get('yt_seg') or 0), 'q': S1.get('ai_ytq'), 'err': S1.get('yt_err') or {}},
+                    'b': {'name': H2.get('name'), 'done': int(T.get('yt_done') or 0), 'seg': int(T.get('yt_seg') or 0), 'q': T.get('ytq'), 'why': T.get('yt_why') or '', 'err': T.get('yt_err') or {}} if H2.get('url') else None}
+        except Exception: return None
+
     def _jh_ai_stat(self):
         I = self._jh_load('items', {}); D = [x for x in I.values() if x.get('k') == 'dance']
         A = [x for x in D if x.get('ai')]; M = self._jh_ai_model(); c = self._jh_cfg()
@@ -1510,7 +1518,7 @@ class MainWindow:
         except Exception: na = 0
         return {'sessions': na, 'items': len(D), 'judged': len(A), 'hidden': sum(1 for x in D if x.get('hid') == 5), 'seated': sum(1 for x in D if x.get('hid') == 7),
                 'learn': (M.get('n') or [0, 0]), 'acc': M.get('acc'), 'on': c.get('ai', True) is not False, 'mode': c.get('ai_mode', 'mark'), 'thr': float(c.get('ai_thr') or 0.4),
-                'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_wait': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test_wait')),
+                'ytp': self._jh_ytp(), 'yt': c.get('ai_yt', True) is not False, 'lane': (self.__dict__.get('_hlp_s') or {}).get('ai_cur', ''), 'test': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test')), 'test_wait': bool((self.__dict__.get('_hlp_s') or {}).get('ai_test_wait')),
                 'ytdlp': (lambda y_, st_: {'ready': bool(y_[0] and y_[1]), 'yt': bool(y_[0]), 'deno': bool(y_[1]), 'inst': st_.get('inst') or '', 'msg': st_.get('inst_msg') or '', 'pct': st_.get('inst_pct'), 'lab': st_.get('inst_lab') or ''})(self._ytdlp_paths(), self._ytdlp_state()), 'test_res': (self.__dict__.get('_hlp_s') or {}).get('ai_test_res', ''), 'ytq': int((self.__dict__.get('_hlp_s') or {}).get('ai_ytq') or 0)}
 
     def _jh_feat_ready(self, sid):
@@ -1581,12 +1589,7 @@ class MainWindow:
         info = self._hlp_ping(fresh=True)
         if not info: return {'ok': False, 'message': '3060 沒醒（先按 ⏰ 喚醒）'}
         if not (info.get('ai') or {}).get('ok'): return {'ok': False, 'message': '3060 還沒裝好 AI 判斷元件（在 3060 的幫手畫面按「⬇ 安裝」）'}
-        y, dn = self._ytdlp_paths()
-        if not (y and dn):                                                      # V1.4.41 直接問要不要裝（之前叫使用者去找按鈕，手機版沒有那顆）
-            st_ = self._ytdlp_state()
-            if st_.get('inst') == 'running': return {'ok': False, 'message': f"正在下載剪輯工具（yt-dlp＋Deno）：{st_.get('inst_msg') or ''}，好了再按一次"}
-            fl_ = f"（上次沒裝成：{str(st_.get('inst_msg') or '')[2:80]}）" if st_.get('inst') == 'fail' else ''
-            return {'ok': False, 'need_ytdlp': True, 'message': f'要先在 1060 下載 YouTube 工具（yt-dlp＋Deno，約 60 MB，從官方 GitHub）{fl_}'}
+        # V1.5.54 幫手自己下載 YouTube（V1.5.51 起），1060 不用先裝下載工具
         L = sorted(self._yt_linkmap().keys(), reverse=True)[:max(1, min(10, int(n or 3)))]
         if not L: return {'ok': False, 'message': '還沒有上傳好的 YouTube 場次'}
         S['ai_test'] = True
