@@ -35,7 +35,8 @@ class MainWindow:
             try:                                                                # V1.5.53 隔離區該自動刪、卻超過 2 天沒刪（12/19～12/24 卡了 5 天、堆到 1.3 TB 沒人知道）→ 提醒
                 tot_ = sum(hold.values())
                 if old_ and now - old_ > 2 * 86400 and tot_ > 50e9:
-                    m_ = f'隔離區最舊的檔已經放了 {(now - old_) / 86400:.1f} 天、共 {tot_ / 1e9:.0f} GB 還沒自動刪（正常一天內會刪）'
+                    kp_ = self.__dict__.get('_dkf_keep') or (0, 0, 0)
+                    m_ = f'隔離區最舊的檔已經放了 {(now - old_) / 86400:.1f} 天、共 {tot_ / 1e9:.0f} GB 還沒自動刪（正常一天內會刪）' + (f'；另外有 {kp_[0]} 個是版權被擋、原檔故意留著的（{kp_[1] / 1e9:.0f} GB），不算在內' if kp_[0] else '')
                     self._anom('hold_stuck', 'warn', '隔離區超過 2 天沒清', m_, '到「YouTube 上傳」頁看隔離區；或把 LOG 給 Claude 看是被什麼擋住')
                     if self.__dict__.get('_hold_warn_d') != datetime.now().strftime('%Y-%m-%d'): self.__dict__['_hold_warn_d'] = datetime.now().strftime('%Y-%m-%d'); self._wd_log('⚠ ' + m_)
             except Exception: pass
@@ -48,10 +49,15 @@ class MainWindow:
         try:
             if not self.cfg('yt.hold_auto'): return hold, old
             with _YTH_LOCK: HL = list(self._yt_hold_load()['items'])
+            try: BS = {int(v.get('sid') or 0) for v in (self._yt_blk().get('v') or {}).values()} - {0}   # V1.5.61 被版權擋下來的影片：原檔是故意留著的（YouTube 上看不到，原檔是唯一一份），不會自己消失
+            except Exception: BS = set()
+            kn = kb = 0
             for x in HL:
+                if int(x.get('sid') or 0) in BS: kn += 1; kb += int(x.get('size') or 0); continue           # 不算「等著刪」（不能當成會空出來的空間），也不算「卡住」
                 d_ = str(x.get('dst') or '')[:2].upper(); hold[d_] = hold.get(d_, 0) + int(x.get('size') or 0)
                 t_ = float(x.get('t') or 0)
                 if t_ and (old is None or t_ < old): old = t_
+            self.__dict__['_dkf_keep'] = (kn, kb, len(HL) - kn)
         except Exception: pass
         return hold, old
 

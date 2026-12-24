@@ -617,7 +617,7 @@ def a_done(win): return win._jh_load('sg2done', {})
 
 def auto_cands(win, fresh=False):
     """[(sid, u, 'lo'／'yt', 下播時間)]；90 秒算一次."""
-    s = L(win); c = s.get('acand')
+    s = L(win); c = s.get('acand'); A_VER[0] = str(G(win).get('APP_VERSION') or '')
     if c and not fresh and time.time() - c[0] < 90: D = a_done(win); return [x for x in c[1] if not a_skip(D.get(str(x[0])))]
     U = sorted(win._sg2_users() - win._jh_pz()); out = []; yt = {}
     if U:
@@ -639,7 +639,17 @@ def auto_cands(win, fresh=False):
     s['acand'] = (time.time(), out); return out
 
 
-def a_skip(d): return bool(d) and (d.get('st') in ('cut', 'done', 'none') or int(d.get('try') or 0) >= 3 or time.time() < float(d.get('nx') or 0))
+A_BUG = ('TypeError', 'AttributeError', 'KeyError', 'NameError', 'IndexError', 'ZeroDivisionError', 'UnboundLocalError')   # 這種是程式自己的錯，不是那場影片的問題
+A_VER = ['']                                                                    # 現在的程式版本（auto_cands／auto_finish 會填）
+
+
+def a_skip(d):
+    if not d: return False
+    if d.get('st') in ('cut', 'done', 'none') or time.time() < float(d.get('nx') or 0): return True
+    if int(d.get('try') or 0) < 3: return False
+    # V1.5.61 試了 3 次都不行就不再試——除非那 3 次是「程式自己出錯」，而且程式後來更新過、也隔了一天：再給一次機會（一個版本最多一次）
+    # LOG 12/24：#9416、#9384 連三次 TypeError，同一個錯兩小時後修掉了（#9317 第三次就成功），那兩場卻永遠不會再聽
+    return not (d.get('st') == 'err' and A_VER[0] and str(d.get('ver') or '') != A_VER[0] and time.time() - float(d.get('t') or 0) > 86400 and any(b in str(d.get('err') or '') for b in A_BUG))
 
 
 def a_mark(win, sid, **k):
@@ -679,7 +689,7 @@ def auto_finish(win, j, d):
         return
     n0 = int((a_done(win).get(str(sid)) or {}).get('try') or 0)
     if not d.get('ok'):
-        er = str(d.get('err') or '')[:160]; a_mark(win, sid, st='err', u=u, err=er, nx=time.time() + 1800 * (n0 + 1)); a_done(win)[str(sid)]['try'] = n0 + 1; win._jh_save('sg2done')
+        er = str(d.get('err') or '')[:160]; a_mark(win, sid, st='err', u=u, err=er, nx=time.time() + 1800 * min(4, n0 + 1), ver=str(G(win).get('APP_VERSION') or '')); a_done(win)[str(sid)]['try'] = n0 + 1; win._jh_save('sg2done')   # V1.5.61 記下是哪一版失敗的
         if j.get('src') == 'yt':                                                   # YouTube 連續失敗 3 場 → 先停 6 小時，不要一直撞
             s['ytbad'] = s.get('ytbad', 0) + 1
             if s['ytbad'] >= 3: s['yt_off'] = time.time() + 6 * 3600; s['ytbad'] = 0; s.pop('acand', None)

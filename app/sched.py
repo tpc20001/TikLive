@@ -932,7 +932,7 @@ def log_line(win):
             now = time.time()
             with S['lk']: R = {k: v for k, v in S['rep'].items() if now - v['t'] < DEAD}
             old = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if v.get('obey') is False); noui = sorted(f'{k[1]}@{k[0]}' for k, v in R.items() if int(v.get('ui') or 0) < SPEC)
-            s += f"；還沒照中央：{'、'.join(old) or '沒有'}；舊畫面還在：{'、'.join(noui) or '沒有'}；公版畫面開過 {int(S.get('n_view') or 0)} 次、金鑰不對 {int(S.get('n_401') or 0)} 次、太頻繁擋掉 {int(S.get('n_drop') or 0)} 次"
+            s += (f"；還沒照中央：{'、'.join(old) or '沒有'}" if A['on'] else '') + f"；舊畫面還在：{'、'.join(noui) or '沒有'}；公版畫面開過 {int(S.get('n_view') or 0)} 次、沒登入或金鑰不對 {int(S.get('n_401') or 0)} 次、太頻繁擋掉 {int(S.get('n_drop') or 0)} 次"
             hn = [f"{m} {'連上了' if v['ok'] else '沒連上（' + v['why'] + '）'}" for m, v in sorted((S.get('hnote') or {}).items()) if now - v['t'] < 300]
             s += f"；幫手自己說：{'、'.join(hn) or '還沒收到（幫手要 V1.5.58 以上才會說）'}"
             b = A.get('boost')
