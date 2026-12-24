@@ -76,7 +76,7 @@ class P:
         return r
 
     def _hlp_peer_stat(self):
-        r = type(self.__dict__['_w'])._hlp_peer_stat(self); return r
+        r = type(self.__dict__['_w'])._hlp_peer_stat(self); r['oth'] = first(self.__dict__['_w']); return r
 
     def _hlp_stt_lane(self):                                                    # 字幕：一次一場（排隊 6 場以上才幫，跟 3060 一樣）
         nd = [0]
@@ -183,13 +183,33 @@ def cfg_set(win, d, own=False):
     return {'ok': True, 'message': '第二台幫手存好了' + ('，一分鐘內開始分工作' if h.get('url') and h.get('on', True) else '')}
 
 
+def _jb(i): return [{k: x.get(k) for k in ('st', 'k', 'pct', 'sec', 'label', 'gb', 'min')} for x in ((i or {}).get('jobs') or [])[:6]]
+
+
+def _use(i): u = (i or {}).get('use') or {}; return {k: u.get(k) for k in ('cpu_all', 'ram_all', 'gpu_all')}
+
+
+def first(win):
+    """第一台（3060）給第二台的畫面看；沒有網址、密碼."""
+    q = win.__dict__.get('_hlp_pc'); i = q[1] if q and time.time() - q[0] < 180 else None; S = win.__dict__.get('_hlp_s') or {}
+    if not win._hlp_cfg().get('url'): return None
+    return {'name': str((i or {}).get('nm') or '3060'), 'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'jobs': _jb(i), 'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': S.get('ai_cur') or '',
+            'stat': {k: S.get(k) for k in ('done', 'jh_done', 'ai_done', 'last_err')}}
+
+
+def second(win):
+    """第二台（4080）給 3060 的畫面看；還沒設定回 None."""
+    p = pub(win)
+    return dict({k: p[k] for k in ('name', 'on', 'awake', 'gpu', 'cur', 'ai_cur', 'use')}, jobs=_jb(p), stat={k: p['stat'].get(k) for k in ('done', 'jh_done', 'ai_done', 'last_err')}) if p['url'] else None
+
+
 def pub(win):
     """給畫面看的（密碼不回傳、不連線，只看上次問到的）."""
     c = win._hlp_cfg().get('h2'); c = c if isinstance(c, dict) else {}; d = win.__dict__.get('_hlp2_st') or {}; S = d.get('_hlp_s') or {}; q = d.get('_hlp_pc')
     i = q[1] if q and time.time() - q[0] < 180 else None
     return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
             'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'ver': (i or {}).get('ver', ''), 'ai': (i or {}).get('ai') or {}, 'jobs': (i or {}).get('jobs') or [],
-            'cur': S.get('cur') or '', 'ai_cur': S.get('ai_cur') or '', 'stat': {k: S.get(k) for k in ('done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
+            'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': S.get('ai_cur') or '', 'stat': {k: S.get(k) for k in ('done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
 
 
 def test(win):

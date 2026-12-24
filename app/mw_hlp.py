@@ -1322,7 +1322,7 @@ class MainWindow:
         ln = [{'k': k, 'sid': x.get('sid'), 'name': x.get('name') or x.get('u') or '', 'pct': x.get('pct', 0), 'stage': x.get('stage', '')} for k in ('fg', 'bg', 'hlp', 'hlp2', 'hlp3') for x in [L.get(k)] if x]
         try: back = int(st.get('back_n') or 0)
         except Exception: back = 0
-        return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
+        return {'name': self.pc_role_name(), 'oth': _side_module('hlp2').second(self), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
                 'ai': self._hlp_ai_stat(), 'sg2': _side_module('singlab').auto_status(self),
                 'jh_cur': str(S.get('cur') or '') if S.get('busy') else '', 'jh_q': int(S.get('qn') or 0), 'jh_pz': str(S.get('pz') or ''), 'jh_on': bool(self._jh_cfg().get('on', True)),
                 'h_stt': bool(c.get('stt')), 'h_jh': c.get('jh', True) is not False, 'lane_stt': bool(self.__dict__.get('_hlp_sl_run')), 'lane_jh': bool(self.__dict__.get('_hlp_jl_run')),
@@ -1450,7 +1450,9 @@ class MainWindow:
         """幫手版簡單畫面要的全部：1060 在做什麼、排隊多少、這台在做什麼、分擔的勾."""
         P = dict(self.__dict__.get('_hlp_peer') or {}); I = self._hlp_info()
         P['ago'] = round(time.time() - float(P['rx'])) if P.get('rx') else None
-        return {'ok': True, 'peer': P, 'me': I, 'awake': self._hlp_awake_line()}
+        try: self._tailscale_refresh(); ts_ = self.tailscale_url()
+        except Exception: ts_ = ''
+        return {'ok': True, 'peer': P, 'me': I, 'ts': ts_, 'awake': self._hlp_awake_line()}
 
     def _hlp_light_lines(self):
         """Qt 小視窗用：幾行字."""
@@ -1471,6 +1473,10 @@ class MainWindow:
             if not S_: out.append('　🎙 轉字幕：沒在轉')
             out.append(f"　⏳ 轉字幕排隊 {P.get('stt_q', 0)} 場" + (f"（還有 {P.get('stt_back')} 場等著補轉）" if P.get('stt_back') else ''))
             out.append(f"　💃 精華：{P.get('jh_cur') or ('沒在做' if P.get('jh_on', True) else '已暫停')}" + (f"（先停：{P.get('jh_pz')}）" if P.get('jh_pz') else '') + f"・還有 {P.get('jh_q', 0)} 場")
+        O = P.get('oth')                                                        # V1.5.49 三台都看得到
+        if O:
+            r_ = [x for x in O.get('jobs') or [] if x.get('st') == 'run']; w_ = len(O.get('jobs') or []) - len(r_)
+            out.append(f"💻 {O.get('name')}（另一台幫手）：" + ('連不到' if not O.get('awake') else (f'{len(r_)} 個在做' + (f'、{w_} 個排隊' if w_ else '')) if (r_ or w_) else '閒著'))
         J = I.get('jobs') or []
         out.append(f'💻 {self._hlp_nm()}（這台）：' + ('、'.join((f"{'💃 看精華動作' if x.get('st') == 'run' else '⏳ 等著看動作'}（{x.get('gb') or '?'} GB）" if x.get('k') == 'jh' else f"{'🎙 轉字幕' if x.get('st') == 'run' else '⏳ 等著轉字幕'}（{x.get('min') or '?'} 分鐘）{x.get('pct', 0)}%") for x in J) if J else '閒著'))
         if not I.get('stt'): out.append('　✖ 轉字幕元件還沒裝好（完整畫面 → 語音轉字幕）')
