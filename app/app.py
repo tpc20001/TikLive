@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.41"
+APP_VERSION = "1.5.42"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15667,14 +15667,13 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     try:
                         if pdh.PdhAddEnglishCounterW(q, '\\Thermal Zone Information(*)\\Temperature', None, ctypes.byref(c)) == 0:
                             pdh.PdhCollectQueryData(q); time.sleep(0.3); pdh.PdhCollectQueryData(q)
-                            class VAL(ctypes.Structure): _fields_ = [('CStatus', ctypes.c_ulong), ('dbl', ctypes.c_double)]
-                            class ITEM(ctypes.Structure): _fields_ = [('name', ctypes.c_wchar_p), ('v', VAL)]
+                            PI = _pdh_types()[2]
                             size = ctypes.c_ulong(0); cnt = ctypes.c_ulong(0); FMT = 0x00000200 | 0x00008000
                             pdh.PdhGetFormattedCounterArrayW(c, FMT, ctypes.byref(size), ctypes.byref(cnt), None)
                             if size.value:
                                 buf = (ctypes.c_byte * size.value)()
                                 if pdh.PdhGetFormattedCounterArrayW(c, FMT, ctypes.byref(size), ctypes.byref(cnt), buf) == 0:
-                                    items = ctypes.cast(buf, ctypes.POINTER(ITEM))
+                                    items = ctypes.cast(buf, PI)
                                     for n in range(cnt.value):
                                         k = items[n].v.dbl; cc = k - 273.15 if k > 200 else k
                                         if 15 < cc < 110: vals.append(round(cc, 1))
@@ -23864,6 +23863,16 @@ def _bg_do(fn):
 
 
 
+def _pdh_types():
+    """V1.5.42 讀 Windows 效能計數器用的格式：只做一次. 以前每讀一次就做一個新的，ctypes 會永遠記住每一個（每 2 秒 4 個，9 天 149 萬個＝主程式吃掉 6 GB 的原因）."""
+    T = globals().get('_PDH_T')
+    if T is None:
+        class VAL(ctypes.Structure): _fields_ = [('CStatus', ctypes.c_ulong), ('dbl', ctypes.c_double)]
+        class ITEM(ctypes.Structure): _fields_ = [('name', ctypes.c_wchar_p), ('v', VAL)]
+        T = globals().setdefault('_PDH_T', (VAL, ITEM, ctypes.POINTER(ITEM)))
+    return T
+
+
 def _nvml_rows():
     """V1.5.37 直接問 NVIDIA 驅動（nvml.dll）：名稱、使用率、溫度、瓦數，不用每 4 秒開一次 nvidia-smi（一天兩萬多次）. 回 None＝這台不行，改用 nvidia-smi."""
     N = globals().setdefault('_NVML', {})
@@ -26836,14 +26845,13 @@ class SysMonitor:
             self._pdh = None
 
     def _pdh_array(self, counter):
-        class VAL(ctypes.Structure): _fields_ = [('CStatus', ctypes.c_ulong), ('dbl', ctypes.c_double)]
-        class ITEM(ctypes.Structure): _fields_ = [('name', ctypes.c_wchar_p), ('v', VAL)]
+        PI = _pdh_types()[2]
         size = ctypes.c_ulong(0); cnt = ctypes.c_ulong(0); FMT = 0x00000200 | 0x00008000      # double, no cap at 100
         self._pdh.PdhGetFormattedCounterArrayW(counter, FMT, ctypes.byref(size), ctypes.byref(cnt), None)
         if not size.value: return []
         buf = ctypes.create_string_buffer(size.value)
         if self._pdh.PdhGetFormattedCounterArrayW(counter, FMT, ctypes.byref(size), ctypes.byref(cnt), buf) != 0: return []
-        items = ctypes.cast(buf, ctypes.POINTER(ITEM))
+        items = ctypes.cast(buf, PI)
         return [(items[i].name or '', items[i].v.dbl) for i in range(cnt.value) if items[i].v.CStatus in (0, 1)]
 
     def _pdh_read(self):

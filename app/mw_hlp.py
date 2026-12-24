@@ -2027,17 +2027,15 @@ class MainWindow:
                 pdh.PdhCollectQueryData(q); G.update(q=q.value, c=c.value, t0=time.time()); return G.get('last')
             q = ctypes.c_void_p(G['q']); c = ctypes.c_void_p(G['c'])
             if pdh.PdhCollectQueryData(q) != 0: return G.get('last')
-            class FV(ctypes.Structure): _fields_ = [('st', ctypes.c_ulong), ('v', ctypes.c_double)]
-            class IT(ctypes.Structure): _fields_ = [('name', ctypes.c_wchar_p), ('fv', FV)]
             sz = ctypes.c_ulong(0); n = ctypes.c_ulong(0)
             pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(sz), ctypes.byref(n), None)
             if not sz.value: return G.get('last')
             buf = ctypes.create_string_buffer(sz.value)
             if pdh.PdhGetFormattedCounterArrayW(c, 0x200, ctypes.byref(sz), ctypes.byref(n), buf) != 0: return G.get('last')
-            arr = ctypes.cast(buf, ctypes.POINTER(IT)); eng = {}
+            arr = ctypes.cast(buf, _pdh_types()[2]); eng = {}
             for i in range(n.value):
                 nm = arr[i].name or ''; m = re.match(r'pid_(\d+)_.*engtype_(.+)$', nm)
-                if m and int(m.group(1)) in pids: eng[m.group(2)] = eng.get(m.group(2), 0.0) + float(arr[i].fv.v or 0)
+                if m and int(m.group(1)) in pids: eng[m.group(2)] = eng.get(m.group(2), 0.0) + float(arr[i].v.dbl or 0)
             G['last'] = round(min(100.0, max(eng.values() or [0.0])), 1)
             return G['last']
         except Exception: return G.get('last')
@@ -2340,7 +2338,7 @@ class MainWindow:
                 old = d / 'tlm_ai'
                 for od in d.glob('_old*'): shutil.rmtree(od, ignore_errors=True)
                 if os.name == 'nt' and old.exists():                             # V1.4.53 卡住沒結束的舊 tlm_ai.exe 會鎖住檔案（上次就是這樣換到一半壞掉）→ 只關我們自己的 tlm_ai.exe
-                    try: subprocess.run(['taskkill', '/F', '/IM', 'tlm_ai.exe'], capture_output=True, timeout=30, **_no_window_kwargs()); time.sleep(2)
+                    try: _side_module('singlab').a_kill(self, ['tlm_ai'], old)
                     except Exception: pass
                 if old.exists():                                                 # V1.4.53 先整個改名（舊的還在跑就改不了 → 不刪任何東西、舊版照用、等一下再換），不再邊刪邊換弄壞
                     bk = d / f'_old{int(time.time())}'
@@ -2412,7 +2410,7 @@ class MainWindow:
         t0 = time.time(); tq = 0.0; pz = False
         try:
             while p.poll() is None:
-                time.sleep(1)
+                time.sleep(1); self.__dict__['_hlp_ai_on'] = time.time()        # V1.5.42 告訴唱歌的工人：現在在看跳舞
                 if time.time() - tq > 5:                                        # 5 秒看一次要不要讓路
                     tq = time.time()
                     try: cq = self._hlp_comfy_q() or 0

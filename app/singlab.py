@@ -514,6 +514,16 @@ def a_ver(win):
     except Exception: return (0,)
 
 
+def a_kill(win, names, d0=None):
+    """只關 TikLive 自己資料夾裡開的（V1.5.42：SortCut 也有同名的 tlm_aifast.exe，不能照名字全關）."""
+    if os.name != 'nt': return
+    d0 = d0 or a_dir(win) / 'tlm_sing'
+    d = str(d0).replace("'", "''").rstrip('\\') + '\\'; ns = ','.join(f"'{n}'" for n in names)
+    try: subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', f"Get-Process -Name {ns} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and $_.Path.StartsWith('{d}', 'OrdinalIgnoreCase') }} | Stop-Process -Force"], capture_output=True, timeout=60, creationflags=0x08000000)
+    except Exception: pass
+    time.sleep(1.5)
+
+
 def a_alive():
     if os.name != 'nt': return False
     try: r = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq tlm_sing.exe', '/NH'], capture_output=True, timeout=15, creationflags=0x08000000); return b'tlm_sing.exe' in r.stdout
@@ -557,7 +567,7 @@ def a_run(win, d):
         ex = a_exe(win)
         if a_alive():
             if not int(d.get('stuck') or 0): return '工人已經在跑了'
-            if os.name == 'nt': subprocess.run(['taskkill', '/F', '/IM', 'tlm_sing.exe'], capture_output=True, timeout=30, creationflags=0x08000000); time.sleep(1.5)      # V1.5.39 開著但 15 分鐘沒跟 1060 講過話＝卡住了 → 關掉重開（做到一半的會重排）
+            a_kill(win, ['tlm_sing'])      # V1.5.39 開著但 15 分鐘沒跟 1060 講過話＝卡住了 → 關掉重開（做到一半的會重排）
         fl = 0x00000008 | 0x00000200
         for f in (fl | 0x01000000, fl):
             try: subprocess.Popen([str(ex), 'agent', str(D / 'agent.json')], cwd=str(ex.parent), creationflags=f if os.name == 'nt' else 0, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); break
@@ -587,9 +597,7 @@ def a_run(win, d):
                     if m.startswith('/') or '..' in m.replace('\\', '/').split('/'): raise RuntimeError('壓縮檔內容怪怪的，不解')
                 z.extractall(nd)
             zp.unlink()
-            for nm in ('tlm_sing.exe', 'tlm_aifast.exe'):
-                if os.name == 'nt': subprocess.run(['taskkill', '/F', '/IM', nm], capture_output=True, timeout=30, creationflags=0x08000000)
-            time.sleep(1.5)
+            a_kill(win, ['tlm_sing', 'tlm_aifast'])
             shutil.rmtree(D / 'tlm_sing', ignore_errors=True); os.replace(nd / 'tlm_sing', D / 'tlm_sing'); shutil.rmtree(nd, ignore_errors=True); (D / 'tlm_sing' / 'ver.txt').write_text(v)
             s.update(msg=launch(), inst='ok', pct=100)
         except Exception as e: s.update(msg=f'沒裝成：{e}'[:200], inst='err')
@@ -763,6 +771,13 @@ def a_ctl(win):
             if win._hlp_game(): w = '有全螢幕遊戲'
             elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
             elif (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
+            else:                                                                 # V1.5.42 跳舞和唱歌輪流用顯示卡：一起跑時加起來超過上限，跳舞一直被暫停（4～8 分鐘變 90 分鐘）
+                on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15; t_ = time.time()
+                if not on: s['dz'] = 0
+                elif t_ >= s.get('sing_t', 0):                                      # 跳舞連續超過 25 分鐘 → 換唱歌跑 10 分鐘
+                    if not s.get('dz'): s['dz'] = t_
+                    if t_ - s['dz'] < 1500: w = '先讓跳舞看完'
+                    else: s['dz'] = 0; s['sing_t'] = t_ + 600
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w})
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
