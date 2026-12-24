@@ -1065,6 +1065,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
+        try: _side_module('hlp2').tick(self)                                    # V1.5.46 🤝🤝 第二台幫手（4080）
+        except Exception: pass
         try: self._buddy_tick()                                                 # V1.4.05 幫手版跟 ComfyRemote 互相守護（buddy/1）
         except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG

@@ -1143,6 +1143,7 @@ def route(win, sock, method, rest, q, body):
         J(win._hlp_role_set(bool(d.get('on')))); return True
     if name == 'helper/wake':                                            # V1.3.94 你按「喚醒」才送（程式不會自己叫醒）
         _bg(win, sock, win._hlp_wake); return True
+    if name == 'helper/test' and d.get('n') == 2: _bg(win, sock, lambda: G['_side_module']('hlp2').test(win)); return True   # V1.5.46 第二台幫手
     if name == 'helper/test':
         _bg(win, sock, lambda: (lambda r: {'ok': bool(r), 'info': r, 'message': (f"✔ 連到了：{r.get('gpu')}、模型 {r.get('model')}" + ('' if r.get('stt') else '（但那台的語音轉字幕元件還沒裝好）') + (('\n⚠ ' + str((win.__dict__.get('_hlp_s') or {}).get('warn'))) if (win.__dict__.get('_hlp_s') or {}).get('warn') else '')) if r else '✖ 連不到：' + str((win.__dict__.get('_hlp_s') or {}).get('last_err') or '睡著了、網址或密碼不對')})(win._hlp_ping(fresh=True))); return True
     if name == 'pup/plan':

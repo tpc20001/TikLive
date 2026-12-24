@@ -225,6 +225,7 @@ class MainWindow:
                                 except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}
                                 continue
                     if u not in SGU and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
+                    if _side_module('hlp2').took(self, sid) or (not local and self._jh_ai_p(sid).exists()): continue   # V1.5.46 第二台幫手正在做／做完了
                     S['ai_cur'] = f"#{sid} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: S['ai_why'] = '⏸ 3060 沒回應或 AI 元件不能用'; return
@@ -860,6 +861,7 @@ class MainWindow:
                 'pct14': round(sum(P) / len(P)) if P else None, 'hm': hm, 'next': nxt, 'top': [[d, h, n] for n, d, h in top], 'lv': lv, 'phone': ph, 'yt': yt, 'gb': gb, 'last': last}
 
     def _hlp_cfg_set(self, d):
+        if isinstance(d.get('h2'), dict): return _side_module('hlp2').cfg_set(self, d['h2'])   # V1.5.46 🤝🤝 第二台幫手（4080）
         c = dict(self._hlp_cfg())
         for k in ('url', 'mac', 'bcast', 'stage'):
             if k in d: c[k] = str(d.get(k) or '').strip()[:300]
@@ -1030,12 +1032,12 @@ class MainWindow:
         r = self._hlp_ping(fresh=True)
         try: st = _stt_state(); q = len(st.get('bq2') or []) + len(st.get('mq2') or []); back = int(st.get('back_n') or 0)
         except Exception: q = back = 0
-        return {'ok': True, 'set': True, 'on': bool(c.get('stt')), 'awake': bool(r), 'info': r, 'cur': S.get('cur', ''), 'done': S.get('done', 0), 'fail': S.get('fail', 0), 'audio': S.get('audio', 0), 'sec': S.get('sec', 0),
+        return {'ok': True, 'h2': _side_module('hlp2').pub(self), 'set': True, 'on': bool(c.get('stt')), 'awake': bool(r), 'info': r, 'cur': S.get('cur', ''), 'done': S.get('done', 0), 'fail': S.get('fail', 0), 'audio': S.get('audio', 0), 'sec': S.get('sec', 0),
                 'last_err': S.get('last_err', ''), 'warn': S.get('warn', ''), 'woke': S.get('woke'), 'q': q, 'back': back}
 
     def _hlp_cfg_pub(self):
         c = self._hlp_cfg(); S = self.__dict__.setdefault('_hlp_s', {})
-        return {'ok': True, 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
+        return {'ok': True, 'h2': _side_module('hlp2').pub(self), 'url': c.get('url', ''), 'mac': c.get('mac', ''), 'bcast': c.get('bcast', ''), 'has_pw': bool(c.get('pw')), 'stt': bool(c.get('stt')), 'jh': c.get('jh', True) is not False, 'stage': c.get('stage', ''), 'stage_ok': bool(c.get('stage')) and self._hlp_jdir().name == 'TikLive_helper_jobs',
                 'stat': {k: S.get(k) for k in ('done', 'fail', 'last', 'last_ok', 'last_err', 'woke', 'cur', 'sec', 'audio', 'jh_done', 'jh_fail', 'jh_gb', 'warn')}, 'me': self._hlp_info()}
 
     def _hlp_base(self):
@@ -1300,7 +1302,7 @@ class MainWindow:
 
     def _hlp_peer_stat(self):
         st = _stt_state(); L = self._stt_lanes(); c = self._hlp_cfg(); S = self._jh_S()
-        ln = [{'k': k, 'sid': x.get('sid'), 'name': x.get('name') or x.get('u') or '', 'pct': x.get('pct', 0), 'stage': x.get('stage', '')} for k in ('fg', 'bg', 'hlp', 'hlp2') for x in [L.get(k)] if x]
+        ln = [{'k': k, 'sid': x.get('sid'), 'name': x.get('name') or x.get('u') or '', 'pct': x.get('pct', 0), 'stage': x.get('stage', '')} for k in ('fg', 'bg', 'hlp', 'hlp2', 'hlp3') for x in [L.get(k)] if x]
         try: back = int(st.get('back_n') or 0)
         except Exception: back = 0
         return {'name': self.pc_role_name(), 'ver': APP_VERSION, 't': round(time.time()), 'stt_q': len(st.get('bq2') or []) + len(st.get('mq2') or []), 'stt_back': back, 'stt': ln,
@@ -1759,12 +1761,12 @@ class MainWindow:
     def _hlp_jh_lane(self):
         """幫手的精華線：從還沒看動作的 AD 場次「另一頭」拿，最多 2 場同時（一場在傳、一場在幫手那邊看）；看完的動作數字存起來，
         這台的精華線輪到那場時直接用（不用再看），只剩剪片（照抄、很快，存回原本的影片庫）."""
-        S = self._jh_S(); CL = S.setdefault('hclaim', set()); fly = []; C = []; tC = 0.0; nd = [0]
+        HB = self.__dict__.get('_hbk') or 'hbad'; S = self._jh_S(); CL = S.setdefault('hclaim', set()); fly = []; C = []; tC = 0.0; nd = [0]
         def one(sid, u):
             try:
                 F = self._jh_feat(sid, u, remote=True)
                 if isinstance(F, dict): nd[0] += 1
-                else: S.setdefault('hbad', set()).add(sid)                      # 這次沒成功（還沒轉好、幫手出錯）：這條線這輪不再拿它，交給這台的線
+                else: S.setdefault(HB, set()).add(sid)                      # 這次沒成功（還沒轉好、幫手出錯）：這條線這輪不再拿它，交給這台的線
             except Exception as ex: self._jh_log(f'@{u} #{sid} 幫手線出錯：{ex}')
             finally:
                 with S['lk']: CL.discard(sid)
@@ -1775,7 +1777,7 @@ class MainWindow:
                 fly = [t for t in fly if t.is_alive()]
                 SGU = self._jh_sgu()
                 if time.time() - tC > (60 if SGU else 300): C = list(self._jh_cands()); tC = time.time()   # V1.4.83 有勾唱歌的主播 → 1 分鐘看一次有沒有她的新場次
-                sg1 = any(u_ in SGU and sid_ not in CL and time.time() >= float((S.get('wt') or {}).get(sid_) or 0) and sid_ not in S.get('hbad', set()) for sid_, u_, *_r in C[:5])
+                sg1 = any(u_ in SGU and sid_ not in CL and time.time() >= float((S.get('wt') or {}).get(sid_) or 0) and sid_ not in S.get(HB, set()) for sid_, u_, *_r in C[:5])
                 if len(fly) >= max(1, min(8, int(self._hlp_cfg().get('pre') or 4))) + (1 if sg1 else 0): time.sleep(5); continue   # V1.4.13 預先傳幾場；V1.4.83 唱歌主播的多開一格插隊，不等前面傳完   # V1.4.57 使用者 12/13：3060 幾乎不睡了 → 3060 也從最新下播的先做（以前拿最舊那頭）
                 WT = S.get('wt') or {}; pick = None; HS = self._jh_sing_hold()
                 for sid, u, g, t0, te in C:
@@ -1786,7 +1788,7 @@ class MainWindow:
                         if F0.get('b') and int(F0.get('v') or 0) >= 4: continue
                     except Exception: pass
                     with S['lk']:
-                        if sid in CL or sid == S.get('lsid') or sid in S.get('hbad', set()) or str(sid) in S.get('nohlp', set()): continue
+                        if sid in CL or sid == S.get('lsid') or sid in S.get(HB, set()) or str(sid) in S.get('nohlp', set()): continue
                         CL.add(sid); pick = (sid, u)
                     break
                 if not pick:
@@ -1798,7 +1800,7 @@ class MainWindow:
                 time.sleep(5)
             for t in fly: t.join(timeout=4 * 3600)
         finally:
-            self.__dict__['_hlp_jl_run'] = False; S['hbad'] = set()
+            self.__dict__['_hlp_jl_run'] = False; S[HB] = set()
             if nd[0]: self._jh_log(f'🤝 幫手的精華線停了：這次幫忙看完 {nd[0]} 場的動作')
 
     def _hlp_jdir(self):

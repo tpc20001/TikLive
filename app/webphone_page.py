@@ -3208,6 +3208,15 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
     <div class="hlpBt"><button class="pill" data-a="save">💾 儲存</button><button class="pill" data-a="wake">⏰ 喚醒幫手電腦</button><button class="pill" data-a="test">🔌 測試連線</button></div>
     <div class="hlpMsg"></div>
     <p class="hlpSt">精華看動作：幫手看完 ${S.jh_done||0} 支（${S.jh_gb||0} GB）· 沒成功 ${S.jh_fail||0} 次</p><p class="hlpSt">幫手做完 ${S.done||0} 場（${Math.round((S.audio||0)/60)} 分鐘的聲音、花 ${Math.round((S.sec||0)/60)} 分鐘）· 失敗 ${S.fail||0} · 上次連到 ${ago(S.last_ok)} · 上次喚醒 ${ago(S.woke)}${S.cur?` · 現在：${ew(S.cur)}`:""}${S.last_err?`<br>上次的問題：${ew(S.last_err)}`:""}${S.warn?`<br><span style="color:#f59e0b">⚠ ${ew(S.warn)}</span>`:""}</p></div>
+  ${j.h2&&me.role!=="helper"?(H=>{const T=H.stat||{};return `<div class="hlpBox"><b>③ 第二台幫手（${ew(H.name)}）</b><p>跟第一台一模一樣：影片傳過去、它看完把結果傳回來；兩台不會做到同一場。它關機或斷線，手上那場會放回來給 3060 或這台做。</p>
+    <label>${ew(H.name)} 的網址<input class="hlpI" data-k2="url" placeholder="在 ${ew(H.name)} 的 TikLive 打開這一頁，抄「這一台的網址」" value="${ew(H.url)}"></label>
+    <label>${ew(H.name)} 的網頁密碼${H.has_pw?"（已設定，空白＝不改）":""}<input class="hlpI" data-k2="hpw" type="password" placeholder="${H.has_pw?"••••（不改就留空）":"那台的網頁密碼"}"></label>
+    <label class="hlpC"><input type="checkbox" data-k2="on" ${H.on!==false?"checked":""}> 開著（分工作給它）</label>
+    <label class="hlpC"><input type="checkbox" data-k2="jh" ${H.jh!==false?"checked":""}> 看動作＋AI 看跳舞</label>
+    <label class="hlpC"><input type="checkbox" data-k2="stt" ${H.stt!==false?"checked":""}> 轉字幕（排隊很多時）</label>
+    <label class="hlpC">傳檔最快：<select data-k2="bw">${[5,10,20,40,80].map(v=>`<option value="${v}" ${Number(H.bw)===v?"selected":""}>${v} MB/秒</option>`).join("")}</select></label>
+    <div class="hlpBt"><button class="pill" data-a="save2">💾 儲存</button><button class="pill" data-a="test2">🔌 測試連線</button></div><div class="hlpMsg2"></div>
+    ${H.url?`<p class="hlpSt">${H.awake?`🟢 醒著（${ew(H.gpu)}、V${ew(H.ver)}）`:"⚪ 還沒連到"} · 看動作 ${T.jh_done||0} 支 · 補 AI ${T.ai_done||0} 場 · 字幕 ${T.done||0} 場 · 沒成功 ${(T.jh_fail||0)+(T.fail||0)} 次${H.cur||H.ai_cur?`<br>現在：${ew([H.cur,H.ai_cur].filter(Boolean).join("；"))}`:""}${T.last_err&&!H.awake?`<br>上次的問題：${ew(T.last_err)}`:""}${T.warn?`<br><span style="color:#f59e0b">⚠ ${ew(T.warn)}</span>`:""}</p>`:""}</div>`;})(j.h2):""}
   <div class="hlpBox"><b>🖱 無邊界滑鼠（兩台共用一組滑鼠鍵盤）</b>
     <p>${!kv.ok?"讀不到（主程式還沒更新到 V1.3.97？）":kv.conn?`<b style="color:#45d483">✔ 已接上 ${ew(kv.peer)}</b>${kv.mode==="remote"?" · 現在在控制那台":kv.mode==="controlled"?" · 現在被那台控制":""}`:kv.alive?(kv.role==="listen"?"等 24 小時那台連過來…":"連幫手電腦中…")+(kv.err?`<br><small>${ew(kv.err)}</small>`:""):`沒在跑：${ew(kv.why||"—")}`}</p>
     <p>幫手電腦一開（幫手版、設好網頁密碼），兩台會<b>自己接上</b>，不用按。按 <b>${({49:"Alt＋1",50:"Alt＋2",51:"Alt＋3",192:"Alt＋&#96;"})[Number(kc.hk||49)]||"Alt＋1"}</b> 就切到另一台，再按一次切回來；兩台都是這組鍵。切過去時剪貼簿的文字會一起帶過去。</p>
@@ -3229,6 +3238,7 @@ async function hlpMount(root){const A=typeof api==="function"?api:J;const ew=s=>
       else if(b.dataset.a==="roleon"||b.dataset.a==="roleoff"){if(b.dataset.a==="roleon"&&!confirm("把這台設成幫手版？\n不會監控主播、不加主播，畫面只顯示它在幫忙做什麼。\n（24 小時錄影那台不要按這個）"))return;const r=await kPost("/api/pc/helper/role",{on:b.dataset.a==="roleon"});msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok){setTimeout(()=>hlpMount(root),600);if(b.dataset.a==="roleon")setTimeout(hlpSelfOpen,800);}}
       else if(b.dataset.a==="ksave"||b.dataset.a==="kside"){const d={};root.querySelectorAll("[data-kk]").forEach(x=>{d[x.dataset.kk]=x.checked;});root.querySelectorAll("[data-ki]").forEach(x=>{d[x.dataset.ki]=Number(x.value);});if(b.dataset.s)d.side=b.dataset.s;const r=await kPost("/api/pc/helper/kvmset",d);msg((r&&r.ok?"✔ ":"✖ ")+ew((r&&r.message)||""));if(r&&r.ok)setTimeout(()=>hlpMount(root),2500);}
       else if(b.dataset.a==="self"){hlpSelfOpen();}
+      else if(b.dataset.a==="save2"||b.dataset.a==="test2"){const m2=root.querySelector(".hlpMsg2"),sv=b.dataset.a==="save2",d={};root.querySelectorAll("[data-k2]").forEach(x=>{d[x.dataset.k2]=x.type==="checkbox"?x.checked:x.value;});m2.textContent=sv?"":"連線中…";const r=await kPost(sv?"/api/pc/helper/cfgset":"/api/pc/helper/test",sv?{h2:d}:{n:2});m2.textContent=(sv?(r&&r.ok?"✔ ":"✖ "):"")+((r&&r.message)||"沒有回應");}
       else if(b.dataset.a==="wake"){const r=await kPost("/api/pc/helper/wake",{});msg((r&&r.ok?"⏰ ":"✖ ")+ew((r&&r.message)||""));}
       else if(b.dataset.a==="test"){msg("連線中…");const r=await kPost("/api/pc/helper/test",{});msg(ew((r&&r.message)||"沒有回應"));}}finally{b.disabled=false;}};}
 async function resMount(root,h){h=h||24;root.innerHTML=`<div class="resW"><div class="dtlT"><b>📊 效能紀錄與背景工作</b>${[6,24,72,168].map(x=>`<button class="pill${x===h?" on":""}" data-rh="${x}">${x<48?x+" 小時":x/24+" 天"}</button>`).join("")}<button class="pill" data-rh="${h}">🔄</button></div><div class="sbkE">讀取中…</div></div>`;
@@ -4199,6 +4209,7 @@ function hlpLiveOpen(){{const o0=document.getElementById("hlpLive");if(o0){o0.cl
     const st=!j||!j.ok?'<b style="color:#ff6577">讀不到</b>':!j.set?"還沒設定幫手電腦":j.awake?`<b style="color:#45d483">醒著</b>`:`<b style="opacity:.7">睡著／連不到</b>`;
     o.innerHTML=`<div class="hlvTop"><b>🤝 幫手電腦</b><button data-v="m" title="縮小／展開">${o.classList.contains("min")?"▢":"—"}</button><button data-v="x" title="關掉">✕</button></div>
       ${hlvBoard(M,j&&j.awake?I:null,null,false,!j||!j.ok?"讀不到":!j.set?"還沒設定幫手電腦（⚙ 幫手設定）":j.awake?"":"睡著／連不到（按下面 ⏰ 喚醒）")}${hlvCards(j&&j.awake?I:null,false)}${hlvGauges(j&&j.awake?I:null,false)}
+      ${j&&j.h2&&j.h2.url?`<div class="hlvCard"><b>🤝 第二台（${ew(j.h2.name)}）</b><p>${j.h2.on===false?"關著":j.h2.awake?`<b style="color:#45d483">醒著</b> · ${ew([j.h2.cur,j.h2.ai_cur].filter(Boolean).join("；")||"沒有工作")}`:"睡著／連不到"}</p></div>`:""}
       <div class="hlvCard"><b>🖱 無邊界滑鼠</b><p>${K.conn?`<b style="color:#45d483">✔ 已接上 ${ew(K.peer)}</b>${K.mode==="remote"?" · 現在在控制幫手電腦":""}`:K.alive?"等幫手電腦上線，一上線就自動接好":ew(K.why||"沒開")}</p></div>
       <div class="hlvBt">${j&&j.set&&!j.awake?'<button data-v="wake">⏰ 喚醒</button>':""}<button data-v="rcu">☁ 更新 3060</button><button data-v="set">⚙ 幫手設定</button></div>`;
     tm=setTimeout(draw,4000);};

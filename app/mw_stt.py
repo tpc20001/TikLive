@@ -122,7 +122,7 @@ class MainWindow:
 
     def _stt_info(self, since):
         st = _stt_state(); c = self._stt_cfg(); exe = _stt_exe(); L = self._stt_lanes()
-        lanes = [dict(self._stt_pub(L[k]), how=self._stt_lane_text(L[k])) for k in ('fg', 'bg', 'hlp', 'hlp2') if L.get(k)]
+        lanes = [dict(self._stt_pub(L[k]), how=self._stt_lane_text(L[k])) for k in ('fg', 'bg', 'hlp', 'hlp2', 'hlp3') if L.get(k)]
         if st.get('running') and st.get('cur'): lanes.append(dict(st['cur'], lane='old', how='舊版本留下來的工作'))
         for c_ in (st.get('lanes') or {}).values():                            # V0.7.22 熱更新前的舊執行緒正在做的那場
             if c_: lanes.append(dict(self._stt_pub(c_), how='⚡ 更新前開始的：改成全速做完'))

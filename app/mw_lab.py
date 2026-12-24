@@ -1600,6 +1600,11 @@ class MainWindow:
                                 'run': scj(s4), 'out': [{'t': '文字結果 → 3060（剪片段）'}] if s4.get('jobs') else []})
         else:
             out['cols'].append({'pc': '4080', 'dg': '4', 'col': '#a78bfa', 'name': '公司（外網約 12 MB/s）', 'off': True, 'msg': '連不到（關機、SortCut 沒開或還沒更新到 V0.7.94）', 'q': [], 'run': [], 'out': []})
+        H2 = _side_module('hlp2').pub(self)                                      # V1.5.46 🤝🤝 4080 也是 TikLive 幫手
+        if H2['url'] and H2['on'] and H2['awake']:
+            c4 = out['cols'][-1]; c4.update({'off': False, 'msg': '', 'name': c4['name'] if s4 else 'TikLive 幫手'})
+            c4['q'] += [{'t': f"{KN.get(j.get('k'), j.get('k'))} 排隊", 'from': '1060'} for j in H2['jobs'] if j.get('st') == 'wait'][:6]
+            c4['run'] = [{'t': f"{KN.get(j.get('k'), j.get('k'))}", 'pct': j.get('pct'), 'x': sp(j), 'sec': j.get('sec'), 'from': '1060'} for j in H2['jobs'] if j.get('st') == 'run'] + list(c4['run'])
         # 塞車：3060 排隊 ≥3 → 1060 先別急著傳（各線本來就一次只傳一個）
         nw = sum(1 for j in jobs3 if j.get('st') == 'wait')
         out['jam'] = (f'3060 還有 {nw} 個在排隊：1060 先不急著傳（一次只送一個，等它消化）' if nw >= 3 else '')
