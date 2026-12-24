@@ -771,6 +771,7 @@ def a_ctl(win):
             if win._hlp_game(): w = '有全螢幕遊戲'
             elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
             elif (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
+            elif sys.modules[type(win).__module__].__dict__['_side_module']('sched').paused(win): w = '調度中心叫這台先等'   # V1.5.53 🚦
             else:                                                                 # V1.5.42 跳舞和唱歌輪流用顯示卡：一起跑時加起來超過上限，跳舞一直被暫停（4～8 分鐘變 90 分鐘）
                 on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15; t_ = time.time()
                 if not on: s['dz'] = 0
@@ -779,7 +780,7 @@ def a_ctl(win):
                     if t_ - s['dz'] < 1500: w = '先讓跳舞看完'
                     else: s['dz'] = 0; s['sing_t'] = t_ + 600
             cs = int(win._hlp_cap()); ce = int(win._hlp_cap_eff()[0]); sc = (win.__dict__.get('_sb') or {}).get('sc') or {}
-            if ce == cs and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60: ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
+            if ce == cs and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()

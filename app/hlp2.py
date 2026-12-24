@@ -404,4 +404,5 @@ def test(win):
     h = P(win); r = h._hlp_ping(fresh=True); S = h.__dict__['_hlp_s']
     if not r: return {'ok': False, 'message': '✖ 連不到：' + str(S.get('last_err') or '睡著了、網址或密碼不對')}
     a = r.get('ai') or {}
-    return {'ok': True, 'message': f"✔ 連到了：{r.get('gpu')}、V{r.get('ver')}" + ('' if r.get('role') == 'helper' else '（⚠ 那台還沒設成「幫手版」）') + ('' if a.get('ok') else '（AI 元件還沒裝好，會自己裝）') + (f"\n⚠ {S['warn']}" if S.get('warn') else '')}
+    dv_ = str(a.get('dev') or ''); how_ = '用顯示卡' if re.search('cuda|gpu|nvidia|rtx', dv_, re.I) else '用 CPU' if dv_ else ''
+    return {'ok': True, 'message': f"✔ 連到了：{r.get('nm') or nm(win)}、V{r.get('ver')}" + (f"、找跳舞的 AI 裝好了{'（' + how_ + '）' if how_ else ''}" if a.get('ok') else '') + ('' if r.get('role') == 'helper' else '（⚠ 那台還沒設成「幫手版」）') + ('' if a.get('ok') else '（AI 元件還沒裝好，會自己裝）') + (f"\n⚠ {S['warn']}" if S.get('warn') else '')}

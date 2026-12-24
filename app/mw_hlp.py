@@ -2080,8 +2080,11 @@ class MainWindow:
         """V1.4.32 現在真的用的上限：你設的、玩遊戲時的上限（預設 40%）、顯示卡 83°C 以上（50%）取最小；回 (上限, 原因).
         V1.4.67 共用總上限（試算表「對接」第六段）：SortCut 也在跑（sortcut.json want、60 秒內）→ TikLive 只拿一半."""
         cap = self._hlp_cap(); why = ''
+        try: cs_ = _side_module('sched').cap(self); sp_ = _side_module('sched').peer(self, 'SortCut')   # V1.5.53 🚦 調度開著：照中央給的（跟拉桿取小的）；SortCut 也接上中央就不用舊的「一人一半」
+        except Exception: cs_ = None; sp_ = False
+        if cs_ and cs_[0] < cap: cap, why = cs_
         sc = (self.__dict__.get('_sb') or {}).get('sc')
-        if sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
+        if not sp_ and sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
             cap = max(10, int(cap / 2)); why = f'SortCut 也在跑，總上限分一半 → TikLive {cap}%'
         try: d = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8'))
         except Exception: d = {}

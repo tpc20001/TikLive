@@ -23,17 +23,37 @@ class MainWindow:
             except FileNotFoundError: H = {}
             except Exception: H = {}
             if not isinstance(H, dict): H = {}
-            now = time.time()
+            now = time.time(); hold, old_ = self._dkf_hold()                    # V1.5.53 隔離區（YouTube 傳好、等著自動刪的原檔）：算「幾天會滿」時當成已經空出來
             for dv in sorted(d for d in drives if d):
                 try: u = shutil.disk_usage(dv + '\\')
                 except Exception: continue
                 L = H.get(dv) if isinstance(H.get(dv), list) else []
-                L.append([int(now), int(u.free), int(u.total)]); H[dv] = [x for x in L if isinstance(x, list) and len(x) >= 3 and now - x[0] < 8 * 86400][-500:]
+                L.append([int(now), int(u.free), int(u.total), int(hold.get(dv, 0))]); H[dv] = [x for x in L if isinstance(x, list) and len(x) >= 3 and now - x[0] < 8 * 86400][-500:]
             p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp')
             tp.write_text(json.dumps(H), encoding='utf-8'); os.replace(tp, p)
             self.__dict__.pop('_dk_eta_c', None)
+            try:                                                                # V1.5.53 隔離區該自動刪、卻超過 2 天沒刪（12/19～12/24 卡了 5 天、堆到 1.3 TB 沒人知道）→ 提醒
+                tot_ = sum(hold.values())
+                if old_ and now - old_ > 2 * 86400 and tot_ > 50e9:
+                    m_ = f'隔離區最舊的檔已經放了 {(now - old_) / 86400:.1f} 天、共 {tot_ / 1e9:.0f} GB 還沒自動刪（正常一天內會刪）'
+                    self._anom('hold_stuck', 'warn', '隔離區超過 2 天沒清', m_, '到「YouTube 上傳」頁看隔離區；或把 LOG 給 Claude 看是被什麼擋住')
+                    if self.__dict__.get('_hold_warn_d') != datetime.now().strftime('%Y-%m-%d'): self.__dict__['_hold_warn_d'] = datetime.now().strftime('%Y-%m-%d'); self._wd_log('⚠ ' + m_)
+            except Exception: pass
             if self.cfg('x742.auto'): self._dkf_warn()                          # 右下角提醒照原本的開關
         except Exception: pass
+
+    def _dkf_hold(self):
+        """({槽: 隔離區有多少 bytes}, 最舊那個檔是什麼時候放進去的). 只讀清單（yt_hold.json），不碰硬碟. 沒開「自動刪」就回空的（那些檔不會自己消失，不能當成空間）."""
+        hold = {}; old = None
+        try:
+            if not self.cfg('yt.hold_auto'): return hold, old
+            with _YTH_LOCK: HL = list(self._yt_hold_load()['items'])
+            for x in HL:
+                d_ = str(x.get('dst') or '')[:2].upper(); hold[d_] = hold.get(d_, 0) + int(x.get('size') or 0)
+                t_ = float(x.get('t') or 0)
+                if t_ and (old is None or t_ < old): old = t_
+        except Exception: pass
+        return hold, old
 
     def _dkf_eta(self):
         """每顆硬碟：{d, ssd, free, total, per_day（每天多用幾 bytes）, days（約幾天滿；None＝沒在變滿或資料不夠）, span_h, wait}. 5 分鐘快取."""
@@ -41,19 +61,21 @@ class MainWindow:
         if c and time.time() - c['t'] < 60: return c['d']
         try: H = json.loads(self._dkf_path().read_text(encoding='utf-8'))
         except Exception: H = {}
-        now = time.time(); ssd = (Path(PACKAGE_ROOT).drive or '').upper(); out = {}
+        now = time.time(); ssd = (Path(PACKAGE_ROOT).drive or '').upper(); out = {}; HOLD_ = self._dkf_hold()[0]
         for dv, L in (H.items() if isinstance(H, dict) else []):
             if not isinstance(L, list) or not L: continue
+            hb_ = int(HOLD_.get(dv, 0)); L = [[x[0], x[1] + (x[3] if len(x) > 3 else 0), x[2]] for x in L if isinstance(x, list) and len(x) >= 3]   # V1.5.53 剩餘＋隔離區＝真正會剩的
+            if not L: continue
             per, span = self._dkf_fit(L, now); last = list(L[-1])
             try: u_ = shutil.disk_usage(dv + '\\'); last[1] = int(u_.free); last[2] = int(u_.total)   # TK_V0.9.26 剩多少一律用現在的（紀錄只拿來算速度）
             except Exception: pass
             fl = self._dkf_flow(L, now); in_d = out_d = None
             if fl:                                                              # TK_V1.0.89 有 1 天以上的紀錄：用「進 − 出」的淨速度算幾天滿
                 in_d, out_d, fh = fl; per = in_d - out_d; span = max(span or 0, fh)
-            days = round(last[1] / per, 1) if per and per > 1e8 else None        # 每天多用不到 0.1 GB 就不算「在變滿」
+            days = round((last[1] + hb_) / per, 1) if per and per > 1e8 else None        # 每天多用不到 0.1 GB 就不算「在變滿」
             lim = 3 if dv == ssd else 7; lvl = '' if days is None else 'bad' if days < lim else 'warn' if days < lim * 3 else ''   # V0.7.42.025 三個介面同一個標準
             out[dv] = {'d': dv, 'ssd': dv == ssd, 'free': int(last[1]), 'total': int(last[2]), 'per_day': int(per) if per else None, 'days': days, 'span_h': round(span or 0, 1), 'wait': per is None, 'level': lvl,
-                       'in_day': int(in_d) if in_d is not None else None, 'out_day': int(out_d) if out_d is not None else None}
+                       'in_day': int(in_d) if in_d is not None else None, 'out_day': int(out_d) if out_d is not None else None, 'hold': hb_}
         self.__dict__['_dk_eta_c'] = {'t': now, 'd': out}; return out
 
     def _dkf_sug(self):

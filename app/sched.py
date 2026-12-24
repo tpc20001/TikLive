@@ -207,13 +207,15 @@ def ingest(win, d):
         S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
                                 'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None}}
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
+        peers = sorted({k[1] for k, v in S['rep'].items() if k[0] == frm and k[1] != app and now - v['t'] < DEAD})
     _cat_note(win, frm, app, ver, acts)
     A = calc(win, 3.0 if _busy(win) else 0.0)
+    if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
     DA = {'go': True, 'share': 100, 'unload': False}
     Mf = A['M'].get(frm) or {}
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: {k: (A['act'].get((frm, app, a['id'])) or DA)[k] for k in ('go', 'share', 'unload')} for a in acts}, 'boost': A['boost']}
+            'actions': {a['id']: {k: (A['act'].get((frm, app, a['id'])) or DA)[k] for k in ('go', 'share', 'unload')} for a in acts}, 'boost': A['boost'], 'peers': peers}
 
 
 def _busy(win):
@@ -598,9 +600,16 @@ def cap(win):
     """幫手：中央現在給 TikLive 多少 %（None＝中央沒在管，照原本的拉桿）. 1060 主程式鎖定最高，不受限."""
     r = resp(win)
     if not r or central_on(win): return None
+    if paused(win): return 5, '🚦 調度中心：先讓別的軟體用整張顯示卡（它做完會自己接著跑）'
     g = [float(a.get('share') or 0) for a in _mine(win, r) if a.get('go')]; c = _n(r.get('cpu_share'), 1, 100, 100)
     v = min(c, min(100.0, sum(g))) if g else c
     return max(5, int(v)), f'🚦 調度中心現在給這台的 TikLive {int(v)}%'
+
+
+def peer(win, app):
+    """同一台的另一套軟體（例如 SortCut）也接上中央了嗎：接上了就由中央分，不要再用舊的「一人一半」."""
+    r = resp(win)
+    return bool(r and app in (r.get('peers') or []))
 
 
 def paused(win):
@@ -662,6 +671,12 @@ def my_report(win):
     if i is not None: o['idle_s'] = round(i)
     if not main:
         try: u = w.__dict__.get('_hlp_u', {}).get('d') or {}; o['use'] = {'cpu': u.get('cpu'), 'gpu': u.get('gpu')}
+        except Exception: pass
+    else:
+        try:
+            S = st(w); H = S.setdefault('cpu_h', []); H.append(float(o['sys'].get('cpu') or 0)); del H[:-6]      # 最近 30 秒最高的 CPU
+            c = max(H); cap0 = int(w._hlp_cap())
+            o['use'] = {'cap': 10 if c >= 88 else min(cap0, 40) if c >= 75 else cap0}
         except Exception: pass
     return o
 

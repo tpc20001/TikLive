@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.52"
+APP_VERSION = "1.5.53"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -6497,6 +6497,8 @@ class MainWindow(QMainWindow):
         return i_ / sp * 86400, o_ / sp * 86400, sp / 3600
 
     def _dkf_eta(self): return _lz('mw_jh', '_dkf_eta')(self)
+
+    def _dkf_hold(self): return _lz('mw_jh', '_dkf_hold')(self)
 
     def _dkf_sug(self): return _lz('mw_jh', '_dkf_sug')(self)
 
@@ -18813,6 +18815,9 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def _hlp_over(self):
         """超過上限多少（0＝沒超過）：CPU、顯示卡看 TikLive 自己的."""
+        try:
+            if _side_module('sched').paused(self): return 9.0                   # V1.5.53 🚦 調度中心叫這台先停（有人要整張顯示卡、或絕對優先）
+        except Exception: pass
         cap = self._hlp_cap_eff()[0]
         if cap >= 100: return 0.0
         u = self._hlp_usage(); m = max(float(u.get('cpu') or 0), float(u.get('gpu') or 0))

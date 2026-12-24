@@ -6967,7 +6967,7 @@ const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1,W=r.width,H=r.
   /* 空間、系統檔案、冗餘：靠右放 */
   if(tN)tag(`暫存 ${GB(tN)}（${pc1(tN)}%）`,0,Y(bN+oN+tN)-12,"#8fb0ff",{right:true});
   if(oN)tag(`冗餘 14 天+ ${GB(oN)}（${pc1(oN)}%）`,0,Y(bN+oN)-12,"#ff8fb0",{right:true});
-  if(bN)tag(`系統檔案 ${GB(bN)}（${pc1(bN)}%）`,0,Math.min(y0-12,Y(bN)+(y0-Y(bN))/2),"#d9c2ff",{right:true,down:true});
+  if(bN)tag(`系統檔案 ${GB(bN)}（${pc1(bN)}%）${D.yt&&D.yt.hold>2e9?"，其中等著刪的隔離區 "+GB(D.yt.hold):""}`,0,Math.min(y0-12,Y(bN)+(y0-Y(bN))/2),"#d9c2ff",{right:true,down:true});
   const dv=Lp[3]-P[0][3],dd=(t1-t0)/86400,B_=D.buf||{};
   const chip=(c,t,v)=>`<span class="dhK"><i style="background:${c}"></i>${t}<b>${v}</b></span>`;
   ft.innerHTML=`<div class="dhLg">${chip("#45d483","已用",`${TB(uN)}（${pc(uN)}%）`)}<span class="dhK dhKb" data-sysf="${D.drive}" title="點一下看系統檔案是哪些檔"><i style="background:#b48cff"></i>系統檔案<b>${GB(bN)}（${pc1(bN)}%）</b><u>📋 清單</u></span>${chip("#ff5c8a","冗餘 14 天+",`${GB(oN)}（${pc1(oN)}%）`)}${chip("#5b8cff","暫存",`${GB(tN)}（${pc1(tN)}%）${B_.tn?` · ${B_.tn} 場`:""}`)}${chip("rgba(150,160,175,.35)","剩",`${TB(fN)}（${pc(fN)}%）`)}<span class="dhK dhKt">${D.drive} 共 ${dhB(tot)}</span></div>`+
