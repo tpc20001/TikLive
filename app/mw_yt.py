@@ -1400,8 +1400,12 @@ class MainWindow:
         （那部影片還在、已經處理好 processed）→ 自動刪原檔。問不到、找不到、不是 processed 的一律留著（寧可不刪）。30 分鐘做一次."""
         if not self.cfg('yt.hold_auto'): return 0
         st = self._yt_state(); now = time.time()
-        if now - float(st.get('hold_auto_t') or 0) < 1800 or st.get('del_busy') or st.get('hold_busy'): return 0
-        st['hold_auto_t'] = now
+        if now - float(st.get('hold_auto_t') or 0) < 1800 or st.get('hold_busy'): return 0
+        bz_ = bool(st.get('del_busy'))
+        if bz_:                                                                 # V1.5.45 別的場次一直在搬 → 最多等 1 小時就照清（12/19～12/24 被 6 場一直重做擋住 5 天，隔離區堆到 1.3 TB）
+            if not st.get('hold_wait_t'): st['hold_wait_t'] = now
+            if now - st['hold_wait_t'] < 3600: return 0
+        st['hold_wait_t'] = 0; st['hold_auto_t'] = now
         acc = self._yt_access(); _, Ap = self._yt_urls()
         if not acc: return 0
         wait_h = max(0.0, float(self.cfg('yt.hold_auto_h') or 0))
@@ -1443,7 +1447,7 @@ class MainWindow:
             Lk['items'] = keep; self._yt_save('yt_hold.json', Lk)
         for d in dirs:
             try:
-                if d.exists() and not any(d.iterdir()): d.rmdir()
+                if not bz_ and d.exists() and not any(d.iterdir()): d.rmdir()      # 正在搬檔進來就先不收空資料夾
             except Exception: pass
         if n: self._wd_log(f'YouTube 隔離區：{n} 個 MP4（{bb / 1e9:.1f} GB）YouTube 上再確認過還在、已處理好 → 自動刪原檔（截圖、預覽圖、字幕、留言都留著）')
         return n
