@@ -778,7 +778,9 @@ def a_ctl(win):
                     if not s.get('dz'): s['dz'] = t_
                     if t_ - s['dz'] < 1500: w = '先讓跳舞看完'
                     else: s['dz'] = 0; s['sing_t'] = t_ + 600
-            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w})
+            cs = int(win._hlp_cap()); ce = int(win._hlp_cap_eff()[0]); sc = (win.__dict__.get('_sb') or {}).get('sc') or {}
+            if ce == cs and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60: ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
+            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
 

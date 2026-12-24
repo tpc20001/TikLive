@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.2.1'
+CORE_VER = '1.2.2'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -91,6 +91,54 @@ def yield_why():
     except Exception: return ''
 
 
+LIM = {'t': 0.0, 'cap': 100, 'job': None, 'ok': None}
+
+
+def _job_types():
+    """Windows「工作」的 CPU 上限用的格式（只做一次）."""
+    import ctypes
+    class CR(ctypes.Structure): _fields_ = [('f', ctypes.c_ulong), ('r', ctypes.c_ulong)]
+    return CR
+
+
+def cpu_cap(p):
+    """把自己（含自己開的 ffmpeg…）的 CPU 壓在整台的 p% 以內：Windows 自己擋，不會超過. 回 True＝有壓住."""
+    if os.name != 'nt': return False
+    try:
+        import ctypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True); J = getattr(sys, '_tlm_job', None)
+        if J is None:
+            k.CreateJobObjectW.restype = ctypes.c_void_p; k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]; k.GetCurrentProcess.restype = ctypes.c_void_p
+            k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+            h = k.CreateJobObjectW(None, None)
+            if not h or not k.AssignProcessToJobObject(h, k.GetCurrentProcess()): sys._tlm_job = (0, None, None); return False
+            J = sys._tlm_job = (h, k, _job_types())
+        if not J[0]: return False
+        c = J[2](5 if p < 100 else 0, int(max(5, min(100, p)) * 100) if p < 100 else 0)      # 5＝開啟＋不准超過；15＝CPU 上限
+        return bool(J[1].SetInformationJobObject(J[0], 15, ctypes.byref(c), ctypes.sizeof(c)))
+    except Exception: return False
+
+
+def limit():
+    """V1.5.44 照 3060 拉桿的上限跑（3 秒看一次）：小幫手開著＝現在的上限（SortCut 也在跑會減半、玩遊戲、太熱都算）；關著＝最後一次拉桿設的. 回 %."""
+    n = time.time()
+    if n - LIM['t'] < 3: return LIM['cap']
+    LIM['t'] = n; p = LIM['cap']
+    try:
+        z = json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
+        p = int(z.get('cap') or 100) if n - float(z.get('t') or 0) < 40 else int(z.get('set') or 100)
+    except (OSError, ValueError, TypeError): pass
+    p = max(5, min(100, p))
+    if p != LIM['cap'] or LIM['ok'] is None: LIM['cap'] = p; LIM['ok'] = cpu_cap(p)
+    return p
+
+
+def rest(dt, p=None):
+    """顯示卡算了 dt 秒 → 休息一下，平均下來不超過上限."""
+    p = limit() if p is None else p
+    if p < 100 and dt > 0: time.sleep(min(20.0, dt * (100.0 / p - 1)))
+
+
 # ================= 小工具 =================
 def jdump(p, o):
     tp = str(p) + '.tmp'
@@ -136,7 +184,11 @@ class Net:
     """跑模型；顯示卡跑到一半出錯就換 CPU 再跑一次（記下來，畫面會寫）."""
     def __init__(s, path, cpu=False, th=0): s.path = path; s.s, s.dev = make_sess(path, cpu, th); s.meta = s.s.get_modelmeta().custom_metadata_map or {}; s.ins = [i.name for i in s.s.get_inputs()]
     def __call__(s, feed):
-        try: return s.s.run(None, feed)[0]
+        t = time.time()
+        try:
+            r = s.s.run(None, feed)[0]
+            if s.dev == 'GPU': rest(time.time() - t)
+            return r
         except Exception:
             if s.dev == 'CPU': raise
             s.s, s.dev = make_sess(s.path, True); return s.s.run(None, feed)[0]
@@ -635,6 +687,8 @@ class Runner:
 
     def prog(s, f, msg=''):
         if s.stop(): raise Cancel()
+        c0 = LIM['cap']; k0 = LIM['ok']; c = limit()
+        if c != c0 or k0 is None: s.log(f"上限 {c}%（CPU {'Windows 擋住' if LIM['ok'] else '沒設成'}、顯示卡算一下休息一下）")
         s.cb(s.k, float(f), msg)
         if s.j.get('auto') and time.time() - s.pzc > 3:                            # 自動的：玩遊戲、太熱、ComfyUI 在跑就先停
             with s.pzl:
@@ -952,8 +1006,8 @@ def share_gpu(busy):
     """告訴 SortCut：3060 的顯示卡 TikLive 在用（沿用兩邊講好的檔案），它就會讓路."""
     if os.name != 'nt': return
     t = round(time.time(), 3); pd = os.environ.get('ProgramData') or r'C:\ProgramData'
-    for d, n, o in (('TikLive', 'singlab.json', {'t': t, 'busy': bool(busy)}), ('SharedBudget', 'tiklive.json', {'v': 1, 't': t, 'want': bool(busy), 'kinds': ['ai'] if busy else [], 'use': 90 if busy else 0}),
-                    ('TikLive', 'gpu_share.json', {'v': 1, 't': round(t), 'busy': bool(busy), 'kinds': ['ai'] if busy else [], 'cap': 90, 'want': 'tiklive', 'app': 'TikLive', 'ver': 'lab'})):
+    for d, n, o in (('TikLive', 'singlab.json', {'t': t, 'busy': bool(busy)}), ('SharedBudget', 'tiklive.json', {'v': 1, 't': t, 'want': bool(busy), 'kinds': ['ai'] if busy else [], 'use': min(90, limit()) if busy else 0}),
+                    ('TikLive', 'gpu_share.json', {'v': 1, 't': round(t), 'busy': bool(busy), 'kinds': ['ai'] if busy else [], 'cap': min(90, limit()), 'want': 'tiklive', 'app': 'TikLive', 'ver': 'lab'})):
         try: os.makedirs(os.path.join(pd, d), exist_ok=True); jdump(os.path.join(pd, d, n), o)
         except Exception: pass
 
