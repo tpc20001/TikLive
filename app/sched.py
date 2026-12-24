@@ -10,6 +10,7 @@
 import copy, ctypes, hashlib, hmac, json, os, re, secrets, sys, threading, time
 from pathlib import Path
 
+SPEC = 3                                                                        # 公版第幾版（V1.5.56：/view 公版畫面、只能看的金鑰、公版客戶端）
 PORT = 9060
 IPORT = 9061
 DEAD = 20.0
@@ -206,7 +207,8 @@ def ingest(win, d):
         ow = (S['rep'].get((frm, app)) or {}).get('since') or {}
         since = {a['id']: (ow[a['id']] if a['id'] in ow and ow[a['id']][0] == a['state'] else (a['state'], now)) for a in acts}
         S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
-                                'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None}}
+                                'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None},
+                                'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0))}
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
         peers = sorted({k[1] for k, v in S['rep'].items() if k[0] == frm and k[1] != app and now - v['t'] < DEAD})
     _cat_note(win, frm, app, ver, acts)
@@ -214,7 +216,9 @@ def ingest(win, d):
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
     DA = {'go': True, 'share': 100, 'unload': False}
     Mf = A['M'].get(frm) or {}
+    mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
+            'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
             'actions': {a['id']: {k: (A['act'].get((frm, app, a['id'])) or DA)[k] for k in ('go', 'share', 'unload')} for a in acts}, 'boost': A['boost'], 'peers': peers}
 
@@ -340,8 +344,9 @@ def state(win, can=False):
                 rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '',
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id']), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or []))})
-            out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows})
-    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or '')}
+            out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
+                                                       'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
+    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
 
 
 def set_cfg(win, d):
@@ -394,6 +399,16 @@ def _authed(win, h):
     return bool(e and e > time.time())
 
 
+def vkey(k):
+    """V1.5.56 只能看的金鑰：從回報金鑰算出來（算不回去）。只能讀狀態；不能回報、不能改設定."""
+    return hmac.new(str(k).encode(), b'sched-view', hashlib.sha256).hexdigest()[:40] if k else ''
+
+
+def _viewed(win, h):
+    k = str(h.headers.get('X-Sched-View') or '')
+    return bool(k) and hmac.compare_digest(k.encode('utf-8', 'ignore'), vkey(key(win)).encode())
+
+
 def _keyed(win, h):
     k = str(h.headers.get('X-Sched-Key') or '')
     return bool(k) and hmac.compare_digest(k.encode('utf-8', 'ignore'), key(win).encode())
@@ -415,6 +430,11 @@ def handle(win, h, method):
     if method == 'GET':
         if p in ('/', '/index.html'):
             return _send(h, 200, G(w)['_side_module']('sched_page').page(w, q), 'text/html; charset=utf-8')
+        if p == '/view':                                                        # V1.5.56 公版畫面（只能看）：四套軟體都開這一頁，所以長得一模一樣
+            return _send(h, 200, G(w)['_side_module']('sched_page').page(w, q, True), 'text/html; charset=utf-8')
+        if p == '/client.py':                                                   # V1.5.56 公版客戶端（只有程式，沒有任何資料、金鑰）
+            try: return _send(h, 200, (Path(__file__).resolve().parent / 'sched_client.py').read_bytes(), 'text/plain; charset=utf-8', cache=300)
+            except Exception: return _send(h, 404, b'', 'text/plain')
         if p == '/manifest.webmanifest':
             return _send(h, 200, {'name': '1 效能調度', 'short_name': '1 調度', 'start_url': './', 'scope': './', 'display': 'standalone', 'background_color': '#0b0f14', 'theme_color': '#0b0f14', 'lang': 'zh-Hant',
                                   'icons': [{'src': 'icon-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': 'icon-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any maskable'}]}, 'application/manifest+json; charset=utf-8', cache=3600)
@@ -424,10 +444,10 @@ def handle(win, h, method):
             except Exception: return _send(h, 404, b'', 'text/plain')
             return _send(h, 200, base64.b64decode(I['512' if '512' in p else '180' if 'apple' in p else '192']), 'image/png', cache=604800)
         if p == '/sw.js': return _send(h, 200, "self.addEventListener('fetch',()=>{});", 'text/javascript; charset=utf-8', cache=3600)
-        if p == '/api/sched/ping': return _send(h, 200, {'ok': True, 'v': 2, 'app': 'Dispatch'})
+        if p == '/api/sched/ping': return _send(h, 200, {'ok': True, 'v': 2, 'app': 'Dispatch', 'spec': SPEC, 'report_s': 5, 'dead_s': int(DEAD), 'ver': str(G(w).get('APP_VERSION') or '')})
         if p == '/api/sched/state':
             a = _authed(w, h)
-            if not a and not _keyed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入（或帶金鑰）'})
+            if not a and not _keyed(w, h) and not _viewed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入（或帶金鑰）'})
             return _send(h, 200, state(w, can=a))
         if p == '/api/sched/key':
             if not _authed(w, h): return _send(h, 401, {'ok': False, 'message': '要先登入'})
@@ -667,7 +687,8 @@ def my_sys(win):
 
 def my_report(win):
     w = real(win); main = central_on(w)
-    o = {'v': 2, 'from': me(w), 'app': 'TikLive', 'ver': 'V' + str(G(w).get('APP_VERSION') or ''), 'sys': my_sys(w), 'actions': main_actions(w) if main else helper_actions(w)}
+    o = {'v': 2, 'from': me(w), 'app': 'TikLive', 'ver': 'V' + str(G(w).get('APP_VERSION') or ''), 'sys': my_sys(w), 'actions': main_actions(w) if main else helper_actions(w),
+         'obey': True if main else resp(w) is not None, 'ui': SPEC}                # V1.5.56 obey＝現在是不是照中央的；ui＝舊的上限拉桿已經拿掉、換成公版入口
     i = idle_s()
     if i is not None: o['idle_s'] = round(i)
     if not main:
@@ -740,6 +761,8 @@ def info(win):
     us = urls(w) if main else list((S.get('cc') or {}).get('urls') or [])
     o = {'ok': True, 'me': me(w), 'central': main, 'linked': ok, 'why': '' if ok else str(c.get('why') or '還沒開始'), 'enabled': bool(r.get('enabled')) if ok else None, 'urls': us,
          'reserve_now': r.get('reserve_now') if ok else None, 'cpu_share': r.get('cpu_share') if ok else None, 'boost': r.get('boost') if ok else None, 'srv_err': S.get('srv_err') or ''}
+    k_ = key(w) if main else str((S.get('cc') or {}).get('key') or '')           # V1.5.56 公版畫面（只能看）的網址：# 後面那段不會送到伺服器，只能看、不能改
+    o['view'] = [f'{u}/view#v={vkey(k_)}' for u in us] if k_ else []
     if main: o['state'] = state(w)
     else: o['mine'] = [{'id': i, 'kind': k, 'state': s, **((r.get('actions') or {}).get(i) or {})} for i, (k, s) in (S.get('mine') or {}).items()]
     return o

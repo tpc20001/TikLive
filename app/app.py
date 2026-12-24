@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.55"
+APP_VERSION = "1.5.56"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15708,7 +15708,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             rows.append((k, used, f'{used:.0f}%' if used is not None else '—', tmp, '#ff5c5c' if (used or 0) >= 90 else '#f0ad4e' if (used or 0) >= 80 else '#45d483', busy.get(k)))
         try:                                                                    # TK_V1.0.84 SortCut 讓路等級（有在跑才顯示）：Lv 低＝它正在讓 TikLive
             pv = _ResLink.get().peer()
-            if pv and pv.get('on', True):
+            if pv and pv.get('on', True) and pv.get('level') is not None:        # V1.5.56 SortCut 拿掉等級（改聽調度中心）以後，這一列就不顯示
                 lv = int(pv.get('level') or 10)
                 rows.append(('SC', lv * 10.0, f'Lv{lv}', None, '#e5484d' if lv <= 2 else '#f76b15' if lv <= 4 else '#f5a524' if lv <= 6 else '#45d483', None))
         except Exception: pass
@@ -15748,7 +15748,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
         tip.append('硬碟：「滿」＝已用空間，「忙」＝讀寫忙碌程度；列出本程式有用到的磁碟。')
         try:                                                                    # TK_V1.0.84
             pv = _ResLink.get().peer()
-            if pv: tip.append(f"SC＝SortCut 讓路等級 Lv{pv.get('level')}／10（1＝最讓 TikLive，10＝它全速但仍留空間給 TikLive）：{pv.get('why') or ''}")
+            if pv and pv.get('level') is not None: tip.append(f"SC＝SortCut 讓路等級 Lv{pv.get('level')}／10（1＝最讓 TikLive，10＝它全速但仍留空間給 TikLive）：{pv.get('why') or ''}")
         except Exception: pass
         try:                                                                    # TK_V1.0.100
             I = _Thermal.get().info()

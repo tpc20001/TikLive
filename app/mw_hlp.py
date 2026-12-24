@@ -909,11 +909,22 @@ class MainWindow:
         lb = QLabel('讀取中…'); lb.setWordWrap(True); lb.setStyleSheet('font-size:16px;line-height:1.6'); v.addWidget(lb, 1)
         c1 = QCheckBox(f'{NM_} 分擔轉字幕（從 1060 的排隊抓過來轉）'); c2 = QCheckBox(f'{NM_} 分擔精華看動作（影片傳過來看，剪片還是在 1060）')
         for cb in (c1, c2): cb.setStyleSheet('font-size:16px'); v.addWidget(cb)
-        from PySide6.QtWidgets import QSlider                                   # V1.4.13 TikLive 在這台最多用到幾 %（要玩遊戲就拉低）
-        cl = QLabel(''); cl.setStyleSheet('font-size:15px'); v.addWidget(cl)
-        cs = QSlider(Qt.Horizontal); cs.setRange(2, 10); cs.setPageStep(1); cs.setValue(max(2, min(10, self._hlp_cap() // 10))); v.addWidget(cs)
-        def cap_txt(val): cl.setText('TikLive 最多用到：' + ('不限制（全速）' if val >= 10 else f'{val * 10}%（超過就讓它停一下；要玩遊戲就拉低）'))
-        cap_txt(cs.value()); cs.valueChanged.connect(cap_txt); cs.sliderReleased.connect(lambda: msg.setText(str(self._hlp_cap_set(cs.value() * 10).get('message') or '')))
+        cl = QLabel(''); cl.setStyleSheet('font-size:15px'); cl.setWordWrap(True); v.addWidget(cl)   # V1.5.56 上限拉桿拿掉了：同一個位置換成 🚦（公版，只能看）；要調整到 1060 的調度 App
+        cs = QPushButton('🚦 效能調度（只能看）'); cs.setToolTip('打開公版畫面：三台電腦、每套軟體現在在做什麼。要調整：到 1060 的調度 App'); v.addWidget(cs)
+        def cap_txt(*_a):
+            try:                                                                # 只看記憶體裡的東西（這裡是畫面執行緒，不能去問顯示卡溫度那種慢的）
+                c_ = int(cs.property('cap0') or 100); z_ = _side_module('sched').cap(self)
+                if z_: cl.setText(f'TikLive 現在最多用到：{z_[0]}%（{z_[1]}）')
+                else: cl.setText('TikLive 現在最多用到：' + ('不限制（全速）' if c_ >= 100 else f'{c_}%（以前拉桿設的；要調整到 1060 的調度 App）'))
+            except Exception: pass
+        def sched_open():
+            try:
+                u_ = ((_side_module('sched').info(self) or {}).get('view') or [''])[0]
+                if not u_: msg.setText('還沒連上 1060 的調度中心（1060 的 TikLive 開著、而且有把這台設成幫手，15 秒內會連上）'); return
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl(u_))
+            except Exception as ex: msg.setText(f'打不開：{ex}')
+        cs.setProperty('cap0', int(self._hlp_cap())); cs.clicked.connect(sched_open); cap_txt()
         msg = QLabel(''); msg.setStyleSheet('font-size:14px;opacity:.8'); msg.setWordWrap(True); msg.setTextInteractionFlags(Qt.TextSelectableByMouse); v.addWidget(msg)
         hb = QHBoxLayout(); b1 = QPushButton('完整畫面'); b4 = QPushButton('📊 儀表板'); b3 = QPushButton('📱 加到手機'); b2 = QPushButton('改回一般版'); hb.addWidget(b1); hb.addWidget(b4); hb.addWidget(b3); hb.addStretch(); hb.addWidget(b2); v.addLayout(hb)
         def dash():                                                             # V1.4.13 瀏覽器開這台的網頁（幫手版一打開就是兩欄狀態＋儀表板）
@@ -957,7 +968,7 @@ class MainWindow:
                         if k in P and cb.isChecked() != bool(P.get(k)): cb.setChecked(bool(P.get(k)))
                 finally: busy['x'] = False
             except Exception as ex: lb.setText(f'讀不到狀態：{ex}')
-        tm = QTimer(dlg); tm.timeout.connect(upd); tm.start(3000); upd()
+        tm = QTimer(dlg); tm.timeout.connect(upd); tm.timeout.connect(cap_txt); tm.start(3000); upd()
         self.__dict__['_hlp_dlg'] = dlg; dlg.show()
         try: self.hide()
         except Exception: pass
@@ -2082,7 +2093,7 @@ class MainWindow:
         cap = self._hlp_cap(); why = ''
         try: cs_ = _side_module('sched').cap(self); sp_ = _side_module('sched').peer(self, 'SortCut')   # V1.5.53 🚦 調度開著：照中央給的（跟拉桿取小的）；SortCut 也接上中央就不用舊的「一人一半」
         except Exception: cs_ = None; sp_ = False
-        if cs_ and cs_[0] < cap: cap, why = cs_
+        if cs_: cap, why = cs_                                                  # V1.5.56 調度開著＝聽中央的（舊的拉桿已經拿掉，不再拿它來比）；遊戲、太熱一樣會再往下降
         sc = (self.__dict__.get('_sb') or {}).get('sc')
         if not sp_ and sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
             cap = max(10, int(cap / 2)); why = f'SortCut 也在跑，總上限分一半 → TikLive {cap}%'

@@ -1,4 +1,5 @@
-"""🚦 調度 App 的畫面（V1.5.52）. 一頁、不放任何資料：資料都是登入後才去問 /api/sched/state."""
+"""🚦 調度 App 的畫面（V1.5.52）. 一頁、不放任何資料：資料都是登入後才去問 /api/sched/state.
+V1.5.56 同一頁也是「公版畫面」：/view（body 多一個 ro）＝只能看，四套軟體都開這一頁，所以長得一模一樣；用網址 # 後面的「只能看的金鑰」讀狀態，不用登入."""
 
 PAGE = r'''<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b0f14">
@@ -37,20 +38,25 @@ footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 14px 2
 .box input,.box select{width:100%;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px 10px}.box label{display:grid;gap:4px;font-size:13px;color:#cbd5e1}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.box code{display:block;word-break:break-all;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px;font-size:12.5px;user-select:all}
 .err{color:#fca5a5;font-size:13px;min-height:18px}
-body.gd{font-size:13px}body.gd .tl.idle,body.gd .ap.off,body.gd .mc.off .ap{display:none}body.gd .mc h2{font-size:15px;padding:6px 9px}body.gd .bd{width:21px;height:21px;font-size:13px}body.gd .mt{min-height:32px}body.gd .tl{min-height:50px}body.gd header h1{font-size:15px}body.gd footer,body.gd .rs,body.gd #sw,body.gd .bz{display:none}body.gd main{padding:8px;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}body.gd .ts{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
+body.ro #sw,body.ro footer button,body.ro .bz{display:none}body.ro .rs,body.ro .tg{cursor:default;opacity:1}#adj{text-decoration:none;color:#e5e7eb}body:not(.ro) #adj{display:none}
+.old{color:#fbbf24}#roll b{font-weight:600}#roll .y{color:#86efac}#roll .n{color:#6b7280}
+body.gd{font-size:13px}body.gd .tl.idle,body.gd .ap.off,body.gd .mc.off .ap{display:none}body.gd .mc h2{font-size:15px;padding:6px 9px}body.gd .bd{width:21px;height:21px;font-size:13px}body.gd .mt{min-height:32px}body.gd .tl{min-height:50px}body.gd header h1{font-size:15px}body.gd footer,body.gd .rs,body.gd #sw,body.gd .bz,body.gd #adj{display:none}body.gd main{padding:8px;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}body.gd .ts{grid-template-columns:repeat(auto-fill,minmax(88px,1fr))}
 @media(max-width:640px){main{grid-template-columns:1fr;padding:10px}.mts{grid-template-columns:repeat(5,1fr)}}
-</style></head><body class="__GD__">
-<header><h1>🚦 效能調度</h1><span id="st" class="dot">連線中…</span><span id="bst"></span><span class="grow"></span><button id="sw" class="pill" hidden></button></header>
+</style></head><body class="__GD__ __RO__">
+<header><h1>🚦 效能調度<small id="rot" style="font-size:12.5px;font-weight:400;color:#9ca3af"></small></h1><span id="st" class="dot">連線中…</span><span id="bst"></span><span class="grow"></span><a id="adj" class="pill" href="./" target="_blank" rel="noopener">要調整：開調度 App</a><button id="sw" class="pill" hidden></button></header>
 <main id="grid"></main>
-<footer><button class="pill" data-f="key">🔑 給其他軟體的金鑰</button><button class="pill" data-f="out">登出</button><span id="ft"></span></footer>
+<footer><button class="pill" data-f="key">🔑 給其他軟體的金鑰</button><button class="pill" data-f="out">登出</button><span id="roll"></span><span id="ft"></span></footer>
 <div id="login"><form class="box" id="lf"><h2>🚦 效能調度</h2><p>用 1060 的 TikLive 網頁密碼登入。</p><input id="pw" type="password" autocomplete="current-password" placeholder="TikLive 網頁密碼"><div class="err" id="le"></div><button class="pill on">登入</button></form></div>
 <div id="pop"></div>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),E=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const COL={"1060":"#22c55e","3060":"#f97316","4080":"#8b5cf6"},TN={3:"高",2:"中",1:"低"},ORD=["TikLive","SortCut","ComfyRemote","FusionStitch"];
-let S=null,live=false,dk={},busy=false,skew=0;
-async function api(p,body){const o={credentials:"same-origin",cache:"no-store"};if(body!==undefined){o.method="POST";o.headers={"Content-Type":"application/json","X-Sched":"1"};o.body=JSON.stringify(body);}
+let S=null,live=false,dk={},busy=false,skew=0,VK="";const RO=document.body.classList.contains("ro");
+/* 公版（只能看）：網址 # 後面帶「只能看的金鑰」→ 記在這個分頁、馬上從網址列拿掉；它只能讀狀態，改不了任何東西 */
+try{const m=/[#&]v=([0-9a-f]{20,64})/.exec(location.hash||"");if(m){VK=m[1];try{sessionStorage.setItem("sv",VK);}catch(e){}history.replaceState(null,"",location.pathname+location.search);}else if(RO){try{VK=sessionStorage.getItem("sv")||"";}catch(e){}}}catch(e){}
+if(RO){$("#rot").textContent="（只能看）";document.title="效能調度（只能看）";}
+async function api(p,body){const o={credentials:"same-origin",cache:"no-store",headers:{}};if(RO&&VK)o.headers["X-Sched-View"]=VK;if(body!==undefined){o.method="POST";o.headers["Content-Type"]="application/json";o.headers["X-Sched"]="1";o.body=JSON.stringify(body);}
   const r=await fetch(p,o);let j=null;try{j=await r.json();}catch(e){}if(r.status===401&&p!=="api/sched/login"){$("#login").classList.add("on");}return j||{ok:false,message:"沒有回應（"+r.status+"）"};}
 function dur(s){s=Math.round(s);if(s<90)return s+" 秒";if(s<5400)return Math.round(s/60)+" 分";return (Math.round(s/360)/10)+" 小時";}
 function lv(v){return v==null?"":v>=95?"r":v>=90?"o":"";}
@@ -61,7 +67,7 @@ function tile(a,x){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",i
   return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>
   <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-tr="${E(a.app)}/${E(x.id)}" data-v="${x.tier}" ${S.can?"":"disabled"} title="順位：點一下換">${TN[x.tier]||"中"}</button>`}</div></div>`;}
 function appB(m,a){const b=S.boost&&S.boost.app===a.app,lock=a.actions.some(x=>x.lock);
-  return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x)).join("")}</div></div>`;}
+  return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}${a.on&&S.enabled&&a.obey===false?' · <span class="old">還在用舊的方式</span>':""}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x)).join("")}</div></div>`;}
 function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.length?Math.max(...D.map(d=>d.busy)):null,vr=sy.vram;
   const who=!on?"沒有回報":M.active?"有人用":(M.idle_s!=null?"沒人用 "+dur(M.idle_s):"沒人用");
   const A=(M.apps||[]).slice().sort((p,q)=>((p.from!==m)-(q.from!==m))||((ORD.indexOf(p.app)+99)%99-(ORD.indexOf(q.app)+99)%99)||(p.app<q.app?-1:1));
@@ -75,8 +81,10 @@ function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now
   const sw=$("#sw");sw.hidden=!S.can;sw.className="pill"+(S.enabled?" on":"");sw.textContent=S.enabled?"調度：開著":"調度：關著（只看）";
   const ms=Object.keys(S.machines).sort((a,b)=>(["1060","3060","4080"].indexOf(a)+9)%9-(["1060","3060","4080"].indexOf(b)+9)%9||(a<b?-1:1));
   $("#grid").innerHTML=ms.map(m=>mach(m,S.machines[m])).join("");
+  const ON={};for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.on)ON[a.app]=Math.max(ON[a.app]||0,a.ui||0,1);
+  $("#roll").innerHTML="接上中央："+ORD.map(a=>`<b class="${ON[a]?"y":"n"}">${a} ${ON[a]?(ON[a]>=3?"✔":"✔（舊畫面還在）"):"✖"}</b>`).join("　");
   $("#ft").textContent="中央在 "+S.me+" 的 TikLive V"+S.ver;}
-async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}}
+async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){if(RO)j.can=false;S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}}
 function pop(html){const p=$("#pop");p.innerHTML=`<div class="box">${html}</div>`;p.classList.add("on");}
 function shut(){$("#pop").classList.remove("on");$("#pop").innerHTML="";load();}
 async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有改成</h2><p>${E(r.message||"")}</p><button class="pill" data-x="1">好</button>`);return false;}await load();return true;}
@@ -107,5 +115,5 @@ if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceW
 </script></body></html>'''
 
 
-def page(win, q):
-    return PAGE.replace('__GD__', 'gd' if str((q or {}).get('griddeck') or '') == '1' else '')
+def page(win, q, ro=False):
+    return PAGE.replace('__GD__', 'gd' if str((q or {}).get('griddeck') or '') == '1' else '').replace('__RO__', 'ro' if ro else '')
