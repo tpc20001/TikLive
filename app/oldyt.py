@@ -322,19 +322,27 @@ def _dup(win, L):
 
 
 def _have(win):
-    """{主播: [這邊每一場的開播時間（排好）]}；五分鐘內用同一份."""
+    """{主播: [(開始, 結束, 場次)…]（排好）}；五分鐘內用同一份."""
     s = S(win); c = s.get('have')
     if c and time.time() - c[0] < 300: return c[1]
     D = defaultdict(list)
-    for sid, u, e, sa in win._web_db('SELECT id, username, live_start_epoch, started_at FROM sessions'):
-        try: D[str(u)].append(float(e) if e else datetime.fromisoformat(str(sa)).timestamp())
-        except Exception: pass
+    def ts(x):
+        try: return datetime.fromisoformat(str(x)).timestamp()
+        except Exception: return 0.0
+    for sid, u, e, sa, ea in win._web_db('SELECT id, username, live_start_epoch, started_at, ended_at FROM sessions'):
+        a = float(e or 0) or ts(sa); b = ts(ea)
+        if a: D[str(u)].append((a, max(a, b), int(sid)))
     for v in D.values(): v.sort()
     s['have'] = (time.time(), D); return D
 
 
-def _near(T, w):
-    i = bisect.bisect_left(T, w - 900); return i < len(T) and T[i] <= w + 900
+def _near(T, w, d=0):
+    """這邊有沒有這一場：開播時間差 15 分鐘內；或（V1.6.03）舊的那一段八成以上落在這邊某一場的時間裡（被切成好幾段的後半段）. 回場次編號，沒有＝0."""
+    i = bisect.bisect_left(T, (w - 900,))
+    if i < len(T) and T[i][0] <= w + 900: return T[i][2]
+    for a, b, sid in reversed(T[max(0, i - 4):i]):
+        if d and b - a < 36 * 3600 and min(b + 300, w + d) - w >= .8 * d: return sid
+    return 0
 
 
 def hid(win, name):
@@ -354,7 +362,7 @@ def plan(win):
     s = S(win)
     if s.get('plan'): return s['plan']
     c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; W = _jl(win, WHO, {}); NM = dict(getattr(win, 'streamer_names', {}) or {}); L = rows(win); DP = _dup(win, L); HV = _have(win)
-    GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; D = {}; no = Counter(); Q = defaultdict(list)
+    GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; D = {}; no = Counter(); Q = defaultdict(list); H_ = s['hv'] = []
     for r in L:
         k = _k(r); z = D.get(k)
         if z is None:
@@ -367,7 +375,8 @@ def plan(win):
         if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
         if r['v'] in DP: no['twice'] += 1; continue
         u = z['to'] or r['u']
-        if u and r['h'] and _near(HV.get(u, ()), r['w']): no['have'] += 1; continue      # 這邊已經有那一場
+        sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] else 0
+        if sd: no['have'] += 1; H_.append((r['v'], sd, u, r['w'], r['d'])); continue      # 這邊已經有那一場
         z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
     OR_ = G(win)['_side_module']('oldrun')
     for k, z in D.items(): L_ = Q.get(k, ()); z['m'] = len(OR_.groups([dict(r, to=k) for r in L_])) + sum(1 for r in L_ if not r['h'])      # V1.5.90 合起來大約幾場
