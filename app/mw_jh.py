@@ -1726,21 +1726,36 @@ class MainWindow:
         if not ids: return []
         far = V_.search(self, q, max(80, top), lv, q2, ids)                              # V1.5.69 全部場次交給 3060 比（1060 不費力）；它還沒收齊 → 下面以前的做法（最近 400 場）
         if far is not None: ok_ = set(ids); return self._jh_vs_rows([r_ for r_ in far if r_[0] in ok_], top)      # 舊版的 3060 不認得「只比這幾場」→ 這裡再篩一次
-        s0['searched'] = 0; s0['oldh'] = 2 if (q2 or lv != 4) else 0; s0['mu'] = s0['sd'] = None
-        r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
-        if not r.get('ok') or not r.get('v'): return []
-        rv = base64.b64decode(r['v']); v = _st.unpack(f'<{len(rv) // 2}e', rv)
-        if len(v) != 512: return []
-        mul = operator.mul; S = []
-        for jf in [d / f'{i}.json' for i in ids]:
-            try:
-                M = json.loads(jf.read_text(encoding='utf-8')); T = M.get('t') or []; raw = (d / (jf.stem + '.bin')).read_bytes()
-                n = min(len(T), len(raw) // 1024)
-                if not n: continue
-                F = _st.unpack(f'<{n * 512}e', raw[:n * 1024])
-                sc = [sum(map(mul, v, F[i * 512:(i + 1) * 512])) for i in range(n)]
-                S.append((int(jf.stem), str(M.get('u') or ''), T[:n], sc))
-            except Exception: continue
+        s0['searched'] = 0; s0['oldh'] = 0; s0['mu'] = s0['sd'] = None
+        from array import array
+        def tv(q_):                                                             # 文字 → 向量（3060 算；同一句話記著）
+            C_ = s0.setdefault('tvc', {})
+            if q_ not in C_:
+                r = self._hlp_http('helper/aitext', data={'q': q_}, timeout=150)
+                if not r.get('ok') or not r.get('v'): s0['msg'] = str(r.get('message') or '3060 沒有回答')[:80]; return None
+                rv = base64.b64decode(r['v']); v_ = _st.unpack(f'<{len(rv) // 2}e', rv)
+                if len(v_) != 512: return None
+                if len(C_) > 40: C_.clear()
+                C_[q_] = v_
+            return C_[q_]
+        v = tv(q)
+        if v is None: return []
+        mul = operator.mul; ky = (q, ids[0], ids[-1], len(ids)); CA = s0.setdefault('sca', {})      # V1.5.96 同一句話、同一批：每格的分數記 10 分鐘 → 拉拉桿、再找一次不用重算（1060 才不費力）
+        for k_ in [k_ for k_, x_ in list(CA.items()) if time.time() - x_[0] > 600]: CA.pop(k_, None)
+        if ky not in CA:
+            S = []; SM = []
+            for jf in [d / f'{i}.json' for i in ids]:
+                try:
+                    M = json.loads(jf.read_text(encoding='utf-8')); T = M.get('t') or []; raw = (d / (jf.stem + '.bin')).read_bytes()
+                    n = min(len(T), len(raw) // 1024)
+                    if not n: continue
+                    F = _st.unpack(f'<{n * 512}e', raw[:n * 1024])
+                    S.append((int(jf.stem), str(M.get('u') or ''), array('d', T[:n]), array('f', (sum(map(mul, v, F[i * 512:(i + 1) * 512])) for i in range(n)))))
+                    SM += [raw[i * 1024:(i + 1) * 1024] for i in range(n // 2 % 40, n, 40)]
+                except Exception: continue
+            while len(CA) >= 4: CA.pop(min(CA, key=lambda k_: CA[k_][0]), None)
+            CA[ky] = (time.time(), S, SM)
+        S, SM = CA[ky][1:]
         if not S: return []
         allv = [x for _s, _u, _t, sc in S for x in sc]; mu = sum(allv) / len(allv)
         sd = math.sqrt(sum((x - mu) ** 2 for x in allv) / len(allv)) or 0.01
@@ -1757,6 +1772,21 @@ class MainWindow:
                     if cur: out.append((sid, u) + tuple(cur))
                     cur = [t, t, x]
             if cur: out.append((sid, u) + tuple(cur))
+        if q2 and out:                                                          # V1.5.96 第二層在 1060 自己比：只看第一層找到的那幾段（前後 10 秒），不等 3060 收齊
+            import bisect
+            w2 = tv(q2)
+            if w2 is None: s0['oldh'] = 2; out = []
+            else:
+                X = [sum(map(mul, w2, _st.unpack('<512e', b_))) for b_ in SM] or [0.0]; m2 = sum(X) / len(X); s2 = math.sqrt(sum((x - m2) ** 2 for x in X) / len(X)) or 0.01
+                h2 = m2 + max(1.5, k_ - 1) * s2; TT = {sid: T for sid, _u, T, _c in S}; out.sort(key=lambda r_: -r_[4]); G2 = []
+                for sid, u, a, b, x in out[:3000]:
+                    T = TT[sid]; i0 = bisect.bisect_left(T, a - 10); i1 = bisect.bisect_right(T, b + 10)
+                    try:
+                        with open(d / f'{sid}.bin', 'rb') as h_: h_.seek(i0 * 1024); raw = h_.read((i1 - i0) * 1024)
+                    except OSError: continue
+                    z = max((sum(map(mul, w2, _st.unpack_from('<512e', raw, k * 1024))) for k in range(len(raw) // 1024)), default=-1.0)
+                    if z >= h2: G2.append((z, (sid, u, a, b, x)))
+                G2.sort(key=lambda g: -g[0]); return self._jh_vs_rows([g[1] for g in G2], top)
         out.sort(key=lambda r_: -r_[4]); return self._jh_vs_rows(out, top)
 
     def _jh_vs_rows(self, out, top):
