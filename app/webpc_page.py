@@ -898,7 +898,7 @@ const HP={t:0,sid:0,R:null,page:null,
   ytAt(t){let p=null;for(const y of this.ytL||[])if(y.L0<=t+1)p=y;return p;},
   ytSetup(){const sid=this.sid;loadYtApi().then(ok=>{if(!ok||this.sid!==sid||!this.ytm){if(!ok)$("#hpState").textContent="YouTube 播放器載入失敗（網路？）";return;}
       const first=this.ytAt(this.t||this.recStart)||this.ytL[0];this.ytCur=first;
-      this.ytP=new window.YT.Player("hpYtP",{width:"100%",height:"100%",videoId:this.ytId(first.url),playerVars:{playsinline:1,rel:0,modestbranding:1,origin:location.origin,start:Math.max(0,Math.floor((this.t||0)-first.L0))},
+      this.ytP=new window.YT.Player("hpYtP",{width:"100%",height:"100%",videoId:this.ytId(first.url),playerVars:{playsinline:1,rel:0,modestbranding:1,mute:typeof JHQ!=="undefined"&&JHQ.mute?1:0,origin:location.origin,start:Math.max(0,Math.floor((this.t||0)-first.L0))},
         events:{onReady:()=>{this.setVol();if(this.ytWant){const w=this.ytWant;this.ytWant=null;this.ytSeek(w.t,w.play);}},
           onStateChange:e=>{if(e.data===0){const i=this.ytL.indexOf(this.ytCur);if(i>=0&&i<this.ytL.length-1)this.ytSeek(this.ytL[i+1].L0,true);else $("#hpState").textContent="播放完成";}},
           onError:e=>{$("#hpState").textContent=`YouTube 播不了（${e.data===101||e.data===150?"影片不允許內嵌：要改成「不公開」，或還在處理":e.data===100?"影片不見了":"錯誤 "+e.data}）`;}}});});},

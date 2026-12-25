@@ -1079,6 +1079,7 @@ class MainWindow:
     def _jh_ai_put(self, sid, nm, ai, yt):
         """存一支影片（檔名）的 AI 結果；yt＝YouTube 那種（沒有本機檔）：{'url','vid','off'}."""
         if not isinstance(ai, dict): return
+        if 'pv' in ai: ai = dict(ai); pv_ = ai.pop('pv'); _side_module('vecs').shots_put(self, sid, nm, pv_)   # V1.5.69 🖼 看 YouTube 時順手截的小圖（不放進 AI 結果，不然檔案太大）
         p = self._jh_ai_p(sid)
         with self._jh_S()['lk']:
             A = self._jh_ai_load(sid) or {'v': 1, 'files': {}}
@@ -1087,7 +1088,7 @@ class MainWindow:
             try:
                 p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(A), encoding='utf-8'); os.replace(tp, p)
             except Exception as ex: self._jh_log(f'#{sid} AI 結果存不了：{ex}')
-        if time.time() >= float(self._jh_cfg().get('vec_from') or 9e18):                # V1.5.01 從這版起新看完的場次：整場畫面向量另存一份小索引（搜「貓咪」用），不多跑 AI
+        if 1:                                                                   # V1.5.69 只要 AI 看過就建（3060、4080、YouTube、這台的都一樣）
             try: self._jh_vec_build(int(sid))
             except Exception as ex: self._jh_log(f'#{sid} 畫面索引沒建成：{ex}')
 
@@ -1705,17 +1706,7 @@ class MainWindow:
         if res.get('E'): self._jh_brain()[x['id']] = {'t': res.get('t'), 'E': res['E'], 'v': res.get('ver')}; self._jh_brain_save(); return True
         self._jh_brain()[x['id']] = {'miss': 1}; self._jh_brain_save(); return False
 
-    def _jh_vec_build(self, sid):
-        import struct as _st
-        TL = self._jh_ai_tl(sid)
-        if not TL or not TL.get('e10'): return 0
-        E = TL['e10']; d = self._jh_vec_dir(); d.mkdir(parents=True, exist_ok=True)
-        raw = b''.join(_st.pack('<512e', *e) for t, e in E)
-        (d / f'{sid}.bin').write_bytes(raw)
-        try: u = str((self._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
-        except Exception: u = ''
-        (d / f'{sid}.json').write_text(json.dumps({'t': [round(t, 1) for t, e in E], 'u': u}), encoding='utf-8')
-        return len(E)
+    def _jh_vec_build(self, sid): return _side_module('vecs').build(self, sid)
 
     def _jh_vsearch(self, q, top):
         """中文字 → 3060 算文字向量 → 比對每場每 10 秒的畫面向量 → 連在一起的接成一段（中間斷 ≤ 20 秒算同一段；隔更久就分成兩段），
@@ -1723,12 +1714,15 @@ class MainWindow:
         import base64, struct as _st, operator
         d = self._jh_vec_dir()
         if not d.is_dir() or not self._hlp_base(): return []
+        far = _side_module('vecs').search(self, q)                              # V1.5.69 全部場次交給 3060 比（1060 不費力）；它還沒收齊 → 下面以前的做法（最近 400 場）
+        if far is not None: return self._jh_vs_rows(far, top)
+        _side_module('vecs').st(self)['searched'] = 0
         r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
         if not r.get('ok') or not r.get('v'): return []
         rv = base64.b64decode(r['v']); v = _st.unpack(f'<{len(rv) // 2}e', rv)
         if len(v) != 512: return []
         mul = operator.mul; S = []
-        for jf in sorted(d.glob('*.json'), key=lambda f: -f.stat().st_mtime)[:400]:
+        for jf in sorted((x for x in d.glob('*.json') if x.stem.isdigit()), key=lambda f: -f.stat().st_mtime)[:400]:
             try:
                 M = json.loads(jf.read_text(encoding='utf-8')); T = M.get('t') or []; raw = (d / (jf.stem + '.bin')).read_bytes()
                 n = min(len(T), len(raw) // 1024)
@@ -1752,17 +1746,25 @@ class MainWindow:
                     if cur: out.append((sid, u) + tuple(cur))
                     cur = [t, t, x]
             if cur: out.append((sid, u) + tuple(cur))
-        out.sort(key=lambda r_: -r_[4])
+        out.sort(key=lambda r_: -r_[4]); return self._jh_vs_rows(out, top)
+
+    def _jh_vs_rows(self, out, top):
+        """[(場次, 主播, 起, 迄, 分數)] → 畫面要的卡片；場次紀錄沒了、也不在 Others 的（點了沒地方去）不列."""
         NM = getattr(self, 'streamer_names', {}) or {}
         O = self._others(); R = []; T0 = {}
         try:                                                                    # V1.5.09 點卡片要直接跳到那個時間：回放用「開播時間＋秒數」
-            ss_ = sorted({r_[0] for r_ in out[:top]})
+            ss_ = sorted({r_[0] for r_ in out})[:900]
             for sid_, ls_, sa_ in self._web_db(f"SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({','.join('?' * len(ss_))})", tuple(ss_)) or []:
                 try: T0[int(sid_)] = float(ls_) if ls_ else datetime.fromisoformat(str(sa_)).timestamp()
                 except Exception: pass
         except Exception: pass
-        for sid, u, a, b, x in out[:top]:
+        CS_ = {}
+        for sid, u, a, b, x in out:
+            if len(R) >= top: break
+            if sid not in T0 and str(sid) not in O: continue
             r_ = {'sid': sid, 'u': u, 'name': NM.get(u, u) or (O.get(str(sid)) or {}).get('name') or u, 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3), 't0': T0.get(sid) or 0}
+            try: r_['sh'] = _side_module('vecs').frames(self, sid, a - 5, b + 5, CS_)   # V1.5.69 🖼 那一段的 4 張截圖
+            except Exception: r_['sh'] = []
             if str(sid) in O:                                                   # V1.5.03 📦 Others：場次紀錄沒了 → 直接開 YouTube 那個時間
                 try: r_['yt'] = self._yt_at(sid, max(0.0, a - 10)); r_['oth'] = 1
                 except Exception: pass
@@ -1826,9 +1828,8 @@ class MainWindow:
         out.sort(key=lambda d: (-float(d.get('bsc') or 0), -float(d.get('made') or 0)))
         try: VS = self._jh_vsearch(q)                                           # V1.5.01 整場畫面搜尋（一段一段）
         except Exception as ex: VS = []; self._jh_log(f'🔍 整場畫面搜尋出錯：{ex}')
-        try: nv = len(list(self._jh_vec_dir().glob('*.json')))
-        except Exception: nv = 0
-        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain()), 'vs': VS, 'nv': nv}
+        V_ = _side_module('vecs'); vi = V_.info(self); nv = V_.st(self).get('searched') or min(400, vi['have'])
+        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain()), 'vs': VS, 'nv': nv, 'vi': vi}
 
     def _jh_del(self, id_):
         """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""

@@ -614,6 +614,12 @@ def scan(a):
                 if r_.stdout[:2] == b'\xff\xd8': TH[str(x)] = base64.b64encode(r_.stdout).decode()
             except Exception: pass
         out['th'] = TH
+        if a.thumbs == 'auto' and not url:                                      # V1.5.69 每 30 秒一張小圖（只解關鍵格，一小時的影片幾秒鐘）：搜尋結果看得到畫面
+            try:
+                r_ = subprocess.run([a.ff, '-hide_banner', '-loglevel', 'error', '-skip_frame', 'nokey', '-i', a.src, '-an', '-sn', '-vf', 'fps=1/30,scale=160:-2', '-q:v', '7', '-frames:v', '1500', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'], capture_output=True, timeout=600, creationflags=NOWIN)
+                P = [b'\xff\xd8\xff' + x for x in r_.stdout.split(b'\xff\xd8\xff')[1:]]
+                if P: out['pv'] = {'s': 30, 'd': [base64.b64encode(x).decode() for x in P]}
+            except Exception: pass
     out['secs'] = round(time.time() - t0, 1); out['fast'] = FAST
     jdump(a.out, out); ctl.say('做完', 100)
     return 0

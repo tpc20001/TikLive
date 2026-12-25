@@ -1,0 +1,288 @@
+"""🔍 整場畫面搜尋（V1.5.69，使用者 12/25：「只要是有 AI 看跳舞的，都同步做關鍵詞搜尋，不管是以前的、新的、排隊的；以前欠的都回去補齊，4080 也是」）.
+
+AI 看跳舞時每場本來就存了畫面特徵（每 10 秒一個，從 AI 第一版就有）→ 補以前的不用重看影片、不用顯示卡，也不用再跟 YouTube 要檔案。
+1060：build 把一場的特徵整理成小索引 jh/vec/<場次>.bin＋.json；tick 在背景慢慢補以前欠的（電腦忙就停），再一批一批傳給 3060。
+3060：收著全部索引，搜尋時由它比對（vecq.py，用它已經有的 numpy 執行環境）。3060 還沒收齊、太舊 → 1060 自己搜最近 400 場（以前的做法）。
+4080 看的場次結果也是交回 1060 存，所以走同一條路。
+"""
+import base64, json, os, re, shutil, struct, subprocess, sys, threading, time
+from pathlib import Path
+
+GAP = 2.5                                                                       # 補一場歇幾秒
+PACK = 6 << 20                                                                  # 一次傳給 3060 最多這麼大
+LK = threading.Lock()
+
+
+def G(win): return sys.modules[type(win).__module__].__dict__
+def st(win): return win.__dict__.setdefault('_vecs_st', {'lk': threading.Lock(), 'run': False})
+
+
+def _js(p, o):
+    p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(o, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+
+
+def _jl(p, d):
+    try: return json.loads(p.read_text(encoding='utf-8'))
+    except Exception: return d
+
+
+# ---------- 1060：一場 → 索引 ----------
+def spans(win, sid, F):
+    """每支影片是開播後第幾秒：{檔名: (起, 迄, 檔內偏移, 是不是約略的)}. 原檔已經刪掉的：用上傳 YouTube 時記的開始時間；都沒有就照順序接起來（約略）."""
+    try: RM = {nm: (float(ra), float(rb), float(off), 0) for ra, rb, nm, off in (win._hist_ranges(sid) or [])}
+    except Exception: RM = {}
+    out = {}; miss = []
+    for nm, R in F.items():
+        d = float(R.get('dur') or 0) or 86400.0
+        if R.get('yt'): a = float(R['yt'].get('ra') or 0); out[nm] = (a, a + d, 0.0, 0)
+        elif nm in RM: out[nm] = RM[nm]
+        else: miss.append((nm, d))
+    if not miss and not any(R.get('yt') for R in F.values()): return out
+    try: Q = sorted(((float(x.get('L0') or 0), Path(str(x.get('path') or '')).name) for x in win._yt_q()['items'] if int(x.get('sid') or 0) == int(sid) and not x.get('pfx')))
+    except Exception: Q = []
+    for nm, R in F.items():                                                     # YouTube 那種：當初上傳的原檔叫什麼（預覽圖是照原檔名放的，原檔刪了圖還在）
+        if R.get('yt'):
+            a = out[nm][0]; n = next((n for x, n in Q if n and abs(x - a) < 1.5), '')
+            if n and n not in F: out['=' + n] = out[nm]
+    B = {n: a for a, n in Q}; miss.sort(); cur = 0.0; same = len(Q) == len(F) == len(miss)
+    for i, (nm, d) in enumerate(miss):
+        ap = 0
+        if nm in B: a = B[nm]
+        elif same: a = Q[i][0]
+        else: a = cur; ap = 1
+        out[nm] = (a, a + d, 0.0, ap); cur = a + (d if d < 86400 else 0)
+    return out
+
+
+def build(win, sid, A=None):
+    """整理一場的索引；回有幾個畫面（0＝AI 結果裡沒有畫面特徵）."""
+    sid = int(sid); A = A or win._jh_ai_load(sid); F = {k: v for k, v in ((A or {}).get('files') or {}).items() if isinstance(v, dict)}
+    if not F: return 0
+    SP = spans(win, sid, F); E = []; ap = 0
+    for nm, R in F.items():
+        e = (R.get('kf') or {}).get('e10') or {}
+        try: raw = base64.b64decode(e.get('d') or '')
+        except Exception: continue
+        ra, rb, off, a_ = SP[nm]
+        for j, k in enumerate((e.get('k') or [])[:len(raw) // 1024]):
+            ft = k * 10 + 5
+            if off - 1 <= ft <= off + (rb - ra) + 2: E.append((ra + ft - off, raw[j * 1024:(j + 1) * 1024])); ap |= a_
+    if not E: return 0
+    E.sort(key=lambda r: r[0]); d = win._jh_vec_dir(); d.mkdir(parents=True, exist_ok=True)
+    try: u = str((win._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
+    except Exception: u = ''
+    with LK:
+        tp = d / f'{sid}.bin.tmp'; tp.write_bytes(b''.join(b for _t, b in E)); os.replace(tp, d / f'{sid}.bin')
+        T = [round(t, 1) for t, _b in E]; o = _jl(d / f'{sid}.json', None)
+        if ap and o and len(o.get('t') or []) == len(T): T = o['t']; ap = 0      # 以前建的那份時間是準的（那時原檔還在）：留著
+        _js(d / f'{sid}.json', {'t': T, 'u': u, 'g': f'{len(E)}-{int(time.time())}', 'sp': [[nm, round(a, 2), round(b, 2), round(c, 2)] for nm, (a, b, c, _z) in SP.items()], **({'ap': 1} if ap else {})})
+    st(win).setdefault('new', set()).add(sid); return len(E)
+
+
+def _ids(d):
+    try: return {int(e.name[:-5]) for e in os.scandir(d) if e.name.endswith('.json') and e.name[:-5].isdigit()}
+    except OSError: return set()
+
+
+def todo(win):
+    """還欠的場次（新的先）；AI 結果裡沒有畫面特徵的記在 none.json，不一直重試."""
+    d = win._jh_vec_dir(); a = _ids(win._jh_ai_p(0).parent); v = _ids(d); N = _jl(d / '_none.txt', []); S = st(win)
+    if S.get('old') is None:                                                    # V1.5.01～68 建的沒有記檔名（找截圖要用）→ 重整理一次
+        S['old'] = set() if (d / '_v2.txt').exists() else {i for i in v if 'sp' not in _jl(d / f'{i}.json', {})}
+        if not S['old'] and v and not (d / '_v2.txt').exists(): (d / '_v2.txt').write_text('1')
+    v = v - (S['old'] & a); L = sorted(a - v - set(N), reverse=True); S.update(ai=len(a), have=len(v), none=len(set(N) & a), left=len(L), cnt_t=time.time()); return L, N
+
+
+# ---------- 1060：背景補＋傳給 3060 ----------
+def _busy(win):
+    try:
+        w = win._jh_why_not()
+        if w: return w
+        c = float((win.sysmon.data or {}).get('cpu') or 0)
+        return f'CPU {c:.0f}%' if c >= 75 else ''
+    except Exception as ex: return str(ex)[:60] or '忙'
+
+
+def tick(win):
+    """每分鐘（主執行緒，只看旗標）."""
+    S = st(win)
+    if win._hlp_role() or S['run'] or time.time() < S.get('next', 0): return
+    S['run'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveVec', daemon=True).start()
+
+
+def _work(win):
+    S = st(win); G_ = G(win); close = G_['_app_closing']
+    try:
+        G_['_io_background'](True); L, N = todo(win); n = 0; t0 = time.time(); d = win._jh_vec_dir()
+        for sid in L:
+            if close() or time.time() - t0 > 900: break                         # 一輪最多 15 分鐘，下一輪接著（更新後才換得到新的做法）
+            w = _busy(win); S['why'] = w
+            if w: break
+            if shutil.disk_usage(str(d.parent)).free < 60e9: S['why'] = '硬碟剩不到 60 GB，先不補'; break
+            try: k = build(win, sid)
+            except Exception as ex: k = 0; S['err'] = f'{type(ex).__name__}: {ex}'[:120]
+            S['old'].discard(sid)
+            if k: S['have'] += 1
+            else: N.append(sid); _js(d / '_none.txt', N); S['none'] = S.get('none', 0) + 1
+            S['left'] -= 1; n += 1; time.sleep(GAP)
+        if not S['left'] and not S['old'] and d.is_dir() and not (d / '_v2.txt').exists(): (d / '_v2.txt').write_text('1')
+        if n: win._jh_log(f"🔍 搜尋資料：補了 {n} 場以前看過的，還欠 {S['left']} 場")
+        if not close(): sync(win)
+        S['next'] = time.time() + (50 if S['left'] or S.get('push') else 600)
+    except Exception as ex: S['err'] = f'{type(ex).__name__}: {ex}'[:120]; S['next'] = time.time() + 300
+    finally:
+        try: G_['_io_background'](False)
+        except Exception: pass
+        S['run'] = False
+
+
+def sync(win):
+    """把 3060 還沒有的索引傳過去（只傳新的）."""
+    S = st(win); d = win._jh_vec_dir(); S['push'] = 0
+    if not win._hlp_base() or not win._hlp_ping(): return
+    M = S.get('far')
+    if M is None or time.time() - S.get('far_t', 0) > 3600:
+        try: r = win._hlp_http('helper/veclist', data={}, timeout=30)
+        except Exception: r = {}
+        if not isinstance(r, dict) or not r.get('ok'): S['far'] = None; S['far_why'] = str((r or {}).get('message') or '3060 還沒更新到這一版')[:80]; return
+        S['far'] = M = dict(r.get('m') or {}); S['far_t'] = time.time(); S['far_why'] = ''; S['new'] = set()
+        P = [i for i in _ids(d) if M.get(str(i)) != _jl(d / f'{i}.json', {}).get('g', '0')]
+    else: P = [i for i in _ids(d) if str(i) not in M or i in S.get('new', ())]
+    P.sort(reverse=True); S['push'] = len(P); t0 = time.time(); i = 0
+    while i < len(P) and time.time() - t0 < 600 and not G(win)['_app_closing'] ():
+        B = b''; got = {}
+        while i < len(P) and len(B) < PACK:
+            sid = P[i]; i += 1
+            with LK: J = _jl(d / f'{sid}.json', None); raw = (d / f'{sid}.bin').read_bytes() if J else b''
+            if not J or len(raw) != 1024 * len(J.get('t') or []): S.setdefault('new', set()).discard(sid); continue
+            h = json.dumps({'sid': sid, 'g': J.get('g', '0'), 't': J['t'], 'n': len(raw)}).encode(); B += struct.pack('<I', len(h)) + h + raw; got[str(sid)] = J.get('g', '0')
+        if not B: break
+        r = win._hlp_http('helper/vecput', raw=B, timeout=120)
+        if not r.get('ok'): S['far_why'] = str(r.get('message') or '')[:80]; break
+        M.update(got); S['push'] = len(P) - i
+        for k in got: S.setdefault('new', set()).discard(int(k))
+        time.sleep(1.0)
+
+
+# ---------- 3060：收著、比對 ----------
+def hdir(win): return Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD' / 'vec'
+
+
+def h_list(win):
+    if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+    if not win._ai_fast_exe(): return {'ok': False, 'message': '3060 還沒有搜尋要用的執行環境'}
+    M = _jl(hdir(win) / '_list.txt', {}); have = _ids(hdir(win)); return {'ok': True, 'm': {k: v for k, v in M.items() if int(k) in have}}
+
+
+def h_put(win, B):
+    if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+    d = hdir(win); d.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(str(d)).free < 20e9: return {'ok': False, 'message': '3060 的硬碟剩不到 20 GB，搜尋資料先不收'}
+    p = 0; n = 0
+    with LK:
+        M = _jl(d / '_list.txt', {})
+        while p + 4 <= len(B):
+            k = struct.unpack_from('<I', B, p)[0]; p += 4
+            if k > 4 << 20 or p + k > len(B): return {'ok': False, 'message': '格式不對'}
+            h = json.loads(B[p:p + k]); p += k; z = int(h['n']); sid = int(h['sid']); raw = B[p:p + z]; p += z
+            if sid <= 0 or len(raw) != z or z != 1024 * len(h['t']): return {'ok': False, 'message': '大小不對'}
+            tp = d / f'{sid}.bin.tmp'; tp.write_bytes(raw); os.replace(tp, d / f'{sid}.bin'); _js(d / f'{sid}.json', {'t': [float(t) for t in h['t']]}); M[str(sid)] = str(h.get('g') or '0')[:40]; n += 1
+        _js(d / '_list.txt', M)
+    return {'ok': True, 'n': n}
+
+
+def h_query(win, q, top=80):
+    """中文字 → 文字向量 → 比全部場次."""
+    if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+    x = win._ai_fast_exe(); d = hdir(win)
+    if not x or not d.is_dir(): return {'ok': False, 'message': '沒有搜尋資料'}
+    r = win._hlp_aitext(q)
+    if not r.get('ok') or not r.get('v'): return {'ok': False, 'message': str(r.get('message') or '文字向量算不出來')}
+    env = dict(os.environ, TLM_VEC_ARGS=json.dumps({'d': str(d), 'v': r['v'], 'top': int(top)}))
+    p = subprocess.run([str(x[0]), 'test', str(Path(__file__).resolve().parent / 'vecq.py')], stdin=subprocess.DEVNULL, capture_output=True, timeout=120, env=env, **G(win)['_no_window_kwargs'](low_priority=True))
+    L = [l for l in p.stdout.decode('utf-8', 'replace').splitlines() if l.startswith('{"ok"')]
+    return json.loads(L[-1]) if L else {'ok': False, 'message': (p.stderr.decode('utf-8', 'replace')[-160:] or '比對沒有結果')}
+
+
+# ---------- 1060：搜尋 ----------
+def search(win, q, top=80):
+    """回 [(場次, 主播, 起, 迄, 分數)]；3060 收到的比 1060 有的少一半以上、或問不到 → None（呼叫的人用以前的做法）."""
+    S = st(win); S['msg'] = ''; M = S.get('far')
+    if not M or len(M) < 0.5 * len(_ids(win._jh_vec_dir())): return None
+    try: r = win._hlp_http('helper/vecq', data={'q': q, 'top': top}, timeout=150)
+    except Exception as ex: S['msg'] = win._hlp_err_text(ex); return None
+    if not r.get('ok'): S['msg'] = str(r.get('message') or '')[:120]; return None
+    S['searched'] = int(r.get('n') or 0); d = win._jh_vec_dir(); U = {}
+    def u(s):
+        if s not in U: U[s] = str(_jl(d / f'{s}.json', {}).get('u') or '')
+        return U[s]
+    return [(int(s), u(int(s)), float(a), float(b), float(x)) for s, a, b, x in r.get('r') or []]
+
+
+def info(win):
+    S = st(win)
+    if time.time() - S.get('cnt_t', 0) > 3600 and not S['run']:
+        try: todo(win)
+        except Exception: pass
+    return {'ai': S.get('ai', 0), 'have': S.get('have', 0), 'left': max(0, S.get('left', 0)), 'none': S.get('none', 0), 'far': len(S.get('far') or {}), 'msg': S.get('msg', '')}
+
+
+def line(win):
+    """LOG 一行（只有數字）."""
+    I = info(win); S = st(win)
+    return f"🔍 整場畫面搜尋：AI 看過 {I['ai']} 場、可以搜 {I['have']} 場、還欠 {I['left']} 場、沒有畫面特徵 {I['none']} 場；3060 收到 {I['far']} 場" + ''.join(f'；{t}：{S[k]}' for k, t in (('why', '停著等'), ('far_why', '3060'), ('err', '出錯')) if S.get(k))
+
+
+# ---------- 截圖（使用者 12/25：「每一格放那個畫面的截圖，四張」） ----------
+# 只用已經做好的：①這台的預覽圖（每 15／30 秒一張，留 2 個月，原檔刪了還在）②幫手看 YouTube 時順手截的小圖（每 30 秒）。不為了搜尋另外解影片、不另外跟 YouTube 要。
+def shots_put(win, sid, nm, pv):
+    """幫手交回來的小圖 → jh/shots/<場次>_<第幾支>.bin＋.json（一支一個檔）."""
+    try:
+        D = [base64.b64decode(x) for x in (pv or {}).get('d') or []]; d = win._jh_d() / 'shots'
+        if not D or shutil.disk_usage(str(win._jh_d())).free < 80e9: return
+        k = re.sub(r'\D', '', str(nm)) or '1'; d.mkdir(parents=True, exist_ok=True); o = [0]
+        for b in D: o.append(o[-1] + len(b))
+        (d / f'{int(sid)}_{k}.bin').write_bytes(b''.join(D)); _js(d / f'{int(sid)}_{k}.json', {'s': float(pv.get('s') or 30), 'o': o})
+    except Exception as ex: st(win)['err'] = f'截圖：{type(ex).__name__}'
+
+
+def _dirs(win, sid, nm):
+    import hashlib
+    b = f"{int(sid)}_{hashlib.md5(str(nm).encode('utf-8')).hexdigest()[:10]}_g"; r = win._edit_roots()[0] / '_thumbs'; return [(h, r / f'{b}{h}') for h in (240, 360, 720)]
+
+
+def frames(win, sid, a, b, C, n=4):
+    """[a, b]（開播後秒數）裡挑 n 張：平均分；段落太短就拿前後 75 秒內的補. 回 ['p第幾支.大小.檔名秒數' 或 's第幾支.第幾張', …]."""
+    if sid not in C:
+        L = []
+        for i, (nm, x0, x1, off) in enumerate(_jl(win._jh_vec_dir() / f'{sid}.json', {}).get('sp') or []):
+            H = {}; nm = nm.lstrip('=')
+            for h, d in _dirs(win, sid, nm):
+                try: F = [e.name[:-4] for e in os.scandir(d) if e.name.endswith('.jpg')]
+                except OSError: continue
+                for f in F:
+                    if f.isdigit(): H.setdefault(int(f), h)
+            if H: L += [(x0 + t - off, f'p{i}.{h}.{t}') for t, h in H.items() if t - off <= x1 - x0 + 15]
+            elif re.fullmatch(r'yt\d+', nm):
+                J = _jl(win._jh_d() / 'shots' / f'{sid}_{nm[2:]}.json', {}); s = float(J.get('s') or 30)
+                L += [(x0 + s * j + s / 2, f's{nm[2:]}.{j}') for j in range(max(0, len(J.get('o') or []) - 1))]
+        C[sid] = sorted(L)
+    L = C[sid]; I = [x for x in L if a <= x[0] <= b]
+    if len(I) > n: I = [I[round(i * (len(I) - 1) / (n - 1))] for i in range(n)]
+    elif len(I) < n: m = (a + b) / 2; I += sorted((x for x in L if x not in I and a - 75 <= x[0] <= b + 75), key=lambda x: abs(x[0] - m))[:n - len(I)]
+    return [k for _t, k in sorted(I)]
+
+
+def shot(win, sid, k):
+    """一張截圖的內容（bytes）或 None."""
+    sid = int(sid); m = re.fullmatch(r'p(\d{1,3})\.(240|360|720)\.(\d{1,6})', str(k))
+    if m:
+        S = _jl(win._jh_vec_dir() / f'{sid}.json', {}).get('sp') or []; i = int(m.group(1))
+        if i >= len(S): return None
+        p = next(d for h, d in _dirs(win, sid, S[i][0].lstrip('=')) if h == int(m.group(2))) / f'{int(m.group(3))}.jpg'
+        return p.read_bytes() if p.exists() else None
+    m = re.fullmatch(r's(\d{1,3})\.(\d{1,5})', str(k))
+    if not m: return None
+    d = win._jh_d() / 'shots'; o = _jl(d / f'{sid}_{int(m.group(1))}.json', {}).get('o') or []; j = int(m.group(2))
+    if j + 1 >= len(o): return None
+    with open(d / f'{sid}_{int(m.group(1))}.bin', 'rb') as f: f.seek(o[j]); return f.read(o[j + 1] - o[j])

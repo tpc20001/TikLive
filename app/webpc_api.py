@@ -1032,6 +1032,13 @@ def route(win, sock, method, rest, q, body):
     if name == 'jh/singdbg' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_sing_dbg(u_)); return True   # V1.4.85 唱歌測試用的暫時畫面（只讀）
     if name == 'jh/user' and method == 'GET': u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_user(u_)); return True
     if name == 'jh/feat' and method == 'GET': s_ = q.get('sid', '0'); u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._jh_featv(s_, u_)); return True   # V1.2.81 這場的動作曲線（只讀）
+    if name == 'jh/vshot' and method == 'GET':                           # V1.5.69 🖼 搜尋結果的截圖（只讀、只拿做好的）
+        sid_ = int(q.get('sid', '0') or 0); k_ = str(q.get('k', ''))[:40]
+        def vs_():
+            try: b_ = G['_side_module']('vecs').shot(win, sid_, k_)
+            except Exception: b_ = None
+            win._ui_call.emit(lambda: win._phone_send(sock, '200 OK', b_, 'image/jpeg', cache=7 * 86400) if b_ else win._phone_send(sock, '404 Not Found', 'not found'))
+        threading.Thread(target=vs_, daemon=True).start(); return True
     if name == 'jh/th' and method == 'GET':
         i_ = str(q.get('id', '')); win._img_bg_send(sock, lambda: win._jh_thumb(i_), lane='_jhth_lane'); return True
     if name == 'jh/file' and method == 'GET':
@@ -1093,6 +1100,10 @@ def route(win, sock, method, rest, q, body):
         if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
         id_ = str(q.get('id') or ''); off_ = int(q.get('off') or 0); sz_ = int(q.get('size') or 0); b_ = body
         _bg(win, sock, lambda: win._hlp_up(id_, off_, sz_, b_)); return True
+    if name == 'helper/vecput':                                          # V1.5.69 🔍 1060 傳來的搜尋資料（密碼在 X-Pw）
+        hdr = getattr(sock, '_hdr', {}) or {}
+        if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
+        b_ = body; _bg(win, sock, lambda: G['_side_module']('vecs').h_put(win, b_)); return True
     if name == 'pup/chunk':                                              # TK_V0.9.94 分塊上傳（原始資料；密碼在 X-Pw）
         hdr = getattr(sock, '_hdr', {}) or {}
         if not _pw_ok(win, sock, {'pw': str(hdr.get('x-pw', '') or q.get('pw', ''))}): return True
@@ -1111,6 +1122,8 @@ def route(win, sock, method, rest, q, body):
         n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test_dl(n_) if d.get('dl') else win._jh_ai_test(n_)); return True
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
+    if name == 'helper/veclist': _bg(win, sock, lambda: G['_side_module']('vecs').h_list(win)); return True       # V1.5.69 🔍（要密碼）
+    if name == 'helper/vecq': q_ = str(d.get('q') or '')[:100]; tp_ = max(1, min(300, int(d.get('top') or 80))); _bg(win, sock, lambda: G['_side_module']('vecs').h_query(win, q_, tp_)); return True
     if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
     if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
     if name == 'yt/songs': J(win._yt_songs_set(d)); return True                                       # V1.5.27 台灣不能用的歌單：新增／刪除／改（要密碼）
