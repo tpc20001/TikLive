@@ -99,6 +99,13 @@ def cfg(win):
     if S['cfg'] is None:
         f = _rd(win, 'config.json', None); S['cfg'] = _merge(DEF, f if isinstance(f, dict) else {}); S['cfg']['v'] = 2
         S['cfg'].pop('key', None)
+    C = S['cfg']
+    if 'old_acct' not in (C.get('seeded') or []) and central_on(win):           # V1.6.06 使用者 12/26 04:24：「有開的繼續動，還沒開的預設暫停」→ 舊帳號整理：他沒按過自動做的話，先停著、等他放行（只設這一次）
+        C['seeded'] = list(C.get('seeded') or []) + ['old_acct']
+        try: d_ = G(win)['_side_module']('oldyt')._jl(real(win), 'yt_old_run.json', {}) or {}
+        except Exception: d_ = {}
+        if not d_.get('auto') or d_.get('auto0'): C.setdefault('holds', {})['TikLive/old_acct@3060'] = True
+        cfg_save(win)
     return S['cfg']
 
 
@@ -213,7 +220,7 @@ def ingest(win, d):
         seen.add(i)
         acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
                      'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
-                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit'))})
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40)})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
     use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16)
     with S['lk']:
         if (frm, app) not in S['rep'] and len(S['rep']) >= 64: return {'ok': False, 'message': '回報的軟體太多了'}
@@ -222,6 +229,9 @@ def ingest(win, d):
         S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
                                 'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None},
                                 'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0))}
+        sy_ = S['rep'][(frm, app)]['sys']
+        if sy_ and sy_.get('gpu') is not None:                                   # V1.6.06 顯示卡最近幾分鐘平均用多少（一下高一下低，不能只看一瞬間）
+            g_ = S.setdefault('gavg', {}).get(frm); k_ = 1.0 if not g_ or now - g_[0] > 120 else min(1.0, (now - g_[0]) / 180); S['gavg'][frm] = (now, sy_['gpu'] if not g_ else g_[1] + (sy_['gpu'] - g_[1]) * k_, now if not g_ or now - g_[0] > 120 else g_[2])
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
         peers = sorted({k[1] for k, v in S['rep'].items() if k[0] == frm and k[1] != app and now - v['t'] < DEAD})
         here = sorted({k[1] for k, v in S['rep'].items() if now - v['t'] < DEAD and any(a['machine'] == frm for a in v['acts'])})      # V1.5.70 有功能在這台上的（含別台派來的：3060 的 ComfyRemote 派給 4080）
@@ -230,13 +240,13 @@ def ingest(win, d):
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
     uc = _n(use.get('cpu'), 0, 100); lim_ = A['cpu'].get((frm, app))             # V1.5.79 誰用超過：記下超過了多久（調度 App 變紅、LOG 會寫）
     if A['on'] and uc is not None and lim_ is not None and lim_ < 100 and uc > lim_ + 8 and now - t0_ < 30: O_ = S.setdefault('over', {}); O_[(frm, app)] = O_.get((frm, app), 0) + (now - t0_)
-    DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
+    FC = cfg(win).get('forces') or {}; DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
     Mf = A['M'].get(frm) or {}; CL = cfg(win)
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) | {'force': int(FC.get(f"{app}/{a['id']}@{a['machine']}") or 0)} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -389,6 +399,31 @@ def calc(win, keep=0.5):
     return c
 
 
+def waitn(win, app, a, m):
+    """這個功能還有幾件在等：它自己報的；舊帳號整理的在 1060 這邊算（被先停的時候不會派過去，3060 不知道）."""
+    q = a.get('q')
+    if q is None and app == 'TikLive' and a['id'] == 'old_acct' and m == '3060':
+        c = st(win).get('oldq')
+        if not c or time.time() - c[0] > 60:
+            try: n = G(win)['_side_module']('oldrun').left(real(win))
+            except Exception: n = None
+            c = st(win)['oldq'] = (time.time(), n)
+        q = c[1]
+    return q
+
+
+def alerts(win, out):
+    """被你按了先停、可是有東西在等的（使用者 12/26 04:24：「要秀出來讓我知道；有額外的效能要提示我要不要放行」）. free＝那台顯示卡這幾分鐘平均很閒."""
+    G_ = st(win).get('gavg') or {}; now = time.time(); L = []
+    for m, M in out.items():
+        g = G_.get(m); ok = g and now - g[0] < 30 and now - g[2] >= 180; use = round(g[1]) if ok else None
+        for a in M['apps']:
+            if not a['on']: continue
+            for x in a['actions']:
+                if (x['hold'] or x.get('blk')) and not x['lock'] and (x['state'] in ('wait', 'run') or (x.get('q') or 0) > 0): L.append({'blk': '' if x['hold'] else x['blk'], 'm': m, 'app': a['app'], 'id': x['id'], 'label': x['label'], 'q': x.get('q'), 'gpu': use, 'free': int(bool(ok and use < 50 and ((M['sys'] or {}).get('cpu') or 0) < 75))})
+    return sorted(L, key=lambda x: -x['free'])[:20]
+
+
 def state(win, can=False):
     """調度 App 和其他軟體「只能看」的畫面都讀這個（沒有金鑰）."""
     S = st(win); A = calc(win, 3.0 if _busy(win) else 0.5); C = cfg(win); now = time.time(); cat = _cat(win)
@@ -409,13 +444,13 @@ def state(win, can=False):
                 rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
-                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99})
+                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99, 'q': waitn(win, app, a, m) if onl else None, 'blk': (a.get('blk') or '') if onl else '', 'fc': int((C.get('forces') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'hp': a.get('hp') or ('1060' if app == 'TikLive' and m != '1060' else '')})
             out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
-    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
+    return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'alerts': alerts(win, out), 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
 
 
 def _unpin(C, k):
@@ -445,9 +480,12 @@ def set_cfg(win, d):
     for k, v in (d.get('holds') if isinstance(d.get('holds'), dict) else {}).items():      # V1.5.66 先停／放行：某一台的某個功能
         if not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
         H_ = C.setdefault('holds', {})
+        F_ = C.setdefault('forces', {})                                          # V1.6.06 使用者 12/26 04:25：「我按繼續，別的軟體擋它的通通聽調度的」→ 放行＝記下時間，回報時帶 force 給那一套；按先停就取消
         if v:
-            if str(k) in H_ or len(H_) < 100: H_[str(k)] = True; n += 1
-        else: H_.pop(str(k), None); n += 1
+            if str(k) in H_ or len(H_) < 200: H_[str(k)] = True; F_.pop(str(k), None); n += 1
+        else:
+            H_.pop(str(k), None); F_[str(k)] = round(time.time()); n += 1
+            for z in sorted(F_, key=F_.get)[:-200]: F_.pop(z)
     for k, v in (d.get('limits') if isinstance(d.get('limits'), dict) else {}).items():     # V1.5.79 速度上限：某一台的某個功能；0＝自動
         x = _n(v, 0, 5000)
         if x is None or not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
@@ -972,8 +1010,8 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
-ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'))
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
+ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'))
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 
 
@@ -988,9 +1026,9 @@ def fn(win, aid):
     """1060 派工作給幫手之前問：那一台的這個功能，中央現在怎麼說（{go, hold, rank, …}）. 調度關著 → None＝照原本的."""
     w = real(win)
     if not central_on(w): return None
-    A = calc(w, 3.0)
-    if not A['on']: return None
-    m = hname(win); g = A['act'].get((m, 'TikLive', aid))
+    A = calc(w, 3.0); m = hname(win)
+    if not A['on']: return {'go': False, 'hold': True, 'rank': None} if _held(cfg(w), 'TikLive', aid, m) else None      # V1.6.06 「先停」不用等總開關：TikLive 自己派的工作現在就聽
+    g = A['act'].get((m, 'TikLive', aid))
     if g: return g
     h = _held(cfg(w), 'TikLive', aid, m); return {'go': not h, 'hold': h, 'rank': None}      # 那台還沒回報：只看有沒有按停
 

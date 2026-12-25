@@ -86,14 +86,14 @@ def do(win, op, d):
         try: r = _hl(win, {'op': 'lls', 'p': str(d.get('p') or '')[:240], 'chk': 1})
         except Exception as ex: return {'ok': False, 'message': str(ex)[:120] if isinstance(ex, RuntimeError) else '連不到 3060'}
         if not r.get('ok') or not r.get('p'): return {'ok': False, 'message': r.get('message') or '這個資料夾不能用'}
-        c['dir'] = r['p']; save(win); return {'ok': True, 'message': '之後都存在這裡'}
+        c['dir'] = r['p']; save(win); kick(win); return {'ok': True, 'message': '之後都存在這裡'}
     if op == 'lifeon':
         if not c.get('dir'): return {'ok': False, 'message': '先選要存在 3060 的哪個資料夾'}
         if not rows(win): return {'ok': False, 'message': '還沒有歸成「生活」的'}
         for v, x in list(c['items'].items()):
             if x.get('st') == 'err': c['items'].pop(v)
-        c['on'] = 1; c['why'] = ''; c['nt'] = 0; save(win); kick(win); return {'ok': True, 'message': '開始抓'}
-    if op == 'lifeoff': c['on'] = 0; c['why'] = '停著，手上這部下次從頭抓'; save(win); return {'ok': True, 'message': '停了'}
+        c['on'] = 1; c['off'] = 0; c['why'] = ''; c['nt'] = 0; save(win); kick(win); return {'ok': True, 'message': '開始抓'}
+    if op == 'lifeoff': c['on'] = 0; c['off'] = 1; c['why'] = '停著，手上這部下次從頭抓'; save(win); return {'ok': True, 'message': '停了'}
     if op == 'lifedel':
         V = list(dict.fromkeys(str(v) for v in (d.get('vs') if isinstance(d.get('vs'), list) else [])[:5000])); T = set(ready(win))
         if not V or len(V) != int(d.get('n') or 0) or not set(V) <= T: return {'ok': False, 'message': '清單變了，重新打開核對一次'}
@@ -112,6 +112,9 @@ def _gone(win): return G(win)['_app_closing']() or getattr(win, '_handoff', Fals
 def kick(win):
     if win.__dict__.get('_oldlife_on') or win._hlp_role(): return
     d = load(win)
+    if d.get('dir') and not d.get('on') and not d.get('off'):                   # V1.6.06 預設就是做：選過資料夾、有還沒抓的 → 自己開始
+        try: d['on'] = int(any(v not in d['items'] or d['items'][v].get('st') == 'run' for v in rows(win)))
+        except Exception: pass
     if not (d.get('on') or d['del']): return
     win.__dict__['_oldlife_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldLife', daemon=True).start()
 
@@ -138,7 +141,8 @@ def _get1(win):
     d = load(win); R = rows(win); I = d['items']; o = O(win)
     r = next((R[v] for v in I if v in R and I[v].get('st') == 'run'), None) or next((r for v, r in R.items() if v not in I), None)
     if r is None: d['on'] = 0; d['why'] = '都抓完了，按「核對、刪除」看一次'; save(win); win._wd_log(f"🏠 舊 YouTube 帳號：生活類抓完了，{len(ready(win))} 部可以核對"); return 0
-    v = r['v']; x = I.get(v)
+    v = r['v']; x = I.get(v); w = OR(win).held_by(win)
+    if w: d['why'] = w + '，放行以後自己接著做'; return 20
     if not (x or {}).get('g') and _day(win, 'g') >= DAYGET: d['why'] = f'今天抓了 {DAYGET} 部，明天接著（不搶上傳的額度）'; return 1800
     if x is None: x = I[v] = {'st': 'run', 'f': (r['f'] or r['t'])[:160]}
     def chk():
@@ -191,11 +195,11 @@ def _get1(win):
         save(win); return 1
     except Exception as ex:
         m = str(ex)[:150]
-        if '授權過期' in m or '額度' in m or '連不到 3060' in m or '更新到' in m or not isinstance(ex, RuntimeError): d['why'] = m if isinstance(ex, RuntimeError) else '連不到 3060'; x['msg'] = d['why']; save(win); return 900 if '額度' not in m else 6 * 3600
+        if '授權過期' in m or '額度' in m or '連不到 3060' in m or '更新到' in m or '效能調度' in m or '重開過' in m or not isinstance(ex, RuntimeError): d['why'] = m if isinstance(ex, RuntimeError) else '3060 沒開或連不到，開機以後自己接著做'; x['msg'] = d['why']; save(win); return 6 * 3600 if '額度' in m else 900 if '授權過期' in m or '更新到' in m else 60
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = m
         if x['bad'] < 3: save(win); return 60
         x['st'] = 'err'; d['er'] = int(d.get('er') or 0) + 1
-        if d['er'] >= 3: d['on'] = 0; d['why'] = '連續 3 部沒成功，先停下來：' + m
+        if d['er'] >= 3: d['on'] = 0; d['off'] = 1; d['why'] = '連續 3 部沒成功，先停下來：' + m
         save(win); return 0
 
 

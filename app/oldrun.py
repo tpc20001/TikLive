@@ -28,7 +28,9 @@ def load(win):
         for x in c.get('items') or []:
             if 'ps' not in x: x['ps'] = [{k: x.get(k) for k in ('v', 'w', 'd', 'z', 'jid', 'size') if x.get(k) is not None}]
         c['v2'] = 1
-    c.setdefault('items', []); return c
+    c.setdefault('items', [])
+    if 'auto' not in c: c['auto'] = 1; c['auto0'] = 1                           # auto0＝不是他按的，是預設；
+    return c                                                                    # V1.6.06 使用者 12/26：「預設都要跑，要停在調度那邊停」（自己按過停的照他的）
 
 
 def save(win):
@@ -45,6 +47,11 @@ def cur(win): return next((x for x in load(win)['items'] if x.get('st') == 'run'
 def runs(win): return [x for x in load(win)['items'] if x.get('st') == 'run']
 
 
+def left(win):
+    """核對好、還沒做的大約幾部（給效能調度寫「還有幾部在等」）."""
+    P = O(win).plan(win); return max(0, int(P['n']) - sum(len(vids(x)) for x in load(win)['items'] if x.get('st') in ('run', 'done'))) + sum(1 for x in runs(win) if int(x['k']) < 2)
+
+
 def quota(win):
     """今天舊帳號可以放幾部進上傳：總共的（98）－每天新的；以前積欠的還超過 60 部就先 20 部."""
     try: cap = int((win._yt_w24() or {}).get('cap') or 98); new = float((win._yt_inflow() or {}).get('a7') or 50)
@@ -58,15 +65,32 @@ def buf(win): return sum(int(x.get('size') or 0) for x in load(win)['items'] if 
 
 
 def auto(win, on):
-    d = load(win); d['auto'] = int(bool(on)); d['why'] = ''; d['er'] = 0; save(win)
+    d = load(win); d['auto'] = int(bool(on)); d.pop('auto0', None); d['why'] = ''; d['er'] = 0; save(win)
     if on: kick(win)
     return {'ok': True, 'message': '開始每天自動做' if on else '停了：手上做到一半的會做完，不再抓新的'}
+
+
+def held_by(win):
+    """使用者在效能調度把 3060 的「舊 YouTube 帳號」按了先停 → 回原因."""
+    try: return G(win)['_side_module']('sched').off(win, 'old_acct')
+    except Exception: return ''
+
+
+def up(win):
+    """3060 現在連不連得到（關機、睡著、正在重開＝False）."""
+    try: win._hlp_http('helper/oldget', data={'op': 'stat', 'id': '0' * 16}, timeout=8); return True
+    except Exception: return False
+
+
+WAITW = ('效能調度', '重開過')                                                    # 這些不是這一場壞掉：不算失敗，等一下再做
 
 
 def fill(win):
     """自動的：該不該再抓一部. 回 ''＝加了一部；不然是現在在等什麼."""
     d = load(win)
     if cur(win): return ''
+    w = held_by(win)
+    if w: return w + '，放行以後自己接著做'
     n = sum(1 for x in runs(win) if int(x['k']) == 4)
     if n >= AHEAD: return f'3060 手上還有 {n} 場等著看，看完再抓'
     b = buf(win)
@@ -227,6 +251,8 @@ def _one(win, x):
     except Exception as ex:
         if '授權過期' in str(ex):                                               # V1.5.93 不算失敗：等重新連結，每 10 分鐘看一次
             x['msg'] = '舊帳號的 Google 授權過期了：上面按「換一支帳號」重新連結一次，會自己接著做'; x['nt'] = time.time() + 600; d['why'] = x['msg']; save(win); return
+        w_ = next((str(ex)[:120] for k_ in WAITW if k_ in str(ex)), '') or ('' if isinstance(ex, Fatal) or k0 not in (0, 1, 2) or up(win) else '3060 沒開或連不到，開機以後自己接著做')      # V1.6.06 3060 關機、重開、被調度停：不算失敗（以前 5 分鐘連不到就放棄這一場）
+        if w_: x['msg'] = w_; x['nt'] = time.time() + 60; save(win); return
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = f'{str(ex)[:150]}'; wait = 60
         if x['bad'] >= 5 or isinstance(ex, Fatal):
             x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + 1
@@ -267,6 +293,8 @@ def _s0(win, x):
 
 
 def _s1(win, x):
+    w = held_by(win)
+    if w: x['msg'] = w + '，放行以後自己接著做'; return 20
     for i, p in enumerate(x['ps']):
         while not p.get('size'):
             if not p.get('jid'):

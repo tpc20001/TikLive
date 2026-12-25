@@ -27,7 +27,7 @@ main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1
 .bz:has(input:checked){background:#422006;border-color:#f59e0b}.lk{margin-left:auto;font-size:12px;color:#86efac}
 .ts{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px}
 .tl{border:1px solid #263041;border-radius:10px;background:#111827;padding:6px 7px;min-height:66px;display:flex;flex-direction:column;gap:2px}
-.tl.idle{opacity:.55}.tl.run{border-color:#22c55e;background:#0f2417}.tl.wait{border-color:#f59e0b;background:#261c08}.tl.hold{border-style:dashed}
+.hp{font-size:10px;font-weight:400;margin-left:4px;padding:0 4px;border-radius:5px;background:#1e3a5f;color:#93c5fd}.al{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:6px 0;padding:9px 11px;border-radius:10px;background:#1b2130;border:1px solid #475569;font-size:13px}.al.f{border-color:#f59e0b;background:#2a1f08}.al span{flex:1;min-width:200px}.tl.idle{opacity:.55}.tl.run{border-color:#22c55e;background:#0f2417}.tl.wait{border-color:#f59e0b;background:#261c08}.tl.hold{border-style:dashed}
 .t1{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t2{font-size:12px;color:#cbd5e1;min-height:16px;display:flex;gap:4px;justify-content:space-between}
 .t2 em{font-style:normal;font-weight:700;color:#93c5fd}.t3{margin-top:auto;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#9ca3af}.t3 u{text-decoration:none}
 .tg{border:0;border-radius:6px;padding:1px 9px;font-size:12px;font-weight:700;color:#0b0f14}.tg.t3{background:#fca5a5}.tg.t2{background:#fde68a}.tg.t1{background:#a5b4fc}.tg.lk{background:none;color:#86efac;padding:0}.tg:disabled{cursor:default}
@@ -44,7 +44,7 @@ body.gd{font-size:13px}body.gd .tl.idle,body.gd .ap.off,body.gd .mc.off .ap{disp
 @media(max-width:640px){main{grid-template-columns:1fr;padding:10px}.mts{grid-template-columns:repeat(5,1fr)}}
 </style></head><body class="__GD__ __RO__">
 <header><h1>🚦 效能調度<small id="rot" style="font-size:12.5px;font-weight:400;color:#9ca3af"></small></h1><span id="st" class="dot">連線中…</span><span id="bst"></span><span class="grow"></span><a id="adj" class="pill" href="./" target="_blank" rel="noopener">要調整：開調度 App</a><button id="sw" class="pill" hidden></button></header>
-<main id="grid"></main>
+<div id="alr" style="padding:0 10px"></div><main id="grid"></main>
 <footer><button class="pill" data-f="key">🔑 給其他軟體的金鑰</button><button class="pill" data-f="out">登出</button><span id="roll"></span><span id="ft"></span></footer>
 <div id="login"><form class="box" id="lf"><h2>🚦 效能調度</h2><p>用 1060 的 TikLive 網頁密碼登入。</p><input id="pw" type="password" autocomplete="current-password" placeholder="TikLive 網頁密碼"><div class="err" id="le"></div><button class="pill on">登入</button></form></div>
 <div id="pop"></div>
@@ -61,11 +61,11 @@ async function api(p,body){const o={credentials:"same-origin",cache:"no-store",h
 function dur(s){s=Math.round(s);if(s<90)return s+" 秒";if(s<5400)return Math.round(s/60)+" 分";return (Math.round(s/360)/10)+" 小時";}
 function lv(v){return v==null?"":v>=95?"r":v>=90?"o":"";}
 function mt(k,v,t){return `<div class="mt ${lv(v)}" title="${E(t||"")}"><i style="width:${v==null?0:Math.max(0,Math.min(100,v))}%"></i><b>${k}</b><span>${v==null?"—":Math.round(v)+"%"}</span></div>`;}
-function tile(a,x,m){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=x.hold&&S.enabled?"⏸":run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
-  const sub=x.hold?(S.enabled?"你按了先停":"先停（調度關著，還沒生效）"):!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||"排隊等"):"";
+function tile(a,x,m){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=x.hold?"⏸":run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
+  const nq=x.q>0?`還有 ${x.q} 件`:"",hw=S.enabled||a.app==="TikLive",sub=!x.hold&&x.blk?"被停著："+x.blk:x.hold?(hw?"你停的":"先停（調度關著，還沒生效）")+(nq?"・"+nq+"在等":x.state==="wait"?"・有東西在等":""):!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||nq||"排隊等"):"";
   const lm=x.limit&&a.on?`<div class="t2 lm"><span>${run?E(Math.round(x.limit.now)+" "+x.limit.unit)+"・":""}${x.lim||x.limit.cap?"上限 "+E(x.lim||x.limit.cap):"自動"}</span></div>`:"";
   const sh=S.enabled&&x.kind==="compute"&&(run||wait)&&!x.lock&&x.share!=null&&x.go?`<em>${x.pin?"🎚":""}${x.share}%</em>`:"";
-  return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go&&!x.hold?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""}${x.boost?"⚡":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>${lm}
+  return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go&&!x.hold?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""}${x.boost?"⚡":""} ${E(x.label)}${x.hp&&x.hp!==m?`<small class="hp">幫 ${E(x.hp)}</small>`:""}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>${lm}
   <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-ac="${E(a.app)}|${E(x.id)}|${E(m)}" ${S.can?"":"disabled"} title="點一下：調這個功能的順位、先做、先停">${TN[x.tier]||"中"}${S.can?" ▾":""}</button>`}</div></div>`;}
 /* V1.5.66 每個功能單獨調（使用者 12/25）：點功能右下角的「高／中／低」→ 順位、⚡ 先做這個、⏸ 先停／▶ 放行。只改那一台的那個功能 */
 function actPop(app,id,m){const M=S.machines[m]||{},a=(M.apps||[]).find(z=>z.app===app&&z.actions.some(q=>q.id===id)),x=a&&a.actions.find(q=>q.id===id);if(!x)return;const k=E(app+"|"+id+"|"+m);
@@ -73,7 +73,7 @@ function actPop(app,id,m){const M=S.machines[m]||{},a=(M.apps||[]).find(z=>z.app
 <label>順位：同一台大家都要用的時候，高的先做、分得多</label><div class="row">${[3,2,1].map(v=>`<button class="pill${x.tier===v?" on":""}" data-at="${v}" data-k="${k}">${TN[v]}</button>`).join("")}</div>
 ${x.kind==="compute"&&!x.exclusive&&!x.lock?`<label>🎚 百分比${x.share!=null&&S.enabled&&(x.state==="run"||x.state==="wait")?`（現在 ${x.share}%${x.pin?"，你調過的":"，照順位算的"}）`:""}：想要更細就微調</label><div class="row"><button class="pill" data-pn="${E(m)}">🎚 微調這台的百分比</button></div>`:""}
 <label>⚡ 先做這個：它有工作的時候，同一台其他背景工作先讓它；時間到自動取消</label><div class="row">${x.boost?`<button class="pill on" data-ab="off" data-k="${k}">取消「先做」</button>`:[[30,"30 分"],[60,"1 小時"],[120,"2 小時"]].map(v=>`<button class="pill" data-ab="${v[0]}" data-k="${k}">${v[1]}</button>`).join("")}</div>
-<label>⏸ 先停這個：這個功能先不做，其他照常；要再做回來按「放行」</label><div class="row">${x.hold?`<button class="pill on" data-ah="0" data-k="${k}">▶ 放行</button>`:`<button class="pill" data-ah="1" data-k="${k}">⏸ 先停</button>`}</div>
+<label>⏸ 先停這個：這個功能先不做，其他照常；要再做回來按「放行」</label><div class="row">${x.hold?`<button class="pill on" data-ah="0" data-k="${k}">▶ 放行</button>`:`<button class="pill" data-ah="1" data-k="${k}">⏸ 先停</button><button class="pill" data-ah="0" data-k="${k}">▶ 強制繼續</button>`}</div><p>「放行」「強制繼續」是最優先的：別的軟體、或它自己以前按的暫停，都要聽這裡的。${x.fc?"這個已經按過繼續。":""}</p>
 ${x.limit||x.lim?`<label>🚚 速度上限${x.limit?`（現在 ${E(x.limit.now)} ${E(x.limit.unit)}）`:""}：跟它自己的設定比，取慢的</label><div class="row">${[...new Set([0,...((x.limit||{}).set||[])])].map(v=>`<button class="pill${(x.lim||0)===v?" on":""}" data-al="${v}" data-k="${k}">${v||"自動"}</button>`).join("")}</div><div class="row"><input id="lmv" type="number" min="1" max="5000" inputmode="numeric" placeholder="自己打 1～5000" value="${x.lim||""}"><button class="pill" data-al="in" data-k="${k}">用這個</button></div><div class="err" id="lme"></div>`:""}
 <p>只改 ${E(m)} 這一台的這個功能。1060 的錄影不受影響。</p><button class="pill" data-x="1">關閉</button>`);}
 /* V1.5.85 🎚 微調百分比（使用者 12/26：「跟硬碟移植空間一樣，要先把空的挪出來，才可以加給第二個」） */
@@ -104,6 +104,7 @@ function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now
   $("#bst").innerHTML=b&&left>0?`⚡ ${b.action?"先做":"絕對優先"}：${b.machine?E(b.machine)+" 的 ":""}${E(b.app)}${b.action?"／"+E(lbl(b.app,b.action)):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
   const sw=$("#sw");sw.hidden=!S.can;sw.className="pill"+(S.enabled?" on":"");sw.textContent=S.enabled?"調度：開著":"調度：關著（只看）";
   const ms=Object.keys(S.machines).sort((a,b)=>(["1060","3060","4080"].indexOf(a)+9)%9-(["1060","3060","4080"].indexOf(b)+9)%9||(a<b?-1:1));
+  $("#alr").innerHTML=(S.alerts||[]).map(x=>`<div class="al${x.free?" f":""}"><span>${x.free?"💡":"⏸"} <b>${E(x.m)}・${E(x.app)}・${E(x.label)}</b> ${x.blk?"被停著（"+E(x.blk)+"）":"你停的"}，${x.q>0?`還有 ${x.q} 件在等`:"有東西在等"}${x.free?`。這台顯示卡最近只用 ${x.gpu}%，要不要放行？`:""}</span>${S.can?`<button class="pill${x.free?" on":""}" data-ah="0" data-k="${E(x.app+"|"+x.id+"|"+x.m)}">▶ 放行</button>`:""}</div>`).join("")+(S.can?`<button class="pill" data-hz="1">⏸ 現在沒在動的，全部先停</button>`:"");
   $("#grid").innerHTML=ms.map(m=>mach(m,S.machines[m])).join("");
   const ON={};for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.on)ON[a.app]=Math.max(ON[a.app]||0,a.ui||0,1);
   $("#roll").innerHTML="接上中央："+ORD.map(a=>`<b class="${ON[a]?"y":"n"}">${a} ${ON[a]?(ON[a]>=3?"✔":"✔（舊畫面還在）"):"✖"}</b>`).join("　");
@@ -115,6 +116,9 @@ function shut(){$("#pop").classList.remove("on");$("#pop").innerHTML="";load();}
 async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有改成</h2><p>${E(r.message||"")}</p><button class="pill" data-x="1">好</button>`);return false;}await load();return true;}
 document.addEventListener("click",async e=>{const t=e.target.closest("button,[data-dk]");if(!t)return;
   if(t.dataset.x){shut();return;}
+  if(t.dataset.hz){const L=[];for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.on)for(const x of a.actions)if(!x.lock&&!x.hold&&x.state==="idle")L.push([`${a.app}/${x.id}@${m}`,`${m}・${a.app}・${x.label}`]);
+    if(t.dataset.hz==="1"){pop(`<h2>現在沒在動的 ${L.length} 個，全部先停？</h2><p>正在做、正在排隊的不會動到。之後有東西要跑，上面會提醒你，按「放行」就接著做。${S.enabled?"":"調度現在關著：TikLive 的馬上有用，其他軟體要等調度打開才會聽。"}</p><p>${L.map(z=>E(z[1])).join("<br>")||"沒有"}</p><div class="row">${L.length?'<button class="pill on" data-hz="2">⏸ 全部先停</button>':""}<button class="pill" data-x="1">取消</button></div>`);return;}
+    if(await act("api/sched/set",{holds:Object.fromEntries(L.map(z=>[z[0],true]))}))shut();return;}
   if(t.dataset.dk){dk[t.dataset.dk]=!dk[t.dataset.dk];draw();return;}
   if(t.dataset.pn){pinPop(t.dataset.pn);return;}
   if(t.dataset.pd){const [i,d]=t.dataset.pd.split("|").map(Number),r=PN.R[i],f=PN.cap-PN.R.reduce((p,z)=>p+z.v,0);r.v=Math.max(1,r.v+Math.min(d,f));pinDraw();return;}
