@@ -293,6 +293,7 @@ class MainWindow:
             try:
                 size = pth.stat().st_size; jid = self._hlp_fjid('ai', pth, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 S['ai_cur'] = f'#{sid} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
+                if _side_module('oldrun').lend(self, sid, size, jid): off = size      # V1.6.01 舊帳號的：3060 手上就有
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:
                     while off < size:
                         t_ = time.time()
@@ -1211,12 +1212,13 @@ class MainWindow:
                 if _app_closing() or time.time() - t_ > 900: return False
                 time.sleep(2)
         try:
-            t_up = 0.0; t_ = time.time(); stg = self._hlp_stage(paths, sid, u); t_stg = time.time() - t_                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
+            t_up = 0.0; t_ = time.time(); stg = {} if _side_module('oldrun').mine(self, sid) else self._hlp_stage(paths, sid, u); t_stg = time.time() - t_                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
                 w_ = _side_module('sched').off(self, 'motion')                  # V1.5.67 🚦 按了先停：後面的不傳，這場留著之後做
                 if w_: raise RuntimeError(w_)
                 onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = self._hlp_fjid('jh', onm, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
+                if _side_module('oldrun').lend(self, sid, size, jid): off = size      # V1.6.01 舊帳號的：3060 手上就有，不用再傳一趟
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
                     while off < size:
                         if not wait_free(drv): raise RuntimeError('電腦一直很忙，先不傳')

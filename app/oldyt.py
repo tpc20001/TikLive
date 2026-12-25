@@ -385,7 +385,7 @@ def queue(win):
     for z in P:
         if z['st'] in ('join', 'new'): R.setdefault(z['to'], []).append(z['k']); NN[z['to']] = z['tn'] or z['name']
     for t, ks in R.items(): out += [dict(r, to=t, tn=NN[t]) for r in sorted((r for k in ks for r in Q.get(k, ())), key=lambda r: (-(r['w'] or 0), r['v']))]
-    return out
+    out.sort(key=lambda r: not G(win)['_side_module']('oldrun').is_all(r)); return out                            # V1.6.01 使用者 12/26：「_ALL 的先做」（檔名就是完整的一場）；其他照原本的順序
 
 
 def order(win, op, k):

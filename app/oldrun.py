@@ -94,6 +94,17 @@ def keep(win):
 
 
 # ---------- 挑一場 ----------
+_ALL = re.compile(r'(?<![A-Za-z0-9])ALL(?:\.\w{2,4})?\s*$')
+
+
+def is_all(r):
+    """檔名最後是 _ALL ＝使用者以前就合併好的一整場（YouTube 的標題會把底線變成空白）."""
+    return bool(_ALL.search(str(r.get('f') or '').strip()) or _ALL.search(str(r.get('t') or '').strip()))
+
+
+def vids(x): return [p['v'] for p in x.get('src') or x['ps']]                      # 這一場用到舊帳號上的哪幾部（合成一支以後也查得到）
+
+
 def groups(L):
     """同一位、照時間排：前一段結束到下一段開始不到 1 小時＝同一場（以前錄影，PK 切換解析度就會斷成一段一段；跨半夜也算；中午一場、晚上一場差很多小時的是兩場）.
     → [[那幾部（照時間）]…]，照清單原本的順序. 時間重疊很多、超過 40 段、看不出時間的不放進來."""
@@ -108,6 +119,12 @@ def groups(L):
                 if r['d'] > p['d']: K[-1] = r
                 continue
             K.append(r)
+        AL = [r for r in K if is_all(r)]                                         # V1.6.01 _ALL＝已經合併好的一整場：自己一場；在它那段時間裡、加起來不比它長的零碎檔＝同一場的，不用做
+        for a in AL:
+            Z = [r for r in K if r is not a and not is_all(r) and a['w'] - 120 <= r['w'] < a['w'] + a['d'] + GAP1]
+            if Z and sum(r['d'] for r in Z) <= a['d'] * 1.08 + 120: ids = {id(r) for r in Z}; K = [r for r in K if id(r) not in ids]
+            own[a['v']] = [a]
+        K = [r for r in K if not is_all(r)]
         for r in K:
             if g and r['w'] - end < GAP1 and r['w'] - g[0]['w'] < 16 * 3600: g.append(r)
             else: g = [r]
@@ -122,7 +139,7 @@ def groups(L):
 
 def pick(win, vid='', first=False):
     """→ ([那一場的每一段], 不行的原因). 沒指定＝核對過的裡面最短、10 分鐘以上的一場；first＝照排好的順序拿第一場."""
-    Q = O(win).queue(win); done = {p['v'] for x in load(win)['items'] if x.get('st') != 'err' for p in x['ps']}; RO = set(win._roster_ids()); isn = lambda u: u in RO or u.startswith('h_')
+    Q = O(win).queue(win); done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = set(win._roster_ids()); isn = lambda u: u in RO or u.startswith('h_')
     if not Q: return None, '先核對主播：至少把一位「並入」或「新增」，才知道這一場是誰的'
     if vid:
         r = next((r for r in Q if r['v'] == vid), None)
@@ -148,14 +165,14 @@ def start(win, vid=''):
 
 
 def _add(win, g):
-    d = load(win); vs = {r['v'] for r in g}; r = g[0]; d['items'] = [x for x in d['items'] if not vs & {p['v'] for p in x['ps']}]
+    d = load(win); vs = {r['v'] for r in g}; r = g[0]; d['items'] = [x for x in d['items'] if not vs & set(vids(x))]
     d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to']) or r.get('tn') or r['to'], 'w': r['w'], 'd': sum(x['d'] for x in g), 'f': (r['f'] or r['t'])[:120], 'ps': [{k: x[k] for k in ('v', 'w', 'd', 'z')} for x in g],
                        'st': 'run', 'k': 0, 'msg': '開始', 't': round(time.time()), 'tk': {}})
     save(win)
 
 
 def _free(win, x):
-    for p in x['ps']:
+    for p in x['ps'] + list(x.get('src') or []):
         if p.get('jid'):
             try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
             except Exception: pass
@@ -263,7 +280,42 @@ def _s1(win, x):
                 if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = f'{m[:80]} → 休息一下再抓'; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
                 raise RuntimeError(m or '3060 下載沒成功')
             x['msg'] = _no(x, i) + str(r.get('step') or '')[:80]; x['pct'] = r.get('pct')
+    if len(x['ps']) > 1 and not x.get('nojoin'): _join(win, x)
     x['size'] = sum(int(p['size']) for p in x['ps'])
+
+
+def _join(win, x):
+    """V1.6.01 使用者 12/26：「同一場的都下載下來，一併處理，變成一支再傳 YouTube」→ 3060 接成一支（格式一樣直接接、不一樣用顯示卡轉）. 接不起來就照以前：一場好幾段."""
+    n = len(x['ps']); x['msg'] = f'{n} 段都抓好了，3060 接成一支'; save(win)
+    try:
+        if not x.get('jj'):
+            r = win._hlp_http('helper/oldget', data={'op': 'join', 'ids': [p['jid'] for p in x['ps']], 'label': f"📦 @{x['u']}"[:80], 'who': x['nm']}, timeout=30)
+            if not r.get('ok') or not r.get('id'): raise ValueError(str(r.get('message') or '3060 還沒更新'))
+            x['jj'] = r['id']; save(win)
+        bad = 0
+        while True:
+            _chk(win, x); time.sleep(4)
+            try: r = win._hlp_http('helper/oldget', data={'op': 'stat', 'id': x['jj']}, timeout=20); bad = 0
+            except Exception:
+                bad += 1
+                if bad > 30: raise
+                continue
+            s = r.get('st')
+            if s == 'done': break
+            if s in ('err', 'gone'): raise ValueError(str(r.get('msg') or '3060 重開過'))
+            x['msg'] = f'{n} 段接成一支 ' + str(r.get('step') or '')[:60]; x['pct'] = r.get('pct')
+        S0 = x['ps']; x['src'] = S0; x['ps'] = [{'v': S0[0]['v'], 'w': S0[0]['w'], 'd': sum(float(p['d']) for p in S0), 'z': int(r['size']), 'jid': x.pop('jj'), 'size': int(r['size']), 'un': 1}]; save(win)
+        for p in S0:
+            try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
+            except Exception: pass
+    except ValueError as ex: x.pop('jj', None); x['nojoin'] = 1; win._wd_log(f'📦 舊 YouTube 帳號：{n} 段接不成一支（{str(ex)[:80]}），照好幾段收'); save(win)
+
+
+def _undo(x):
+    """檔案不見、長度不對：回到「一段一段重新下載」."""
+    if x.get('src'): x['ps'] = x.pop('src')
+    for p in x['ps']: p.pop('jid', None); p.pop('size', None)
+    x['k'] = 1
 
 
 def _tmp(win, p): return win._phr_root() / '_work' / f"old_{p['v']}.mp4"
@@ -287,7 +339,7 @@ def _fetch(win, x, q, no):
         rq = urllib.request.Request(win._hlp_base() + '/api/pc/helper/oldfile?id=' + q['jid'], headers=h); op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try: r = op.open(rq, timeout=60)
         except urllib.error.HTTPError as ex:
-            if ex.code == 404: q.pop('jid', None); q.pop('size', None); x['k'] = 1; raise RuntimeError('3060 上的檔不見了，重新下載')
+            if ex.code == 404: _undo(x); raise RuntimeError('3060 上的檔不見了，重新下載')
             raise
         with r, open(part, 'ab') as f:
             if off and r.status != 206: raise RuntimeError('3060 不給接著傳')
@@ -362,7 +414,7 @@ def _s3(win, x):
     if not x.get('sid'):
         for i, p in enumerate(x['ps']):
             f = _tmp(win, p); d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), f)[3] or 0)
-            if d < 5 or abs(d - p['d']) > max(60, p['d'] * .03): f.unlink(missing_ok=True); x['k'] = 1; p.pop('jid', None); p.pop('size', None); raise RuntimeError(f"{_no(x, i)}長度不對（拿到 {d / 60:.0f} 分鐘，YouTube 是 {p['d'] / 60:.0f} 分鐘），重新下載")
+            if d < 5 or abs(d - p['d']) > max(60, p['d'] * .03): f.unlink(missing_ok=True); no_ = _no(x, i); _undo(x); raise RuntimeError(f"{no_}長度不對（拿到 {d / 60:.0f} 分鐘，YouTube 是 {p['d'] / 60:.0f} 分鐘），重新下載")
             p['dur'] = d
         x['dur'] = max(p['w'] + p['dur'] for p in x['ps']) - x['w']; x['sid'] = _new_sid(win, x)
         x['it'] = {'id': 'old_' + x['v'], 'psid': x['sid'], 'u': x['u'], 'start': float(x['w']), 'dur': x['dur'], 'path': str(_tmp(win, x['ps'][0])), 'orig': x['f'], 'yt': False, 'pstep': 0}; save(win)
@@ -376,7 +428,7 @@ def _s3(win, x):
     if int(it.get('pstep') or 0) < 5: raise RuntimeError(it.get('msg') or '還沒整理好')
     x['shot'] = it.get('perr') or ''
     for k in ('_vb_idx',): win.__dict__.get(k, {}).update(t=0)
-    _free(win, x)                                                               # 1060 收好、進影片庫了 → 3060 那份可以清掉
+                                                                                # V1.6.01 3060 那份先留著給它自己看動作、AI（不用再傳回去），看完才清（_s4）
 
 
 def parts(win, x):
@@ -388,7 +440,8 @@ def parts(win, x):
 def _s4(win, x):
     p = x['parts'] = parts(win, x); x['msg'] = '、'.join(t + (' ✔' if p[k] else ' 等 3060') for k, t in (('motion', '看動作'), ('ai', 'AI 看跳舞'))); x['pct'] = None
     nohlp = str(x['sid']) in (win._jh_S().get('nohlp') or set()) or x['u'] in win._noai()
-    return None if p['motion'] and (p['ai'] or nohlp) else 45
+    if not (p['motion'] and (p['ai'] or nohlp)): return 45
+    _free(win, x); return None                                                  # 看完了 → 3060 那份清掉
 
 
 def _s5(win, x):
@@ -411,7 +464,7 @@ def ready_del(win):
         I = q.get(int(x['sid'])) or []; n = len(x['ps'])
         why = '還沒全部傳好' if len(I) < n or any(i.get('state') != 'ready' or not i.get('vid') for i in I) else '新的那一部被版權擋' if any(str(i['vid']) in B for i in I) else '這裡已經有別的處理' if x.get('gone') else ''
         if why: no[why] = no.get(why, 0) + n
-        else: ok += [{'v': p['v'], 'u': x['u'], 'nm': x['nm'], 'w': p['w'], 'd': p['d'], 'sid': x['sid']} for p in x['ps']]
+        else: ok += [{'v': p['v'], 'u': x['u'], 'nm': x['nm'], 'w': p['w'], 'd': p['d'], 'sid': x['sid']} for p in x.get('src') or x['ps']]
     return {'ok': ok, 'no': no}
 
 
@@ -445,17 +498,24 @@ def held(win):
     return {s for s, x in olds(win).items() if int(x.get('k') or 0) <= 5 and x.get('st') != 'done'}
 
 
+def all_n(win):
+    """清單裡 _ALL 的有幾部、幾位（清單沒換就不重算）."""
+    R = O(win).rows(win); c = win.__dict__.get('_oldrun_all')
+    if not c or c[0] is not R: A = [r for r in R if is_all(r)]; c = win.__dict__['_oldrun_all'] = (R, [len(A), len({r.get('u') or r.get('g') for r in A})])
+    return c[1]
+
+
 def info(win):
     d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; L = ([x for x in I if x.get('st') != 'run'][-4:] + act)[-12:]; q = {}
     for i in win._yt_q().get('items') or []: q[int(i.get('sid') or 0)] = i
     out = []
     for x in L:
-        y = {k: x.get(k) for k in ('v', 'u', 'nm', 'w', 'd', 'f', 'st', 'k', 'msg', 'pct', 'size', 'sid', 't', 'shot', 'tk')}; y['np'] = len(x['ps'])
+        y = {k: x.get(k) for k in ('v', 'u', 'nm', 'w', 'd', 'f', 'st', 'k', 'msg', 'pct', 'size', 'sid', 't', 'shot', 'tk')}; y['np'] = len(vids(x)); y['one'] = int(bool(x.get('src')))
         if x.get('sid'):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win))}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win))}
 
 
 # ---------- 3060 那一邊 ----------
@@ -472,6 +532,17 @@ def h_do(win, d):
         if not ff: return {'ok': False, 'message': '3060 沒有 FFmpeg'}
         h_sweep(win); jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldget', 'label': str(d.get('label') or '')[:80], 'who': str(d.get('who') or '')[:60], 'fn': '舊帳號的影片', 'step': '▶ 等著下載', 'best': 1}
         threading.Thread(target=_h_run, args=(win, jid, x, vid, ff, H), name='TikLiveHelperOld', daemon=True).start(); return {'ok': True, 'id': jid}
+    if op == 'join':
+        ids = [str(i) for i in d.get('ids') or []][:40]; ff = win._experiment_ffmpeg()
+        if len(ids) < 2 or not ff or any(h_file(win, i) is None for i in ids): return {'ok': False, 'message': '要接的檔案不齊'}
+        jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldget', 'label': str(d.get('label') or '')[:80], 'who': str(d.get('who') or '')[:60], 'fn': f'{len(ids)} 段接成一支', 'step': '等著接'}
+        threading.Thread(target=_h_join, args=(win, jid, x, ids, ff), name='TikLiveHelperJoin', daemon=True).start(); return {'ok': True, 'id': jid}
+    if op == 'lend':                                                            # 1060 要這台看的那支，這台本來就有 → 直接用，不用再傳一次
+        a = h_file(win, str(d.get('from') or '')); t = str(d.get('to') or '')
+        if a is None or not re.fullmatch(r'[0-9a-f]{8,32}', t) or a.stat().st_size != int(d.get('size') or 0): return {'ok': False}
+        b = win._hlp_jdir() / f'{t}.part'
+        try: b.unlink(missing_ok=True); os.link(a, b); return {'ok': True}
+        except OSError: return {'ok': False}
     jid = str(d.get('id') or '')
     if not re.fullmatch(r'[0-9a-f]{16}', jid): return {'ok': False, 'message': '編號不對'}
     x = J.get(jid); f = h_dir(win) / f'{jid}.mp4'
@@ -507,6 +578,64 @@ def _h_run(win, jid, x, vid, ff, H):
         for f in win._hlp_jdir().glob(f'{jid}.yt.*'):
             try: f.unlink()
             except Exception: pass
+
+
+def _h_join(win, jid, x, ids, ff):
+    """好幾段 → 一支. 大小、格式都一樣：直接接（不重新壓），接縫各解 4 秒檢查；不一樣或檢查沒過：用顯示卡轉成最常見的大小（黑邊補滿、不變形）."""
+    import shutil, subprocess
+    g = G(win); C = g['_side_module']('sched'); D = h_dir(win); F = [h_file(win, i) for i in ids]; t = D / f'{jid}.tmp.mp4'; lst = D / f'{jid}.txt'
+    def run(cmd, tot, lab):
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **g['_no_window_kwargs'](low_priority=True)); C.box(win, p)
+        try:
+            for l in p.stdout:
+                if x.get('cancel') or g['_app_closing'](): p.kill(); raise RuntimeError('取消了')
+                m = re.match(rb'out_time_(?:us|ms)=(\d+)', l)
+                if m: x['pct'] = round(min(99.0, int(m.group(1)) / 1e4 / max(1.0, tot)), 1); x['step'] = f"{lab} {x['pct']:.0f}%"
+            return p.wait() == 0
+        finally:
+            if p.poll() is None: p.kill()
+    try:
+        x['st'] = 'run'; x['t1'] = time.time(); I = [g['ffmpeg_info'](ff, f) for f in F]; tot = sum(float(i[3] or 0) for i in I); ok = False
+        if any(not i[0] or not i[3] for i in I): raise RuntimeError('有一段讀不到畫面')
+        if shutil.disk_usage(str(D)).free < sum(f.stat().st_size for f in F) * 1.3 + 50e9: raise RuntimeError('3060 的暫存硬碟空間不夠')
+        base = [str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1']
+        good = lambda: t.exists() and abs(float(g['ffmpeg_info'](ff, t)[3] or 0) - tot) <= max(5, tot * .02)
+        if len({i[:3] for i in I}) == 1:
+            lst.write_text(''.join(f"file '{f.name}'\n" for f in F), encoding='utf-8')
+            if run(base + ['-f', 'concat', '-safe', '0', '-i', str(lst), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', str(t)], tot, '直接接') and good():
+                at = 0.0; ok = True
+                for i in I[:-1]:
+                    at += float(i[3]); r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-ss', f'{max(0.0, at - 2):.2f}', '-i', str(t), '-t', '4', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, **g['_no_window_kwargs'](low_priority=True))
+                    if r.returncode or (r.stderr or b'').strip(): ok = False; break
+        if not ok:
+            W = {}
+            for i in I: W[i[:2]] = W.get(i[:2], 0) + float(i[3])
+            w, h = max(W, key=W.get); w -= w % 2; h -= h % 2; e = win._video_encoder(ff); cmd = base[:]
+            for f in F: cmd += ['-i', str(f)]
+            n = len(F); fl = ''.join(f'[{k}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v{k}];[{k}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{k}];' for k in range(n)) + ''.join(f'[v{k}][a{k}]' for k in range(n)) + f'concat=n={n}:v=1:a=1[v][a]'
+            if not (run(cmd + ['-filter_complex', fl, '-map', '[v]', '-map', '[a]', *win._video_encoder_args(e), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', str(t)], tot, '大小不一樣，轉成一支') and good()): raise RuntimeError('接起來的檔案不對')
+        os.replace(t, D / f'{jid}.mp4'); x['st'] = 'taken'; x['pct'] = 100; x['step'] = '接好了'
+    except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+    finally:
+        x['end'] = time.time(); win._hlp_joblog(x)
+        for f in (t, lst):
+            try: f.unlink()
+            except OSError: pass
+
+
+def mine(win, sid):
+    """3060 手上還留著這一場（不用先搬到中繼）."""
+    try: return int(sid) >= SID0 and any(p.get('jid') for p in (olds(win).get(int(sid)) or {}).get('ps') or [])
+    except Exception: return False
+
+
+def lend(win, sid, size, to):
+    """1060：這一場 3060 手上還留著同一個檔 → 請它直接用（省一趟來回）；沒有就 False，照平常的傳."""
+    try:
+        x = olds(win).get(int(sid)) if int(sid) >= SID0 else None
+        j = next((p['jid'] for p in (x or {}).get('ps') or [] if p.get('jid') and int(p.get('size') or 0) == int(size)), '')
+        return bool(j and win._hlp_http('helper/oldget', data={'op': 'lend', 'from': j, 'to': to, 'size': int(size)}, timeout=20).get('ok'))
+    except Exception: return False
 
 
 def h_sweep(win):
