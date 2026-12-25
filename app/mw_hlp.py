@@ -1071,6 +1071,9 @@ class MainWindow:
             if str(path) == 'helper/peer' and not d.get('sched'):               # V1.5.58 🚦 告訴幫手中央在哪：放在這裡才一定送得到（那個 15 秒一次的迴圈是開程式時的舊版本，熱更新換不到它；V1.5.52 加在迴圈裡的那行，沒重開的 1060 從來沒跑過 → 幫手一直「沒有回報」）
                 try: d['sched'] = _side_module('sched').push(self)
                 except Exception: pass
+            if str(path) == 'helper/peer':                                      # V1.5.63 這台幫手的 YouTube 在休息：叫它先不要睡（睡著了休息完就叫不動它）
+                try: d['aw'] = _side_module('hlp2').aw_hint(self)
+                except Exception: pass
             body = json.dumps(d).encode('utf-8'); h['Content-Type'] = 'application/json'
         else: body = None
         rq = urllib.request.Request(b + '/api/pc/' + path, data=body, headers=h, method='POST' if body is not None else 'GET')
@@ -1425,6 +1428,9 @@ class MainWindow:
         st = d.get('st') if isinstance(d.get('st'), dict) else {}
         self.__dict__['_hlp_peer'] = dict(st, rx=time.time())
         try: _side_module('sched').pushed(self, d.get('sched'))                 # V1.5.52 🚦 中央的網址和金鑰（只放記憶體，不給網頁）
+        except Exception: pass
+        try:
+            if 'aw' in d: _side_module('hlp2').aw_in(self, d.get('aw'))         # V1.5.63 1060 說 YouTube 在休息、等一下還要抓：先不要睡
         except Exception: pass
         B = self.__dict__.get('_hlp_back') or {}
         for k in [k for k, t in B.items() if time.time() - t > 86400]: B.pop(k, None)
@@ -2635,6 +2641,9 @@ class MainWindow:
                 if n: why.append(f'幫忙轉字幕 {n} 個')
                 q = self._hlp_comfy_q()
                 if q is not None and q > 0: why.append(f'ComfyUI 還有 {q} 個工作')
+                try:
+                    if _side_module('hlp2').aw_on(self): why.append('YouTube 被擋在休息，等一下還要抓')   # V1.5.63
+                except Exception: pass
                 A = self.__dict__.setdefault('_hlp_aw', {'idle_since': time.time()})
                 A['comfy'] = q; A['t'] = time.time(); A['why'] = '、'.join(why)
                 if why:

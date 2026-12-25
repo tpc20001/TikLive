@@ -132,7 +132,7 @@ class P:
             self._stt_auto(i)
             if self.raw().get('jh', True) is False or self._hlp_cfg().get('jh', True) is False: self._hlp_ai_lane_start(i)   # 不傳檔的時候，AI 元件也要顧
             c = self._jh_cfg()
-            y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else 'YouTube 連續下載失敗，休息 2 小時' if time.time() < float(S.get('yt_off') or 0) else ''
+            y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else f"YouTube 擋下載或連續讀不到：休息到 {time.strftime('%H:%M', time.localtime(float(S.get('yt_off') or 0)))}，到時候自己接著做" if time.time() < float(S.get('yt_off') or 0) else ''
             if y: S['yt_why'] = y; return
             for k in ('_y1', '_y2'):
                 if not d.get(k): d[k] = True; threading.Thread(target=self._ai_lane, args=(False, k), name='TikLiveHlp2Yt', daemon=True).start(); time.sleep(3)
@@ -217,10 +217,34 @@ def yt_start(win, d):
     if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
     try: rate = max(0.2, min(100.0, float(d.get('rate') or 1)))
     except Exception: rate = 1.0
+    try: gap = max(0.0, min(600.0, float(d.get('gap') if d.get('gap') is not None else YT_GAP)))
+    except Exception: gap = YT_GAP
     jid = os.urandom(8).hex(); J = win.__dict__.setdefault('_hlp_j', {})
     x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'aiurl', 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載'}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
-    threading.Thread(target=_yt_run, args=(win, jid, x, vid, ff, rate), name='TikLiveHelperYt', daemon=True).start()
+    threading.Thread(target=_yt_run, args=(win, jid, x, vid, ff, rate, gap), name='TikLiveHelperYt', daemon=True).start()
     return {'ok': True, 'id': jid}
+
+
+# V1.5.63 使用者 12/25：「稍微不要那麼機器人的取檔案」——4080 一部接一部、分秒不差地抓，一天被 YouTube 擋了兩次（要它證明不是機器人），一擋就停 2 小時。
+# 做法只有「放慢、被擋就馬上停」：不假裝成別的東西、不帶登入、不換網路。
+YT_GAP = 40.0                                                                   # 一部抓完到下一部開始，平均歇幾秒（實際是這個數的 0.5～1.5 倍，每次不一樣）
+YT_SOFT = ['--sleep-requests', '1', '--retry-sleep', 'linear=1::2', '--retry-sleep', 'fragment:exp=1:20']   # 問 YouTube 的每個請求之間隔 1 秒；重試之間要等（越等越久），不要連著撞
+YT_BLK = ('被 YouTube 擋下來', '太頻繁被限速')
+YT_REST = (1800, 3600, 7200, 14400)                                             # 被擋的第 1、2、3、4 次以上（中間沒有成功過）各休息多久
+
+
+def _yt_pause(win, x):
+    """上一部抓完以後歇一下再抓下一部（在「一次只下載一部」的鎖裡面等，所以兩條線共用）."""
+    t = float(win.__dict__.get('_yt_dl_next') or 0)
+    while time.time() < t and not x.get('cancel'):
+        x['step'] = f'▶ 歇一下再抓下一部（{int(t - time.time()) + 1} 秒）'; time.sleep(min(1.0, max(0.05, t - time.time())))
+
+
+def _yt_paced(win, gap, blocked=False):
+    """這一部抓完了（成功或失敗）：決定下一部最早什麼時候可以開始。被 YouTube 擋：這台自己至少等 5 分鐘（1060 還會叫它休息更久）."""
+    import random
+    g = random.uniform(0.5, 1.5) * float(gap or 0)
+    win.__dict__['_yt_dl_next'] = time.time() + (max(300.0, g) if blocked else g)
 
 
 def _yt_tool(win, x, old=False):
@@ -256,8 +280,9 @@ def _yt_get(win, jid, x, vid, ff, rate, tool):
     y, dn = tool; D = win._hlp_jdir(); D.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(str(D)).free < 20 * 1024 ** 3: raise RuntimeError('這台的硬碟剩不到 20 GB，先不下載')
     # -S res:480＝短邊 480（直的影片是 480×854，不會變成 270×480）；H.264 優先，顯示卡解得最快
+    soft = not win.__dict__.get('_yt_nosoft')                                    # V1.5.63 放慢的參數；這台的下載工具不認得的話（見下面）就照以前的
     cmd = [str(y), '--ignore-config', '--no-playlist', '--newline', '--js-runtimes', f'deno:{dn}', '--ffmpeg-location', str(Path(ff).parent), '-f', 'bv*+ba/b', '-S', 'res:480,vcodec:h264,acodec:aac', '--merge-output-format', 'mp4',
-           '--limit-rate', f'{int(rate * 1000)}K', '--retries', '20', '--fragment-retries', '20', '--socket-timeout', '30', '-o', str(D / f'{jid}.yt.%(ext)s'), f'https://www.youtube.com/watch?v={vid}']
+           '--limit-rate', f'{int(rate * 1000)}K', '--retries', '10' if soft else '20', '--fragment-retries', '10' if soft else '20', '--socket-timeout', '30'] + (YT_SOFT if soft else []) + ['-o', str(D / f'{jid}.yt.%(ext)s'), f'https://www.youtube.com/watch?v={vid}']
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **G(win)['_no_window_kwargs'](idle=True)); tail = []
     try:
         for ln in iter(p.stdout.readline, b''):
@@ -273,24 +298,36 @@ def _yt_get(win, jid, x, vid, ff, rate, tool):
         if p.poll() is None: _kill(p)
     f = D / f'{jid}.yt.mp4'
     if x.get('cancel'): raise RuntimeError('取消了')
+    if rc != 0 and soft and not any('ERROR' in t for t in tail) and any(re.search(r': error: |no such option|^Usage: ', t) for t in tail):
+        win.__dict__['_yt_nosoft'] = True                                       # 下載工具不認得放慢的參數（太舊或寫法變了）：記下來，這次開始照以前的參數抓，不要因此整個抓不了
+        try: win._wd_log('▶ YouTube 下載工具不認得放慢的參數，改回原本的抓法：' + next((t for t in reversed(tail) if 'error' in t.lower()), '')[:120])
+        except Exception: pass
+        return _yt_get(win, jid, x, vid, ff, rate, tool)
     if rc != 0 or not f.exists() or f.stat().st_size < 10000:
         er = next((t for t in reversed(tail) if 'ERROR' in t), tail[-1] if tail else ''); raise RuntimeError(f'YouTube 沒下載成功（{_why(er)}）：' + er[:110])
     return f
 
 
-def _yt_run(win, jid, x, vid, ff, rate):
+def _yt_run(win, jid, x, vid, ff, rate, gap=None):
     st = win.__dict__.setdefault('_hlp2_dl', threading.Lock())                   # 一次只下載一部；另一部可以同時給 AI 看
+    gap = YT_GAP if gap is None else gap
     try:
         with st:
             if x.get('cancel'): raise RuntimeError('取消了')
             x['t1'] = time.time(); tool = _yt_tool(win, x)
             if not tool: raise RuntimeError('YouTube 下載工具沒裝好')
-            x['st'] = 'run'
-            try: f = _yt_get(win, jid, x, vid, ff, rate, tool)
-            except RuntimeError:
-                tool = None if x.get('cancel') else _yt_tool(win, x, old=True)
-                if not tool: raise
-                f = _yt_get(win, jid, x, vid, ff, rate, tool)
+            x['st'] = 'run'; blk_ = False
+            _yt_pause(win, x)                                                   # V1.5.63 上一部抓完歇一下再抓這一部
+            if x.get('cancel'): raise RuntimeError('取消了')
+            try:
+                try: f = _yt_get(win, jid, x, vid, ff, rate, tool)
+                except RuntimeError as e1:
+                    blk_ = any(b in str(e1) for b in YT_BLK)
+                    tool = None if x.get('cancel') or blk_ else _yt_tool(win, x, old=True)   # 被 YouTube 擋：不是工具太舊，不要馬上再撞一次
+                    if not tool: raise
+                    f = _yt_get(win, jid, x, vid, ff, rate, tool)
+            except RuntimeError as e2: blk_ = blk_ or any(b in str(e2) for b in YT_BLK); raise
+            finally: _yt_paced(win, gap, blk_)
         x['st'] = 'wait'; x['pct'] = 0
         win._hlp_run_ai(jid, str(f), ff, True)                                  # True：自己挑封面小圖（跟以前看 YouTube 一樣）
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]; x['end'] = time.time(); win._hlp_joblog(x)
@@ -306,7 +343,7 @@ def yt_one(h, w, sid, u, yr):
         m = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
         if not m: continue
         try:
-            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
+            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'gap': YT_GAP, 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
             if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
         except Exception as ex: S['last_err'] = str(ex)[:120]; S['yt_why'] = f'交給它沒成功：{str(ex)[:100]}'; return None
         t0 = time.time(); res = h._hlp_ai_wait(r['id'], limit=8 * 3600)
@@ -316,14 +353,25 @@ def yt_one(h, w, sid, u, yr):
     for i, vid, url, L0, res in R: w._jh_ai_put(sid, f'yt{i + 1}', res, yt={'url': url, 'vid': vid, 'ra': float(L0)})
     if R: h._jh_log(f'@{u} #{sid} 🤖 3060 看完 YouTube 上的 {len(R)} 部')
     S['yt_bad'] = 0; S['yt_done'] = int(S.get('yt_done') or 0) + (1 if R else 0); S['yt_why'] = ''
+    if R: S['yt_blk'] = 0                                                       # V1.5.63 抓得到了：被擋的次數歸零
     return bool(R) or _yt_bad(h, sid, u)
 
 def _yt_bad(h, sid, u):
     """這場沒成功：隔一天再試；連續 4 場 → 全部休息 2 小時（YouTube 擋下載、網路壞掉）."""
-    S = h.__dict__['_hlp_s']; S.setdefault('yt_fl', {})[sid] = time.time(); S['yt_bad'] = int(S.get('yt_bad') or 0) + 1
+    S = h.__dict__['_hlp_s']; S.setdefault('yt_fl', {})[sid] = time.time()
     m = re.search(r'沒下載成功（(.+?)）', str(S.get('last_err') or '')); cat = m.group(1) if m else '其他'; E = S.setdefault('yt_err', {}); E[cat] = E.get(cat, 0) + 1
     if cat == '影片不見了': S['yt_fl'][sid] = time.time() + 6 * 86400       # 影片不見了／變私人：一個星期後才再試
     h._jh_log(f"@{u} #{sid} ▶ 3060 看 YouTube 沒成功：{S.get('last_err') or ''}")
+    if cat in YT_BLK:
+        # V1.5.63 被 YouTube 擋（要它證明不是機器人、太頻繁）：馬上停，不再接著試下一部。以前要連試 4 部才休息（LOG 12/25 05:55：10 秒內連撞 3 次），越撞越像機器人。
+        # 休息多久看連續第幾次：30 分 → 1 小時 → 2 小時 → 4 小時；中間有抓成功就從頭算。
+        now_ = time.time(); S['yt_fl'].pop(sid, None)                           # 不是這一部的問題：休息完再試
+        if now_ < float(S.get('yt_off') or 0): return False                     # 已經在休息了（另一條線手上那一部也被擋）：不重複算
+        n_ = S['yt_blk'] = int(S.get('yt_blk') or 0) + 1; rest_ = YT_REST[min(n_, len(YT_REST)) - 1]
+        S['yt_bad'] = 0; S['yt_off'] = now_ + rest_
+        h._jh_log(f'▶ 3060 被 YouTube 擋下來（連續第 {n_} 次）→ 馬上停，休息 {rest_ // 60} 分鐘再試')
+        return False
+    S['yt_bad'] = int(S.get('yt_bad') or 0) + 1
     if S['yt_bad'] >= 4:
         # V1.5.62 休息的時候只把「被擋／網路」那些放回去（休息完再試）；影片不見了的（記到未來）留著。
         # LOG 12/25：以前整個清掉，4080 休息完第一部又去試同一部已經被下架的；要是剛好連著 4 部都被下架，會休息 2 小時 → 再試同樣 4 部 → 再休息，永遠卡在那裡
@@ -422,3 +470,22 @@ def test(win):
     a = r.get('ai') or {}
     dv_ = str(a.get('dev') or ''); how_ = '用顯示卡' if re.search('cuda|gpu|nvidia|rtx', dv_, re.I) else '用 CPU' if dv_ else ''
     return {'ok': True, 'message': f"✔ 連到了：{r.get('nm') or nm(win)}、V{r.get('ver')}" + (f"、找跳舞的 AI 裝好了{'（' + how_ + '）' if how_ else ''}" if a.get('ok') else '') + ('' if r.get('role') == 'helper' else '（⚠ 那台還沒設成「幫手版」）') + ('' if a.get('ok') else '（AI 元件還沒裝好，會自己裝）') + (f"\n⚠ {S['warn']}" if S.get('warn') else '')}
+
+
+# ---------- V1.5.63 YouTube 休息的時候，幫手先不要睡 ----------
+def aw_hint(h):
+    """1060 這邊：這台幫手的 YouTube 正在休息 → 回「還要醒著幾秒」（最多 4 小時多一點）；沒在休息回 0."""
+    try: r = float((h.__dict__.get('_hlp_s') or {}).get('yt_off') or 0) - time.time()
+    except Exception: return 0
+    return int(min(r + 180, YT_REST[-1] + 300)) if r > 0 else 0
+
+
+def aw_in(win, sec):
+    """幫手這邊：1060 說「YouTube 在休息，等一下還要抓」→ 記到什麼時候為止不要睡（1060 每 15 秒會再說一次；它不說了就自己過期）."""
+    try: sec = float(sec or 0)
+    except Exception: sec = 0
+    if sec > 0: win.__dict__['_hlp_aw_hold'] = time.time() + min(sec, YT_REST[-1] + 300)
+    else: win.__dict__.pop('_hlp_aw_hold', None)
+
+
+def aw_on(win): return time.time() < float(win.__dict__.get('_hlp_aw_hold') or 0)
