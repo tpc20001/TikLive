@@ -44,10 +44,25 @@ def _like(a, b):
     return len(A & B) / max(1, min(len(A), len(B))) if A and B else 0.0
 
 
+def _facts(win):
+    """{帳號小寫: (幾場, 第一次, 最後一次開播)}；{帳號: 分類名字}（背景執行緒）."""
+    F = {}; C = {}; dt = G(win)['datetime']
+    def ts(v):
+        try: return round(dt.fromisoformat(str(v)[:19].replace(' ', 'T')).timestamp())
+        except Exception: return 0
+    try:
+        for u, n, a, b in win._web_db('SELECT username,COUNT(*),MIN(started_at),MAX(started_at) FROM sessions GROUP BY username COLLATE NOCASE'): F[str(u).casefold()] = (int(n), ts(a), ts(b))
+    except Exception: pass
+    try: nm = {c['id']: c['name'] for c in win._cats()}; C = {u: nm.get(i, '') for u, i in win._cat_of().items()}
+    except Exception: pass
+    return F, C
+
+
 def pick(win, old):
-    o = _who(win, old); PZ = win._paused() or {}; GR = win._rv_grades() or {}; on = _name(win, o)
-    L = [{'u': u, 'name': _name(win, u), 'g': str((GR.get(u) or {}).get('g') or ''), 's': round(max(_like(on, _name(win, u)), _like(o, u)), 2)} for u in win._roster_ids() if u != o and u not in PZ]
-    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': bool(o), 'u': o, 'name': on, 'L': L, 'message': '' if o else '主播清單裡沒有這位'}
+    o = _who(win, old); PZ = win._paused() or {}; GR = win._rv_grades() or {}; on = _name(win, o); F, C = _facts(win); ES = dict(getattr(win, 'engine_status', {}) or {})
+    def ex(u): f = F.get(str(u).casefold()) or (0, 0, 0); return {'c': f[0], 'a': f[1], 'b': f[2], 'cat': C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')}
+    L = [{'u': u, 'name': _name(win, u), 'g': str((GR.get(u) or {}).get('g') or ''), 's': round(max(_like(on, _name(win, u)), _like(o, u)), 2), **ex(u)} for u in win._roster_ids() if u != o and u not in PZ]
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': bool(o), 'u': o, 'name': on, 'me': {'u': o, 'name': on, 'g': str((GR.get(o) or {}).get('g') or ''), **ex(o)}, 'L': L, 'message': '' if o else '主播清單裡沒有這位'}
 
 
 def check(win, old, new):
