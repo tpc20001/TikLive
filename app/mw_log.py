@@ -384,13 +384,11 @@ class MainWindow:
         except Exception: pass
         try: self._shp_auto_tick(loop)                                         # V0.7.06 下播後自動截 20 張＋以前的場次慢慢補
         except Exception: pass
-        try: self._hl_tick()                                                   # V0.7.42.002 精彩片段（不用 AI）
+        try: self._hl_tick()                                                   # 等級合併、主播審核大圖
         except Exception: pass
         try: self._yt_tick()                                                   # V0.7.42.005 YouTube 私人上傳佇列
         except Exception: pass
         try: self._cul_ensure()                                                # V0.8.25 🌐 Chrome 上傳自動限速
-        except Exception: pass
-        try: self._reel_tick()                                                 # V0.7.42.007 每日精選影片
         except Exception: pass
         try: self._edit_publish(loop)                                          # V0.6.76 剪輯成品 SSD → 影片庫 ALL_EDIT
         except Exception: pass

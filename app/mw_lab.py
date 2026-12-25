@@ -426,14 +426,6 @@ class MainWindow:
             if wh_: add('hlpw', '🤝', '可以叫醒 3060', wh_, 'warn')
         except Exception: pass
         try:
-            I = self._hl_info(); dday = datetime.fromtimestamp(now - 6 * 3600).strftime('%Y-%m-%d'); D = self._hl_day(dday)
-            add('hl', '✨', '精選', (f"今天 {D.get('n', 0)} 段精彩" + (f"，{D['pend']} 場還沒分析" if D.get('pend') else '')) if I.get('on') else '自動分析已關閉', '' if I.get('on') else 'off')
-        except Exception: pass
-        try:
-            yd = datetime.fromtimestamp(now - 6 * 3600 - 86400).strftime('%Y-%m-%d'); R_ = self._reel_info(yd)
-            add('reel', '🎬', '每日精選影片', f"昨天的已做好（{int(R_.get('dur') or 0) // 60} 分）" if R_.get('has') else ('正在做…' if R_.get('building') else '昨天的還沒做'), '' if R_.get('has') else 'off')
-        except Exception: pass
-        try:
             tok = self._yt_json('yt_token.json', {}); cnt = Counter(x.get('state') for x in self._yt_q()['items'])
             if not tok.get('refresh'): add('yt', '▶', 'YouTube', '還沒連結帳號', 'off')
             else:

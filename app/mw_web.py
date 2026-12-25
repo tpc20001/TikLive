@@ -671,7 +671,7 @@ class MainWindow:
                         'rec':u in getattr(self,'video_recorders',{}),'sessions':getattr(self,'_session_counts',{}).get(u,0),'sid':int(sid or 0),
                         'nv':u in getattr(self,'novideo_streamers',()),'nows':bool(live and getattr(self.engines.get(u),'_tlm_nows',False)),
                         'grace':(max(0,int(g['until']-now)) if g is not None else None),
-                        'hlh':self._hlh_of(u) if live else None})                 # V0.7.42.029 精彩預告
+                        'hlh':None})                 # V0.7.42.029 精彩預告
         return {'time':datetime.now().strftime('%H:%M:%S'),'rooms':out,'tier_days':list(self._tier_days())}
 
     def _web_db(self, sql, args):

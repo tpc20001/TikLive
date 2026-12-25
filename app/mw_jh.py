@@ -2188,8 +2188,6 @@ class MainWindow:
         except Exception: pass
         try: o['ai'] = int(self._hlp_ai_stat().get('qn') or 0)
         except Exception: pass
-        try: o['hl'] = int(self._hl_state().get('left') or 0)
-        except Exception: pass
         try: o['jh'] = int(self._jh_S().get('qn') or 0)
         except Exception: pass
         return o
@@ -2216,13 +2214,6 @@ class MainWindow:
             A.append(['🎥 錄了', sum(1 for x in self._web_sessions(n=5000, frm=frm) if float(x.get('ts') or 0) >= now - 86400), '場直播'])
         except Exception: pass
         try: A.append(['✨ 精華看完', sum(1 for x in (self._jh_load('done', {}) or {}).values() if isinstance(x, dict) and now - float(x.get('t') or 0) < 86400), '場'])
-        except Exception: pass
-        try:
-            n_ = 0
-            with os.scandir(self._hl_dir()) as it:
-                for e in it:
-                    if e.name.endswith('.json') and not e.name.endswith('.l.json') and now - e.stat().st_mtime < 86400: n_ += 1
-            if n_ or not self.cfg('hl.pause'): A.append(['⚙ 背景分析', n_, '場'])
         except Exception: pass
         try:
             Q = self._yt_q()['items']
@@ -2272,7 +2263,7 @@ class MainWindow:
                     sl = sum((t - mx) * (v - my) for t, v in fit) / den; rate = sl * 86400
                     if sl < 0 and pts[-1][1] > 0: eta = round(now + pts[-1][1] / -sl)
             out.append({'k': k, 'lb': LB[k][0], 'u': LB[k][1], 'now': pts[-1][1], 'pts': [[round(t), v] for t, v in pts[-200:]], 'rate': round(rate, 1), 'eta': eta})
-        out = [x for x in out if x['k'] != 'hl' or not self.cfg('hl.pause')]   # V1.5.14 背景分析暫停了就不畫
+        out = [x for x in out if x['k'] != 'hl']                                # V1.5.98 舊的背景分析拿掉了
         MXL = []
         try:
             for f_ in sorted((Path(PACKAGE_ROOT) / '_DB_SSD').glob('sysfiles_*.json')):

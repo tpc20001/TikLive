@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.97"
+APP_VERSION = "1.5.98"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -3204,7 +3204,7 @@ class MainWindow(QMainWindow):
         def nav_item(row,text,icon=''):
             it=QListWidgetItem(text); it.setData(Qt.UserRole,row); it.setData(Qt.UserRole+1,section['color'])
             it.setData(Qt.UserRole+2,'item'); it.setData(Qt.UserRole+3,icon); it.setToolTip(text); self.nav.addItem(it)
-        nav_group('總覽','#4dc9ff'); nav_item(0,'直播總覽','⌂'); nav_item(29,'檔案總管','▦'); nav_item(36,'主播審核','🗂'); nav_item(31,'精選','✨'); nav_item(28,'後台狀態','🖥')   # V0.7.26 檔案總管＝影片快速瀏覽 v2       # V0.6.95 分組重排；標題可以收合
+        nav_group('總覽','#4dc9ff'); nav_item(0,'直播總覽','⌂'); nav_item(29,'檔案總管','▦'); nav_item(36,'主播審核','🗂'); nav_item(28,'後台狀態','🖥')   # V0.7.26 檔案總管＝影片快速瀏覽 v2       # V0.6.95 分組重排；標題可以收合
         nav_group('目前直播','#45d4b0')
         nav_item(1,'即時聊天室','◌'); nav_item(2,'禮物','◈'); nav_item(4,'進入紀錄','↳'); nav_item(5,'按讚','♥')
         nav_group('歷史資料','#b48cff')
@@ -3791,25 +3791,6 @@ class MainWindow(QMainWindow):
             except Exception: pass
             return -1, str(ex)
 
-    def _ff_pace(self, P, ts, rate, drv='', hb=None, stop=None):
-        """V1.5.31 背景看影片自己控速度（代替壞掉的 FFmpeg -readrate）：看到第 ts 秒了，最快 rate 倍速；先不讀 → FFmpeg 寫不出來就自己停.
-        P＝自己的小本子（一支影片一個）；drv＝那顆傳統硬碟（忙超過 thumb.max_disk 就先停，讓錄影、監看先用）；hb＝看門狗的心跳."""
-        now = time.time()
-        if not P: P.update(bud=0.0, bt=now, ck=now)
-        if drv and now - P['ck'] > 2:
-            P['ck'] = now; t0 = now
-            while time.time() - t0 < 600 and not _app_closing() and not (stop and stop()):
-                try:
-                    lim = float(self.cfg('thumb.max_disk') or 80); d = (getattr(getattr(self, 'sysmon', None), 'data', {}) or {})
-                    b = next((float(v) for k, v in (d.get('disk_busy') or {}).items() if str(k).upper()[:2] == drv), 0.0)
-                except Exception: break
-                if lim >= 100 or b < lim: break
-                time.sleep(1)
-                if hb: hb[0] = time.time()
-            if time.time() - t0 > 0.5: P['bt'] = P['ck'] = time.time(); P['wait'] = P.get('wait', 0) + time.time() - t0
-        now = time.time(); P['bud'] += rate * max(0.0, now - P['bt']); P['bt'] = now; ahead = ts - P['bud']
-        if ahead > 20: time.sleep(min(1.0, ahead / rate))
-
     def _clip_keyframe(self, ff, src, a, kw): return _lz('mw_edit', '_clip_keyframe')(self, ff, src, a, kw)
 
     def _clip_video_ok(self, ff, path, kw): return _lz('mw_edit', '_clip_video_ok')(self, ff, path, kw)
@@ -4174,8 +4155,6 @@ class MainWindow(QMainWindow):
     def _vg_s2_dirs(self): return _lz('mw_phr', '_vg_s2_dirs')(self)
 
     def _vg_s2_info(self, sid): return _lz('mw_phr', '_vg_s2_info')(self, sid)
-
-    def _hl_now(self, sid, nxt=None): return _lz('mw_hl', '_hl_now')(self, sid, nxt)
 
     def _vg_2s_pick(self, k2, t, tol=3.0): return _lz('mw_phr', '_vg_2s_pick')(self, k2, t, tol)
 
@@ -4837,330 +4816,8 @@ class MainWindow(QMainWindow):
     def _bg_then(self, fn, cb): return _lz('mw_live', '_bg_then')(self, fn, cb)
 
     def page_hl(self):
-        """V0.7.42.002 ✨ 精選（主程式）：某一天全部場次的精彩片段；點兩下（或按 ▶）打開那一場的回放，從那一段開始播."""
-        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(10, 8, 10, 8); v.setSpacing(6)
-        t = QLabel('<b style="font-size:17px">✨ 精選</b>　<span style="color:#9aa5b3">每場自動找出值得看的地方（不用 AI：畫面變化、留言、字幕關鍵字；不放禮物、不放 PK，可以按 🚫 隱藏不想看的主播或類型）；點兩下直接從那一段開始播</span>'); t.setWordWrap(True); v.addWidget(t)
-        bar = QHBoxLayout(); v.addLayout(bar)
-        de = QDateEdit(); de.setCalendarPopup(True); de.setDisplayFormat('yyyy-MM-dd')
-        def day0(o): return QDate.fromString(datetime.fromtimestamp(time.time() - 6 * 3600 - o * 86400).strftime('%Y-%m-%d'), 'yyyy-MM-dd')
-        de.setDate(day0(0))
-        wkb = QPushButton('🏆 本週最佳'); wkb.setCheckable(True); wkb.setToolTip('V0.7.42.023 最近 7 天最精彩的 20 段（每位主播最多 4 段）')
-        def day_btn(o):
-            if rgc.currentData():                                               # TK_V0.8.18.010 按今天／昨天／前天＝回到單日
-                rgc.blockSignals(True); rgc.setCurrentIndex(0); rgc.blockSignals(False); de2.setVisible(False)
-                if de.date() == day0(o) and not wkb.isChecked() and not fvb.isChecked(): (S.pop('user', None) or S.pop('qs', None)); load(); reel_paint(); return
-            if fvb.isChecked():
-                fvb.blockSignals(True); fvb.setChecked(False); fvb.blockSignals(False)
-                if de.date() == day0(o) and not wkb.isChecked(): (S.pop('user', None) or S.pop('qs', None)); load(); reel_paint(); return
-            if (S.pop('user', None) or S.pop('qs', None)) and not wkb.isChecked():
-                if de.date() == day0(o): load(); reel_paint(); return
-            if wkb.isChecked():
-                wkb.blockSignals(True); wkb.setChecked(False); wkb.blockSignals(False)
-                if de.date() == day0(o): load(); return                         # 日期沒變（dateChanged 不會觸發）→ 自己重載
-            de.setDate(day0(o))
-        for o, nm_ in ((0, '今天'), (1, '昨天'), (2, '前天')):
-            b = QPushButton(nm_); b.clicked.connect(lambda _=False, o=o: day_btn(o)); bar.addWidget(b)
-        fvb = QPushButton('⭐ 我的最愛'); fvb.setCheckable(True); fvb.setToolTip('V0.7.42.032 你收藏的片段（新收藏的在前面）')
-        qs_ = QLineEdit(); qs_.setPlaceholderText('🔎 主播／字幕／留言（Enter）'); qs_.setMaxLength(30); qs_.setMaximumWidth(220); qs_.setToolTip('V0.7.42.039 搜最近 30 天：主播名稱，或精彩片段前後 1 分鐘的字幕／留言')
-        rgc = QComboBox(); rgc.addItem('單日', 0); rgc.addItem('近 3 天', 3); rgc.addItem('近 7 天', 7); rgc.addItem('近 30 天', 30); rgc.addItem('自訂區間 →', -1)   # TK_V0.8.18.010 📅 日期區間
-        rgc.setToolTip('TK_V0.8.18.010 看一段日期：「近 N 天」以左邊的日期當最後一天；「自訂區間」＝左邊日期到右邊日期（最多 31 天）')
-        de2 = QDateEdit(); de2.setCalendarPopup(True); de2.setDisplayFormat('yyyy-MM-dd'); de2.setDate(day0(0)); de2.setVisible(False); de2.setToolTip('區間的最後一天')
-        usc = QComboBox(); usc.addItem('👤 全部主播', ''); usc.setMinimumWidth(150); usc.setToolTip('TK_V0.8.18.010 只看某位主播（跳舞段數多的排前面）')
-        bar.addWidget(wkb); bar.addWidget(fvb); bar.addWidget(de); bar.addWidget(rgc); bar.addWidget(de2); bar.addWidget(usc); bar.addWidget(qs_); cat = QComboBox(); cat.addItem('全部', ''); bar.addWidget(cat); bar.addStretch(1)
-        ordc = QComboBox(); ordc.addItem('場次新→舊', 'new'); ordc.addItem('場次舊→新', 'old'); ordc.addItem('照主播', 'u'); bar.addWidget(ordc)   # V0.8.31 只看跳舞、照場次
-        unc = QCheckBox('只看沒看過'); unc.setToolTip('V0.7.42.019 看過的（開始播就算）先藏起來；沒勾時看過的排在後面、標 ✓'); unc.setChecked(bool(getattr(self, '_hl_un', False))); bar.addWidget(unc)
-        play = QPushButton('▶ 從這段連續看'); play.setObjectName('start'); bar.addWidget(play)
-        stopb = QPushButton('■ 停止連續看'); stopb.setVisible(False); bar.addWidget(stopb)
-        reelb = QPushButton('🎬 精選影片'); bar.addWidget(reelb)                  # V0.7.42.007 每日精選影片
-        bku = QPushButton('🚫 不要看這位'); bkt = QPushButton('🚫 不要看這類'); bkl = QPushButton('已隱藏…')   # V0.7.42.017
-        for b_ in (bku, bkt, bkl): bar.addWidget(b_)
-        def bk_do(kind, key, on):
-            self._bg_then(lambda: self._hl_block(kind, key, on), lambda r: (self.statusBar().showMessage(('✔ ' if isinstance(r, dict) and r.get('ok') else '✖ ') + (r.get('message', '') if isinstance(r, dict) else str(r)), 5000), load()))
-        def bk_user():
-            it = lst.currentItem(); x = it.data(Qt.UserRole) if it else None
-            if x and QMessageBox.question(w, '精選', f"之後精選和每日精選影片都不放 {x['name']} 的片段？（可以按「已隱藏…」恢復）") == QMessageBox.Yes: bk_do('u', x['u'], True)
-        def bk_tag():
-            it = lst.currentItem(); x = it.data(Qt.UserRole) if it else None
-            if not x: return
-            L = (S['d'] or {}).get('lab') or {}; names = [' '.join(L.get(t, ['', t])) for t in x['tags']]
-            nm_, ok = QInputDialog.getItem(w, '精選', '之後不要看哪一類？', names, 0, False)
-            if ok and nm_ in names: bk_do('t', x['tags'][names.index(nm_)], True)
-        def bk_list():
-            d = S['d'] or {}; L = d.get('lab') or {}
-            items = [('u', b_['u'], '主播：' + b_['name']) for b_ in d.get('block_u') or []] + [('t', t_, '類型：' + ' '.join(L.get(t_, ['', t_]))) for t_ in d.get('block_t') or []]
-            if not items: QMessageBox.information(w, '精選', '沒有隱藏任何主播或類型'); return
-            nm_, ok = QInputDialog.getItem(w, '精選', '要恢復顯示哪一個？', [z[2] for z in items], 0, False)
-            if ok:
-                z = next((z for z in items if z[2] == nm_), None)
-                if z: bk_do(z[0], z[1], False)
-        bku.clicked.connect(bk_user); bkt.clicked.connect(bk_tag); bkl.clicked.connect(bk_list)
-        fav_ = QPushButton('☆ 收藏／取消'); fav_.setToolTip('V0.7.42.032 把這段加到（或移出）⭐ 我的最愛；連續看中＝正在播的那段，不然＝選取的那段'); bar.addWidget(fav_)
-        def fav_do():
-            if 0 <= S.get('i', -1) < len(S.get('q') or []): x = S['q'][S['i']]
-            else:
-                it = lst.currentItem(); x = it.data(Qt.UserRole) if it else None
-            if not isinstance(x, dict) or 'sid' not in x: self.statusBar().showMessage('先選一段（或在連續看的時候按）', 4000); return
-            sid_, a0_, on_ = int(x['sid']), float(x.get('a0', x['a'])), not x.get('fav'); ks_ = list(x.get('ks') or [])
-            def done(r):
-                ok = isinstance(r, dict) and r.get('ok')
-                self.statusBar().showMessage(('✔ ' if ok else '✖ ') + (r.get('message', '') if isinstance(r, dict) else str(r)), 5000)
-                if ok: x['fav'] = on_; load()
-            self._bg_then(lambda: self._hlf_set(sid_, a0_, on_, ks_), done)
-        fav_.clicked.connect(fav_do)
-        shr_ = QPushButton('📤 分享這段'); shr_.setToolTip('V0.7.42.038 有 YouTube 就複製網址（從那一秒開始）；沒有就剪成小 MP4（最多 3 分鐘）放在 _share 資料夾，7 天後自動清'); bar.addWidget(shr_)
-        def shr_open(name):
-            p_ = self._shr_path(name)
-            if p_:
-                from PySide6.QtGui import QDesktopServices
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(p_.parent))); self.statusBar().showMessage(f'✔ 剪好了：{p_.name}（已打開資料夾）', 8000)
-        def shr_do():
-            if 0 <= S.get('i', -1) < len(S.get('q') or []): x = S['q'][S['i']]
-            else:
-                it = lst.currentItem(); x = it.data(Qt.UserRole) if it else None
-            if not isinstance(x, dict) or 'sid' not in x: self.statusBar().showMessage('先選一段（或在連續看的時候按）', 4000); return
-            def done(r):
-                if not isinstance(r, dict) or not r.get('ok'): self.statusBar().showMessage('✖ ' + (r.get('message', '') if isinstance(r, dict) else str(r)), 6000); return
-                if r.get('yt'): QApplication.clipboard().setText(r['yt']); self.statusBar().showMessage('📋 已複製 YouTube 網址：' + r['yt'], 8000); return
-                if not r.get('job'): shr_open(r.get('file', '')); return
-                self.statusBar().showMessage('✂ 剪片中…（用 CPU、不影響錄影）', 5000); tm = QTimer(w); tm.setInterval(2000); n_ = [0]
-                def tick():
-                    n_[0] += 1; I_ = self._shr_info()
-                    if I_['running'] and n_[0] < 450: self.statusBar().showMessage('✂ ' + I_.get('msg', '剪片中…'), 3000); return
-                    tm.stop()
-                    if I_.get('done'): shr_open(I_.get('file', ''))
-                    else: self.statusBar().showMessage('✖ ' + I_.get('msg', '沒有成功'), 8000)
-                tm.timeout.connect(tick); tm.start()
-            sid_, a_, b_ = int(x['sid']), float(x['a']), float(x['b']); self._bg_then(lambda: self._shr_make(sid_, a_, b_), done)
-        shr_.clicked.connect(shr_do)
-        ea_ = QPushButton('⏪ 開頭 -15 秒'); eb_ = QPushButton('結尾 +15 秒 ⏩'); er_ = QPushButton('↺ 恢復範圍')                     # V0.7.42.027 前後微調（連續看中＝正在播的那段；不然＝選取的那段）
-        ea_.setToolTip('這段的開頭往前 15 秒（會記住；連續看、每日精選影片都照新範圍；最多 ±120 秒）'); eb_.setToolTip('這段的結尾往後延 15 秒（會記住）')
-        er_.setToolTip('這段的開頭、結尾都恢復成原本分析出來的範圍')
-        for b_ in (ea_, eb_, er_): bar.addWidget(b_)
-        def adj_do(which):                                                      # V0.7.42.030 結尾記在合併後最後那段（kb）；r＝恢復
-            if 0 <= S.get('i', -1) < len(S.get('q') or []): x = S['q'][S['i']]; playing = True
-            else:
-                it = lst.currentItem(); x = it.data(Qt.UserRole) if it else None; playing = False
-            if not isinstance(x, dict) or 'sid' not in x: self.statusBar().showMessage('先選一段（或在連續看的時候按）', 4000); return
-            sid_, ka = int(x['sid']), float(x.get('a0', x['a'])); kb = float(x.get('kb', ka))
-            def work():
-                if which == 'r':
-                    r1 = self._hla_set(sid_, ka, 'ra', 0); r2 = self._hla_set(sid_, kb, 'rb', 0)
-                    return {'ok': bool(r1.get('ok') and r2.get('ok')), 'message': '已恢復原本的範圍' if r1.get('ok') and r2.get('ok') else (r1.get('message') or r2.get('message'))}
-                return self._hla_set(sid_, ka if which == 'a' else kb, which, -15 if which == 'a' else 15)
-            def done(r):
-                ok = isinstance(r, dict) and r.get('ok')
-                self.statusBar().showMessage(('✔ ' if ok else '✖ ') + (r.get('message', '') if isinstance(r, dict) else str(r)), 5000)
-                if not ok: return
-                load()                                                          # 重讀一次（合併、範圍都照伺服器算的）
-                if playing and which != 'b' and getattr(self, 'view_context', '') == 'history' and self.history_session_id == sid_:
-                    na = ka + (0 if which == 'r' else float((r.get('adj') or [0, 0])[0]))
-                    x['a'] = max(0.0, na); S['armed'] = False; S['t0'] = time.time(); S['re'] = False; self._history_seek_live(x['a'], recorded=True, autoplay=True)
-                elif playing and which == 'b': x['b'] = float(x['b']) + 15
-            self._bg_then(work, done)
-        ea_.clicked.connect(lambda: adj_do('a')); eb_.clicked.connect(lambda: adj_do('b')); er_.clicked.connect(lambda: adj_do('r'))
-        def reel_go():
-            if wkb.isChecked() or S.get('user') or (rgc.currentData() and not fvb.isChecked()): self.statusBar().showMessage('本週最佳／單一主播／日期區間沒有做成影片；選一天或「⭐ 我的最愛」再按', 5000); return
-            day = 'fav' if fvb.isChecked() else de.date().toString('yyyy-MM-dd'); p_ = self._reel_path(day)   # V0.7.42.034 收藏也可以做成一支
-            if p_.exists() and day == 'fav':
-                mb = QMessageBox(w); mb.setWindowTitle('⭐ 收藏影片'); mb.setText(f'已經有一支收藏影片（{p_.name}）。重新做的話會多一支（最多留最新 5 支）。'); bp_ = mb.addButton('▶ 播放這支', QMessageBox.AcceptRole); bn_ = mb.addButton('🎬 重新做一支（舊的留著）', QMessageBox.ActionRole); mb.addButton('取消', QMessageBox.RejectRole); mb.exec()
-                if mb.clickedButton() is bn_:
-                    r = self._reel_start(day); self.statusBar().showMessage(('✔ ' if r.get('ok') else '✖ ') + r.get('message', ''), 6000); reel_paint(); return
-                if mb.clickedButton() is not bp_: return
-            if p_.exists():
-                from PySide6.QtGui import QDesktopServices
-                QDesktopServices.openUrl(QUrl.fromLocalFile(str(p_))); return
-            r = self._reel_start(day); self.statusBar().showMessage(('✔ ' if r.get('ok') else '✖ ') + r.get('message', ''), 6000); reel_paint()
-        def reel_paint(I=None):
-            try:
-                I = I or S.get('ri') or {'has': False, 'building': False, 'busy': False, 'dur': 0, 'done': 0, 'total': 0}
-                fv_ = fvb.isChecked()
-                reelb.setText((f"▶ 播放{'收藏' if fv_ else '精選'}影片（{int(I['dur'] // 60)} 分）" if I['has'] else (f"🎬 做影片中 {I['done']}/{I['total']}" if I['building'] else ('🎬 把收藏做成一支影片' if fv_ else '🎬 做成一支影片'))))
-                reelb.setEnabled((I['has'] or not I['busy']) and not wkb.isChecked() and not S.get('user') and not (rgc.currentData() and not fvb.isChecked()))   # V0.7.42.025 本週最佳沒有影片
-            except Exception: pass
-        reelb.clicked.connect(reel_go)
-        def reel_poll():
-            if w.isVisible():
-                day_ = 'fav' if fvb.isChecked() else de.date().toString('yyyy-MM-dd')
-                cur_ = lambda: ('fav' if fvb.isChecked() else de.date().toString('yyyy-MM-dd'))   # V0.7.42.035 回來時已經換了就不畫
-                self._bg_then(lambda: self._reel_info(day_), lambda r: (None if isinstance(r, Exception) or cur_() != day_ else (S.__setitem__('ri', r), reel_paint(r))))
-        rt_ = QTimer(w); rt_.timeout.connect(reel_poll); rt_.start(3000)
-        info = QLabel(''); info.setStyleSheet('color:#9aa5b3'); v.addWidget(info)
-        lst = QListWidget(); lst.setAlternatingRowColors(True); v.addWidget(lst, 1)
-        S = {'d': None, 'q': [], 'i': -1, 'lost': 0}
-        def fill():
-            cu_ = lst.currentItem(); cu_ = cu_.data(Qt.UserRole) if cu_ else None; ck_ = (int(cu_['sid']), float(cu_['a'])) if isinstance(cu_, dict) and 'sid' in cu_ else None
-            d = S['d'] or {}; L = d.get('lab') or {}; f = cat.currentData() or ''; lst.clear()
-            segs = list(d.get('segs') or []); uf = usc.currentData() or ''; od = ordc.currentData()
-            if uf and any(x['u'] == uf for x in segs): segs = [x for x in segs if x['u'] == uf]   # TK_V0.8.18.010 只看這位
-            if not d.get('dance'):
-                if od == 't': segs.sort(key=lambda x: x['at'])
-                segs.sort(key=lambda x: bool(x.get('seen')))                   # V0.7.42.019 看過的排後面（其他順序不變）
-            UG = {}
-            if od == 'u' and not d.get('dance'):                                # TK_V0.8.18.010 照主播分類：跳舞多的主播在前，每位裡面分數高的先
-                for x in segs:
-                    z = UG.setdefault(x['u'], [0, 0, 0.0, x.get('name') or x['u']]); z[0] += 1; z[2] = max(z[2], float(x.get('sw') or x.get('s') or 0))
-                    if 'vdance' in x['tags']: z[1] += 1
-                rk = {u: k for k, u in enumerate(sorted(UG, key=lambda u: (-UG[u][1], -UG[u][0], -UG[u][2])))}
-                segs.sort(key=lambda x: (rk[x['u']], bool(x.get('seen')), -float(x.get('sw') or x.get('s') or 0)))
-            lastu = None
-            for x in segs:
-                if f and f not in x['tags']: continue
-                if unc.isChecked() and x.get('seen'): continue
-                if od == 'u' and x['u'] != lastu and x['u'] in UG:
-                    lastu = x['u']; z = UG[x['u']]; hd = QListWidgetItem(f"━━ 👤 {z[3]}　{z[0]} 段" + (f"　🕺 {z[1]} 段跳舞" if z[1] else '') + ' ━━')
-                    hd.setFlags(Qt.ItemIsEnabled); fh = hd.font(); fh.setBold(True); hd.setFont(fh); hd.setForeground(QColor('#ffc94d')); lst.addItem(hd)
-                if unc.isChecked() and x.get('seen'): continue
-                cl = datetime.fromtimestamp(x['at']).strftime('%m/%d %H:%M' if d.get('week') or d.get('user') or d.get('rng') or d.get('dance') or d.get('fav_mode') or d.get('query') is not None else '%H:%M'); ln = int(x['b'] - x['a'])
-                tg = '  '.join(' '.join(L.get(k, ['', k])) for k in x['tags'])
-                it = QListWidgetItem((f"{x['code']}　" if x.get('code') else '') + (f"[{'🎙' if x.get('why') == 'sub' else '💬'} {x['hit']}] " if x.get('hit') else '') + ('★ ' if x.get('fav') else '') + ('✓已看 ' if x.get('seen') else '') + (f"🔗{x['n_m']}段 " if x.get('n_m', 1) > 1 else '') + ('▶YouTube ' if x.get('yt') and not x.get('mp4') else '') + f"{'★' * max(1, min(5, int(x['s'] // 6) + 1)):<5}  {x['name']}　{cl}（開播後 {self._fmt_dur(x['a']) if hasattr(self, '_fmt_dur') else int(x['a'])}）· 長 {ln // 60}:{ln % 60:02d}　#{x['sid']:05d}　{tg}")
-                it.setData(Qt.UserRole, x)
-                if x.get('seen'): it.setForeground(QColor('#7c8794'))
-                lst.addItem(it)
-                if ck_ and (int(x['sid']), float(x['a'])) == ck_: lst.setCurrentItem(it)   # 重畫後選取不跑掉
-            if not lst.count() and unc.isChecked() and d.get('segs'): lst.addItem(QListWidgetItem('這天的精彩片段都看過了（取消勾「只看沒看過」可以全部顯示）')); return
-            if not lst.count() and d.get('rng'): lst.addItem(QListWidgetItem(f"{d.get('from', '')}～{d.get('to', '')} " + ('這位主播沒有符合的片段' if uf else '還沒有分析好的精彩片段') + (f"（{d['pend']} 場還沒分析）" if d.get('pend') else ''))); return
-            if not lst.count(): lst.addItem(QListWidgetItem(f"{d.get('day', '')} " + (f"有 {d.get('sess', 0)} 場" + (f"（{d['pend']} 場還沒分析）" if d.get('pend') else '，沒有找到特別的片段') if d.get('sess') else '沒有下播的場次')))
-        def rng_spec():                                                         # TK_V0.8.18.010
-            n_ = rgc.currentData() or 0
-            if not n_: return ''
-            b_ = de2.date() if n_ < 0 else de.date(); a_ = de.date() if n_ < 0 else de.date().addDays(-(int(n_) - 1))
-            if a_ > b_: a_, b_ = b_, a_
-            return 'r:' + a_.toString('yyyy-MM-dd') + '..' + b_.toString('yyyy-MM-dd')
-        def load():
-            day = 'dance:' + str(ordc.currentData() or 'new')                  # V0.8.31 🕺 只看跳舞、照場次（沒有日期篩選） 某位主播最近 14 天／V0.7.42.032 我的最愛
-            S['lg'] = S.get('lg', 0) + 1; g_ = S['lg']                           # V0.7.42.040 慢的結果（例如搜尋）回來時已經換別的了就不畫
-            self._bg_then(lambda: (self._hl_day(day), self._hl_info(), self._reel_info(day) if (day[:1].isdigit() or day == 'fav') else None), lambda r: show(r) if S.get('lg') == g_ else None)
-        def do_search():
-            v_ = qs_.text().strip(); S.pop('user', None)
-            if v_: S['qs'] = v_                                                  # V0.7.42.040 搜尋字放 qs（S['q'] 是連續看的清單）
-            else: S.pop('qs', None)
-            for b_ in (wkb, fvb): b_.blockSignals(True); b_.setChecked(False); b_.blockSignals(False)
-            load(); reel_paint()
-        qs_.returnPressed.connect(do_search)
-        def show_user(u):
-            S.pop('qs', None); S['user'] = str(u)
-            for b_ in (wkb, fvb): b_.blockSignals(True); b_.setChecked(False); b_.blockSignals(False)
-            load(); reel_paint()
-        self._hl_page_user = show_user
-        for wd_ in (de, rgc, de2, wkb, fvb, qs_, cat, reelb):                   # V0.8.31 沒有日期篩選了（只看跳舞、照場次）
-            try: wd_.setVisible(False)
-            except Exception: pass
-        for i_ in range(bar.count()):
-            wd_ = bar.itemAt(i_).widget()
-            if isinstance(wd_, QPushButton) and wd_.text() in ('今天', '昨天', '前天'): wd_.setVisible(False)
-        def show(r):
-            if isinstance(r, Exception): S['d'] = {'segs': [], 'day': '', 'err': str(r)}; I_ = {'on': True}; RI = None
-            else: S['d'], I_, RI = r
-            if (S['d'] or {}).get('busy'):                                      # V0.7.42.040 上一個搜尋還在找：3 秒後自己再試
-                self.statusBar().showMessage('🔎 ' + S['d'].get('message', '搜尋中…'), 3000); QTimer.singleShot(3000, load)
-            S['ri'] = RI
-            d = S['d']; L = d.get('lab') or {}; cur = cat.currentData() or ''; cat.blockSignals(True); cat.clear(); cat.addItem(f"全部 {len(d.get('segs') or [])}", '')
-            cnt = Counter(k for x in d.get('segs') or [] for k in x['tags'])
-            for k, n in cnt.most_common(): cat.addItem(f"{' '.join(L.get(k, ['', k]))} {n}", k)
-            i = cat.findData(cur); cat.setCurrentIndex(max(0, i)); cat.blockSignals(False)
-            cu_ = usc.currentData() or ''; usc.blockSignals(True); usc.clear(); UC = {}            # TK_V0.8.18.010 主播清單（跳舞多的先）
-            for x in d.get('segs') or []:
-                z = UC.setdefault(x['u'], [x.get('name') or x['u'], 0, 0]); z[1] += 1
-                if 'vdance' in x['tags']: z[2] += 1
-            usc.addItem(f'👤 全部主播（{len(UC)}）', '')
-            for u_, z in sorted(UC.items(), key=lambda kv: (-kv[1][2], -kv[1][1])): usc.addItem(f"{z[0]}・{z[1]} 段" + (f"・🕺{z[2]}" if z[2] else ''), u_)
-            if cu_ and usc.findData(cu_) < 0: usc.addItem(f'（{cu_} 這段時間沒有片段）', cu_)
-            usc.setCurrentIndex(max(0, usc.findData(cu_))); usc.blockSignals(False); fill()
-            reel_paint()
-            M = d.get('sum') or {}
-            if M.get('lives'): t.setText(f"<b style='font-size:17px'>✨ 精選</b>　{d.get('day', '')}：<b>{M['lives']}</b> 場（{M['streamers']} 位）· {M['hours']} 小時" + (f" · 平均錄到 <b>{M['cov']}%</b>（9 成以上 {M['good']}%）" if M.get('cov') is not None else '') + f" · 精彩 <b>{M['hl']}</b> 段" + (f" · PK {M['pk']}%" if M.get('pk') is not None else '') + (f" · 🏆 {'、'.join(__import__('html').escape(str(z_)) for z_ in M['top'])}" if M.get('top') else ''))
-            if d.get('query') is not None: t.setText(f"<b style='font-size:17px'>✨ 精選</b>　🔎「{__import__('html').escape(str(d.get('query')))}」最近 30 天：<b>{d.get('n', 0)}</b> 段（主播名稱，或前後 1 分鐘的字幕／留言）　按「今天」回到每天的精選")   # V0.7.42.039
-            if d.get('fav_mode'): t.setText(f"<b style='font-size:17px'>✨ 精選</b>　⭐ 我的最愛：<b>{d.get('n', 0)}</b> 段（新收藏的在前面）" + (f"　<span style='color:#9aa5b3'>共收藏 {d.get('n_fav', 0)} 段，隱藏的主播／類型不顯示</span>" if d.get('n_fav', 0) > d.get('n', 0) else ''))   # V0.7.42.032
-            if d.get('user'): t.setText(f"<b style='font-size:17px'>✨ 精選</b>　👤 {__import__('html').escape(str(d.get('uname', '')))} 最近 14 天（{d.get('from', '')}～{d.get('to', '')}）：<b>{d.get('n', 0)}</b> 段" + ('　<span style=\'color:#ff6577\'>（這位已被你隱藏）</span>' if d.get('blocked') else '') + '　按「今天」回到每天的精選')   # V0.7.42.031
-            if d.get('dance'):
-                P_ = d.get('prog') or {}
-                t.setText(f"<b style='font-size:17px'>🕺 精選・跳舞</b>　照場次排（同一場好幾段＝#02341-01、-02…）· 找到 <b>{d.get('n', 0)}</b> 段（{d.get('sess', 0)} 場）· 新規則重做 <b>{P_.get('done_mp4', 0)}</b> / {P_.get('mp4', 0)} 場（有 MP4 的）　<span style='color:#9aa5b3'>站起來→坐下整段、前後各多 2 分鐘、不含 PK；刪掉 MP4 或標 -2 的不顯示</span>")
-            if d.get('rng'): t.setText(f"<b style='font-size:17px'>✨ 精選</b>　📅 {d.get('from', '')}～{d.get('to', '')}（{d.get('days', 0)} 天）：<b>{M.get('lives', 0)}</b> 場（{M.get('streamers', 0)} 位有精彩）· {M.get('hours', 0)} 小時 · 精彩 <b>{d.get('n', 0)}</b> 段" + (f" · 🕺 起身／跳舞 <b>{M['dance']}</b> 段" if M.get('dance') else ''))   # TK_V0.8.18.010
-            if d.get('week'): t.setText(f"<b style='font-size:17px'>✨ 精選</b>　🏆 本週最佳（{d.get('from', '')}～{d.get('to', '')}）：最精彩的 <b>{len(d.get('segs') or [])}</b> 段 · 每位主播最多 4 段 · 已排除隱藏的主播／類型和 PK")   # V0.7.42.023
-            I = I_; info.setText(('⏸ 自動分析已關閉（設定 → ✨ 精選與自動化）' if not I['on'] else (f"⏳ 這天還有 {d.get('pend', 0)} 場還沒分析 · " if d.get('pend') else '') + (f"分析中：#{I['cur']['sid']:05d} {I['cur'].get('name', '')}（{I['cur'].get('step', '')}）" if I.get('cur') else (I.get('wait') or '背景分析待命')) + (f" · 還有 {I['left']} 場排隊" if I.get('left') else '')))
-            try:                                                                # V0.7.42.037 你最常看完的類型
-                bt_ = ((d.get('pref_like') or {}).get('best')) or None
-                if bt_: info.setText(info.text() + f"　👍 你最常看完：{' '.join(L.get(bt_[0], ['', bt_[0]]))} {bt_[1]}%")
-            except Exception: pass
-        def play_one(x):
-            try:
-                if not x.get('seen'):                                           # V0.7.42.019 開始播＝看過（清單項目拿到的是複本 → 改 S['d'] 裡那一筆）
-                    x['seen'] = True; sid_, a_ = int(x['sid']), float(x['a']); a0_ = float(x.get('a0', x['a'])); self._bg_then(lambda: self._hl_seen(sid_, a0_), lambda r: None)   # V0.7.42.027 看過用原本的開頭
-                    for y in (S['d'] or {}).get('segs') or []:
-                        if int(y['sid']) == sid_ and float(y['a']) == a_: y['seen'] = True
-                    QTimer.singleShot(0, fill)                                  # V0.7.42.020 清單項目是複本 → 重畫才會顯示 ✓、下次連續看才會跳過
-                if x.get('yt') and not x.get('mp4'):                            # V0.7.42.006 本機 MP4 已刪、有 YouTube：用瀏覽器開（從那一段開始）
-                    from PySide6.QtGui import QDesktopServices
-                    QDesktopServices.openUrl(QUrl(x['yt'])); return
-                a = float(x['a'])
-                if getattr(self, 'view_context', '') == 'history' and self.history_session_id == int(x['sid']): self._history_seek_live(a, recorded=True, autoplay=True)
-                else:
-                    self.open_history_tab(int(x['sid']))
-                    QTimer.singleShot(1500, lambda: self._history_seek_live(a, recorded=True, autoplay=True))
-                L = (S['d'] or {}).get('lab') or {}
-                self.statusBar().showMessage(f"✨ 連續看 {S['i'] + 1}/{len(S['q'])}：{x['name']}　" + ' '.join(L.get(k, ['', k])[0] for k in x['tags']), 8000)
-            except Exception as ex: self.statusBar().showMessage(f'打不開回放：{ex}', 5000)
-        qt = QTimer(w); qt.setInterval(1000)
-        def q_go(i):
-            if i >= len(S['q']) or i < 0: q_stop('✨ 精選看完了'); return
-            S['i'] = i; S['lost'] = 0; S['armed'] = False; S['t0'] = time.time(); S['re'] = False; play_one(S['q'][i]); stopb.setVisible(True); qt.start()
-        def q_stop(msg=''):
-            qt.stop(); S['q'] = []; S['i'] = -1; stopb.setVisible(False)
-            if msg: self.statusBar().showMessage(msg, 5000)
-        def q_tick():                                                           # V0.7.42.003 一段播完自動接下一段
-            if S['i'] < 0 or S['i'] >= len(S['q']): return
-            x = S['q'][S['i']]
-            if getattr(self, 'view_context', '') != 'history' or self.history_session_id != int(x['sid']):
-                S['lost'] += 1
-                if S['lost'] > 25: q_stop('已離開回放，連續看先停')
-                return
-            S['lost'] = 0
-            cur = float(getattr(self, 'history_current_live_sec', 0) or 0)
-            if float(x['a']) - 3 <= cur < float(x['b']): S['armed'] = True             # 真的播到這段裡面了才開始看「播完沒」
-            if not S.get('armed') and time.time() - S.get('t0', 0) > 6:
-                if cur >= float(x['b']): q_go(S['i'] + 1); return                   # 這段沒錄到（跳不過去）：換下一段
-                if cur < float(x['a']) - 3 and not S.get('re'): S['re'] = True; self._history_seek_live(float(x['a']), recorded=True, autoplay=True)
-            if S.get('armed') and cur >= float(x['b']):
-                try: self._hl_fb(x.get('u', ''), x.get('tags') or [], 'done')      # V0.7.42.011 播完＝喜歡
-                except Exception: pass
-                q_go(S['i'] + 1)
-        qt.timeout.connect(q_tick)
-        def go(it=None):
-            it = it or lst.currentItem(); x = it.data(Qt.UserRole) if it else None
-            if not x: return
-            if x.get('yt') and not x.get('mp4'): play_one(x); return
-            Q = [y for y in (lst.item(k).data(Qt.UserRole) for k in range(lst.count())) if y and not (y.get('yt') and not y.get('mp4'))]
-            me = lambda y: int(y['sid']) == int(x['sid']) and float(y['a']) == float(x['a'])
-            if any(not y.get('seen') and not me(y) for y in Q): Q = [y for y in Q if me(y) or not y.get('seen')]   # V0.7.42.019 連續看跳過看過的（你點的那段除外）
-            S['q'] = Q; q_go(next((k for k, y in enumerate(Q) if int(y['sid']) == int(x['sid']) and float(y['a']) == float(x['a'])), 0))
-        def only(b_):                                                           # V0.7.42.032 本週最佳／我的最愛只能選一個
-            o_ = fvb if b_ is wkb else wkb
-            if b_.isChecked(): o_.blockSignals(True); o_.setChecked(False); o_.blockSignals(False)
-            (S.pop('user', None) or S.pop('qs', None)); load(); reel_paint()
-        de.dateChanged.connect(lambda *_: ((S.pop('user', None) or S.pop('qs', None)), [(b_.blockSignals(True), b_.setChecked(False), b_.blockSignals(False)) for b_ in (wkb, fvb)], load(), reel_paint())); wkb.toggled.connect(lambda *_: only(wkb)); fvb.toggled.connect(lambda *_: only(fvb)); cat.currentIndexChanged.connect(lambda *_: fill()); ordc.currentIndexChanged.connect(lambda *_: load())
-        def rg_changed(*_):                                                     # TK_V0.8.18.010
-            de2.setVisible((rgc.currentData() or 0) < 0)
-            if rgc.currentData():
-                (S.pop('user', None) or S.pop('qs', None))
-                for b_ in (wkb, fvb): b_.blockSignals(True); b_.setChecked(False); b_.blockSignals(False)
-            load(); reel_paint()
-        rgc.currentIndexChanged.connect(rg_changed); de2.dateChanged.connect(lambda *_: load() if (rgc.currentData() or 0) < 0 else None); usc.currentIndexChanged.connect(lambda *_: fill())
-        unc.toggled.connect(lambda on: (setattr(self, '_hl_un', bool(on)), fill()))
-        lst.itemDoubleClicked.connect(go); play.clicked.connect(lambda: go()); stopb.clicked.connect(lambda: q_stop('連續看已停止'))
-        pause_lb = QLabel('⏸ <b>精選目前暫停中</b>（先處理 FLV 轉檔與搬檔）。功能都保留；要恢復：設定 → ✨ 精選與自動化 → 把「⏸ 精選暫停」關掉。')
-        pause_lb.setWordWrap(True); pause_lb.setStyleSheet('padding:18px;font-size:15px;color:#f0ad4e'); v.insertWidget(1, pause_lb)
-        def vis_all(lay, on, skip):
-            for i in range(lay.count()):
-                it = lay.itemAt(i); wd = it.widget()
-                if wd is skip: continue
-                if wd is not None: wd.setVisible(on)
-                elif it.layout() is not None: vis_all(it.layout(), on, skip)
-        def load_g(*a, **k):                                                    # V0.7.42.050 精選暫停：打開這頁是關閉狀態
-            off = bool(self.cfg('hl.pause'))
-            vis_all(v, not off, pause_lb); pause_lb.setVisible(off); v.itemAt(0).widget() and v.itemAt(0).widget().setVisible(True)
-            if not off: return load(*a, **k)
-        self._hl_page_load = load_g
-        return w
+        """V1.5.98 舊的「精選」拿掉了（使用者 12/26）：跳舞由 AI 找，在 🎬 精彩. 頁碼要對得上，留一個空頁."""
+        w = QWidget(); v = QVBoxLayout(w); v.addWidget(QLabel('舊的精選拿掉了：跳舞、唱歌、有趣的話都在 🎬 精彩。')); v.addStretch(1); return w
 
     def page_rv(self):
         """V0.8.13 🗂 主播審核（主程式）：跟手機／網頁版同一份資料（_rv_list／_rv_tl）. 圖只讀已經做好的預覽圖：背景執行緒一次只讀畫面上那一段，
@@ -5784,14 +5441,7 @@ class MainWindow(QMainWindow):
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(10, 8, 10, 8); v.setSpacing(6)
         head = QLabel('整理中…'); head.setWordWrap(True); head.setTextFormat(Qt.RichText); v.addWidget(head)
         bar = QHBoxLayout(); v.addLayout(bar); flt = QComboBox(); flt.addItem('只看有建議的', 'sug'); flt.addItem('PK 多的', 'pk'); flt.addItem('✨ 精彩類型多的', 'tg'); flt.addItem('🎯 開播很準的', 'pt'); flt.addItem('全部', 'all'); bar.addWidget(flt)
-        bn = QPushButton('🎧 改成只錄聲音'); bp = QPushButton('★ 設成重點'); bre = QPushButton('↻ 重新整理'); bhl = QPushButton('✨ 看他的精選'); bar.addWidget(bn); bar.addWidget(bp); bar.addWidget(bhl); bar.addStretch(1); bar.addWidget(bre)   # V0.7.42.031
-        def go_hl():
-            it = lst.currentItem(); r = it.data(Qt.UserRole) if it else None
-            if not isinstance(r, dict): self.statusBar().showMessage('先選一位主播', 3000); return
-            f_ = getattr(self, '_hl_page_user', None)
-            if f_: f_(r['u'])
-            self._nav_select_page(31)
-        bhl.clicked.connect(go_hl)
+        bn = QPushButton('🎧 改成只錄聲音'); bp = QPushButton('★ 設成重點'); bre = QPushButton('↻ 重新整理'); bar.addWidget(bn); bar.addWidget(bp); bar.addStretch(1); bar.addWidget(bre)   # V0.7.42.031
         lst = QListWidget(); v.addWidget(lst, 1); S = {'d': None}
         def fill():
             d = S['d'] or {'rows': []}; f = flt.currentData(); lst.clear(); LB = d.get('lab') or {}
@@ -6589,10 +6239,6 @@ class MainWindow(QMainWindow):
 
     def _hl_state(self): return _lz('mw_hl', '_hl_state')(self)
 
-    def _hl_get(self, sid):
-        try: return json.loads((self._hl_dir() / f'{int(sid)}.json').read_text(encoding='utf-8'))
-        except Exception: return None
-
     def _hl_light(self, sid): return _lz('mw_hl', '_hl_light')(self, sid)
 
     @staticmethod
@@ -6602,32 +6248,6 @@ class MainWindow(QMainWindow):
         s = sorted(xs); med = s[len(s) // 2]; mad = sorted(abs(x - med) for x in xs)[len(xs) // 2]
         sc = 1.4826 * mad + max(1e-6, abs(med) * 0.1, 0.5 if med >= 1 else 1e-3)
         return [(x - med) / sc for x in xs]
-
-    @staticmethod
-    def _hl_is_pk(blk, W=32, H=56):
-        """V0.7.42.004 PK 畫面：上面、下面都是一整條均勻的暗色邊（每一列左右幾乎一樣），中間才有畫面，交界很清楚.
-        滿版直播（就算房間很暗）上下也會有花紋，不會整條均勻."""
-        rows = []
-        for r in range(H):
-            row = blk[r * W:(r + 1) * W]; m = sum(row) / W
-            rows.append((m, (sum((v - m) ** 2 for v in row) / W) ** 0.5))
-        def band(rng):
-            n = 0
-            for r in rng:
-                m, sd = rows[r]
-                if m < 55 and sd < 5: n += 1
-                else: break
-            return n
-        top = band(range(H)); bot = band(range(H - 1, -1, -1))
-        if top < H * 0.10 or bot < H * 0.10 or top + bot > H * 0.75: return False
-        mid = rows[top:H - bot]
-        if not mid: return False
-        mm = sum(m for m, _ in mid) / len(mid); msd = sum(sd for _, sd in mid) / len(mid)
-        edge = abs(rows[top][0] - rows[top - 1][0]) + abs(rows[H - bot - 1][0] - rows[H - bot][0])
-        def wide(r, base):                                                      # PK 的小格子左右撐滿：交界那一列大部分都跟邊框不一樣（只有中間一張臉亮的不算）
-            row = blk[r * W:(r + 1) * W]; return sum(1 for v in row if abs(v - base) > 15) >= 0.6 * W
-        def wide2(r0, r1, base): return any(wide(r, base) for r in range(r0, r1))
-        return (msd > 12 or mm > rows[0][0] + 25) and edge > 12 and wide2(top, min(H, top + 3), rows[top - 1][0]) and wide2(max(0, H - bot - 3), H - bot, rows[H - bot][0])
 
     def _ff_has_readrate(self, ff):
         """V0.7.42.015 這個 FFmpeg 有沒有 -readrate（限制讀檔速度）；測一次，熱更新前後共用."""
@@ -6640,14 +6260,6 @@ class MainWindow(QMainWindow):
             try: app._tlm_ff_rr = c
             except Exception: self._ff_rr = c
         return bool(c)
-
-    def _hl_vis(self, sid, stop=None): return _lz('mw_hl', '_hl_vis')(self, sid, stop)
-
-    def _hl_c_roomy(self, mult=3.0): return _lz('mw_hl', '_hl_c_roomy')(self, mult)
-
-    def _hl_vis2(self, sid, stop=None): return _lz('mw_hl', '_hl_vis2')(self, sid, stop)
-
-    def _hl_vdance(self, vis2, ispk_at=None, pad=120): return _lz('mw_hl', '_hl_vdance')(self, vis2, ispk_at, pad)
 
     def _hl_2s_finish(self, sid, ext, keep=True): return _lz('mw_hl', '_hl_2s_finish')(self, sid, ext, keep)
 
@@ -6664,39 +6276,12 @@ class MainWindow(QMainWindow):
 
     def _hl_analyze(self, sid, vis=None, vis2=None): return _lz('mw_hl', '_hl_analyze')(self, sid, vis, vis2)
 
-    def _hl_save(self, sid, d): return _lz('mw_hl', '_hl_save')(self, sid, d)
-
-    def _hl_idx(self): return _lz('mw_hl', '_hl_idx')(self)
-
-    def _hl_sub_mt(self): return _lz('mw_hl', '_hl_sub_mt')(self)
-
-    def _hl_biggest(self, cand): return _lz('mw_hl', '_hl_biggest')(self, cand)
-
-    def _hl_next(self): return _lz('mw_hl', '_hl_next')(self)
-
-    def _hl_low_ok(self, running=False, yt=False): return _lz('mw_hl', '_hl_low_ok')(self, running, yt)
-
-    def _hl_low_wait(self, st, gen, yt=False): return _lz('mw_hl', '_hl_low_wait')(self, st, gen, yt)
-
-    def _hl_vis_idle(self): return _lz('mw_hl', '_hl_vis_idle')(self)
-
-    def _hl_yield(self, sid, wait=40): return _lz('mw_hl', '_hl_yield')(self, sid, wait)
-
-    def _hl_low_stop(self, st): return _lz('mw_hl', '_hl_low_stop')(self, st)
-
-    def _hl_boss(self, gen): return _lz('mw_hl', '_hl_boss')(self, gen)
-
-    def _hl_sleep(self, secs, gen):
-        st = self._hl_state(); t = time.time()
-        while time.time() - t < secs and st.get('gen') is gen and self.cfg('hl.on') and not st.get('now'): time.sleep(2 if st.get('now') is not None else 5)
-
     def _feat(self):
         """TK_V0.8.93 精選／審核開關（工具區）."""
-        return {'ok': True, 'hl': not bool(self.cfg('hl.pause')), 'rv': not bool(self.cfg('rv.off'))}
+        return {'ok': True, 'rv': not bool(self.cfg('rv.off'))}
 
     def _feat_set(self, k, on):
-        if k == 'hl': r = self._cfg_set_one('hl.pause', not bool(on))
-        elif k == 'rv': r = self._cfg_set_one('rv.off', not bool(on))
+        if k == 'rv': r = self._cfg_set_one('rv.off', not bool(on))
         else: return {'ok': False, 'message': '沒有這個功能'}
         try: self._wd_log(f'功能開關：{"精選" if k == "hl" else "主播審核"} → {"開" if on else "關（暫停，功能保留）"}')
         except Exception: pass
@@ -6704,76 +6289,11 @@ class MainWindow(QMainWindow):
 
     def _lv_merge_once(self): return _lz('mw_live', '_lv_merge_once')(self)
 
-    def _feat_off_once(self):
-        """TK_V0.8.93 你要的：精選、審核先暫停（只做一次；之後在工具區打開會尊重）."""
-        if self.__dict__.get('_feat0893'): return
-        self._feat0893 = True
-        p = Path(PACKAGE_ROOT) / '_DB_SSD' / 'feat_off_0893.json'
-        if p.exists(): return
-        try:
-            if not self.cfg('hl.pause'): self._cfg_set_one('hl.pause', True)
-            if not self.cfg('rv.off'): self._cfg_set_one('rv.off', True)
-            p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({'t': time.time()}), encoding='utf-8')
-            self._wd_log('TK_V0.8.93：精選、主播審核先暫停（省效能；功能保留，工具 →「⏯ 精選／審核 開關」可以再打開）')
-        except Exception: self._ui_error('精選審核暫停')
-
-    def _hl_unpause_once(self): return _lz('mw_hl', '_hl_unpause_once')(self)
-
-    def _hl_warm(self): return _lz('mw_hl', '_hl_warm')(self)
-
     def _hl_tick(self): return _lz('mw_hl', '_hl_tick')(self)
 
     def _hl_pref(self): return _lz('mw_hl', '_hl_pref')(self)
 
-    def _hl_pref_edit(self, fn, keep_cache=False): return _lz('mw_hl', '_hl_pref_edit')(self, fn, keep_cache)
-
-    def _hl_fb(self, u, tags, kind): return _lz('mw_hl', '_hl_fb')(self, u, tags, kind)
-
-    def _hl_seen(self, sid, a): return _lz('mw_hl', '_hl_seen')(self, sid, a)
-
     # ================= V0.7.42.029 直播中卡片的精彩預告：這位主播最近 14 天常出現的精彩類型（生日、八卦…），只讀精選結果 =================
-    def _hlh_tick(self):
-        """每分鐘 tick 呼叫；30 分鐘才在背景重算一次."""
-        if self.cfg('hl.pause'): return                                          # V0.8.16 精彩預告屬於精選
-        if not self.cfg('hl.live_hint') or self._busy_guard()[0]: return       # V0.7.42.041
-        now = time.time()
-        if now - float(getattr(self, '_hlh_t', 0) or 0) < 1800 or getattr(self, '_hlh_busy', False): return
-        self._hlh_busy = True; self._hlh_t = now - 1500                         # V0.7.42.030 失敗的話 5 分鐘後再試；成功才算 30 分鐘
-        threading.Thread(target=self._hlh_build, name='TikLiveHLHint', daemon=True).start()
-
-    def _hlh_build(self):
-        """最近 14 天分析好的場次：每位主播「有出現這類型的場次 ÷ 分析好的場次」≥ 40%（至少 3 場）的前 2 類. 只看關鍵字類型（生日、八卦、心事、唱歌、跳舞、爆笑）."""
-        try:
-            KW = self._hl_kw(); day0 = datetime.fromtimestamp(time.time() - 14 * 86400).strftime('%Y-%m-%d'); lives = {}
-            try: BT = set(self._hl_pref().get('block_t') or [])                  # V0.7.42.030 你隱藏的類型不提示
-            except Exception: BT = set()
-            rows = self._web_db("SELECT id, username, live_start_epoch FROM sessions WHERE started_at >= ? ORDER BY id DESC LIMIT 8000", (day0,))
-            for sid, u, lse in rows:
-                time.sleep(0.02)                                                # V0.7.42.030 每個檔都休息一下，不搶錄影（第一次要讀比較多）
-                d = self._hl_light(int(sid))
-                if not d: continue
-                try: lk = (str(u), int(float(lse or d.get('t0') or 0)) // 120)   # 同一場斷線續寫算一場
-                except Exception: lk = (str(u), int(sid))
-                lives.setdefault(lk, set()).update({t for sg in d.get('segs') or [] if sg and len(sg) > 3 for t in (sg[3] or []) if t in KW and t not in BT})
-            per = {}
-            for (u, _k), tg in lives.items():
-                x = per.setdefault(u, {'n': 0, 'c': Counter()}); x['n'] += 1; x['c'].update(tg)
-            H = {}
-            for u, x in per.items():
-                if x['n'] < 3: continue
-                top = [t for t, n_ in x['c'].most_common(3) if n_ / x['n'] >= 0.4][:2]
-                if top: H[u] = {'ic': ''.join(KW[t][0] for t in top), 'txt': '最近常有 ' + '、'.join(f'{KW[t][0]} {KW[t][1]}' for t in top) + f"（最近 {x['n']} 場）"}
-            self.__dict__['_hlh_map'] = H; self._hlh_t = time.time()
-        except Exception: pass
-        finally: self._hlh_busy = False
-
-    def _hlh_of(self, u):
-        """{'ic': '🎂🗣', 'txt': '最近常有 🎂 生日、🗣 八卦（最近 9 場）'} 或 None（只查記憶體）."""
-        try:
-            if not self.cfg('hl.live_hint'): return None
-        except Exception: return None
-        return (self.__dict__.get('_hlh_map') or {}).get(u)
-
     # ================= V0.7.42.032 ⭐ 我的最愛：收藏精彩片段（hl_pref.json 的 fav {"場次:原本開頭秒": 收藏時間}，最多 2000、不過期） =================
     # ================= V0.7.42.038 📤 分享這段：有 YouTube 就給網址（從那一秒開始）；沒有就剪成小 MP4（720p、最多 3 分鐘，CPU 閒置優先權，不碰顯示卡）放 _share，7 天後自動清 =================
     # ================= V1.2.71 🎬 精彩畫面：所有剪好的片段一頁看（跨場次、最新的在前） =================
@@ -7425,80 +6945,17 @@ class MainWindow(QMainWindow):
     def _shr_dir(self):
         return self._edit_roots()[0] / '_share'
 
-    def _shr_state(self):
-        app = QApplication.instance(); st = getattr(app, '_tlm_shr', None) if app is not None else self.__dict__.get('_shr_st')
-        if st is None:
-            st = {'lock': threading.Lock(), 'running': False, 'file': '', 'msg': '', 'ok': None}
-            try: app._tlm_shr = st
-            except Exception: self._shr_st = st
-        return st
-
-    def _shr_make(self, sid, a, b):
-        try: sid = int(sid); a = max(0.0, float(a)); b = float(b)
-        except Exception: return {'ok': False, 'message': '參數不對'}
-        if sid <= 0 or b <= a: return {'ok': False, 'message': '參數不對'}
-        b = min(b, a + 180)                                                     # 最多 3 分鐘
-        try: yt = self._yt_at(sid, a)
-        except Exception: yt = ''
-        if yt: return {'ok': True, 'yt': yt, 'message': '這場有 YouTube（私人影片）：複製網址傳給朋友（對方要有權限才看得到）'}
-        name = f'share_{sid}_{int(a)}_{int(b)}.mp4'; out = self._shr_dir() / name
-        if out.exists() and out.stat().st_size > 1000: return {'ok': True, 'file': name, 'message': '已經剪好了'}
-        st = self._shr_state()
-        with st['lock']:
-            if st.get('running'): return {'ok': False, 'message': '上一段還在剪，請稍等'}
-            st.update(running=True, file=name, msg='剪片中…', ok=None)
-        threading.Thread(target=self._shr_work, args=(sid, a, b, out), name='TikLiveShare', daemon=True).start()
-        return {'ok': True, 'job': True, 'file': name, 'message': '開始剪（用 CPU、不影響錄影），好了就可以下載'}
-
-    def _shr_work(self, sid, a, b, out):
-        st = self._shr_state()
-        try:
-            ff = self._experiment_ffmpeg()
-            if not ff: st.update(msg='找不到 FFmpeg', ok=False); return
-            d = self._shr_dir(); d.mkdir(parents=True, exist_ok=True)
-            for q in d.glob('share_*.mp4'):                                     # 7 天前的自動清掉
-                try:
-                    if time.time() - q.stat().st_mtime > 7 * 86400: q.unlink()
-                except Exception: pass
-            files = {p.name: p for p in (self._vb_index().get(sid) or [])}; src = None; best = 0.0
-            for ra, rb, nm, off in self._hist_ranges(sid):
-                if nm not in files: continue
-                s0 = max(ra, a); e0 = min(rb, b); ov = e0 - s0
-                if ov > best + 0.5: best = ov; src = (files[nm], s0 - ra + off, ov)
-            if not src or src[2] < 2: st.update(msg='找不到這段的 MP4（可能已經刪掉了）', ok=False); return
-            if not self._busy_wait(st, 'msg', max_s=900, ignore_c=True): st.update(msg='電腦一直很忙，先不剪（等一下再按一次）', ok=False); return   # V0.7.42.041
-            p, ft, dur = src; tmp = out.with_suffix('.tmp.mp4')
-            cmd = [ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', f'{max(0.0, ft):.2f}', '-i', str(p), '-t', f'{dur:.2f}',
-                   '-vf', "scale='if(gt(iw,ih),-2,trunc(min(720,iw)/2)*2)':'if(gt(iw,ih),trunc(min(720,ih)/2)*2,-2)'",   # V0.7.42.040 寬高一定是偶數（libx264 要求） '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-threads', '2',
-                   '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', str(tmp)]
-            rc, err = self._shot_run(cmd, 900)
-            if rc != 0 or not tmp.exists() or tmp.stat().st_size < 1000:
-                try: tmp.unlink()
-                except Exception: pass
-                st.update(msg='剪不出來：' + str(err)[-160:], ok=False); return
-            os.replace(tmp, out); st.update(msg=f'✔ 剪好了（{int(dur)} 秒，{out.stat().st_size / 1e6:.1f} MB）', ok=True)
-        except Exception as ex: st.update(msg=f'出錯：{type(ex).__name__}: {ex}', ok=False)
-        finally: st['running'] = False
-
     def _shr_clean(self):
         """V0.7.42.040 每小時（cg tick）：清 7 天前的分享檔、沒在剪時留下來的 .tmp.mp4."""
         if time.time() - float(getattr(self, '_shr_ct', 0) or 0) < 3600: return
         self._shr_ct = time.time(); d = self._shr_dir()
         if not d.exists(): return
-        busy = self._shr_state().get('running')
+        busy = False
         for q in list(d.glob('share_*')):
             try:
                 age = time.time() - q.stat().st_mtime
                 if (q.name.endswith('.tmp.mp4') and not busy and age > 3600) or (q.suffix == '.mp4' and not q.name.endswith('.tmp.mp4') and age > 7 * 86400): q.unlink()
             except Exception: pass
-
-    def _shr_info(self):
-        st = self._shr_state(); return {'ok': True, 'running': bool(st.get('running')), 'file': st.get('file', ''), 'msg': st.get('msg', ''), 'done': st.get('ok')}
-
-    def _shr_path(self, name):
-        """下載用：只收 share_數字_數字_數字.mp4."""
-        if not re.fullmatch(r'share_\d+_\d+_\d+\.mp4', str(name or '')): return None
-        p = self._shr_dir() / name; return p if p.exists() else None
 
     def _hlf_sids_strict(self):
         """V0.7.42.035 刪除前用：hl_pref.json 存在但讀不到／壞掉 → None（呼叫的人就先不刪）；沒有檔案＝沒有收藏."""
@@ -7529,229 +6986,6 @@ class MainWindow(QMainWindow):
     def _hlf_skip_msg(fv, sids):
         n = [x for x in sids if fv.get(int(x))]
         return f"；{len(n)} 場有 ⭐ 收藏的片段，沒有刪（" + '、'.join(f'#{int(x):05d}（{fv[int(x)]} 段）' for x in n[:6]) + ('…' if len(n) > 6 else '') + '；真的要刪請先在 ⭐ 我的最愛取消收藏）' if n else ''
-
-    def _hlf_set(self, sid, a0, on, ks=None):
-        try: sid = int(sid); a0 = int(round(float(a0))); ks = [int(round(float(k))) for k in (ks or [])][:50]   # V0.7.42.035 合併過的片段：取消時把每一段的收藏都拿掉
-        except Exception: return {'ok': False, 'message': '參數不對'}
-        if on:
-            d = self._hl_light(sid)
-            if not d or not any(x and int(round(float(x[0]))) == a0 for x in d.get('segs') or []): return {'ok': False, 'message': '找不到這一段'}
-        key = f'{sid}:{a0}'
-        def f(P):
-            F = P.get('fav') if isinstance(P.get('fav'), dict) else {}
-            if on: F[key] = int(time.time())
-            else:
-                for k_ in set([a0] + ks): F.pop(f'{sid}:{k_}', None)
-            if len(F) > 2000: F = dict(sorted(F.items(), key=lambda kv: kv[1])[-2000:])
-            P['fav'] = F
-        if not self._hl_pref_edit(f): return {'ok': False, 'message': '設定檔暫時打不開，等一下再試'}
-        return {'ok': True, 'on': bool(on), 'message': '已加到 ⭐ 我的最愛' if on else '已從 ⭐ 我的最愛移除'}
-
-    def _hlf_list(self):
-        """⭐ 我的最愛：收藏的片段（照收藏時間新→舊）. 依那幾場的開播日期各叫一次 _hl_day（最多最近 40 天份），所以看過／微調／合併／YouTube 都一樣；2 分鐘快取."""
-        c = self.__dict__.get('_hlf_c')
-        if c and time.time() - c['t'] < 120: return c['d']
-        lk = self.__dict__.setdefault('_hlf_lk', threading.Lock())             # V0.7.42.035 同時只算一份；別人在算就先回舊的
-        if not lk.acquire(blocking=not c): return c['d']
-        try: return self._hlf_list_work()
-        finally: lk.release()
-
-    def _hlf_list_work(self):
-        gen0 = self.__dict__.get('_hlp_gen', 0)
-        P = self._hl_pref(); F = P.get('fav') if isinstance(P.get('fav'), dict) else {}
-        sids = sorted({int(k.split(':')[0]) for k in F if ':' in k and k.split(':')[0].isdigit()})
-        days = {}
-        if sids:
-            for sid, lse, st0 in self._web_db(f"SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({','.join(str(x) for x in sids[-2000:])})"):
-                try: t0 = float(lse) if lse else datetime.fromisoformat(str(st0)).timestamp()
-                except Exception: continue
-                days.setdefault(datetime.fromtimestamp(t0).strftime('%Y-%m-%d'), set()).add(int(sid))   # V0.7.42.035 _hl_day 是照開播的日曆日期（不扣 6 小時）
-        segs = []; lab = {}; bu = bt = None
-        for dd in sorted(days, reverse=True)[:40]:
-            D = self._hl_day(dd, full=True); lab.update(D.get('lab') or {})      # V0.7.42.035 不受一天 120 段的上限
-            if bu is None: bu, bt = D.get('block_u') or [], D.get('block_t') or []
-            for x in D.get('segs') or []:
-                ks = [f"{x['sid']}:{int(round(float(k)))}" for k in (x.get('ks') or [x.get('a0', x['a'])])]
-                ft = max([F[k] for k in ks if k in F] or [0])
-                if ft: x = dict(x, fav=True, fav_t=ft); segs.append(x)
-        segs.sort(key=lambda x: -x['fav_t'])
-        d = {'ok': True, 'day': 'fav', 'fav_mode': True, 'segs': segs[:300], 'n': len(segs), 'n_fav': len(F), 'sess': len({x['sid'] for x in segs}), 'pend': 0, 'lab': lab, 'sum': None,
-             'block_u': bu or [], 'block_t': bt or []}
-        if self.__dict__.get('_hlp_gen', 0) == gen0: self.__dict__['_hlf_c'] = {'t': time.time(), 'd': d}   # 算的時候設定改了就不存（下次重算）
-        return d
-
-    def _hla_set(self, sid, a0, which, delta):
-        """V0.7.42.027 精選片段前後微調：開頭往前／結尾往後（delta 秒，可正可負），存 hl_pref.json 的 adj {"場次:原本開頭秒": [da, db]}，各限 ±120 秒；
-        只改這一段的範圍（連續看、每日精選影片都照新的範圍），不重新分析. 只收真的有的片段，最多 3000 筆."""
-        try: sid = int(sid); a0 = int(round(float(a0))); delta = int(round(float(delta)))
-        except Exception: return {'ok': False, 'message': '參數不對'}
-        if which not in ('a', 'b', 'ra', 'rb') or not -120 <= delta <= 120: return {'ok': False, 'message': '參數不對'}   # V0.7.42.030 ra／rb＝那一邊恢復原本
-        d = self._hl_light(sid)
-        if not d or not any(x and int(round(float(x[0]))) == a0 for x in d.get('segs') or []): return {'ok': False, 'message': '找不到這一段'}
-        key = f'{sid}:{a0}'; res = {}
-        def f(P):
-            A = P.get('adj') if isinstance(P.get('adj'), dict) else {}
-            v = A.get(key) if isinstance(A.get(key), list) and len(A.get(key)) == 2 else [0, 0]
-            i = 0 if which in ('a', 'ra') else 1; v[i] = 0 if which.startswith('r') else max(-120, min(120, int(v[i]) + delta)); A[key] = v
-            if v == [0, 0]: A.pop(key, None)
-            if len(A) > 3000: A = dict(list(A.items())[-3000:])
-            P['adj'] = A; res['v'] = v
-        if not self._hl_pref_edit(f): return {'ok': False, 'message': '設定檔暫時打不開，等一下再試'}
-        v = res.get('v') or [0, 0]
-        return {'ok': True, 'adj': v, 'message': ('已調整：' + '、'.join(t for t in ((f"開頭 {'提早' if v[0] < 0 else '延後'} {abs(v[0])} 秒" if v[0] else ''), (f"結尾 {'延長' if v[1] > 0 else '提早'} {abs(v[1])} 秒" if v[1] else '')) if t)) if v != [0, 0] else '已恢復原本的範圍'}
-
-    def _hl_block(self, kind, key, on): return _lz('mw_hl', '_hl_block')(self, kind, key, on)
-
-    @staticmethod
-    def _hl_w(P, u, tags):
-        """排序加權 0.5～2 倍：(看完+1＋收藏×3)/(跳掉+1) 開根號；主播和類型各算一次相乘. V0.7.42.037 收藏一次＝看完 3 次（每個最多算 10 次收藏）."""
-        FC = P.get('_favc') or {}
-        def f(x, fv=0):
-            if not x and not fv: return 1.0
-            x = x or [0, 0]; return max(0.6, min(1.6, ((1 + x[0] + 3 * min(10, fv)) / (1 + x[1])) ** 0.5))
-        tw = [f((P.get('tag') or {}).get(t), (FC.get('tag') or {}).get(t, 0)) for t in tags or []]
-        return round(max(0.5, min(2.0, f((P.get('u') or {}).get(u), (FC.get('u') or {}).get(u, 0)) * (sum(tw) / len(tw) if tw else 1.0))), 2)
-
-    def _hlt_favc(self, PF):
-        """V0.7.42.037 收藏的片段是哪位主播、哪些類型（從分析結果＋場次查）；收藏有變才重算."""
-        F = PF.get('fav') if isinstance(PF.get('fav'), dict) else {}
-        sig = (hash(tuple(sorted(F))), int(time.time() // 600)); c = self.__dict__.get('_hlt_fc')   # V0.7.42.040 至少 10 分鐘重算一次（重新分析過的場次）
-        if c and c[0] == sig: return c[1]
-        by = {}
-        for k in F:
-            try: sid, a0 = (int(x) for x in str(k).split(':'))
-            except Exception: continue
-            by.setdefault(sid, []).append(a0)
-        us = {}
-        if by:
-            for sid, u in self._web_db(f"SELECT id, username FROM sessions WHERE id IN ({','.join(str(x) for x in list(by)[-2000:])})"): us[int(sid)] = str(u)
-        out = {'u': Counter(), 'tag': Counter()}
-        for sid, a0s in by.items():
-            d = self._hl_light(sid) or {}
-            for sg in d.get('segs') or []:
-                if sg and int(round(float(sg[0]))) in a0s:
-                    if sid in us: out['u'][us[sid]] += 1
-                    for t in (sg[3] if len(sg) > 3 else []) or []: out['tag'][t] += 1
-        out = {'u': dict(out['u']), 'tag': dict(out['tag'])}; self.__dict__['_hlt_fc'] = (sig, out); return out
-
-    @staticmethod
-    def _hlt_like(PF, FC, lab):
-        """V0.7.42.037 每個類型的好評率＝(看完＋收藏)÷(看完＋跳掉＋收藏)，至少 3 次才算；回最高的那個＋全部."""
-        T = {}
-        for t in lab:
-            try:                                                                # V0.7.42.040 紀錄格式怪的那一類略過，不影響整天
-                x_ = list((PF.get('tag') or {}).get(t) or [0, 0]) + [0, 0]; d_, k_ = int(x_[0]), int(x_[1]); fv = int((FC.get('tag') or {}).get(t, 0)); n = d_ + k_ + fv
-                if n >= 3: T[t] = {'pct': round((d_ + fv) / n * 100), 'n': n}
-            except Exception: continue
-        best = max(T.items(), key=lambda kv: (kv[1]['pct'], kv[1]['n'])) if T else None
-        return {'best': [best[0], best[1]['pct']] if best else None, 'tags': T}
-
-    def _hl_dance(self, order='new'): return _lz('mw_hl', '_hl_dance')(self, order)
-
-    def _hl_range(self, spec): return _lz('mw_hl', '_hl_range')(self, spec)
-
-    def _hlw_week(self):
-        """V0.7.42.023 🏆 本週最佳：最近 7 天每天已經算好的精彩片段（已經排除隱藏的主播／類型、PK），照加權分數 sw 挑前 20 段，每位主播最多 4 段.
-        不重新分析，只讀結果；5 分鐘快取（隱藏／看過改了會清掉）."""
-        c = self.__dict__.get('_hlw_c')
-        if c and time.time() - c['t'] < 300: return c['d']
-        base = datetime.fromtimestamp(time.time() - 6 * 3600).replace(hour=0, minute=0, second=0, microsecond=0)
-        allx = []; sess = pend = 0; lab = {}; bu = bt = None
-        for i in range(7):
-            D = self._hl_day((base - timedelta(days=i)).strftime('%Y-%m-%d'))
-            sess += int(D.get('sess') or 0); pend += int(D.get('pend') or 0); lab.update(D.get('lab') or {})
-            if bu is None: bu, bt = D.get('block_u') or [], D.get('block_t') or []
-            allx += D.get('segs') or []
-        allx.sort(key=lambda x: -float(x.get('sw') or x.get('s') or 0)); per = Counter(); out = []
-        for x in allx:
-            if per[x['u']] >= 4: continue
-            per[x['u']] += 1; out.append(x)
-            if len(out) >= 20: break
-        d = {'ok': True, 'day': 'week', 'week': True, 'from': (base - timedelta(days=6)).strftime('%m/%d'), 'to': base.strftime('%m/%d'), 'segs': out, 'n': len(out),
-             'sess': sess, 'pend': pend, 'lab': lab, 'sum': None, 'block_u': bu or [], 'block_t': bt or []}
-        self.__dict__['_hlw_c'] = {'t': time.time(), 'd': d}; return d
-
-    def _hls_search(self, qs):
-        """V0.7.42.039 🔎 精選搜尋（最近 30 天）：主播名稱／帳號，或精彩片段前後 60 秒內的字幕、留言含這個字；最多 60 筆，2 分鐘快取.
-        V0.7.42.040 同時只跑一個搜尋；字幕依檔案時間快取；留言只查片段那段時間、LIKE 正確跳脫、再用 Python 確認；每場休息一下，不拖慢錄影."""
-        q = str(qs or '').strip()[:30]; ql = q.lower()
-        if not q: return {'ok': False, 'message': '請輸入要找的字'}
-        c = self.__dict__.setdefault('_hls_c', {}); x0 = c.get(ql)
-        if x0 and time.time() - x0['t'] < 120: return x0['d']
-        bz_, why_ = self._busy_guard(ignore_c=True)                             # V0.7.42.041 電腦忙：先不搜（會自動再試）；TK_V0.8.18.005 只讀，C 緊也照搜
-        if bz_: return {'ok': False, 'busy': True, 'day': 'q:' + q, 'segs': [], 'message': f'電腦忙（{why_}），等一下自動再搜'}
-        lk = self.__dict__.setdefault('_hls_lk', threading.Lock())
-        if not lk.acquire(blocking=False): return {'ok': False, 'busy': True, 'day': 'q:' + q, 'segs': [], 'message': '上一個搜尋還在找，請稍等幾秒再按一次'}
-        try: return self._hls_work(q, ql, c)
-        finally: lk.release()
-
-    def _hls_work(self, q, ql, c):
-        gen0 = self.__dict__.get('_hlp_gen', 0); pool = self.__dict__.get('_hls_pool')
-        if not pool or time.time() - pool['t'] > 300:
-            base = datetime.fromtimestamp(time.time() - 6 * 3600).replace(hour=0, minute=0, second=0, microsecond=0); segs = []; lab = {}; bu = bt = None
-            for i in range(30):
-                D = self._hl_day((base - timedelta(days=i)).strftime('%Y-%m-%d'), full=True); lab.update(D.get('lab') or {})
-                if bu is None: bu, bt = D.get('block_u') or [], D.get('block_t') or []
-                segs += D.get('segs') or []
-                time.sleep(0.01)
-            pool = {'t': time.time(), 'segs': segs, 'lab': lab, 'bu': bu or [], 'bt': bt or []}
-            if self.__dict__.get('_hlp_gen', 0) == gen0: self.__dict__['_hls_pool'] = pool      # 算的時候設定改了就不存
-        hits = []; by = {}
-        for x in pool['segs']:
-            if ql in str(x.get('name', '')).lower() or ql in str(x.get('u', '')).lower(): hits.append(dict(x, hit='', why='name'))
-            else: by.setdefault(int(x['sid']), []).append(x)
-        like = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
-        SC = self.__dict__.setdefault('_hls_subc', {})
-        for sid, L in sorted(by.items(), key=lambda kv: -kv[0]):
-            if len(hits) >= 60: break
-            time.sleep(0.005)
-            sub = []; sp = _stt_sub_path(sid)
-            try:
-                mt = sp.stat().st_mtime; cc = SC.get(sid)
-                if cc and cc[0] == mt: sub = cc[1]
-                else:
-                    sub = [(float(g[0]), str(g[2]).lower(), str(g[2])) for g in (json.loads(sp.read_text(encoding='utf-8')).get('segs') or []) if g and len(g) > 2]
-                    while len(SC) >= 120: SC.pop(next(iter(SC)), None)   # TK_V0.8.34.029 最多記 120 場（以前 3000 場、可能吃到 1 GB 記憶體）
-                    SC[sid] = (mt, sub)
-            except Exception: sub = []
-            lo = min(float(x['a']) for x in L) - 60; hi = max(float(x['b']) for x in L) + 60
-            try: com = self._web_db("SELECT live_sec, comment FROM comments WHERE session_id=? AND live_sec BETWEEN ? AND ? AND comment LIKE ? ESCAPE '\\' LIMIT 500", (sid, lo, hi, like))
-            except Exception: com = []
-            for x in L:
-                a_, b_ = float(x['a']) - 60, float(x['b']) + 60; hit = None
-                for t_, tl_, tx_ in sub:
-                    if a_ <= t_ <= b_ and ql in tl_: hit = ('sub', tx_); break
-                if not hit:
-                    for ls, cm in com:
-                        try:
-                            if a_ <= float(ls or 0) <= b_ and ql in str(cm).lower(): hit = ('chat', str(cm)); break
-                        except Exception: continue
-                if hit: hits.append(dict(x, hit=hit[1][:80], why=hit[0]))
-        hits.sort(key=lambda x: -float(x.get('sw') or x.get('s') or 0))
-        d = {'ok': True, 'day': 'q:' + q, 'query': q, 'segs': hits[:60], 'n': len(hits), 'sess': len({x['sid'] for x in hits}), 'pend': 0, 'lab': pool['lab'], 'sum': None,
-             'block_u': pool['bu'], 'block_t': pool['bt']}
-        if len(c) > 30: c.clear()
-        c[ql] = {'t': time.time(), 'd': d}; return d
-
-    def _hlu_user(self, u):
-        """V0.7.42.031 某位主播最近 14 天的精彩片段（從主播特性點過來）：每天 _hl_day 合起來只留這位，照分數排，最多 80 段；2 分鐘快取."""
-        u = str(u or '')[:100]; c = self.__dict__.setdefault('_hlu_c', {}); x0 = c.get(u)
-        if x0 and time.time() - x0['t'] < 120: return x0['d']
-        base = datetime.fromtimestamp(time.time() - 6 * 3600).replace(hour=0, minute=0, second=0, microsecond=0); segs = []; sess = pend = 0; lab = {}; bu = bt = None
-        for i in range(14):
-            D = self._hl_day((base - timedelta(days=i)).strftime('%Y-%m-%d')); lab.update(D.get('lab') or {})
-            if bu is None: bu, bt = D.get('block_u') or [], D.get('block_t') or []
-            segs += [x for x in D.get('segs') or [] if x.get('u') == u]
-        segs.sort(key=lambda x: -float(x.get('sw') or x.get('s') or 0))
-        nm = (getattr(self, 'streamer_names', {}) or {}).get(u, u)
-        d = {'ok': True, 'day': 'user:' + u, 'user': u, 'uname': nm, 'from': (base - timedelta(days=13)).strftime('%m/%d'), 'to': base.strftime('%m/%d'), 'segs': segs[:80], 'n': len(segs),
-             'sess': len({x['sid'] for x in segs}), 'pend': 0, 'lab': lab, 'sum': None, 'block_u': bu or [], 'block_t': bt or [], 'blocked': u in {b['u'] for b in (bu or [])}}
-        if len(c) > 50: c.clear()
-        c[u] = {'t': time.time(), 'd': d}; return d
-
-    def _hl_day(self, day='', full=False): return _lz('mw_hl', '_hl_day')(self, day, full)
-
-    def _hl_info(self): return _lz('mw_hl', '_hl_info')(self)
 
     # ================= V0.7.42.005 YouTube 私人上傳佇列：+2 自動排隊 → 上傳（可續傳、限速）→ YouTube 處理好拿網址 → 照規則刪 MP4（先截 20 張、剪輯成品不碰） =================
     _YT_AUTH = 'https://oauth2.googleapis.com'
@@ -8350,39 +7584,6 @@ class MainWindow(QMainWindow):
     # ================= V0.7.42.007 每日精選影片：一天的精彩片段剪成一支（不含 PK、不含禮物），每段標主播與時間；下班直接從頭看到尾 =================
     def _reel_dir(self):
         return self._edit_roots()[0] / '_REEL'
-
-    def _reel_state(self): return _lz('mw_misc', '_reel_state')(self)
-
-    def _reel_path(self, day): return _lz('mw_misc', '_reel_path')(self, day)
-
-    def _reel_info(self, day): return _lz('mw_misc', '_reel_info')(self, day)
-
-    @staticmethod
-    def _reel_has_audio(ff, p):
-        try:
-            r = subprocess.run([ff, '-hide_banner', '-nostdin', '-i', str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30, **_no_window_kwargs())
-            return b'Audio:' in (r.stderr or b'')
-        except Exception: return True
-
-    def _reel_font(self):
-        for f in ('C:/Windows/Fonts/msjhbd.ttc', 'C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/mingliub.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'):
-            if Path(f).exists(): return f
-        return ''
-
-    def _reel_build(self, day, gen=None): return _lz('mw_misc', '_reel_build')(self, day, gen)
-
-    def _flv_busy_now(self):
-        """FLV→MP4 轉檔（錄影收尾）正在跑嗎（不碰硬碟）."""
-        try:
-            st = _flv_jobs()
-            return any(isinstance(v, dict) and v.get('state') in ('running', 'convert') for v in list((st or {}).values()))
-        except Exception: return False
-
-    def _reel_cut(self, day, pick, tmp, enc, ea, font, vi, lab, st, gen, ff): return _lz('mw_misc', '_reel_cut')(self, day, pick, tmp, enc, ea, font, vi, lab, st, gen, ff)
-
-    def _reel_start(self, day): return _lz('mw_misc', '_reel_start')(self, day)
-
-    def _reel_tick(self): return _lz('mw_misc', '_reel_tick')(self)
 
     # ================= V0.7.42.008 主播特性：每位主播的習慣＋PK 比例＋你標的等級＋錄到幾成 → 建議（只建議，不自動改） =================
     def _smart_next(self, p, now=None): return _lz('mw_live', '_smart_next')(self, p, now)
@@ -11253,8 +10454,6 @@ class MainWindow(QMainWindow):
         try: self._uptime_mark()                                                # V0.7.42.012 記程式在跑的時間（錄製檢討用）
         except Exception: pass
         try: self._dkf_track()                                                 # V0.7.42.022 每 30 分記一次硬碟剩多少（背景）
-        except Exception: pass
-        try: self._hlh_tick()                                                   # V0.7.42.029 直播中卡片的精彩預告（30 分重算）
         except Exception: pass
         try: self._wkr_tick()                                                   # V0.7.42.036 每週報告（週一早上做上週的）
         except Exception: pass
@@ -18411,13 +17610,6 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def _stt_duty(self, ctx): return _lz('mw_stt', '_stt_duty')(self, ctx)
 
-    def _pc_idle_now(self):
-        """TK_V0.8.18.009 電腦閒不閒：最近約 40 秒 CPU 平均 60% 以下、效能自我保護沒觸發."""
-        try:
-            H = [h.get('cpu') for h in list(_PerfInfo.get().hist)[-20:] if h.get('cpu') is not None]
-            return len(H) >= 5 and sum(H) / len(H) < 60 and not self._busy_guard()[0]
-        except Exception: return False
-
     def _gpu_conv_now(self):
         """有沒有轉檔正在用顯示卡（壓縮或解碼）."""
         try:
@@ -19734,7 +18926,6 @@ $r | ConvertTo-Json -Depth 4 -Compress
             elif i==21: self._cl_scan()
             elif i==9: self._conn_refresh()
             elif i==23: self._stt_load()
-            elif i==31: self._hl_page_load()                   # V0.7.42.002 ✨ 精選
             elif i==32: self._yt_page_load()                   # V0.7.42.005 YouTube 上傳
             elif i==33: self._prof_page_load()                 # V0.7.42.008 主播特性
             elif i==34: self._wkr_page_load()                  # V0.7.42.036 每週報告

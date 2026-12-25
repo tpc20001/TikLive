@@ -2122,9 +2122,8 @@ class MainWindow:
         self._vbl_stage('審核等級／精選／YouTube')
         try: GR = self._rv_grades() or {}                                       # V0.8.32 篩選／排序用：審核分級、跳舞段數、YouTube
         except Exception: GR = {}
-        HLC_ = self.__dict__.setdefault('_vbhl_c', {}); hl_off_ = bool(self.cfg('hl.pause'))
-        try: IX = self._hl_idx() if not hl_off_ else {}
-        except Exception: IX = {}
+        HLC_ = self.__dict__.setdefault('_vbhl_c', {}); hl_off_ = True
+        IX = {}
         YS = {}
         try:
             for x in self._yt_q()['items']:

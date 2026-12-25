@@ -480,16 +480,7 @@ class MainWindow:
         rec = {'lives': len(lives), 'streamers': len({L['u'] for L in lives.values()}), 'hours': round(sum(hrs.values()), 1),
                'good_pct': round(sum(1 for c in covs if c >= 0.9) / len(covs) * 100) if covs else None, 'cov_avg': round(sum(covs) / len(covs) * 100) if covs else None,
                'late_med': round(lates[len(lates) // 2] / 60, 1) if lates else None, 'top_hours': [{'u': u, 'name': nm.get(u, u), 'h': round(h, 1)} for u, h in hrs.most_common(5)]}
-        n_hl = 0; top = []; lab = {}; pend = 0
-        for i in range(7):
-            dd = datetime.fromtimestamp(t0 + i * 86400 + 3600).strftime('%Y-%m-%d')
-            if datetime.strptime(dd, '%Y-%m-%d').timestamp() > now: break
-            try: D = self._hl_day(dd)
-            except Exception: continue
-            n_hl += int(D.get('n') or 0); pend += int(D.get('pend') or 0); lab.update(D.get('lab') or {}); top += (D.get('segs') or [])[:20]
-        top.sort(key=lambda x: -float(x.get('sw') or x.get('s') or 0))
-        keep_k = ('sid', 'u', 'name', 'a', 'b', 'a0', 'at', 'tags', 'mp4', 'yt', 's', 'sw')
-        hl = {'n': n_hl, 'top': [{k: x.get(k) for k in keep_k} for x in top[:5]]}
+        hl = {'n': 0, 'top': []}; lab = {}; pend = 0                             # V1.5.98 舊的「精選」拿掉了
         F = self._hl_pref().get('fav') or {}; fav_new = sum(1 for v in (F.values() if isinstance(F, dict) else []) if isinstance(v, (int, float)) and t0 <= v < t1)
         disk = []
         try:

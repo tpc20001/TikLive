@@ -378,11 +378,7 @@ class MainWindow:
         have_mp4 = {p.name for p in (self._vb_index().get(sid) or [])}            # TK_V0.8.34.021 只算還在的 MP4（某段刪掉了不會永遠「還沒有」）
         names = sorted({nm for _a, _b, nm, _o in self._hist_ranges(sid)} & have_mp4)
         have = [nm for nm in names if (root / f"{sid}_{hashlib.md5(str(nm).encode('utf-8')).hexdigest()[:10]}_g360" / '2s' / 'index.json').exists()]
-        st = self._hl_state(); c = st.get('cur') or {}
-        run = int(c.get('sid') or 0) == sid
-        return {'ok': True, 'sid': sid, 'has': bool(names) and len(have) == len(names), 'n': len(names), 'nh': len(have), 'hl_on': bool(self.cfg('hl.on')),
-                'run': run, 'step': str(c.get('step') or '') if run else '', 'f2': int(c.get('f2') or 0) if run else 0, 'f2n': int(c.get('f2n') or 0) if run else 0,
-                'queued': int(st.get('now') or 0) == sid, 'other': (int(c.get('sid') or 0) if c and not run else 0), 'wait': str(st.get('wait') or '')}
+        return {'ok': True, 'sid': sid, 'has': bool(names) and len(have) == len(names), 'n': len(names), 'nh': len(have), 'hl_on': False, 'run': False, 'step': '', 'f2': 0, 'f2n': 0, 'queued': False, 'other': 0, 'wait': ''}
 
     def _vg_2s_pick(self, k2, t, tol):
         """TK_V0.8.34.016 精選做好、保留下來的「每 2 秒一張」（C 槽）：拿最接近 t 秒的那張；沒有就 None（完全不碰 E 槽）."""

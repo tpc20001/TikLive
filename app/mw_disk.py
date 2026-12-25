@@ -29,7 +29,7 @@ class MainWindow:
                           'diamonds':self._engine_stat(u,'gift_diamonds'),'likes':self._engine_stat(u,'like_room_total') or self._engine_stat(u,'likes'),
                           'gto':self._engine_stat(u,'gift_other_diamonds') if live else 0,'nows':bool(live and getattr(self.engines.get(u),'_tlm_nows',False))})   # V1.2.78
             cards[-1].update(self._avatar_info(u)); cards[-1]['sessions']=getattr(self,'_session_counts',{}).get(u,0)
-            if live: cards[-1]['hint']=(self._hlh_of(u) or {}).get('ic','')                    # V0.7.42.029
+            if live: cards[-1]['hint']=''                    # V0.7.42.029
             if g is not None: cards[-1]['grace']=max(0,int(g['until']-now)); cards[-1]['grace_lost']=max(0,int(now-g['since']))
         # V0.6.04 long-silent streamers drop to the end of the numbering, tier by tier (3 天 → 7 天 → 0 場), keeping their relative order
         if tiers and not getattr(self,'_reordering',False):
@@ -263,9 +263,6 @@ class MainWindow:
         def work():
             res = {'sessions': len(sids), 'rows': 0, 'files': 0, 'bytes': 0, 'errors': ([f'{len(fav_skip)} 場有 ⭐ 收藏的片段，沒有刪'] if fav_skip else []) + list(fav_skip_msg), 'mode': 'video'}
             keep = []; okd = set()
-            for s_ in list(sids):                                          # TK_V0.8.34.010 精選正在解這場：叫它先停、放開檔案
-                try: self._hl_yield(s_)
-                except Exception: pass
             try:                                                          # V0.6.75 刪 MP4 之前，先在 5%～100% 各截一張（截不到的那場先不刪）
                 do_all = self.cfg('rec.shot10') or force_shots
                 if True:

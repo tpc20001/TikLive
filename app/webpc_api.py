@@ -397,8 +397,8 @@ def route(win, sock, method, rest, q, body):
     J = lambda o: _send(win, sock, o)
     if name == 'state': J(state(win)); return True
     if name.startswith('lab/'): return G['_side_module']('singlab').route(win, sock, method, name, q, body, sys.modules[__name__] if __name__ in sys.modules else G['_side_module']('webpc_api'))   # V1.5.28 🎤 唱歌實驗室
-    if (name.startswith('hl/') or name.startswith('reel/')) and win.cfg('hl.pause'):    # V0.7.42.050 精選暫停：精選、每日精選影片、分享全部回「暫停中」
-        J({'ok': False, 'off': True, 'segs': [], 'message': '精選目前暫停中（先處理 FLV 轉檔與搬檔）'}); return True
+    if name.startswith('hl/') or name.startswith('reel/'):                      # V1.5.98 舊的「精選」拿掉了（跳舞由 AI 找，在 🎬 精彩）
+        J({'ok': False, 'off': True, 'segs': [], 'message': '舊的精選拿掉了，請到 🎬 精彩看'}); return True
     if name == 'mini': J(win._mini_stats()); return True
     if name.startswith('gfx'):                                                # V0.6.46 送禮動畫：目錄／圖示／自備動畫檔
         if gfx_route(win, sock, method, name, q, body): return True
@@ -508,40 +508,17 @@ def route(win, sock, method, rest, q, body):
         try: dd = int(q.get('days') or 30)
         except Exception: dd = 30
         _bg(win, sock, lambda: _prof_plus(win, win._prof_build(max(7, min(90, dd)), bool(q.get('f')) and time.time() - float(win.__dict__.get('_prof_ft', 0) or 0) > 60 and not win.__dict__.__setitem__('_prof_ft', time.time())))); return True   # 強制重算最多 1 分鐘一次
-    if name == 'reel/info' and method == 'GET': _bg(win, sock, lambda: win._reel_info(str(q.get('d') or ''))); return True       # V0.7.42.007 每日精選影片
-    if name == 'reel/file' and method == 'GET':
-        p_ = win._reel_path(str(q.get('d') or ''))
-        fq_ = str(q.get('f') or '')                                            # V0.7.42.035 收藏影片指定檔名（播放中重新做好一支也不會換檔）
-        if str(q.get('d') or '') == 'fav' and re.fullmatch(r'fav_\d{8}_\d{4}\.mp4', fq_): p_ = win._reel_dir() / fq_
-        if not (re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(q.get('d') or '')) or str(q.get('d') or '') == 'fav') or not p_.exists(): win._phone_send(sock, '404 Not Found', 'not found'); return True   # V0.7.42.034 fav
-        win._web_send_file(sock, p_, 'video/mp4'); return True                # V0.7.42.016 在畫面執行緒送（Qt 的連線只能在這裡用）
     if name == 'phr/usb' and method == 'GET': J(win._phr_usb_info()); return True      # TK_V0.9.90 外接硬碟有新的手機錄屏（只讀、讀快取）
     if name == 'yt/auth' and method == 'GET': J(win._yt_auth_info()); return True      # TK_V0.9.86 開頁面檢查 YouTube 授權快到期（只讀、很輕）
     if name == 'yt/info' and method == 'GET': _bg(win, sock, win._yt_info); return True             # V0.7.42.005 YouTube 上傳
     if name == 'ytc/info' and method == 'GET': J(win._ytc_info()); return True        # V0.8.24
     if name == 'cul/info' and method == 'GET': J(win._cul_info()); return True        # V0.8.25 🌐 Chrome 上傳限速
-    if name == 'hl/day' and method == 'GET': _bg(win, sock, lambda: win._hl_day(q.get('d', ''))); return True     # V0.7.42.002 ✨ 精選
-    if name == 'hl/fb' and method == 'GET' and str(q.get('k') or '') == 'seen':   # V0.7.42.019 開始播＝看過（只記場次和秒數）
-        sid_, a_ = q.get('sid') or 0, q.get('a') or -1                 # V0.7.42.020 背景做（不卡畫面）；只收真的有的片段
-        _bg(win, sock, lambda: win._hl_seen(sid_, a_)); return True
-    if name == 'hl/fb' and method == 'GET':                              # V0.7.42.011 看完／跳掉（只記次數，給精選排序用）
-        J(win._hl_fb(str(q.get('u') or ''), [x for x in str(q.get('t') or '').split(',') if x][:10], str(q.get('k') or ''))); return True
-    if name == 'hl/info' and method == 'GET': J(win._hl_info()); return True
     if name == 'disk/eta' and method == 'GET':                            # V0.7.42.022 硬碟幾天會滿（背景算：建議要讀 MP4 清單）
         _bg(win, sock, win._dkf_info); return True
     if name == 'soon' and method == 'GET':                                # V0.7.42.021 接下來幾小時可能開播（只讀記憶體）
         try: hh_ = int(q.get('h') or 3)
         except Exception: hh_ = 3
         J(win._soon(hh_)); return True
-    if name == 'hl/sess' and method == 'GET':
-        try: sid_ = int(q.get('sid') or 0)
-        except Exception: sid_ = 0
-        _bg(win, sock, lambda: {k: v for k, v in (win._hl_get(sid_) or {'segs': []}).items() if k != '_vis'}); return True
-    if name == 'hl/share/st' and method == 'GET': J(win._shr_info()); return True                    # V0.7.42.038
-    if name == 'hl/share/file' and method == 'GET':
-        p_ = win._shr_path(str(q.get('f') or ''))
-        if not p_: win._phone_send(sock, '404 Not Found', 'not found'); return True
-        win._web_send_file(sock, p_, 'video/mp4'); return True
     if name == 'weekly/list' and method == 'GET': _bg(win, sock, win._wkr_list); return True          # V0.7.42.036 每週報告
     if name == 'weekly/get' and method == 'GET':
         w_ = str(q.get('w') or ''); _bg(win, sock, lambda: win._wkr_get(w_)); return True
@@ -1321,7 +1298,6 @@ def route(win, sock, method, rest, q, body):
     if name == 'edit/make': J(win._edit_make_bg(d)); return True
     if name == 'edit/sub': _bg(win, sock, lambda: win._edit_sub_save(int(d.get('sid') or 0), d.get('segs') or [])); return True               # V0.6.76 剪輯器
     if name == 'edit/fix': _bg(win, sock, lambda: win._edit_fix_add(str(d.get('id') or ''), str(d.get('f') or ''), force=bool(d.get('force')))); return True     # TK_V0.8.34.005 轉成手機能播的格式（要密碼）
-    if name == 'hl/now': _bg(win, sock, lambda: win._hl_now(int(d.get('sid') or 0), d.get('next') or [])); return True     # TK_V0.8.34.017 這場先做每 2 秒圖（要密碼）
     if name == 'edit/del': _bg(win, sock, lambda: win._edit_delete(str(d.get('id') or ''), str(d.get('f') or ''))); return True
     if name == 'edit/delmp4': J(win._edit_del_mp4([int(x) for x in (d.get('sids') or []) if str(x).isdigit()])); return True
     if name == 'split/make': J(win._split_make_bg(d)); return True
@@ -1405,19 +1381,6 @@ def route(win, sock, method, rest, q, body):
     if name == 'emg/gpu':                                                    # V0.8.04 重新檢查顯示卡（背景）
         threading.Thread(target=win._emg_gpu_diag, name='TikLiveGpuDiag', daemon=True).start(); J({'ok': True, 'message': '開始檢查顯示卡（約 10～30 秒）'}); return True
     if name == 'changelog/seen': J(win._chv_mark()); return True          # V0.7.42.042 版本說明看過了
-    if name == 'hl/share':                                                # V0.7.42.038 分享這段（要密碼）：YouTube 網址或剪小 MP4
-        sid_, a_, b_ = d.get('sid'), d.get('a'), d.get('b')
-        _bg(win, sock, lambda: win._shr_make(sid_, a_, b_)); return True
-    if name == 'hl/fav':                                                  # V0.7.42.032 ⭐ 我的最愛（要密碼）
-        sid_, a_, on_, ks_ = d.get('sid'), d.get('a0'), bool(d.get('on')), d.get('ks') if isinstance(d.get('ks'), list) else None
-        _bg(win, sock, lambda: win._hlf_set(sid_, a_, on_, ks_)); return True
-    if name == 'hl/adj':                                                  # V0.7.42.027 精選片段前後微調（要密碼）
-        sid_, a_, w_, dl_ = d.get('sid'), d.get('a0'), str(d.get('which') or ''), d.get('delta')
-        _bg(win, sock, lambda: win._hla_set(sid_, a_, w_, dl_)); return True
-    if name == 'hl/block': J(win._hl_block(str(d.get('kind') or ''), str(d.get('key') or ''), bool(d.get('on')))); return True     # V0.7.42.017 不要看這位／這一類
-    if name == 'reel/build':
-        dd = str(d.get('d') or '')
-        J(win._reel_start(dd) if (re.fullmatch(r'\d{4}-\d{2}-\d{2}', dd) or dd == 'fav') else {'ok': False, 'message': '日期不對'}); return True   # V0.7.42.034 fav＝把收藏做成一支
     if name == 'oldyt/do': op_ = str(d.get('op') or ''); _bg(win, sock, lambda: G['_side_module']('oldyt').do(win, op_, d)); return True   # V1.5.77 📦（要密碼）
     if name == 'yt/client': J(win._yt_client_set(d.get('id'), d.get('secret'))); return True       # V0.7.42.005 YouTube（要網頁密碼）
     if name == 'yt/link': _bg(win, sock, win._yt_link_start); return True       # V0.7.42.016 連 Google 可能慢：背景做，不卡畫面

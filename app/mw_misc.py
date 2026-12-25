@@ -277,142 +277,6 @@ class MainWindow:
             finally: S['run'] = False
         threading.Thread(target=run_, name='TikLiveUpdStale', daemon=True).start()
 
-    def _reel_state(self):
-        app = QApplication.instance(); st = getattr(app, '_tlm_reel', None) if app is not None else self.__dict__.get('_reel_st')
-        if st is None:
-            st = {'lock': threading.Lock(), 'running': False, 'day': '', 'done': 0, 'total': 0, 'msg': '', 'gen': None, 'tried': {}}
-            try: app._tlm_reel = st
-            except Exception: self._reel_st = st
-        return st
-
-    def _reel_path(self, day):
-        if day == 'fav':                                                        # V0.7.42.034 ⭐ 收藏做成的影片：最新那支（fav_日期_時間.mp4，不會自動清）
-            try: L = sorted(self._reel_dir().glob('fav_*.mp4'), key=lambda q: q.name, reverse=True)
-            except Exception: L = []
-            return L[0] if L else self._reel_dir() / 'fav_none.mp4'
-        return self._reel_dir() / f'精選_{day}.mp4'
-
-    def _reel_info(self, day):
-        st = self._reel_state(); p = self._reel_path(day); meta = {}
-        try: meta = json.loads(p.with_suffix('.json').read_text(encoding='utf-8'))
-        except Exception: pass
-        return {'ok': True, 'day': day, 'has': p.exists(), 'size': p.stat().st_size if p.exists() else 0, 'dur': meta.get('dur', 0), 'chap': meta.get('chap') or [],
-                'building': bool(st.get('running') and st.get('day') == day), 'busy': bool(st.get('running')), 'bday': st.get('day', ''), 'done': st.get('done', 0), 'total': st.get('total', 0),
-                'msg': st.get('msg', '') if st.get('day') == day else '', 'on': bool(self.cfg('reel.on')), 'max_min': 60 if day == 'fav' else int(self.cfg('reel.max_min') or 30),
-                'made': meta.get('t', 0), 'file': p.name if p.exists() else ''}
-
-    def _reel_build(self, day, gen):
-        """背景：挑分數高的片段（總長不超過設定），照時間排；每段 FFmpeg 剪下來、統一 720×1280、標主播與時間（閒置優先權；有 NVIDIA 用顯示卡）→ 接成一支."""
-        st = self._reel_state(); ff = self._experiment_ffmpeg(); out = self._reel_path(day) if day != 'fav' else self._reel_dir() / f"fav_{datetime.now().strftime('%Y%m%d_%H%M')}.mp4"; tmp = self._reel_dir() / f'.tmp_{day}'
-        try:
-            if not ff: st['msg'] = '找不到 FFmpeg'; return
-            self._reel_dir().mkdir(parents=True, exist_ok=True)
-            if shutil.disk_usage(str(self._reel_dir())).free < 4 * 1024 ** 3: st['msg'] = 'C 槽剩不到 4 GB，先不做'; return
-            D = self._hl_day(day); segs = [x for x in D.get('segs') or [] if x.get('mp4')]
-            lim = (60 if day == 'fav' else max(5, int(self.cfg('reel.max_min') or 30))) * 60; pick = []; tot = 0   # V0.7.42.034 收藏的最多 60 分鐘、照收藏時間新→舊
-            for x in (segs if day == 'fav' else sorted(segs, key=lambda x: -x['s'])):
-                ln = x['b'] - x['a']
-                if tot + ln > lim: continue
-                pick.append(x); tot += ln
-            if day != 'fav': pick.sort(key=lambda x: x['at'])
-            if not pick: st['msg'] = '沒有可以做成影片的收藏（MP4 都刪了的不能做）' if day == 'fav' else '這天沒有可以做成影片的片段（還沒分析、或 MP4 都刪了）'; return
-            shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True, exist_ok=True)
-            enc = self._video_encoder(ff); ea = self._video_encoder_args(enc); font = self._reel_font(); vi = self._vb_index(); lab = D.get('lab') or {}
-            st.update(total=len(pick), done=0, msg=f'剪第 1／{len(pick)} 段（{ {"h264_nvenc": "NVIDIA 顯示卡", "h264_qsv": "Intel 內顯", "h264_amf": "AMD"}.get(enc, "CPU")}）')
-            for _try in range(2):                                               # V0.7.42.016 中途改用 CPU 的話，整支用 CPU 重做（每段同一種編碼才能直接接起來）
-                res = self._reel_cut(day, pick, tmp, enc, ea, font, vi, lab, st, gen, ff)
-                if res == 'stop': return
-                if res == 'switch' and enc != 'libx264':
-                    enc = 'libx264'; ea = self._video_encoder_args(enc); shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True, exist_ok=True)
-                    st['msg'] = '改用 CPU 從頭做（每段同一種編碼）'; continue
-                break
-            if not isinstance(res, tuple): st['msg'] = '剪不出來'; return
-            parts, chap, pos = res
-            if not parts: st['msg'] = '每一段都剪不出來（MP4 可能壞了）'; return
-            lst = tmp / 'list.txt'; lst.write_text(''.join(f"file '{str(q).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n" for q in parts), encoding='utf-8')
-            o2 = tmp / 'all.mp4'; st['msg'] = '接成一支…'
-            rc, err = self._shot_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', str(lst), '-c', 'copy', '-movflags', '+faststart', str(o2)], 900)
-            if rc != 0 or not o2.exists(): st['msg'] = '接成一支失敗：' + str(err)[-200:]; return
-            os.replace(o2, out); out.with_suffix('.json').write_text(json.dumps({'day': day, 'dur': round(pos, 1), 'chap': chap, 't': time.time(), 'enc': enc}, ensure_ascii=False), encoding='utf-8')
-            st['msg'] = f'✔ 做好了：{len(parts)} 段、{int(pos // 60)} 分 {int(pos % 60)} 秒'; self._wd_log(f'{"⭐ 收藏影片" if day == "fav" else "每日精選影片"} {day}：{len(parts)} 段、{pos / 60:.1f} 分鐘（{enc}）')
-            if day == 'fav':                                                    # V0.7.42.035 收藏影片只留最新 5 支（每支最長 60 分鐘，不然會塞滿 C 槽）
-                for q in sorted(self._reel_dir().glob('fav_*.mp4'), key=lambda q: q.name, reverse=True)[5:]:
-                    if q == out: continue
-                    try: q.unlink(); q.with_suffix('.json').unlink()
-                    except Exception: pass
-            keep = max(1, int(self.cfg('reel.keep') or 7))                      # 只留最近幾天（這是自動做的，不是你剪的成品）
-            olds = [q for q in sorted(self._reel_dir().glob('精選_*.mp4'), key=lambda q: q.name, reverse=True)[keep:] if q != out]   # 剛做好的那支不刪（就算是比較舊的日期）
-            for q in olds:
-                try: q.unlink(); q.with_suffix('.json').unlink()
-                except Exception: pass
-        except Exception as ex:
-            st['msg'] = f'出錯：{type(ex).__name__}: {ex}'
-            try: self._ui_error('每日精選影片')
-            except Exception: pass
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-            if gen is None or st.get('gen') is gen: st['running'] = False
-
-    def _reel_cut(self, day, pick, tmp, enc, ea, font, vi, lab, st, gen, ff):
-        """V0.7.42.016 一段一段剪（同一種編碼）：回 (parts, chap, pos)；'switch'＝要整支改用 CPU；'stop'＝被叫停."""
-        parts = []; chap = []; pos = 0.0; acache = {}
-        for k, x in enumerate(pick):
-          if gen is not None and st.get('gen') is not gen: st['msg'] = '已停止'; return 'stop'
-          files = {p.name: p for p in (vi.get(int(x['sid'])) or [])}; src = None
-          best = 0.0                                                          # V0.7.42.030 選跟這段重疊最多的那個檔（往前微調／合併跨檔時不會只剪到前一個檔的尾巴或整段不見）
-          for a, b, nm, off in self._hist_ranges(int(x['sid'])):
-              if nm not in files: continue
-              s0 = max(a, float(x['a'])); e0 = min(b, float(x['b'])); ov = e0 - s0
-              if ov > best + 0.5: best = ov; src = (files[nm], s0 - a + off, ov)
-          if not src or src[2] < 3: st['done'] = k + 1; continue
-          if not self._busy_wait(st, 'msg', stop=lambda: gen is not None and st.get('gen') is not gen, max_s=3600): st['msg'] = '已停止'; return 'stop'   # V0.7.42.041 電腦忙就等
-          p, ft, dur = src
-          if p not in acache: acache[p] = self._reel_has_audio(ff, p)
-          if enc != 'libx264':                                            # V0.7.42.014 錄影正在轉 MP4 時不跟它搶顯示卡的編碼器（GeForce 同時能開的有限）：等，等太久就改用 CPU
-              tw = time.time()
-              while (any(_mq_act_t(_merge_queue())) or self._flv_busy_now()) and time.time() - tw < 1200:
-                  st['msg'] = f'等錄影轉檔先做完（{int((time.time() - tw) // 60)} 分）…'; time.sleep(10)
-                  if gen is not None and st.get('gen') is not gen: st['msg'] = '已停止'; return 'stop'
-              if time.time() - tw >= 1200: st['msg'] = '錄影一直在轉：改用 CPU（閒置優先權）'; return 'switch'
-          t_ = datetime.fromtimestamp(x['at']).strftime('%m/%d %H\\:%M' if day == 'fav' else '%H\\:%M')   # V0.7.42.034 收藏的跨天，標日期
-          txt = re.sub(r"[\\\\':%]", '', re.sub('[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F]', '', f"{x['name']}")).strip() + '  ' + t_ + '  ' + '·'.join(str((lab.get(t) or ['', t])[1]) for t in x['tags'])
-          vf = 'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,fps=30,format=yuv420p'
-          if font: vf += f",drawtext=fontfile='{font.replace(':', chr(92) + ':')}':text='{txt}':x=24:y=36:fontsize=34:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=12:enable='lt(t,6)'"
-          o = tmp / f'c{k:03d}.mp4'
-          cmd = [ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-ss', f'{max(0.0, ft):.2f}', '-i', str(p)]
-          if not acache[p]: cmd += ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
-          cmd += ['-t', f'{dur:.2f}', '-map', '0:v:0', '-map', '0:a:0' if acache[p] else '1:a:0', '-vf', vf] + ea + ['-r', '30', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-shortest', str(o)]
-          rc, err = self._shot_run(cmd, 600)
-          if rc != 0 and enc != 'libx264': return 'switch'                 # 顯示卡失敗：整支改用 CPU 重做
-          if rc == 0 and o.exists() and o.stat().st_size > 1000:
-              parts.append(o); chap.append({'t': round(pos, 1), 'dur': round(dur, 1), 'sid': x['sid'], 'name': x['name'], 'at': x['at'], 'a': x['a'], 'tags': x['tags']}); pos += dur
-          st['done'] = k + 1; st['msg'] = f'剪第 {min(k + 2, len(pick))}／{len(pick)} 段'
-        return parts, chap, pos
-
-    def _reel_start(self, day):
-        st = self._reel_state()
-        with st['lock']:
-            if st.get('running'): return {'ok': False, 'message': f"正在做 {'⭐ 收藏' if st.get('day') == 'fav' else st.get('day')} 的，請稍等"}
-            gen = object(); st.update(running=True, day=day, done=0, total=0, msg='準備中…', gen=gen)
-        threading.Thread(target=self._reel_build, args=(day, gen), name='TikLiveReel', daemon=True).start()
-        return {'ok': True, 'message': '開始把 ⭐ 收藏做成一支影片（最多 60 分鐘）' if day == 'fav' else f'開始做 {day} 的精選影片'}
-
-    def _reel_tick(self):
-        """每天早上（睡覺時段之後）自動做「昨天」的；那天的場次都分析好了才做（最晚到中午也做）."""
-        if self.cfg('hl.pause'): return                                          # V0.8.16 每日精選影片屬於精選
-        if not self.cfg('reel.on'): return
-        now = datetime.now()
-        if now.hour < 6: return
-        day = (now - timedelta(days=1)).strftime('%Y-%m-%d'); st = self._reel_state()
-        if self._reel_path(day).exists() or st.get('running') or time.time() - float(st['tried'].get(day, 0)) < 3 * 3600: return
-        chk = st.setdefault('chk', {})
-        if time.time() - float(chk.get(day, 0)) < 900: return                   # V0.7.42.016 「那天分析完了沒」15 分鐘才看一次
-        chk[day] = time.time()
-        try: pend = int(self._hl_day(day).get('pend') or 0)
-        except Exception: pend = 0
-        if pend and now.hour < 12: return
-        st['tried'][day] = time.time(); self._reel_start(day)
-
     def _shot_lock(self):
         """One picture job at a time (shared across hot updates)."""
         app = QApplication.instance()
@@ -990,11 +854,6 @@ class MainWindow:
                         'on': 1 if self.cfg('stt.auto') else 0, 'back': int(st.get('back_n') or 0), 'why': '清倉模式（C／I 還有東西要搬）' if self._stt_catchup_block() else ''}
         except Exception: pass
         try:
-            h = self._hl_state()
-            J['hl'] = {'run': 1 if h.get('running') and h.get('cur') else 0, 'q': int(h.get('left') or 0), 'cur': str(h.get('cur') or '')[:40], 'why': '暫停中（設定）' if self.cfg('hl.pause') else str(h.get('wait') or '')[:60],
-                       'pause': 1 if self.cfg('hl.pause') else 0, 'on': 1 if self.cfg('hl.on') else 0}
-        except Exception: pass
-        try:
             v = (self.__dict__.get('_qsum') or {}).get('v') or {}
             J['conv'] = {'q': int(v.get('n') or 0), 'gb': round(float(v.get('gb') or 0), 1), 'cur': str(v.get('cur') or '')[:40]}
         except Exception: pass
@@ -1065,11 +924,9 @@ class MainWindow:
             if W: s_ += '；等的原因：' + '、'.join(f'{k} {v} 分' for k, v in W.most_common(3))
             return s_, run, wt, q
         J = {}
-        for key, lab in (('jh', '🎬 精華（跳舞／禮物／字幕片段）'), ('stt', '🎙 轉字幕'), ('hl', '✨ 精選分析（PK 時段從這裡來）'), ('conv', '🎞 轉檔')):
+        for key, lab in (('jh', '🎬 精華（跳舞／禮物／字幕片段）'), ('stt', '🎙 轉字幕'), ('conv', '🎞 轉檔')):
             r_ = job(key, lab)
             if r_: L.append(r_[0]); J[key] = r_[1:]
-        hp = [((r.get('jobs') or {}).get('hl') or {}).get('pause') for r in R]
-        if hp and hp[-1]: L.append('⏸ 精選分析現在是「暫停」（設定 hl.pause）：PK 時段不會更新 → 背景電台「跳過 PK」沒有資料。要的話到「工具 → 精選／審核 開關」打開')
         # 顯示卡夠不夠
         if g0:
             busy_g = V['gpu'][1] >= 90; wait_any = any(v[1] > n * 0.2 for v in J.values())

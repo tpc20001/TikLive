@@ -281,10 +281,6 @@ class MainWindow:
         try: shp = self._shp_state().get('cur')
         except Exception: shp = None
         add('shp', '⑦ 預覽圖、批量截圖', bool(shp), ('批量截圖中' if shp else '照排隊慢慢做') + '｜你正在看檔案總管時先讓畫面上的')
-        try:
-            hs = self._hl_state(); hc = hs.get('cur')
-            add('hl', '⑧ 精選（最低優先）', bool(hc), (f"#{int(hc['sid']):05d} 分析中" if hc else (str(hs.get('wait') or '') or '待命')) + f"｜CPU>{self.cfg('hl.max_cpu')}%、顯示卡>{self.cfg('hl.max_gpu')}%、硬碟>{self.cfg('hl.max_disk')}% 就停")
-        except Exception: pass
         return {'key': 'prio', 'title': '🧭 背景工作優先順序', 'note': '越上面越優先；下面的遇到上面的在跑、或電腦忙，會自己放慢或先停', 'items': it}
 
     def _bg_status(self):
@@ -435,18 +431,6 @@ class MainWindow:
         if lv.get('running'): it.append({'id': 'lv', 'state': 'run', 'text': f"等級整理：刪 MP4 {lv['done']}/{lv['total']} 場", 'sub': str(lv.get('cur') or ''), 'pct': lv['done'] / max(1, lv['total']) * 100, 'cancel': True})
         if lv.get('pend'): it.append({'id': 'lvq', 'state': 'wait', 'text': f"排隊：還有 {len(lv['pend'])} 批（{sum(len(j.get('sids') or []) for j in lv['pend'])} 場）", 'sub': '前面那批做完自動接著做；按取消＝清掉排隊（正在做的那批不受影響）', 'cancel': True})   # TK_V1.0.72
         S.append({'key': 'del', 'title': '🗑 刪除工作', 'note': '取消等級整理：做完目前這一場就停', 'items': it})
-        try:                                                                    # V0.7.42.009 ✨ 精彩片段分析
-            I = self._hl_info(); it5 = []; c5 = I.get('cur')
-            if c5: it5.append({'id': str(c5['sid']), 'state': 'run', 'text': f"#{int(c5['sid']):05d} {c5.get('name', '')}", 'sub': f"分析：{c5.get('step', '')}", 'cancel': False})
-            if I.get('wait') and not c5 and I.get('left'): it5.append({'id': 'hlw', 'state': 'wait', 'text': I['wait'], 'sub': '', 'cancel': False})
-            if I.get('left'): it5.append({'id': 'hll', 'state': 'wait', 'text': f"還有 {I['left']} 場排隊", 'sub': '新的先做；畫面只看關鍵格（有 NVIDIA 用顯示卡）', 'cancel': False})
-            S.append({'key': 'hl', 'title': '✨ 精彩片段分析', 'note': '下播後自動分析（畫面、留言、字幕；不含 PK、不含禮物）；設定 → ✨ 精選與自動化 可以關', 'items': it5})
-        except Exception: pass
-        try:                                                                    # V0.7.42.009 🎬 每日精選影片
-            rs = self._reel_state(); it6 = []
-            if rs.get('running'): it6.append({'id': 'reel', 'state': 'run', 'text': f"{rs.get('day', '')} 的精選影片", 'sub': rs.get('msg', ''), 'pct': round(rs.get('done', 0) / max(1, rs.get('total', 0)) * 100) if rs.get('total') else None, 'cancel': False})
-            S.append({'key': 'reel', 'title': '🎬 每日精選影片', 'note': '每天早上做昨天的；先用顯示卡轉，閒置優先權', 'items': it6})
-        except Exception: pass
         try:                                                                    # V0.7.42.009 ▶ YouTube 上傳
             st7 = self._yt_state(); q7 = self._yt_q(); it7 = []; cur7 = st7.get('cur')
             if self.cfg('yt.on'):
@@ -762,8 +746,6 @@ class MainWindow:
                     except Exception as ex: st['skip'].append(f'#{sid:05d} {ex}'); st['done'] = i + 1; continue
                     files = [f for f in files if not any(str(f.resolve()).lower().startswith(x) for x in er)]   # 剪輯成品永遠不動
                     if not files: st['skip'].append(f'#{sid:05d} 沒有 MP4 可以轉出'); st['done'] = i + 1; continue
-                    try: self._hl_yield(sid)                                    # TK_V0.8.34.010 精選正在解這場：先停
-                    except Exception: pass
                     st['cur'] = f'#{sid:05d} {name}：搬到 {OUT}'; moved = 0; mb = 0; rows = []
                     for f in files:
                         try:

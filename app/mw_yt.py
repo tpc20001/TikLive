@@ -1212,16 +1212,7 @@ class MainWindow:
         V0.8.21 不擋上傳了（上傳不刪東西，跟精選同時跑比較快）；只擋「移到暫放」：精選沒做完的場次不會被移走.
         （20 張截圖、禮物片段在「移到暫放」那一步一定先做.）回傳 (可以傳?, 還在等什麼)."""
         sid = int(sid)
-        if self.cfg('hl.pause') or not self.cfg('hl.on'): return True, '精選關著：不等'
-        try:
-            if sid in self._g_sids(): return True, ''                           # TK_V1.0.92 G 級不做精選，不用等
-        except Exception: pass
-        x = self._hl_idx().get(sid)
-        if not x: return False, '等精選分析'
-        if len(x) > 2 and x[2]: return True, ''                                # 解不出畫面（壞檔）：不用等
-        if not x[1]: return False, '等精選分析畫面'
-        if self._exp_mode('hl_2s') == 'A' and not (len(x) > 4 and x[4]): return False, '等精選每 2 秒一張'
-        return True, ''
+        return True, ''                                                         # V1.5.98 舊的「精選」拿掉了，不用等它
 
     def _yt_ready_sids(self, include_restored):
         """每個 MP4 都已經在 YouTube 處理好的場次（可以移到暫放）. V0.8.20 自動那邊不算你「放回原位」過的場次."""
