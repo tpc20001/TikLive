@@ -2040,13 +2040,13 @@ class MainWindow:
                 class IOC(ctypes.Structure): _fields_ = [(n, ctypes.c_ulonglong) for n in ('ro', 'wo', 'oo', 'rb', 'wb', 'ob')]
                 class PMC(ctypes.Structure): _fields_ = [('cb', ctypes.c_ulong), ('pf', ctypes.c_ulong)] + [(n, ctypes.c_size_t) for n in ('pws', 'ws', 'qppp', 'qpp', 'qpnp', 'qnp', 'pfu', 'ppfu')]
                 k.OpenProcess.restype = ctypes.c_void_p
-                cpu = 0; io = 0; ws = 0; pids = self._hlp_pids()
+                cpu = 0; io = 0; ws = 0; pids = self._hlp_pids(); CP = {}
                 for pid in pids:
                     h = k.OpenProcess(0x1000 | 0x0010, False, pid)
                     if not h: continue
                     try:
                         a, b, c_, u_ = (ctypes.c_ulonglong() for _ in range(4))
-                        if k.GetProcessTimes(ctypes.c_void_p(h), ctypes.byref(a), ctypes.byref(b), ctypes.byref(c_), ctypes.byref(u_)): cpu += c_.value + u_.value
+                        if k.GetProcessTimes(ctypes.c_void_p(h), ctypes.byref(a), ctypes.byref(b), ctypes.byref(c_), ctypes.byref(u_)): cpu += c_.value + u_.value; CP[pid] = c_.value + u_.value
                         o = IOC()
                         if k.GetProcessIoCounters(ctypes.c_void_p(h), ctypes.byref(o)): io += o.rb + o.wb
                         m = PMC(); m.cb = ctypes.sizeof(PMC)
@@ -2054,9 +2054,11 @@ class MainWindow:
                     finally: k.CloseHandle(ctypes.c_void_p(h))
                 if U.get('t'):
                     dt = max(0.5, now - float(U['t'])); ncpu = os.cpu_count() or 1
-                    d['cpu'] = round(max(0.0, (cpu - float(U.get('cpu0') or cpu)) / 1e7 / dt / ncpu * 100), 1)
+                    O = U.get('cp')                                               # V1.5.83 一個一個程式算：以前是全部加起來相減，有一個子程式結束，總數變小就算成 0（調度畫面寫 TikLive 只用 1%）
+                    dc = sum(max(0, v - O.get(q, 0)) for q, v in CP.items()) if O is not None else cpu - float(U.get('cpu0') or cpu)
+                    d['cpu'] = round(min(100.0, max(0.0, dc / 1e7 / dt / ncpu * 100)), 1)
                     d['disk'] = round(max(0.0, (io - float(U.get('io0') or io)) / dt / 1e6), 1)
-                U['cpu0'] = cpu; U['io0'] = io
+                U['cpu0'] = cpu; U['io0'] = io; U['cp'] = CP
                 class MS(ctypes.Structure): _fields_ = [('l', ctypes.c_ulong), ('ld', ctypes.c_ulong), ('tp', ctypes.c_ulonglong), ('ap', ctypes.c_ulonglong), ('tf', ctypes.c_ulonglong), ('af', ctypes.c_ulonglong), ('tv', ctypes.c_ulonglong), ('av', ctypes.c_ulonglong), ('ae', ctypes.c_ulonglong)]
                 ms = MS(); ms.l = ctypes.sizeof(MS); k.GlobalMemoryStatusEx(ctypes.byref(ms))
                 d['ram'] = round(ws / max(1, ms.tp) * 100, 1); d['ram_gb'] = round(ws / 1e9, 1)
