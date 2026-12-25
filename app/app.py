@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.78"
+APP_VERSION = "1.5.79"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -18820,6 +18820,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         except Exception: pass
         cap = self._hlp_cap_eff()[0]
         if cap >= 100: return 0.0
+        try: cap = max(5.0, cap * _side_module('sched').part(self, False))       # V1.5.79 聽唱歌也在跑：兩邊分同一份
+        except Exception: pass
         u = self._hlp_usage(); m = max(float(u.get('cpu') or 0), float(u.get('gpu') or 0))
         return max(0.0, m / cap - 1.0)
 

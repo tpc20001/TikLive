@@ -2500,13 +2500,14 @@ class MainWindow:
                 except Exception: pass
                 return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
             x['ai_err'] = str(e_)[:160]; return None
+        _side_module('sched').box(self, p)                                      # V1.5.79 CPU 照調度分的份量，Windows 自己擋
         t0 = time.time(); tq = 0.0; pz = False; hd = ''
         try:
             while p.poll() is None:
                 time.sleep(1)
                 if not hd: self.__dict__['_hlp_ai_on'] = time.time()            # V1.5.42 告訴唱歌的工人：現在在看跳舞；V1.5.68 被調度叫停的時候不算（不然唱歌也在等它，兩邊都不動）
                 if time.time() - tq > 5:                                        # 5 秒看一次要不要讓路
-                    tq = time.time()
+                    tq = time.time(); _side_module('sched').box(self)
                     try: cq = 0 if _side_module('sched').ruled(self, 'ComfyRemote') else self._hlp_comfy_q() or 0      # V1.5.70 中央在管：ComfyUI 要不要讓由中央決定
                     except Exception: cq = 0
                     hd = _side_module('sched').job_hold(self, x)                # V1.5.67 🚦 這個功能被叫停

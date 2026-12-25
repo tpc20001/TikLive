@@ -20,7 +20,7 @@ DEF = {'v': 2, 'enabled': False,
        'machines': {m: {'reserve_active': 20, 'reserve_idle': 5, 'idle_after_min': 10} for m in MACH},
        'floor': 5, 'tier_weight': {'3': 4, '2': 2, '1': 1}, 'default_tier': 2,
        'tiers': {'ComfyRemote/*': 3, 'TikLive/*': 2, 'SortCut/*': 1, 'FusionStitch/*': 1},
-       'locked_top': ['TikLive@1060'], 'boost': None, 'boost_default_min': 60, 'holds': {}}
+       'locked_top': ['TikLive@1060'], 'boost': None, 'boost_default_min': 60, 'holds': {}, 'limits': {}}
 
 
 def G(win): return sys.modules[type(real(win)).__module__].__dict__
@@ -170,6 +170,18 @@ def _note(v):
     return s
 
 
+def _lim(v):
+    """V1.5.79 動作自己回報的「速度」（SortCut 搬檔…）：只收數字和單位."""
+    if not isinstance(v, dict): return None
+    s = [x for x in (_n(x, 0, 5000) for x in (v.get('set') if isinstance(v.get('set'), list) else [])[:10]) if x is not None]
+    return {'unit': re.sub(r'[^0-9A-Za-z/%\u4e00-\u9fff]', '', str(v.get('unit') or ''))[:8], 'now': round(_n(v.get('now'), 0, 1e6, 0), 1), 'cap': round(_n(v.get('cap'), 0, 1e6, 0), 1), 'set': sorted({int(x) for x in s})}
+
+
+def _limit(C, app, aid, m):
+    """V1.5.79 使用者設的速度上限（某一台的某個功能）；0＝沒設、不限."""
+    return int(_n((C.get('limits') or {}).get(f'{app}/{aid}@{m}'), 0, 5000, 0))
+
+
 def _sys(d):
     if not isinstance(d, dict): return None
     o = {}
@@ -201,7 +213,7 @@ def ingest(win, d):
         seen.add(i)
         acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
                      'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
-                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600)})
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit'))})
     use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16)
     with S['lk']:
         if (frm, app) not in S['rep'] and len(S['rep']) >= 64: return {'ok': False, 'message': '回報的軟體太多了'}
@@ -213,16 +225,18 @@ def ingest(win, d):
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
         peers = sorted({k[1] for k, v in S['rep'].items() if k[0] == frm and k[1] != app and now - v['t'] < DEAD})
         here = sorted({k[1] for k, v in S['rep'].items() if now - v['t'] < DEAD and any(a['machine'] == frm for a in v['acts'])})      # V1.5.70 有功能在這台上的（含別台派來的：3060 的 ComfyRemote 派給 4080）
-    _cat_note(win, frm, app, ver, acts)
+    _cat_note(win, frm, app, ver, acts); t0_ = S.setdefault('ovt', {}).get((frm, app)) or now; S['ovt'][(frm, app)] = now
     A = calc(win, 3.0 if _busy(win) else 0.0)
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
+    uc = _n(use.get('cpu'), 0, 100); lim_ = A['cpu'].get((frm, app))             # V1.5.79 誰用超過：記下超過了多久（調度 App 變紅、LOG 會寫）
+    if A['on'] and uc is not None and lim_ is not None and lim_ < 100 and uc > lim_ + 8 and now - t0_ < 30: O_ = S.setdefault('over', {}); O_[(frm, app)] = O_.get((frm, app), 0) + (now - t0_)
     DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
-    Mf = A['M'].get(frm) or {}
+    Mf = A['M'].get(frm) or {}; CL = cfg(win)
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -361,11 +375,12 @@ def state(win, can=False):
             rows = []
             for a in la:
                 g = A['act'].get((frm, app, a['id'])) if onl else None
-                rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '',
+                rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
                              'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'rank': g.get('rank', 99) if g else 99})
             out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
+                                                       'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
@@ -393,6 +408,12 @@ def set_cfg(win, d):
         if v:
             if str(k) in H_ or len(H_) < 100: H_[str(k)] = True; n += 1
         else: H_.pop(str(k), None); n += 1
+    for k, v in (d.get('limits') if isinstance(d.get('limits'), dict) else {}).items():     # V1.5.79 速度上限：某一台的某個功能；0＝自動
+        x = _n(v, 0, 5000)
+        if x is None or not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
+        L_ = C.setdefault('limits', {}); x = int(round(x))
+        if x and (str(k) in L_ or len(L_) < 100): L_[str(k)] = x; n += 1
+        elif not x: L_.pop(str(k), None); n += 1
     if not n: return {'ok': False, 'message': '沒有可以改的東西'}
     cfg_save(win); st(win)['calc'] = None
     return {'ok': True}
@@ -801,6 +822,42 @@ def cap(win):
     return max(5, int(v)), f'🚦 調度中心現在給這台的 TikLive {int(v)}%'
 
 
+def part(win, sing):
+    """V1.5.79 幫手：中央給 TikLive 的那一份，聽唱歌（另外一個程式）和其他工作（看動作、AI 看跳舞…）要一起分。
+    以前兩邊各自照整份跑，加起來會超過（使用者 12/25：3060 開了調度 CPU 還是 100%）. 回 0～1；只有一邊在做＝1."""
+    r = resp(win)
+    if not r or central_on(win): return 1.0
+    A = r.get('actions') or {}; a = b = 0.0
+    for i, (k, s) in (st(win).get('mine') or {}).items():
+        if k == 'compute' and s == 'run' and (A.get(i) or {}).get('go', True):
+            v = float((A.get(i) or {}).get('share') or 0)
+            if i == 'sing': a += v
+            else: b += v
+    return 1.0 if a <= 0 or b <= 0 else (a if sing else b) / (a + b)
+
+
+def box(win, p=None):
+    """V1.5.79 幫手的 AI（和它開的解影片程式）放進 Windows 的「CPU 上限」：Windows 自己擋，不會超過這一份. p＝剛開的程式；沒給＝只更新數字. 出錯就算了（照舊用暫停的方式）."""
+    try:
+        w = real(win); c = float(w._hlp_cap_eff()[0]); v = 100 if c >= 100 else max(5, int(c * part(w, False) * 0.92))
+        if os.name != 'nt': return v
+        J = getattr(sys, '_tlm_hcpu', None)
+        if J is None:
+            if p is None or v >= 100: return v
+            k = ctypes.WinDLL('kernel32', use_last_error=True); k.CreateJobObjectW.restype = ctypes.c_void_p; k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+            k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
+            h = k.CreateJobObjectW(None, None)
+            if not h: return v
+            J = sys._tlm_hcpu = {'h': h, 'k': k, 'v': None}
+        if v != J['v']:
+            class CR(ctypes.Structure): _fields_ = [('f', ctypes.c_ulong), ('r', ctypes.c_ulong)]
+            x = CR(5, v * 100) if v < 100 else CR(0, 0)                          # 5＝開啟＋不准超過；15＝CPU 上限
+            if J['k'].SetInformationJobObject(J['h'], 15, ctypes.byref(x), ctypes.sizeof(x)): J['v'] = v
+        if p is not None: J['k'].AssignProcessToJobObject(J['h'], int(p._handle))
+        return v
+    except Exception: return None
+
+
 def peer(win, app):
     """同一台的另一套軟體（例如 SortCut）也接上中央了嗎：接上了就由中央分，不要再用舊的「一人一半」."""
     r = resp(win)
@@ -995,6 +1052,33 @@ def my_sys(win):
     return o
 
 
+def sing_cpu(win):
+    """聽唱歌的工人（tlm_sing，另外一個程式，不是我開的）和它開的程式用了整台幾 % 的 CPU；讀不到＝0. 只在回報那條線用."""
+    if os.name != 'nt': return 0.0
+    try:
+        w = real(win); S = st(w); k = ctypes.windll.kernel32; me_ = w._hlp_pids()
+        class PE(ctypes.Structure): _fields_ = [('dwSize', ctypes.c_ulong), ('cntUsage', ctypes.c_ulong), ('pid', ctypes.c_ulong), ('hp', ctypes.c_size_t), ('mod', ctypes.c_ulong), ('th', ctypes.c_ulong), ('pp', ctypes.c_ulong), ('pc', ctypes.c_long), ('fl', ctypes.c_ulong), ('exe', ctypes.c_wchar * 260)]
+        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p; k.OpenProcess.restype = ctypes.c_void_p
+        h = k.CreateToolhelp32Snapshot(2, 0); e = PE(); e.dwSize = ctypes.sizeof(PE); P = {}
+        try:
+            ok = k.Process32FirstW(ctypes.c_void_p(h), ctypes.byref(e))
+            while ok: P[e.pid] = (e.pp, e.exe.lower()); ok = k.Process32NextW(ctypes.c_void_p(h), ctypes.byref(e))
+        finally: k.CloseHandle(ctypes.c_void_p(h))
+        X = {p for p, (_, n) in P.items() if n.startswith('tlm_sing') and p not in me_}
+        for _ in range(2): X |= {p for p, (pp, _n) in P.items() if pp in X}
+        T = {}
+        for p in X - me_:
+            h = k.OpenProcess(0x1000, False, p)
+            if not h: continue
+            try:
+                a, b, c_, u_ = (ctypes.c_ulonglong() for _ in range(4))
+                if k.GetProcessTimes(ctypes.c_void_p(h), ctypes.byref(a), ctypes.byref(b), ctypes.byref(c_), ctypes.byref(u_)): T[p] = c_.value + u_.value
+            finally: k.CloseHandle(ctypes.c_void_p(h))
+        now = time.time(); t0, O = S.get('sing_c') or (0, {}); S['sing_c'] = (now, T)
+        return 0.0 if now - t0 > 60 else round(max(0.0, sum(v - O[p] for p, v in T.items() if p in O) / 1e7 / max(0.5, now - t0) / (os.cpu_count() or 1) * 100), 1)
+    except Exception: return 0.0
+
+
 def my_report(win):
     w = real(win); main = central_on(w)
     o = {'v': 2, 'from': me(w), 'app': 'TikLive', 'ver': 'V' + str(G(w).get('APP_VERSION') or ''), 'sys': my_sys(w), 'actions': main_actions(w) if main else helper_actions(w),
@@ -1002,7 +1086,10 @@ def my_report(win):
     i = idle_s()
     if i is not None: o['idle_s'] = round(i)
     if not main:
-        try: u = w.__dict__.get('_hlp_u', {}).get('d') or {}; o['use'] = {'cpu': u.get('cpu'), 'gpu': u.get('gpu')}
+        try:
+            try: u = w._hlp_usage() or {}                                       # V1.5.79 每次回報都重算（以前沒人在看的時候是舊的數字）
+            except Exception: u = w.__dict__.get('_hlp_u', {}).get('d') or {}
+            o['use'] = {'cpu': None if u.get('cpu') is None else min(100.0, round(float(u['cpu']) + sing_cpu(w), 1)), 'gpu': u.get('gpu')}      # 連聽唱歌的工人一起算
         except Exception: pass
     else:
         try:
@@ -1103,6 +1190,12 @@ def log_line(win):
             if held: s += f"；現在被叫停：{'、'.join(held)}"
             C_ = cfg(w); hs = sorted(k for k, v in (C_.get('holds') or {}).items() if v); ts = sorted(f'{k}={v}' for k, v in (C_.get('tiers') or {}).items() if '@' in k)      # V1.5.67 每個功能單獨調的
             if hs: s += f"；按了先停的功能：{'、'.join(hs)[:300]}"
+            us_ = [f"{k[1]}@{k[0]} 用 {v['use'].get('cpu', '沒回報')}%／分到 {A['cpu'].get(k, '—')}%" for k, v in sorted(R.items()) if any(a['state'] == 'run' for a in v['acts'])]
+            if us_: s += f"；CPU：{'、'.join(us_)}"
+            ov_ = sorted((S.get('over') or {}).items(), key=lambda x: -x[1])[:6]
+            if ov_: s += f"；開著調度還用超過的時間（開程式到現在）：{'、'.join(f'{k[1]}@{k[0]} {round(v / 60)} 分' for k, v in ov_)}"
+            ls_ = sorted(f'{k}={v}' for k, v in (C_.get('limits') or {}).items())
+            if ls_: s += f"；速度上限：{'、'.join(ls_)[:300]}"
             if ts: s += f"；單獨調過順位的功能：{'、'.join(ts)[:300]}"
         except Exception: pass
     return s
