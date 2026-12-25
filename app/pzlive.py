@@ -27,6 +27,14 @@ def get(win, u):
     x = data(win).get(str(u)); return dict(x) if isinstance(x, dict) else None
 
 
+def last_db(win, u):
+    """以前監控時最後一次開播（場次紀錄；背景執行緒查）."""
+    try:
+        r = win._web_db('SELECT MAX(started_at) FROM sessions WHERE username=? COLLATE NOCASE', (str(u),)); v = r and r[0][0]
+        return round(G(win)['datetime'].fromisoformat(str(v)[:19].replace(' ', 'T')).timestamp()) if v else 0
+    except Exception: return 0
+
+
 def state(r):
     c = str(r.get('code') or '')
     if c == 'OK' or r.get('live') is True: return 'on'
@@ -40,6 +48,7 @@ def note(win, u, r):
     x['nf'] = int(x.get('nf') or 0) + 1 if s == 'gone' else 0
     if s == 'gone' and x['nf'] < 3: s = 'unk'                                   # 連續 3 次都說沒有這個帳號才算
     x.update(s=s, t=now)
+    if not x.get('b'): x['b'] = last_db(win, u)
     if s == 'on': x['lt'] = now
     D[u] = x
     p = _p(win); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(D, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
