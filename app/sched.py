@@ -20,7 +20,7 @@ DEF = {'v': 2, 'enabled': False,
        'machines': {m: {'reserve_active': 20, 'reserve_idle': 5, 'idle_after_min': 10} for m in MACH},
        'floor': 5, 'tier_weight': {'3': 4, '2': 2, '1': 1}, 'default_tier': 2,
        'tiers': {'ComfyRemote/*': 3, 'TikLive/*': 2, 'SortCut/*': 1, 'FusionStitch/*': 1},
-       'locked_top': ['TikLive@1060'], 'boost': None, 'boost_default_min': 60}
+       'locked_top': ['TikLive@1060'], 'boost': None, 'boost_default_min': 60, 'holds': {}}
 
 
 def G(win): return sys.modules[type(real(win)).__module__].__dict__
@@ -215,13 +215,13 @@ def ingest(win, d):
     _cat_note(win, frm, app, ver, acts)
     A = calc(win, 3.0 if _busy(win) else 0.0)
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
-    DA = {'go': True, 'share': 100, 'unload': False}
+    DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
     Mf = A['M'].get(frm) or {}
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: {k: (A['act'].get((frm, app, a['id'])) or DA)[k] for k in ('go', 'share', 'unload')} for a in acts}, 'boost': A['boost'], 'peers': peers}
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) for a in acts}, 'boost': A['boost'], 'peers': peers}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -231,13 +231,19 @@ def _busy(win):
 
 
 # ---------- 怎麼分 ----------
-def _tier(C, app, aid):
+def _tier(C, app, aid, m=None):
+    """這個功能的順位 3 高／2 中／1 低。V1.5.66 每一台的每個功能可以單獨設（「SortCut/dance@3060」），沒單獨設的照整套的."""
     T = C.get('tiers') or {}
-    for k in (f'{app}/{aid}', f'{app}/*'):
+    for k in ((f'{app}/{aid}@{m}',) if m else ()) + (f'{app}/{aid}', f'{app}/*'):
         try:
             if int(T[k]) in (1, 2, 3): return int(T[k])
         except Exception: pass
     return int(_n(C.get('default_tier'), 1, 3, 2))
+
+
+def _held(C, app, aid, m):
+    """V1.5.66 使用者在效能調度按了「先停這個」（某一台的某個功能）."""
+    return bool((C.get('holds') or {}).get(f'{app}/{aid}@{m}'))
 
 
 def calc(win, keep=0.5):
@@ -262,17 +268,24 @@ def calc(win, keep=0.5):
         M[m] = {'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
     L = {}
     for (frm, app), v in live.items():
-        for a in v['acts']:
-            L.setdefault(a['machine'], []).append({'k': (frm, app, a['id']), 'app': app, 'frm': frm, 'a': a, 'tier': _tier(C, app, a['id']), 'lock': f"{app}@{a['machine']}" in (C.get('locked_top') or []),
-                                                   'boost': bool(b and b.get('app') == app and (not b.get('action') or b.get('action') == a['id'])), 'since': (v.get('since') or {}).get(a['id'], ('', now))[1], 'use': v.get('use') or {}})
+        for ix, a in enumerate(v['acts']):
+            lk_ = f"{app}@{a['machine']}" in (C.get('locked_top') or [])
+            L.setdefault(a['machine'], []).append({'k': (frm, app, a['id']), 'app': app, 'frm': frm, 'a': a, 'tier': _tier(C, app, a['id'], a['machine']), 'lock': lk_, 'ix': ix,
+                                                   'hold': (not lk_) and _held(C, app, a['id'], a['machine']),      # V1.5.66 鎖定最高的（1060 的錄影）不能被按停
+                                                   'boost': bool(b and b.get('app') == app and (not b.get('action') or b.get('action') == a['id']) and (not b.get('machine') or b.get('machine') == a['machine'])),
+                                                   'since': (v.get('since') or {}).get(a['id'], ('', now))[1], 'use': v.get('use') or {}})
     ACT = {}; CPU = {}; NXT = {}; Y = S['yield']
     for m in ms:
         X = L.get(m) or []; av = M[m]['avail']; lk = [x for x in X if x['lock']]
         # 這台有鎖定最高的（1060 的 TikLive）：別人能用的＝可分配量，再跟它自己說的「可以給別人多少」取小的
         lcap = min([x['use']['cap'] for x in lk if x['use'].get('cap') is not None] or [100])
         avo = max(fl, min(av, lcap)) if lk else av
-        for x in X: ACT[x['k']] = {'go': True, 'share': 100 if (x['lock'] or x['a']['kind'] != 'compute' or not on) else round(avo), 'unload': False, 'tier': x['tier'], 'lock': x['lock'], 'why': ''}
-        want = [x for x in X if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['lock']]
+        for x in X:
+            ACT[x['k']] = {'go': True, 'share': 100 if (x['lock'] or x['a']['kind'] != 'compute' or not on) else round(avo), 'unload': False, 'tier': x['tier'], 'lock': x['lock'], 'why': '', 'hold': x['hold'], 'boost': x['boost'], 'rank': 99}
+            if on and x['hold']:                                                # V1.5.66 按了「先停這個」：這個功能不做（不管它是用顯示卡還是 CPU），其他照常
+                ACT[x['k']].update(go=False, share=0, why='在效能調度按了「先停」')
+                if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
+        want = [x for x in X if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['lock'] and not x['hold']]
         if on and want:
             rk = lambda x: (1 if x['boost'] else 0, x['tier'])
             ex = sorted([x for x in want if x['a']['exclusive'] or x['boost']], key=lambda x: (-rk(x)[0], -rk(x)[1], x['a']['state'] != 'run', x['since']))
@@ -313,7 +326,7 @@ def calc(win, keep=0.5):
         else: Y.pop(m, None)
         work = {}; lapp = {x['app'] for x in lk}                                 # CPU：這台有工作的各套照順位分
         for x in X:
-            if x['a']['state'] in ('run', 'wait') and x['app'] not in lapp: work[x['app']] = max(work.get(x['app'], 0), x['tier'])
+            if x['a']['state'] in ('run', 'wait') and x['app'] not in lapp and not (on and x['hold']): work[x['app']] = max(work.get(x['app'], 0), x['tier'])
         bapp = b['app'] if (on and b and any(x['boost'] and x['a']['state'] in ('run', 'wait') for x in X)) else None
         for app in {x['app'] for x in X}:
             if not on or app in lapp: CPU[(m, app)] = 100
@@ -321,6 +334,11 @@ def calc(win, keep=0.5):
             else:
                 t = work.get(app) or _tier(C, app, '*')
                 CPU[(m, app)] = max(round(fl), round(avo * w(t) / (w(t) + sum(w(tt) for a2, tt in work.items() if a2 != app))))
+    by = {}                                                                     # V1.5.66 先後（rank）：每一套自己的功能排一排——⚡ 先做的最前面、再照順位高到低、同順位照它自己列的順序；按了先停的排最後
+    for xs in L.values():
+        for x in xs: by.setdefault((x['frm'], x['app']), []).append(x)
+    for xs in by.values():
+        for r_, x in enumerate(sorted(xs, key=lambda x: (1 if x['hold'] else 0, 0 if x['boost'] else 1, -x['tier'], x['ix'])), 1): ACT[x['k']]['rank'] = r_
     c = S['calc'] = {'t': now, 'on': on, 'boost': dict(b) if b else None, 'M': M, 'act': ACT, 'cpu': CPU, 'next': NXT}
     return c
 
@@ -344,7 +362,8 @@ def state(win, can=False):
                 g = A['act'].get((frm, app, a['id'])) if onl else None
                 rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '',
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
-                             'tier': g['tier'] if g else _tier(C, app, a['id']), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or []))})
+                             'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
+                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'rank': g.get('rank', 99) if g else 99})
             out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
@@ -366,7 +385,13 @@ def set_cfg(win, d):
             if x is not None: o[k] = int(round(x)); n += 1
     for k, v in (d.get('tiers') if isinstance(d.get('tiers'), dict) else {}).items():
         x = _n(v, 1, 3)
-        if x is not None and re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/(\*|[0-9A-Za-z_\-]{1,32})', str(k)) and (str(k) in C['tiers'] or len(C['tiers']) < 300): C['tiers'][str(k)] = int(round(x)); n += 1
+        if x is not None and re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/(\*|[0-9A-Za-z_\-]{1,32})(@[0-9A-Za-z_\-]{1,16})?', str(k)) and (str(k) in C['tiers'] or len(C['tiers']) < 300): C['tiers'][str(k)] = int(round(x)); n += 1   # V1.5.66 後面可以加 @哪一台
+    for k, v in (d.get('holds') if isinstance(d.get('holds'), dict) else {}).items():      # V1.5.66 先停／放行：某一台的某個功能
+        if not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
+        H_ = C.setdefault('holds', {})
+        if v:
+            if str(k) in H_ or len(H_) < 100: H_[str(k)] = True; n += 1
+        else: H_.pop(str(k), None); n += 1
     if not n: return {'ok': False, 'message': '沒有可以改的東西'}
     cfg_save(win); st(win)['calc'] = None
     return {'ok': True}
@@ -379,7 +404,7 @@ def set_boost(win, d):
     else:
         app = _id(d.get('app'), 24); mins = _n(d.get('minutes'), 1, 240, _n(C.get('boost_default_min'), 1, 240, 60))
         if not app: return {'ok': False, 'message': '沒有說是哪一套'}
-        C['boost'] = {'app': app, 'action': _id(d.get('action')) or None, 'until': round(time.time() + mins * 60)}
+        C['boost'] = {'app': app, 'action': _id(d.get('action')) or None, 'machine': _id(d.get('machine'), 16) or None, 'until': round(time.time() + mins * 60)}   # V1.5.66 可以只指定某一台的某個功能
     cfg_save(win); st(win)['calc'] = None
     return {'ok': True, 'boost': C['boost']}
 

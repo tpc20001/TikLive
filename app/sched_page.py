@@ -61,13 +61,20 @@ async function api(p,body){const o={credentials:"same-origin",cache:"no-store",h
 function dur(s){s=Math.round(s);if(s<90)return s+" 秒";if(s<5400)return Math.round(s/60)+" 分";return (Math.round(s/360)/10)+" 小時";}
 function lv(v){return v==null?"":v>=95?"r":v>=90?"o":"";}
 function mt(k,v,t){return `<div class="mt ${lv(v)}" title="${E(t||"")}"><i style="width:${v==null?0:Math.max(0,Math.min(100,v))}%"></i><b>${k}</b><span>${v==null?"—":Math.round(v)+"%"}</span></div>`;}
-function tile(a,x){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
-  const sub=!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||"排隊等"):"";
+function tile(a,x,m){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=x.hold&&S.enabled?"⏸":run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
+  const sub=x.hold?(S.enabled?"你按了先停":"先停（調度關著，還沒生效）"):!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||"排隊等"):"";
   const sh=S.enabled&&x.kind==="compute"&&(run||wait)&&!x.lock&&x.share!=null&&x.go?`<em>${x.share}%</em>`:"";
-  return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>
-  <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-tr="${E(a.app)}/${E(x.id)}" data-v="${x.tier}" ${S.can?"":"disabled"} title="順位：點一下換">${TN[x.tier]||"中"}</button>`}</div></div>`;}
-function appB(m,a){const b=S.boost&&S.boost.app===a.app,lock=a.actions.some(x=>x.lock);
-  return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}${a.on&&S.enabled&&a.obey===false?' · <span class="old">還在用舊的方式</span>':""}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x)).join("")}</div></div>`;}
+  return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go&&!x.hold?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""}${x.boost?"⚡":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>
+  <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-ac="${E(a.app)}|${E(x.id)}|${E(m)}" ${S.can?"":"disabled"} title="點一下：調這個功能的順位、先做、先停">${TN[x.tier]||"中"}${S.can?" ▾":""}</button>`}</div></div>`;}
+/* V1.5.66 每個功能單獨調（使用者 12/25）：點功能右下角的「高／中／低」→ 順位、⚡ 先做這個、⏸ 先停／▶ 放行。只改那一台的那個功能 */
+function actPop(app,id,m){const M=S.machines[m]||{},a=(M.apps||[]).find(z=>z.app===app&&z.actions.some(q=>q.id===id)),x=a&&a.actions.find(q=>q.id===id);if(!x)return;const k=E(app+"|"+id+"|"+m);
+  pop(`<h2>${E(m)}・${E(app)}・${E(x.label)}</h2>${S.enabled?"":'<p style="color:#fbbf24">調度現在關著（只看）：這裡設的會先記住，要等右上角打開以後才會生效。</p>'}
+<label>順位：同一台大家都要用的時候，高的先做、分得多</label><div class="row">${[3,2,1].map(v=>`<button class="pill${x.tier===v?" on":""}" data-at="${v}" data-k="${k}">${TN[v]}</button>`).join("")}</div>
+<label>⚡ 先做這個：它有工作的時候，同一台其他背景工作先讓它；時間到自動取消</label><div class="row">${x.boost?`<button class="pill on" data-ab="off" data-k="${k}">取消「先做」</button>`:[[30,"30 分"],[60,"1 小時"],[120,"2 小時"]].map(v=>`<button class="pill" data-ab="${v[0]}" data-k="${k}">${v[1]}</button>`).join("")}</div>
+<label>⏸ 先停這個：這個功能先不做，其他照常；要再做回來按「放行」</label><div class="row">${x.hold?`<button class="pill on" data-ah="0" data-k="${k}">▶ 放行</button>`:`<button class="pill" data-ah="1" data-k="${k}">⏸ 先停</button>`}</div>
+<p>只改 ${E(m)} 這一台的這個功能。1060 的錄影不受影響。</p><button class="pill" data-x="1">關閉</button>`);}
+function appB(m,a){const b=S.boost&&S.boost.app===a.app&&!S.boost.action,lock=a.actions.some(x=>x.lock);
+  return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}${a.on&&S.enabled&&a.obey===false?' · <span class="old">還在用舊的方式</span>':""}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x,m)).join("")}</div></div>`;}
 function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.length?Math.max(...D.map(d=>d.busy)):null,vr=sy.vram;
   const who=!on?"沒有回報":M.active?"有人用":(M.idle_s!=null?"沒人用 "+dur(M.idle_s):"沒人用");
   const A=(M.apps||[]).slice().sort((p,q)=>((p.from!==m)-(q.from!==m))||((ORD.indexOf(p.app)+99)%99-(ORD.indexOf(q.app)+99)%99)||(p.app<q.app?-1:1));
@@ -77,7 +84,7 @@ function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.leng
   ${M.hint?`<div class="none" style="color:#fbbf24">${E(M.hint)}</div>`:""}${A.length?A.map(a=>appB(m,a)).join(""):(M.hint?"":'<div class="none">這台還沒有軟體回報</div>')}</section>`;}
 function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now()/1000+skew)):0;
   $("#st").className="dot "+(live?"ok":"bad");$("#st").textContent=live?(S.enabled?"調度中":"只看，不控制"):"連不到中央";
-  $("#bst").innerHTML=b&&left>0?`⚡ 絕對優先：${E(b.app)}${b.action?"／"+E(b.action):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
+  $("#bst").innerHTML=b&&left>0?`⚡ ${b.action?"先做":"絕對優先"}：${b.machine?E(b.machine)+" 的 ":""}${E(b.app)}${b.action?"／"+E(b.action):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
   const sw=$("#sw");sw.hidden=!S.can;sw.className="pill"+(S.enabled?" on":"");sw.textContent=S.enabled?"調度：開著":"調度：關著（只看）";
   const ms=Object.keys(S.machines).sort((a,b)=>(["1060","3060","4080"].indexOf(a)+9)%9-(["1060","3060","4080"].indexOf(b)+9)%9||(a<b?-1:1));
   $("#grid").innerHTML=ms.map(m=>mach(m,S.machines[m])).join("");
@@ -92,8 +99,13 @@ async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有�
 document.addEventListener("click",async e=>{const t=e.target.closest("button,[data-dk]");if(!t)return;
   if(t.dataset.x){shut();return;}
   if(t.dataset.dk){dk[t.dataset.dk]=!dk[t.dataset.dk];draw();return;}
-  if(t.dataset.tr){const n=+t.dataset.v>1?+t.dataset.v-1:3;await act("api/sched/set",{tiers:{[t.dataset.tr]:n}});return;}
-  if(t.dataset.bx){const b=S.boost;if(t.dataset.bx==="off")await act("api/sched/boost",{off:true});else if(b)await act("api/sched/boost",{app:b.app,action:b.action,minutes:Math.ceil(Math.max(0,b.until-(Date.now()/1000+skew))/60)+30});return;}
+  if(t.dataset.ac){const p=t.dataset.ac.split("|");actPop(p[0],p[1],p[2]);return;}
+  if(t.dataset.at||t.dataset.ab||t.dataset.ah){const p=t.dataset.k.split("|"),key=p[0]+"/"+p[1]+"@"+p[2];let ok=false;
+    if(t.dataset.at)ok=await act("api/sched/set",{tiers:{[key]:+t.dataset.at}});
+    else if(t.dataset.ah)ok=await act("api/sched/set",{holds:{[key]:t.dataset.ah==="1"}});
+    else ok=t.dataset.ab==="off"?await act("api/sched/boost",{off:true}):await act("api/sched/boost",{app:p[0],action:p[1],machine:p[2],minutes:+t.dataset.ab});
+    if(ok)shut();return;}
+  if(t.dataset.bx){const b=S.boost;if(t.dataset.bx==="off")await act("api/sched/boost",{off:true});else if(b)await act("api/sched/boost",{app:b.app,action:b.action,machine:b.machine,minutes:Math.ceil(Math.max(0,b.until-(Date.now()/1000+skew))/60)+30});return;}
   if(t.dataset.rs){const m=t.dataset.rs,c=(S.settings.machines||{})[m]||{reserve_active:20,reserve_idle:5,idle_after_min:10};
     pop(`<h2>${E(m)}：留多少給我</h2><p>留下來的不會被背景工作用掉。沒人用的時候可以少留，但要夠遠端連回來。</p><div class="row"><label>有人用時留 %<input id="r1" type="number" min="0" max="90" value="${c.reserve_active}"></label><label>沒人用時留 %<input id="r2" type="number" min="0" max="90" value="${c.reserve_idle}"></label></div><label>鍵盤滑鼠幾分鐘沒動，算沒人用<input id="r3" type="number" min="1" max="240" value="${c.idle_after_min}"></label><p>連不到中央時的保底：這台上的軟體加起來最多用 ${100-c.reserve_active}%（＝100 − 有人用時留的），同一台有幾套就平分。</p><div class="row"><button class="pill on" data-sv="${E(m)}">儲存</button><button class="pill" data-x="1">取消</button></div>`);return;}
   if(t.dataset.sv){const ok=await act("api/sched/set",{machines:{[t.dataset.sv]:{reserve_active:+$("#r1").value,reserve_idle:+$("#r2").value,idle_after_min:+$("#r3").value}}});if(ok)shut();return;}
