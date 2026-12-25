@@ -974,6 +974,8 @@ def route(win, sock, method, rest, q, body):
     if name == 'host/noai' and method == 'GET': J({'ok': True, 'L': sorted((win._noai() & win._notalk()) - win._sg2_users())}); return True   # V1.5.16 不用 AI 判斷的主播（只讀）
     if name == 'host/sum' and method == 'GET':                           # TK_V1.0.90 主播小視窗統計（只讀）
         u_ = str(q.get('u', '') or ''); _bg(win, sock, lambda: win._host_sum(u_)); return True
+    if name == 'host/mergepv' and method == 'GET':                       # V1.5.75 🔗 合併改過帳號的主播：可以選誰、會動到什麼（只讀）
+        hm_ = _G(win)['_side_module']('hostmerge'); u_, t_ = str(q.get('u', '') or ''), str(q.get('to', '') or ''); _bg(win, sock, lambda: hm_.preview(win, u_, t_) if t_ else hm_.pick(win, u_)); return True
     if name == 'mig' and method == 'GET': _bg(win, sock, win._mig_info); return True   # V1.2.14 LOG：在畫面執行緒卡 8 秒 → 背景
     if name == 'merge' and method == 'GET': J(win._web_merge_status()); return True
     if name == 'capsim' and method == 'GET': _bg(win, sock, lambda: win._capsim_data()); return True   # V1.1.42 容量預測（只讀）
@@ -1380,6 +1382,8 @@ def route(win, sock, method, rest, q, body):
     if name == 'hostprof/man': J(win._pf_man(str(d.get('u') or ''), str(d.get('c') or ''), str(d.get('v') or ''))); return True
     if name == 'hostprof/now': J(win._pf_now(str(d.get('u') or ''))); return True
     if name == 'jh/aiflags': J(win._jh_aiflags(d.get('u'), None if d.get('dance') is None else bool(d.get('dance')), None if d.get('talk') is None else bool(d.get('talk')), None if d.get('sing') is None else bool(d.get('sing')))); return True   # V1.5.17 精彩長按：跳舞／有趣的話（要密碼）
+    if name == 'host/merge':                                              # V1.5.75 🔗 封存的舊帳號合併到新帳號／拆回來（要密碼）
+        hm_ = _G(win)['_side_module']('hostmerge'); _bg(win, sock, lambda: hm_.undo(win, str(d.get('undo'))) if d.get('undo') else hm_.run(win, d.get('u'), d.get('to'))); return True
     if name == 'host/noai': J(win._host_noai(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.5.15 🤖 不用 AI 判斷（要密碼）
     if name == 'host/nochat': J(win._host_nochat(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True   # V1.3.01 🔇 不收集資料（要密碼）
     if name == 'host/pause': J(win._host_pause(d.get('u'), bool(d.get('on')), src=str(d.get('src') or '網頁')[:20])); return True     # V1.1.45 ⏸ 暫停監控並封存／恢復（要密碼）                  # V1.1.42 容量預測套用（要密碼）
