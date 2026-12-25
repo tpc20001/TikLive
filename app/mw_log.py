@@ -1519,6 +1519,8 @@ try { NLConnect | Out-Null; Unset
                     if m_: dl_f += int(m_.group(1)); dl_g += float(m_.group(2))
                 try: hd_, ho_ = self._dkf_hold(); kp_ = self.__dict__.get('_dkf_keep') or (0, 0, 0); hn_ = f'；現在等著刪 {kp_[2]} 個（{sum(hd_.values()) / 1e9:.0f} GB' + (f'，最舊放了 {(time.time() - ho_) / 86400:.1f} 天' if ho_ else '') + f'）、版權被擋故意留著 {kp_[0]} 個（{kp_[1] / 1e9:.0f} GB）'   # V1.5.61
                 except Exception: hn_ = ''
+                try: o += [x_ for x_ in [_side_module('oldrun').line(self)] if x_]     # V1.5.93 📦 舊 YouTube 帳號做到哪（只有數字）
+                except Exception: pass
                 try: o.append(_side_module('keeplist').line(self))               # V1.5.64 🧾 還在硬碟的原檔（只有數字）
                 except Exception: pass
                 try: o.append(_side_module('keeplist').ytline(self))             # V1.5.65 ▶ YouTube 對帳（只有數字）

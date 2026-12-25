@@ -406,7 +406,22 @@ def pick(win, k):
     for u in win._roster_ids():
         f = F.get(str(u).casefold()) or (0, 0, 0); n = HM._name(win, u)
         L.append({'u': u, 'name': n, 'g': str((GR.get(u) or {}).get('g') or ''), 's': 9 if u == z['u'] else round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '封存' if u in PZ else C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')})
-    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in R[::st][:6]], 'L': L}
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in R[::st][:6]], 'L': L, 'sim': like(win, k) if not z['st'] else []}
+
+
+def like(win, k):
+    """還沒核對的裡面，名字跟這一堆很像的（多一個字、少一個字、換表情）→ [(堆, 名字, 幾部)]，最多 8 個；只是列給使用者勾."""
+    P = plan(win)['P']; z = next((z for z in P if z['k'] == k), None)
+    if not z: return []
+    f = lambda x: ''.join(c for c in norm(x) if not c.isdigit()); a = f(z['name']); out = []
+    if len(a) < 2: return []
+    for y in P:
+        if y['st'] or y['k'] == k: continue
+        b = f(y['name'])
+        if len(b) < 2: continue
+        s, l = sorted((a, b), key=len); r = 1.0 if s in l and len(s) >= (2 if any(ord(c) > 0x2e80 for c in s) else 4) else 2 * sum((Counter(a) & Counter(b)).values()) / (len(a) + len(b))
+        if r >= (.75 if len(s) >= 4 else .85): out.append((r, y['all'], y['k'], y['name']))
+    return [{'k': k_, 'name': n_, 'n': c_} for r_, c_, k_, n_ in sorted(out, reverse=True)[:8]]
 
 
 def who_set(win, d):
@@ -421,11 +436,12 @@ def who_set(win, d):
         x['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
         if not x['name']: return {'ok': False, 'message': '先打名字'}
     with s['lk']:
-        W = _jl(win, WHO, {})
-        if to: W[k] = x
-        else: W.pop(k, None)
+        W = _jl(win, WHO, {}); more = {str(y) for y in (d.get('also') if isinstance(d.get('also'), list) else [])[:8]} & {y['k'] for y in plan(win)['P'] if not y['st']}      # V1.5.93 名字很像、使用者勾了一起的
+        for k_ in {k} | more:
+            if to: W[k_] = dict(x)
+            else: W.pop(k_, None)
         _js(win, WHO, W); s.pop('plan', None)
-    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to]}
+    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
 
 
 def who_all(win):

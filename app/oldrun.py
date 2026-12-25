@@ -101,8 +101,14 @@ def groups(L):
     for r in L:
         if r['w'] and r['h']: T.setdefault(r['to'], []).append(r)
     for A in T.values():
-        g = []; end = 0
-        for r in sorted(A, key=lambda r: (r['w'], r['v'])):
+        g = []; end = 0; A = sorted(A, key=lambda r: (r['w'], r['v'])); K = []
+        for r in A:                                                             # V1.5.93 同一段時間錄了兩份（短的八成以上都被長的蓋住）→ 只留長的
+            p = K[-1] if K else None; ov = min(p['w'] + p['d'], r['w'] + r['d']) - r['w'] if p else 0
+            if p and ov >= .8 * min(p['d'], r['d']):
+                if r['d'] > p['d']: K[-1] = r
+                continue
+            K.append(r)
+        for r in K:
             if g and r['w'] - end < GAP1 and r['w'] - g[0]['w'] < 16 * 3600: g.append(r)
             else: g = [r]
             own[r['v']] = g; end = max(end if g[0] is not r else 0, r['w'] + r['d'])
@@ -200,6 +206,8 @@ def _one(win, x):
     try: wait = [_s0, _s1, _s2, _s3, _s4, _s5][k0](win, x)                        # 回 None＝這一步好了；數字＝等幾秒再看
     except Stop: save(win); return
     except Exception as ex:
+        if '授權過期' in str(ex):                                               # V1.5.93 不算失敗：等重新連結，每 10 分鐘看一次
+            x['msg'] = '舊帳號的 Google 授權過期了：上面按「換一支帳號」重新連結一次，會自己接著做'; x['nt'] = time.time() + 600; d['why'] = x['msg']; save(win); return
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = f'{str(ex)[:150]}'; wait = 60
         if x['bad'] >= 5 or isinstance(ex, Fatal):
             x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + 1
@@ -391,6 +399,31 @@ def _s5(win, x):
     x['rel'] = round(time.time())
 
 
+# ---------- 舊帳號上可以刪的（V1.5.93 只列，不刪） ----------
+def ready_del(win):
+    """使用者 12/26：「要確保 TPC20003 已經有完整的檔案，20001 才可以刪」→ 每一段都要：傳好、YouTube 處理完、沒被版權擋、長度一樣（傳上去的檔就是這裡收的那個）. 回 {ok:[…], no:{原因: 幾部}}."""
+    q = {}; no = {}; ok = []
+    for i in win._yt_q().get('items') or []: q.setdefault(int(i.get('sid') or 0), []).append(i)
+    try: B = {str(k) for k in ((win._yt_blk() or {}).get('v') or {})}
+    except Exception: return {'ok': [], 'no': {'版權狀況讀不到，先都不算': 1}}
+    for x in load(win)['items']:
+        if x.get('st') != 'done' or not x.get('sid'): continue
+        I = q.get(int(x['sid'])) or []; n = len(x['ps'])
+        why = '還沒全部傳好' if len(I) < n or any(i.get('state') != 'ready' or not i.get('vid') for i in I) else '新的那一部被版權擋' if any(str(i['vid']) in B for i in I) else '這裡已經有別的處理' if x.get('gone') else ''
+        if why: no[why] = no.get(why, 0) + n
+        else: ok += [{'v': p['v'], 'u': x['u'], 'nm': x['nm'], 'w': p['w'], 'd': p['d'], 'sid': x['sid']} for p in x['ps']]
+    return {'ok': ok, 'no': no}
+
+
+def line(win):
+    """LOG 用的一行（只有數字）."""
+    d = load(win); I = d['items']
+    if not I and not d.get('auto'): return ''
+    n = lambda f: sum(1 for x in I if f(x)); C = [0] * 6
+    for x in runs(win): C[min(5, int(x['k']))] += 1
+    return f"📦 舊 YouTube 帳號：{'自動做' if d.get('auto') else '手動'}；跑完 {n(lambda x: x.get('st') == 'done')} 場（傳好 {n(lambda x: x.get('up') == 'ready')}）、沒成功 {n(lambda x: x.get('st') == 'err')}；進行中：下載 {C[0] + C[1]}、傳到這台 {C[2]}、整理 {C[3]}、等看 {C[4]}、等上傳名額 {C[5]}；今天排上傳 {day_n(win)}／{quota(win)}；緩衝 {buf(win) / 1e12:.2f} TB{'；' + str(d['why'])[:60] if d.get('why') else ''}"
+
+
 # ---------- 給其他程式問 ----------
 def cands(win, done, dk='done'):
     """看動作那條線：舊帳號等著看動作的場次."""
@@ -422,7 +455,7 @@ def info(win):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win))}
 
 
 # ---------- 3060 那一邊 ----------
