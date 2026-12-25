@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.93"
+APP_VERSION = "1.5.94"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -7381,13 +7381,13 @@ class MainWindow(QMainWindow):
 
     def _jh_vec_build(self, sid): return _lz('mw_jh', '_jh_vec_build')(self, sid)
 
-    def _jh_vsearch(self, q, top=40): return _lz('mw_jh', '_jh_vsearch')(self, q, top)
+    def _jh_vsearch(self, q, top=40, lv=4, q2='', us=None, pg=0): return _lz('mw_jh', '_jh_vsearch')(self, q, top, lv, q2, us, pg)
 
     def _jh_vs_rows(self, out, top): return _lz('mw_jh', '_jh_vs_rows')(self, out, top)
 
     def _jh_brain_sim(self, q): return _lz('mw_jh', '_jh_brain_sim')(self, q)
 
-    def _jh_search(self, q): return _lz('mw_jh', '_jh_search')(self, q)
+    def _jh_search(self, q, lv=4, q2='', pg=0): return _lz('mw_jh', '_jh_search')(self, q, lv, q2, pg)
 
     def _jh_del(self, id_): return _lz('mw_jh', '_jh_del')(self, id_)
 

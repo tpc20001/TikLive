@@ -1711,21 +1711,28 @@ class MainWindow:
 
     def _jh_vec_build(self, sid): return _side_module('vecs').build(self, sid)
 
-    def _jh_vsearch(self, q, top):
+    def _jh_vsearch(self, q, top, lv, q2, us, pg):
         """中文字 → 3060 算文字向量 → 比對每場每 10 秒的畫面向量 → 連在一起的接成一段（中間斷 ≤ 20 秒算同一段；隔更久就分成兩段），
         回 [{sid,u,name,a,b,sc}]（開播後秒數，前後各多留 5 秒），最像的在前."""
         import base64, struct as _st, operator
         d = self._jh_vec_dir()
         if not d.is_dir() or not self._hlp_base(): return []
-        far = _side_module('vecs').search(self, q)                              # V1.5.69 全部場次交給 3060 比（1060 不費力）；它還沒收齊 → 下面以前的做法（最近 400 場）
-        if far is not None: return self._jh_vs_rows(far, top)
-        _side_module('vecs').st(self)['searched'] = 0
+        V_ = _side_module('vecs'); s0 = V_.st(self); A_ = set(int(x) for x in V_._ids(d)); W_ = {}      # V1.5.95 使用者 12/26：一次搜 400 場（新的在前），滑到底再加 400 場
+        for i_, u_, t_ in self._web_db('SELECT id, username, started_at FROM sessions', ()) or []:
+            if int(i_) in A_: W_[int(i_)] = (str(t_ or ''), u_)
+        ids = sorted(A_, key=lambda i: (W_.get(i, ('',))[0], i), reverse=True)
+        if us is not None: ids = [i for i in ids if i in W_ and W_[i][1] in us]     # 第二層是主播的名字：只比她的場次
+        s0['total'] = len(ids); pn = 400; s0['more'] = len(ids) > (pg + 1) * pn; s0['upto'] = min(len(ids), (pg + 1) * pn); ids = ids[pg * pn:(pg + 1) * pn]
+        if not ids: return []
+        far = V_.search(self, q, max(80, top), lv, q2, ids)                              # V1.5.69 全部場次交給 3060 比（1060 不費力）；它還沒收齊 → 下面以前的做法（最近 400 場）
+        if far is not None: ok_ = set(ids); return self._jh_vs_rows([r_ for r_ in far if r_[0] in ok_], top)      # 舊版的 3060 不認得「只比這幾場」→ 這裡再篩一次
+        s0['searched'] = 0; s0['oldh'] = 2 if (q2 or lv != 4) else 0; s0['mu'] = s0['sd'] = None
         r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
         if not r.get('ok') or not r.get('v'): return []
         rv = base64.b64decode(r['v']); v = _st.unpack(f'<{len(rv) // 2}e', rv)
         if len(v) != 512: return []
         mul = operator.mul; S = []
-        for jf in sorted((x for x in d.glob('*.json') if x.stem.isdigit()), key=lambda f: -f.stat().st_mtime)[:400]:
+        for jf in [d / f'{i}.json' for i in ids]:
             try:
                 M = json.loads(jf.read_text(encoding='utf-8')); T = M.get('t') or []; raw = (d / (jf.stem + '.bin')).read_bytes()
                 n = min(len(T), len(raw) // 1024)
@@ -1737,11 +1744,12 @@ class MainWindow:
         if not S: return []
         allv = [x for _s, _u, _t, sc in S for x in sc]; mu = sum(allv) / len(allv)
         sd = math.sqrt(sum((x - mu) ** 2 for x in allv) / len(allv)) or 0.01
-        hi = max(0.22, mu + 3 * sd); lo = max(0.2, mu + 2 * sd)                 # 比平常像很多（3 個標準差、至少 0.22）才開始；還算像（2 個標準差）就接著算同一段
+        k_, f_ = {1: (0, -1), 2: (1.8, .18), 3: (2.5, .205), 4: (3, .22), 5: (3.3, .232), 6: (3.6, .245), 7: (3.9, .258), 8: (4.3, .272), 9: (4.7, .286), 10: (5.2, .3)}[lv]; s0['mu'], s0['sd'] = mu, sd; hi = max(f_, mu + k_ * sd); lo = max(f_ - .02, mu + (k_ - 1) * sd)                 # 比平常像很多（3 個標準差、至少 0.22）才開始；還算像（2 個標準差）就接著算同一段
         out = []
         for sid, u, T, sc in S:
             cur = None
             for t, x in zip(T, sc):
+                if cur and lv < 3 and t - cur[0] > 300: out.append((sid, u) + tuple(cur)); cur = None      # 很鬆的時候一段最長 5 分鐘，不然整場黏成一段
                 if cur and x >= lo and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x); continue
                 if x < hi: continue
                 if cur and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x)
@@ -1791,7 +1799,7 @@ class MainWindow:
             if best[0] > -1: out[id_] = best
         return out
 
-    def _jh_search(self, q):
+    def _jh_search(self, q, lv, q2, pg):
         """V1.4.80 🔍 精彩搜尋（第一版：文字）：主播名、歌名、歌手、有趣的話、備註、片段時間裡的字幕. 回所有主播符合的片段（新的在前）."""
         q = str(q or '').strip()
         if not q: return {'ok': True, 'items': []}
@@ -1799,21 +1807,23 @@ class MainWindow:
             try: t = _s2tw(str(t or ''))
             except Exception: t = str(t or '')
             return t.lower()
-        ws = [nz(w) for w in q.split() if w.strip()]
-        I = self._jh_load('items', {}); SN = self._jh_load('seen', {}); C = self.__dict__.setdefault('_jh_subc', {}); out = []
-        try: BS = self._jh_brain_sim(q) if self._jh_brain() else {}                 # V1.4.81 🧠 看畫面找
+        ws = [nz(w) for w in q.split() if w.strip()]; us = None
+        if q2:                                                                  # V1.5.95 第二層：先看是不是主播的名字，不是就當成畫面的描述
+            n2 = nz(q2); us = [u for u, n in dict(getattr(self, 'streamer_names', {}) or {}).items() if n2 in nz(n) or n2.lstrip('@') in str(u).lower()] or None
+        I = self._jh_load('items', {}) if not pg else {}; SN = self._jh_load('seen', {}); C = self.__dict__.setdefault('_jh_subc', {}); out = []      # 往下載入的只要整場畫面那一邊
+        try: BS = self._jh_brain_sim(q) if I and self._jh_brain() else {}                 # V1.4.81 🧠 看畫面找
         except Exception: BS = {}
         if BS:
             sc = sorted(s_ for s_, _t in BS.values()); cut_ = max(0.22, sc[int(len(sc) * 0.9)] if len(sc) >= 10 else 0.25)
             BS = {k: v for k, v in BS.items() if v[0] >= cut_}
-        seen_ids = set()
+        seen_ids = set(); BD = {}
         for id_, (s_, tt) in sorted(BS.items(), key=lambda r: -r[1][0])[:120]:
             x = I.get(id_)
             if not x or x.get('hid') or x.get('del'): continue
             d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = self.streamer_names.get(x.get('u'), x.get('u')); d['hit'] = f'🧠 畫面像（{s_:.2f}）'; d['bsc'] = round(s_, 3)
-            out.append(d); seen_ids.add(id_)
+            out.append(d); seen_ids.add(id_); BD[id_] = d
         for x in I.values():
-            if x.get('hid') or x.get('del') or x['id'] in seen_ids: continue
+            if x.get('hid') or x.get('del'): continue
             nm = self.streamer_names.get(x.get('u'), x.get('u'))
             base = ' '.join(str(v) for v in (nm, x.get('u'), x.get('song'), x.get('art'), x.get('tx'), x.get('lab'), x.get('note'), x.get('name')) if v)
             sid = int(x.get('sid') or 0); hit = ''
@@ -1826,13 +1836,20 @@ class MainWindow:
                 txt = ' '.join(t for a, b, t in C[sid] if b >= t0 - 1 and a <= t1 + 1)
                 if not (txt and all(w in nz(base) + ' ' + txt for w in ws)): continue
                 k = txt.find(ws[0]); hit = txt[max(0, k - 12):k + 24] if k >= 0 else ''
-            d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = nm; d['hit'] = hit
+            if x['id'] in seen_ids: BD[x['id']]['tm'] = 1; BD[x['id']]['hit'] = hit; continue      # 文字、畫面都符合
+            d = dict(x); d.pop('f', None); d['seen'] = x['id'] in SN; d['name'] = nm; d['hit'] = hit; d['tm'] = 1
             out.append(d)
-        out.sort(key=lambda d: (-float(d.get('bsc') or 0), -float(d.get('made') or 0)))
-        try: VS = self._jh_vsearch(q)                                           # V1.5.01 整場畫面搜尋（一段一段）
+        out.sort(key=lambda d: (0 if d.get('tm') else 1, -float(d.get('bsc') or 0), -float(d.get('made') or 0)))
+        if us is not None: out = [d for d in out if d.get('u') in set(us)]
+        elif q2:
+            try: B2 = self._jh_brain_sim(q2) if self._jh_brain() else {}
+            except Exception: B2 = {}
+            sc = sorted(s_ for s_, _t in B2.values()); c2 = sc[int(len(sc) * .8)] if len(sc) >= 10 else .24; n2 = nz(q2)
+            out = [d for d in out if (B2.get(d['id']) or (0,))[0] >= c2 or n2 in nz(' '.join(str(d.get(k) or '') for k in ('song', 'art', 'tx', 'note', 'hit')))]
+        try: VS = self._jh_vsearch(q, _side_module('vecs').TOPN[lv], lv, '' if us is not None else q2, us, pg)                                           # V1.5.01 整場畫面搜尋（一段一段）
         except Exception as ex: VS = []; self._jh_log(f'🔍 整場畫面搜尋出錯：{ex}')
-        V_ = _side_module('vecs'); vi = V_.info(self); nv = V_.st(self).get('searched') or min(400, vi['have'])
-        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain()), 'vs': VS, 'nv': nv, 'vi': vi}
+        V_ = _side_module('vecs'); vi = V_.info(self); nv = V_.st(self).get('upto') or 0
+        return {'ok': True, 'items': out[:400], 'n': len(out), 'brain': len(self._jh_brain()), 'vs': VS, 'nv': nv, 'vi': vi, 'lv': lv, 'q2': q2, 'pg': pg, 'more': bool(V_.st(self).get('more')), 'tot': V_.st(self).get('total') or 0, 'who': [self.streamer_names.get(u, u) for u in (us or [])[:5]], 'vm': {k: V_.st(self).get(k) for k in ('mu', 'sd', 'tot', 'oldh')}}
 
     def _jh_del(self, id_):
         """V1.4.79 使用者 12/15：🗑 刪除＝判斷沒錯、只是不想留. 刪掉片段檔、卡片不顯示；不算 👎、AI 不會因此變嚴；記錄留著（同一段不會再剪一次）."""

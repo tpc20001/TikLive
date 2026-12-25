@@ -128,7 +128,8 @@ def _work(win):
         if not S['left'] and not S['old'] and d.is_dir() and not (d / '_v2.txt').exists(): (d / '_v2.txt').write_text('1')
         if n: win._jh_log(f"🔍 搜尋資料：補了 {n} 場以前看過的，還欠 {S['left']} 場")
         if not close(): sync(win)
-        S['next'] = time.time() + (50 if S['left'] or S.get('push') else 600)
+        if not close() and time.time() >= S.get('ar_t', 0): ar_round(win); S['ar_t'] = time.time() + (60 if S.get('ar_left') else 3600)
+        S['next'] = time.time() + (50 if S['left'] or S.get('push') or S.get('ar_left') else 600)
     except Exception as ex: S['err'] = f'{type(ex).__name__}: {ex}'[:120]; S['next'] = time.time() + 300
     finally:
         try: G_['_io_background'](False)
@@ -191,27 +192,37 @@ def h_put(win, B):
     return {'ok': True, 'n': n}
 
 
-def h_query(win, q, top=80):
+def h_query(win, q, top=80, lv=4, q2='', sids=None):
     """中文字 → 文字向量 → 比全部場次."""
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     x = win._ai_fast_exe(); d = hdir(win)
     if not x or not d.is_dir(): return {'ok': False, 'message': '沒有搜尋資料'}
     r = win._hlp_aitext(q)
     if not r.get('ok') or not r.get('v'): return {'ok': False, 'message': str(r.get('message') or '文字向量算不出來')}
-    env = dict(os.environ, TLM_VEC_ARGS=json.dumps({'d': str(d), 'v': r['v'], 'top': int(top)}))
+    A_ = {'d': str(d), 'v': r['v'], 'top': int(top), 'lv': max(1, min(10, int(lv or 4)))}
+    if q2:
+        r2 = win._hlp_aitext(q2)
+        if not r2.get('ok') or not r2.get('v'): return {'ok': False, 'message': str(r2.get('message') or '文字向量算不出來')}
+        A_['v2'] = r2['v']
+    if isinstance(sids, list): A_['sids'] = [int(x) for x in sids[:6000]]
+    env = dict(os.environ, TLM_VEC_ARGS=json.dumps(A_))
     p = subprocess.run([str(x[0]), 'test', str(Path(__file__).resolve().parent / 'vecq.py')], stdin=subprocess.DEVNULL, capture_output=True, timeout=120, env=env, **G(win)['_no_window_kwargs'](low_priority=True))
     L = [l for l in p.stdout.decode('utf-8', 'replace').splitlines() if l.startswith('{"ok"')]
     return json.loads(L[-1]) if L else {'ok': False, 'message': (p.stderr.decode('utf-8', 'replace')[-160:] or '比對沒有結果')}
 
 
 # ---------- 1060：搜尋 ----------
-def search(win, q, top=80):
+TOPN = {1: 600, 2: 400, 3: 250, 4: 150, **{i: 120 for i in range(5, 11)}}                                   # V1.5.95 越寬鬆列越多
+
+
+def search(win, q, top=80, lv=4, q2='', sids=None):
     """回 [(場次, 主播, 起, 迄, 分數)]；3060 收到的比 1060 有的少一半以上、或問不到 → None（呼叫的人用以前的做法）."""
     S = st(win); S['msg'] = ''; M = S.get('far')
     if not M or len(M) < 0.5 * len(_ids(win._jh_vec_dir())): return None
-    try: r = win._hlp_http('helper/vecq', data={'q': q, 'top': top}, timeout=150)
+    try: r = win._hlp_http('helper/vecq', data={'q': q, 'top': top, 'lv': lv, 'q2': q2, 'sids': sids}, timeout=150)
     except Exception as ex: S['msg'] = win._hlp_err_text(ex); return None
     if not r.get('ok'): S['msg'] = str(r.get('message') or '')[:120]; return None
+    S['mu'], S['sd'], S['tot'] = r.get('mu'), r.get('sd'), r.get('tot'); S['oldh'] = 0 if r.get('lv') else 1
     S['searched'] = int(r.get('n') or 0); d = win._jh_vec_dir(); U = {}
     def u(s):
         if s not in U: U[s] = str(_jl(d / f'{s}.json', {}).get('u') or '')
@@ -230,7 +241,7 @@ def info(win):
 def line(win):
     """LOG 一行（只有數字）."""
     I = info(win); S = st(win)
-    return f"🔍 整場畫面搜尋：AI 看過 {I['ai']} 場、可以搜 {I['have']} 場、還欠 {I['left']} 場、沒有畫面特徵 {I['none']} 場；3060 收到 {I['far']} 場" + ''.join(f'；{t}：{S[k]}' for k, t in (('why', '停著等'), ('far_why', '3060'), ('err', '出錯')) if S.get(k))
+    return f"🔍 整場畫面搜尋：AI 看過 {I['ai']} 場、可以搜 {I['have']} 場、還欠 {I['left']} 場、沒有畫面特徵 {I['none']} 場；3060 收到 {I['far']} 場；預覽圖留底 {S.get('ar_have', 0)} 支、還欠 {S.get('ar_left', 0)}{'（' + S['ar_why'] + '）' if S.get('ar_why') and S.get('ar_left') else ''}" + ''.join(f'；{t}：{S[k]}' for k, t in (('why', '停著等'), ('far_why', '3060'), ('err', '出錯')) if S.get(k))
 
 
 # ---------- 截圖（使用者 12/25：「每一格放那個畫面的截圖，四張」） ----------
@@ -251,6 +262,70 @@ def _dirs(win, sid, nm):
     b = f"{int(sid)}_{hashlib.md5(str(nm).encode('utf-8')).hexdigest()[:10]}_g"; r = win._edit_roots()[0] / '_thumbs'; return [(h, r / f'{b}{h}') for h in (240, 360, 720)]
 
 
+# ---------- V1.5.94 預覽圖留底（使用者 12/26：「搬到 R 槽，要好好限制住，不能硬碟一衝上去導致監控崩潰；我願意等」） ----------
+# C 槽的預覽圖滿 40 GB／兩個月會刪。刪掉以前，每一場每 30 秒挑一張，全部包成「一個檔」放影片庫那顆（一場約 2～3 MB，只寫一次）；目錄（第幾秒、在檔案哪裡）放 C 槽。
+# 寫：一次一場、中間歇 1 秒；電腦忙、那顆硬碟忙 → 這一輪不做。讀：一次一張排隊讀，硬碟忙就等（最多 20 秒，還是忙就先不給圖）。
+ARN = '_預覽圖留底'
+_AR = threading.Lock()
+
+
+def ar_bin(win, k): return Path(win._lib_root()) / ARN / f'{k}.bin'
+def ar_idx(win): return win._jh_d() / 'arch'
+
+
+def ar_pack(win, key, ds):
+    """一支影片的預覽圖（ds＝同一支的幾種大小的資料夾，拿最小的）→ 一個 .bin＋目錄. 回幾張."""
+    p = min(ds, key=lambda x: x[0])[1]; T = sorted(int(e.name[:-4]) for e in os.scandir(p) if e.name.endswith('.jpg') and e.name[:-4].isdigit()); ts = []; o = [0]; B = []; nx = -1
+    for t in T:
+        if t < nx: continue
+        b = (p / f'{t}.jpg').read_bytes()
+        if len(b) < 300: continue
+        ts.append(t); B.append(b); o.append(o[-1] + len(b)); nx = t + 28
+    if not B: return 0
+    f = ar_bin(win, key); f.parent.mkdir(parents=True, exist_ok=True); tp = f.with_suffix('.part'); tp.write_bytes(b''.join(B)); os.replace(tp, f)
+    ar_idx(win).mkdir(parents=True, exist_ok=True); _js(ar_idx(win) / f'{key}.json', {'t': ts, 'o': o}); return len(ts)
+
+
+def ar_round(win, most=150):
+    """一輪：還沒留底的（最舊、最快會被刪的先）. 回做了幾支."""
+    S = st(win); KL = G(win)['_side_module']('keeplist'); D = {}; r = win._edit_roots()[0] / '_thumbs'; now = time.time(); n = 0
+    try: have = {e.name[:-5] for e in os.scandir(ar_idx(win)) if e.name.endswith('.json')}
+    except OSError: have = set()
+    try:
+        for e in os.scandir(r):
+            m = re.fullmatch(r'(\d+_[0-9a-f]{10})_g(240|360|720)', e.name)
+            if m and m.group(1) not in have: D.setdefault(m.group(1), []).append((int(m.group(2)), Path(e.path), e.stat().st_mtime))
+    except OSError: return 0
+    L = sorted((max(x[2] for x in v), k) for k, v in D.items()); L = [k for mt, k in L if now - mt > 3 * 3600]; S['ar_left'] = len(L); S['ar_have'] = len(have)
+    if not L or shutil.disk_usage(str(Path(win._lib_root()))).free < 50e9: return 0
+    for k in L[:most]:
+        w = _busy(win) or KL.gate(win, ar_bin(win, k)); S['ar_why'] = w
+        if w or G(win)['_app_closing'](): break
+        try:
+            if ar_pack(win, k, [(h, p) for h, p, _ in D[k]]): S['ar_have'] += 1
+            else: ar_idx(win).mkdir(parents=True, exist_ok=True); _js(ar_idx(win) / f'{k}.json', {'t': [], 'o': [0]})
+            n += 1; S['ar_left'] -= 1
+        except Exception as ex: S['err'] = f'預覽圖留底：{type(ex).__name__}'; break
+        time.sleep(1)
+    return n
+
+
+def ar_read(win, k, j):
+    o = _jl(ar_idx(win) / f'{k}.json', {}).get('o') or []
+    if not 0 <= j < len(o) - 1: return None
+    f = ar_bin(win, k); dv = (f.drive or '').upper()[:2]; t0 = time.time()
+    with _AR:                                                                   # 一次只讀一張：不會好幾十張一起衝
+        while time.time() - t0 < 20:
+            try: bz = max([float(v) for x, v in ((win.sysmon.data or {}).get('disk_busy') or {}).items() if str(x).upper()[:2] == dv] or [0])
+            except Exception: bz = 0
+            if bz < 80: break
+            time.sleep(0.5)
+        else: return None
+        try:
+            with open(f, 'rb') as h: h.seek(o[j]); return h.read(o[j + 1] - o[j])
+        except OSError: return None
+
+
 def frames(win, sid, a, b, C, n=4):
     """[a, b]（開播後秒數）裡挑 n 張：平均分；段落太短就拿前後 75 秒內的補. 回 ['p第幾支.大小.檔名秒數' 或 's第幾支.第幾張', …]."""
     if sid not in C:
@@ -266,6 +341,8 @@ def frames(win, sid, a, b, C, n=4):
             elif re.fullmatch(r'yt\d+', nm):
                 J = _jl(win._jh_d() / 'shots' / f'{sid}_{nm[2:]}.json', {}); s = float(J.get('s') or 30)
                 L += [(x0 + s * j + s / 2, f's{nm[2:]}.{j}') for j in range(max(0, len(J.get('o') or []) - 1))]
+            if not H and not nm.startswith('yt'):                               # C 槽的刪掉了 → 留底的
+                J = _jl(ar_idx(win) / f"{_dirs(win, sid, nm)[0][1].name[:-5]}.json", {}); L += [(x0 + t - off, f'a{i}.{j}') for j, t in enumerate(J.get('t') or []) if t - off <= x1 - x0 + 15]
         C[sid] = sorted(L)
     L = C[sid]; I = [x for x in L if a <= x[0] <= b]
     if len(I) > n: I = [I[round(i * (len(I) - 1) / (n - 1))] for i in range(n)]
@@ -281,6 +358,10 @@ def shot(win, sid, k):
         if i >= len(S): return None
         p = next(d for h, d in _dirs(win, sid, S[i][0].lstrip('=')) if h == int(m.group(2))) / f'{int(m.group(3))}.jpg'
         return p.read_bytes() if p.exists() else None
+    m = re.fullmatch(r'a(\d{1,3})\.(\d{1,5})', str(k))
+    if m:
+        S = _jl(win._jh_vec_dir() / f'{sid}.json', {}).get('sp') or []; i = int(m.group(1))
+        return ar_read(win, _dirs(win, sid, S[i][0].lstrip('='))[0][1].name[:-5], int(m.group(2))) if i < len(S) else None
     m = re.fullmatch(r's(\d{1,3})\.(\d{1,5})', str(k))
     if not m: return None
     d = win._jh_d() / 'shots'; o = _jl(d / f'{sid}_{int(m.group(1))}.json', {}).get('o') or []; j = int(m.group(2))
