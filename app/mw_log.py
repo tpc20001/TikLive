@@ -1071,6 +1071,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: _side_module('vecs').tick(self)                                    # V1.5.69 🔍 搜尋資料：補以前欠的、傳給 3060
         except Exception: pass
+        try: _side_module('pzlive').tick(self)                                  # V1.5.73 ⏸ 封存的主播有沒有在開播（只看、不錄）
+        except Exception: pass
         try: self._buddy_tick()                                                 # V1.4.05 幫手版跟 ComfyRemote 互相守護（buddy/1）
         except Exception: pass
         try: self._logup_tick()                                                 # V1.2.12 每天凌晨自動上傳 LOG

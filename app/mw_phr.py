@@ -551,14 +551,18 @@ class MainWindow:
         return c
 
     def _rv_default_new(self, uids):
-        """TK_V0.9.35 剛加入清單的新主播預設 E（觀察）；以前標過等級的（刪掉又加回來）照原本的."""
+        """TK_V0.9.35 剛加入清單的新主播預設 E（觀察）；等級還在的照原本的；整位刪掉過又加回來的也放 E."""
         if not uids: return 0
         try:
             gr = self._rv_grades(); n = 0
             with _RV_LOCK:
                 for u in uids:
                     u = str(u or '').lstrip('@').strip()
-                    if u and not (gr.get(u) or {}).get('g'): gr[u] = {'g': 'E', 't': round(time.time()), 'auto': 'new'}; n += 1
+                    if not u: continue
+                    old = [k for k, x in gr.items() if str(k).casefold() == u.casefold() and isinstance(x, dict)]
+                    if any(gr[k].get('g') and not gr[k].get('done') for k in old): continue
+                    for k in old: gr.pop(k, None)                                # V1.5.73 使用者 12/25：刪掉過又加回來的（留著「處置過」的記號）以前會掉到「未分類」→ 一樣放 E
+                    gr[u] = {'g': 'E', 't': round(time.time()), 'auto': 'new'}; n += 1
             if n: self._rv_save()
             return n
         except Exception: return 0
@@ -630,7 +634,7 @@ class MainWindow:
             except Exception: lt_ = 0
             rows.append({'u': u, 'name': self.streamer_names.get(u, u), 'g': x.get('g', ''), 'n': n, 'last': last[:16].replace('T', ' '), 'lt': lt_, 'mp4': by.get(u.lower(), 0),
                          'live': self.engine_status.get(u) == 'LIVE', 'mon': u.lower() in rl, 'hl': hlc.get(u.lower()), 'no': NO_.get(u, 0), 'pin': u in PIN_})
-            if u in PZ_: rows[-1]['pz'] = 1; rows[-1]['pt'] = PZ_[u]              # V1.1.62 封存中：審核頁收到最下面「封存」那一欄
+            if u in PZ_: rows[-1]['pz'] = 1; rows[-1]['pt'] = PZ_[u]; rows[-1]['pzl'] = _side_module('pzlive').get(self, u)     # V1.1.62 封存中：審核頁收到最下面「封存」那一欄
             if u in NC_: rows[-1]['nc'] = 1                                       # V1.3.01 🔇 不收集資料（紫框）
             try:                                                                # V1.3.24 主播清單的搜尋也找得到主播資料（巨蟹座、台中…）
                 pf_ = self._pf_quick(u)

@@ -622,7 +622,7 @@ class MainWindow:
                            'g': str((gr_.get(u) or {}).get('g') or '')})                 # TK_V0.9.34 S／A／E／F（跟審核同一份）
         PZ = self._paused()
         for r in roster:
-            if r['u'] in PZ: r['paused'] = 1; r['pt'] = PZ[r['u']]                 # V1.1.45
+            if r['u'] in PZ: r['paused'] = 1; r['pt'] = PZ[r['u']]; r['pzl'] = _side_module('pzlive').get(self, r['u'])     # V1.1.45
         NC = self._nc()
         for r in roster:
             if r['u'] in NC: r['nc'] = 1                                         # V1.3.01 🔇 不收集資料
