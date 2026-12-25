@@ -1977,7 +1977,7 @@ class MainWindow:
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         if PZ_:
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': 'Z', 'live': False, 'q': 0, 'run': False, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u in PZ_ if u in G]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': 'Z', 'rg': G.get(u, ''), 'live': False, 'q': 0, 'run': False, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u in PZ_ if u in G]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             if rows: groups.append({'g': 'Z', 'rows': rows})
         try:                                                                    # V1.5.03 📦 Others：主播刪了、YouTube 還在的（AI 看過才會有片段）
