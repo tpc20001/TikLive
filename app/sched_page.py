@@ -98,7 +98,7 @@ function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now
   const ON={};for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.on)ON[a.app]=Math.max(ON[a.app]||0,a.ui||0,1);
   $("#roll").innerHTML="接上中央："+ORD.map(a=>`<b class="${ON[a]?"y":"n"}">${a} ${ON[a]?(ON[a]>=3?"✔":"✔（舊畫面還在）"):"✖"}</b>`).join("　");
   $("#ft").textContent="中央在 "+S.me+" 的 TikLive V"+S.ver;}
-async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){if(RO)j.can=false;S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}
+async function load(){if(busy||document.hidden)return;busy=true;try{const j=await api("api/sched/state");if(j&&j.ok){if(window._v0&&j.ver&&j.ver!==window._v0&&!document.querySelector("#pop.on,#login.on")){location.reload();return;}window._v0=window._v0||j.ver;if(RO)j.can=false;S=j;live=true;skew=j.t-Date.now()/1000;$("#login").classList.remove("on");}else{live=false;}}catch(e){live=false;}busy=false;draw();if(!S&&!live){$("#st").className="dot bad";$("#st").textContent="連不到中央";}
   if(BADK){$("#st").className="dot bad";$("#st").textContent="金鑰換過了：請回原本的軟體，再按一次 🚦";}}
 function pop(html){const p=$("#pop");p.innerHTML=`<div class="box">${html}</div>`;p.classList.add("on");}
 function shut(){$("#pop").classList.remove("on");$("#pop").innerHTML="";load();}
