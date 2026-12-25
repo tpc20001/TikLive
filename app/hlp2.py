@@ -324,7 +324,12 @@ def _yt_bad(h, sid, u):
     m = re.search(r'沒下載成功（(.+?)）', str(S.get('last_err') or '')); cat = m.group(1) if m else '其他'; E = S.setdefault('yt_err', {}); E[cat] = E.get(cat, 0) + 1
     if cat == '影片不見了': S['yt_fl'][sid] = time.time() + 6 * 86400       # 影片不見了／變私人：一個星期後才再試
     h._jh_log(f"@{u} #{sid} ▶ 3060 看 YouTube 沒成功：{S.get('last_err') or ''}")
-    if S['yt_bad'] >= 4: S['yt_bad'] = 0; S['yt_fl'].clear(); S['yt_off'] = time.time() + 7200; h._jh_log('▶ 3060 連續 4 場讀不到 YouTube → 休息 2 小時再試')
+    if S['yt_bad'] >= 4:
+        # V1.5.62 休息的時候只把「被擋／網路」那些放回去（休息完再試）；影片不見了的（記到未來）留著。
+        # LOG 12/25：以前整個清掉，4080 休息完第一部又去試同一部已經被下架的；要是剛好連著 4 部都被下架，會休息 2 小時 → 再試同樣 4 部 → 再休息，永遠卡在那裡
+        now_ = time.time(); S['yt_bad'] = 0
+        for k_ in [k_ for k_, v_ in S['yt_fl'].items() if v_ <= now_]: S['yt_fl'].pop(k_, None)
+        S['yt_off'] = now_ + 7200; h._jh_log('▶ 3060 連續 4 場讀不到 YouTube → 休息 2 小時再試')
     return False
 
 

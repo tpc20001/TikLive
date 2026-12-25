@@ -7928,7 +7928,8 @@ const lendE=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt
 const lendB=b=>b==null?"—":b>=1e12?(b/1e12).toFixed(2)+" TB":(b/1e9).toFixed(0)+" GB";
 function lendHtml(d,inPage){if(!d)return "";const C=d.cand||[],ok=C.filter(x=>x.ok);
   const cands=C.map(x=>`<div class="lendC${x.ok?"":" no"}"><b>${lendE(x.d)}</b><span>${lendE(x.kind)} · 剩 ${lendB(x.free)} · ${x.per_day>1e9?"每天多用 "+lendB(x.per_day):"這幾天幾乎沒變"}${x.busy!=null?" · 平均忙 "+x.busy+"%":""}</span><span>可以借 <b>${lendB(x.lend)}</b>${x.note?" · "+lendE(x.note):""}${x.ok?"":"（不建議）"}</span>${x.using?"<em>借用中</em>":`<button type="button" data-lk="use" data-d="${lendE(x.d)}"${x.lend>0?"":" disabled"}>借 ${lendE(x.d)}</button>`}</div>`).join("");
-  const head=d.using?`🧳 正在借 <b>${lendE(d.using)}</b> 當緩衝`:d.need?`⚠ C 槽空間不夠，需要你決定要不要借空間`:`✔ C 槽空間現在夠用`;
+  const cn=lendE(String(d.cd||"C").slice(0,1));   /* V1.5.62 真正的磁碟代號（以前寫死 C 槽）；幫手版不錄影，不跳這個 */
+  const head=d.using?`🧳 正在借 <b>${lendE(d.using)}</b> 當緩衝`:d.helper?`✔ 這台是幫手版（不錄影），不用借空間`:d.need?`⚠ ${cn} 槽空間不夠，需要你決定要不要借空間`:`✔ ${cn} 槽空間現在夠用`;
   return `<div class="lendH">${head}</div>${(d.why||[]).length?`<ul class="lendW">${d.why.map(w=>`<li>${lendE(w)}</li>`).join("")}</ul>`:""}
 ${d.left_dir?`<div class="lendN">以前借的 ${lendE(d.left_dir)} 裡還有 ${lendB(d.left_b)}，會繼續轉好、慢慢搬回 E</div>`:""}
 ${(d.need||inPage)&&C.length?`<div class="lendN">每顆硬碟可以借多少（保留 15% 或 100 GB，再扣兩週的成長）：</div>${cands}`:""}

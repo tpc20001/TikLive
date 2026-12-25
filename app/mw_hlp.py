@@ -696,14 +696,23 @@ class MainWindow:
         S = self._ovf_st(); pend = S.get('c_b'); q = _merge_queue(); nq = len(list(q.get('waiting') or []))
         hrs = ((c_free - floor) / per_h) if (c_free is not None and per_h > 1e9) else None
         need = c_free is not None and (c_free < floor * 1.5 or (hrs is not None and hrs < 6))
+        Cn = Cd[:1] or 'C'                                                      # V1.5.62 真正的磁碟代號（以前字寫死成「C 槽」；4080 裝在 F 槽，看起來像 C 槽不夠）
+        try: hp_ = bool(self._hlp_role())
+        except Exception: hp_ = False
         why = []
-        if c_free is not None: why.append(f'C 槽（錄影暫存）剩 {c_free / 1e9:.0f} GB，安全值 {floor / 1e9:.0f} GB')
-        if per_h > 1e9: why.append(f'最近 3 小時 C 每小時少 {per_h / 1e9:.1f} GB' + (f'，照這樣約 {hrs:.1f} 小時後低於安全值' if hrs is not None and hrs > 0 else '，已經低於安全值'))
-        if pend: why.append(f'C 上還有 {pend / 1e9:.0f} GB 等著轉檔／搬到 E（轉檔排隊 {nq} 部）')
-        if need: why.append('低於安全值時新的錄影會直接寫到 E（HDD），E 一忙主程式會卡、轉檔也會更慢')
+        if hp_:                                                                 # V1.5.62 幫手版不錄影：這個提醒是給 24 小時錄影那台用的，這裡不跳
+            need = False
+            try: jd_ = (Path(str(self._hlp_jdir())).drive or Cd).upper(); jf_ = shutil.disk_usage(jd_ + '\\').free   # 幫手真正在意的是收檔那一顆
+            except Exception: jd_ = Cd; jf_ = c_free
+            if jf_ is not None: why.append(f'這台是幫手版、不錄影，用不到借用空間。收檔那一顆（{jd_[:1]} 槽）剩 {jf_ / 1e9:.0f} GB：抓 YouTube 要剩 20 GB 以上，收 1060 傳來的影片要剩 50 GB 以上')
+        else:
+            if c_free is not None: why.append(f'{Cn} 槽（錄影暫存）剩 {c_free / 1e9:.0f} GB，安全值 {floor / 1e9:.0f} GB')
+            if per_h > 1e9: why.append(f'最近 3 小時 {Cn} 每小時少 {per_h / 1e9:.1f} GB' + (f'，照這樣約 {hrs:.1f} 小時後低於安全值' if hrs is not None and hrs > 0 else '，已經低於安全值'))
+            if pend: why.append(f'{Cn} 上還有 {pend / 1e9:.0f} GB 等著轉檔／搬到 E（轉檔排隊 {nq} 部）')
+            if need: why.append('低於安全值時新的錄影會直接寫到 E（HDD），E 一忙主程式會卡、轉檔也會更慢')
         sn = float(self.__dict__.get('_lend_snooze', 0) or 0)
         ld = self._ovf_dir(); ldl = ('' if ld is None else str(ld))
-        return {'ok': True, 't': now, 'need': bool(need), 'snoozed': now < sn, 'snooze_until': sn, 'why': why, 'c_free': c_free, 'per_h': per_h, 'hrs': hrs,
+        return {'ok': True, 't': now, 'need': bool(need), 'snoozed': now < sn, 'snooze_until': sn, 'why': why, 'c_free': c_free, 'per_h': per_h, 'hrs': hrs, 'cd': Cn, 'helper': hp_,
                 'cand': cand, 'using': cur, 'left_dir': ldl if not cur else '', 'left_b': S.get('i_b'), 'emg_show': bool(self.cfg('emg.show'))}
 
     def _lend_use(self, d):
@@ -733,7 +742,7 @@ class MainWindow:
                 I_ = self._lend_info(); self._lend_note_t = time.time()
                 if I_['need'] and not I_['snoozed'] and not I_['using']:
                     ok_ = [x['d'] for x in I_['cand'] if x['ok']]
-                    msg = '⚠ C 槽空間不夠：' + '；'.join(I_['why'][:2]) + ('。建議借 ' + '、'.join(ok_) + '（到「緊急處理」或手機／網頁版決定）' if ok_ else '')
+                    msg = f"⚠ {I_.get('cd') or 'C'} 槽空間不夠：" + '；'.join(I_['why'][:2]) + ('。建議借 ' + '、'.join(ok_) + '（到「緊急處理」或手機／網頁版決定）' if ok_ else '')
                     self._ui_call.emit(lambda m=msg: self.statusBar().showMessage(m, 120000))
                     self._wd_log('借用空間：' + msg)
         except Exception: pass
