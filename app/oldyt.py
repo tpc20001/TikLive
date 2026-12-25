@@ -304,7 +304,37 @@ def _back(win):
 
 
 # ---------- V1.5.84 排順序；V1.5.86 一位一位核對（使用者 12/26：「一對一核對，全權讓我做：並入、新增、排除；並入的才開始做」） ----------
-def _k(r): return 'u:' + r['u'] if r['u'] else 'g:' + r['g']
+SPL = 'yt_old_split.json'
+
+
+def _sp(win):
+    """使用者自己拆出去的（V1.6.04）：{影片編號: 哪一位的名字}."""
+    s = S(win)
+    if s.get('sp') is None: s['sp'] = _jl(win, SPL, {}) or {}
+    return s['sp']
+
+
+def _k(r, SP): return 's:' + SP[r['v']] if r['v'] in SP else 'u:' + r['u'] if r['u'] else 'g:' + r['g']
+
+
+def split(win, vs, name):
+    """一堆裡面其實有好幾位（例如名字都有「公主」）→ 使用者勾的那些分成另一位. 只記下來，YouTube 上的影片不動；不自動猜."""
+    s = S(win); name = re.sub(r'\s+', ' ', str(name or '')).strip()[:40]; ok = {r['v'] for r in rows(win)}; V = [str(v) for v in (vs if isinstance(vs, list) else [])[:5000] if str(v) in ok]
+    if not name: return {'ok': False, 'message': '先打這一位的名字'}
+    if not V: return {'ok': False, 'message': '先勾要分出去的影片'}
+    with s['lk']: d = dict(_sp(win)); d.update({v: name for v in V}); _js(win, SPL, d); s['sp'] = d; s.pop('plan', None)
+    return {'ok': True, 'message': f'{len(V)} 部分成「{name}」', 'k': 's:' + name}
+
+
+def unsplit(win, k):
+    """整堆放回原本的地方."""
+    s = S(win); n = k[2:]
+    with s['lk']:
+        d = dict(_sp(win)); V = [v for v, x in d.items() if x == n]
+        if not k.startswith('s:') or not V: return {'ok': False, 'message': '這一堆不是拆出來的'}
+        for v in V: d.pop(v)
+        W = _jl(win, WHO, {}); W.pop(k, None); _js(win, WHO, W); _js(win, SPL, d); s['sp'] = d; s.pop('plan', None)
+    return {'ok': True, 'message': f'{len(V)} 部放回原本那一堆'}
 
 
 def _dup(win, L):
@@ -363,18 +393,19 @@ def plan(win):
     if s.get('plan'): return s['plan']
     c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; W = _jl(win, WHO, {}); NM = dict(getattr(win, 'streamer_names', {}) or {}); L = rows(win); DP = _dup(win, L); HV = _have(win)
     GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; D = {}; no = Counter(); Q = defaultdict(list); H_ = s['hv'] = []
+    SP = _sp(win)
     for r in L:
-        k = _k(r); z = D.get(k)
+        k = _k(r, SP); z = D.get(k); sp = k[0] == 's'
         if z is None:
             w = W.get(k) or {}; st = w.get('to') or ''; to = w.get('u') or '' if st == 'join' else ''
-            z = D[k] = {'k': k, 'u': r['u'], 'name': NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(r['u'] in NM), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st == 'new' else '', 'top': int(k in top)}
+            z = D[k] = {'k': k, 'u': '' if sp else r['u'], 'name': k[2:] if sp else NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(not sp and r['u'] in NM), 'sp': int(sp), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st == 'new' else '', 'top': int(k in top)}
             if st == 'new': z['to'] = to = hid(win, z['tn'])
             z['g'] = str((GR.get(to) or {}).get('g') or ('H' if to.startswith('h_') else '')) if to else ''
         z['all'] += 1
         if r['w']: z['a'] = min(z['a'] or r['w'], r['w']); z['z'] = max(z['z'], r['w'])
         if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
         if r['v'] in DP: no['twice'] += 1; continue
-        u = z['to'] or r['u']
+        u = z['to'] or ('' if sp else r['u'])
         sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] else 0
         if sd: no['have'] += 1; H_.append((r['v'], sd, u, r['w'], r['d'])); continue      # 這邊已經有那一場
         z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
@@ -398,7 +429,7 @@ def queue(win):
 
 
 def order(win, op, k):
-    if not re.match(r'[ug]:.', k): return {'ok': False, 'message': '不認得這一位'}
+    if not re.match(r'[ugs]:.', k): return {'ok': False, 'message': '不認得這一位'}
     s = S(win)
     with s['lk']:
         T = [x for x in _jl(win, PLAN, {}).get('top') or [] if x != k]
@@ -411,7 +442,7 @@ def pick(win, k):
     """核對一位：這一堆長什麼樣子＋可以並入誰（最像的先）."""
     HM = G(win)['_side_module']('hostmerge'); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
     if not z: return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
-    R = sorted((r for r in rows(win) if _k(r) == k), key=lambda r: -(r['w'] or 0)); st = max(1, len(R) // 6); F, C = HM._facts(win); GR = win._rv_grades() or {}; PZ = win._paused() or {}; ES = dict(getattr(win, 'engine_status', {}) or {}); L = []
+    R = sorted((r for r in rows(win) if _k(r, _sp(win)) == k), key=lambda r: -(r['w'] or 0)); st = max(1, len(R) // 6); F, C = HM._facts(win); GR = win._rv_grades() or {}; PZ = win._paused() or {}; ES = dict(getattr(win, 'engine_status', {}) or {}); L = []
     for u in win._roster_ids():
         f = F.get(str(u).casefold()) or (0, 0, 0); n = HM._name(win, u)
         L.append({'u': u, 'name': n, 'g': str((GR.get(u) or {}).get('g') or ''), 's': 9 if u == z['u'] else round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '封存' if u in PZ else C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')})
@@ -493,8 +524,9 @@ def _mt(win):
     except Exception: return 0
 
 
-def some(win, u, g):
-    L = [r for r in rows(win) if (r['u'] == u if u else not r['u'] and r['g'] == g)]; L.sort(key=lambda r: -(r['w'] or 0))
+def some(win, u, g, k='', al=0):
+    k = k or ('u:' + u if u else 'g:' + g); SP = _sp(win); L = [r for r in rows(win) if _k(r, SP) == k]; L.sort(key=lambda r: -(r['w'] or 0))
+    if al: return {'ok': True, 'n': len(L), 'L': [{'v': r['v'], 'f': r['f'] or r['t'], 'd': r['d'], 'w': r['w'], 'h': r['h']} for r in L[:5000]]}
     return {'ok': True, 'n': len(L), 'L': [{k: r[k] for k in ('v', 't', 'f', 'z', 'd', 'p', 'w', 'h', 'x', 'a')} for r in L[:200]]}
 
 
@@ -506,6 +538,8 @@ def do(win, op, d=None):
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
     if op == 'whoall': return who_all(win)
+    if op == 'split': return split(win, (d or {}).get('vs'), (d or {}).get('name'))
+    if op == 'unsplit': return unsplit(win, str((d or {}).get('k') or '')[:200])
     if op == 'run1': return G(win)['_side_module']('oldrun').start(win, str((d or {}).get('v') or ''))
     if op in ('auto1', 'auto0'): return G(win)['_side_module']('oldrun').auto(win, op == 'auto1')
     if op == 'run1stop': return G(win)['_side_module']('oldrun').stop(win)
