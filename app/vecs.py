@@ -266,6 +266,7 @@ def _dirs(win, sid, nm):
 # C 槽的預覽圖滿 40 GB／兩個月會刪。刪掉以前，每一場每 30 秒挑一張，全部包成「一個檔」放影片庫那顆（一場約 2～3 MB，只寫一次）；目錄（第幾秒、在檔案哪裡）放 C 槽。
 # 寫：一次一場、中間歇 1 秒；電腦忙、那顆硬碟忙 → 這一輪不做。讀：一次一張排隊讀，硬碟忙就等（最多 20 秒，還是忙就先不給圖）。
 ARN = '_預覽圖留底'
+T0 = time.time()                                                               # 這個模組載入的時間（剛更新、剛打開）
 _AR = threading.Lock()
 
 
@@ -281,14 +282,31 @@ def ar_pack(win, key, ds):
         b = (p / f'{t}.jpg').read_bytes()
         if len(b) < 300: continue
         ts.append(t); B.append(b); o.append(o[-1] + len(b)); nx = t + 28
+        if len(B) % 20 == 0: time.sleep(.05)                                   # 小檔很多：讀 20 張歇一下
     if not B: return 0
-    f = ar_bin(win, key); f.parent.mkdir(parents=True, exist_ok=True); tp = f.with_suffix('.part'); tp.write_bytes(b''.join(B)); os.replace(tp, f)
+    f = ar_bin(win, key); f.parent.mkdir(parents=True, exist_ok=True); tp = f.with_suffix('.part'); B = b''.join(B)
+    with open(tp, 'wb') as h:
+        for i in range(0, len(B), 1 << 20): h.write(B[i:i + (1 << 20)]); time.sleep(.2)      # 一次 1 MB、中間歇 0.2 秒（最快約 5 MB/s），不讓硬碟衝上去
+    os.replace(tp, f)
     ar_idx(win).mkdir(parents=True, exist_ok=True); _js(ar_idx(win) / f'{key}.json', {'t': ts, 'o': o}); return len(ts)
 
 
-def ar_round(win, most=150):
+def ar_calm(win, k):
+    """V1.5.95 使用者 12/26：「一定要慢，不能貪快把系統搞崩潰」。比平常嚴：兩顆硬碟都要很閒（40% 以下）、CPU 60% 以下；看不到用量就不搬."""
+    KL = G(win)['_side_module']('keeplist'); w = _busy(win) or KL.gate(win, ar_bin(win, k))
+    if w: return w
+    if time.time() - T0 < 600: return '剛更新或剛打開，先等 10 分鐘'
+    d = getattr(getattr(win, 'sysmon', None), 'data', {}) or {}
+    if not d.get('t') or time.time() - float(d.get('t') or 0) > 30: return '看不到硬碟忙不忙，先不搬'
+    if float(d.get('cpu') or 0) >= 60: return f"CPU {float(d['cpu']):.0f}%"
+    D = {str(p.drive).upper()[:2] for p in (ar_bin(win, k), Path(win._edit_roots()[0]))} | {'C:', 'R:'}      # 來源、目的、系統那顆
+    b = max([float(v) for x, v in (d.get('disk_busy') or {}).items() if str(x).upper()[:2] in D] or [0])
+    return f'硬碟忙 {b:.0f}%' if b >= 40 else ''
+
+
+def ar_round(win, most=100):
     """一輪：還沒留底的（最舊、最快會被刪的先）. 回做了幾支."""
-    S = st(win); KL = G(win)['_side_module']('keeplist'); D = {}; r = win._edit_roots()[0] / '_thumbs'; now = time.time(); n = 0
+    S = st(win); D = {}; r = win._edit_roots()[0] / '_thumbs'; now = time.time(); n = 0
     try: have = {e.name[:-5] for e in os.scandir(ar_idx(win)) if e.name.endswith('.json')}
     except OSError: have = set()
     try:
@@ -298,15 +316,19 @@ def ar_round(win, most=150):
     except OSError: return 0
     L = sorted((max(x[2] for x in v), k) for k, v in D.items()); L = [k for mt, k in L if now - mt > 3 * 3600]; S['ar_left'] = len(L); S['ar_have'] = len(have)
     if not L or shutil.disk_usage(str(Path(win._lib_root()))).free < 50e9: return 0
+    if time.time() < S.get('ar_rest', 0): return 0
     for k in L[:most]:
-        w = _busy(win) or KL.gate(win, ar_bin(win, k)); S['ar_why'] = w
+        w = ar_calm(win, k); S['ar_why'] = w
         if w or G(win)['_app_closing'](): break
         try:
+            t1 = time.time()
             if ar_pack(win, k, [(h, p) for h, p, _ in D[k]]): S['ar_have'] += 1
             else: ar_idx(win).mkdir(parents=True, exist_ok=True); _js(ar_idx(win) / f'{k}.json', {'t': [], 'o': [0]})
             n += 1; S['ar_left'] -= 1
         except Exception as ex: S['err'] = f'預覽圖留底：{type(ex).__name__}'; break
-        time.sleep(1)
+        dt = time.time() - t1
+        if dt > 20: S['ar_rest'] = time.time() + 1800; S['ar_why'] = f'硬碟變慢（一支 {dt:.0f} 秒），休息 30 分鐘'; break      # 平常一兩秒；慢成這樣＝硬碟吃力 → 自己停
+        time.sleep(max(3, min(30, dt * 3)))                                    # 做一份、歇三份
     return n
 
 
