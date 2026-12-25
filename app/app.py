@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.98"
+APP_VERSION = "1.5.99"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -22601,6 +22601,26 @@ class _IoThrottle:
         now = time.time()
         with self.lock: L = [(a, b) for a, b in self.win if now - a <= 5]
         return sum(b for _, b in L) / 5.0 if L else 0.0
+
+
+def _calm_move(win, src, dst):
+    """V1.5.99 共用規則 3：搬檔一定要慢. 同一顆硬碟＝改名（不搬資料）；不同硬碟＝照共用速度上限一塊一塊複製，
+    來源／目的／C 槽忙到 85% 或 CPU 90% 就停著等（一次最多等 60 秒，不會永遠卡住），大小對了才刪來源. 程式要關就停、來源留著."""
+    src = Path(src); dst = Path(dst)
+    if src.drive.upper() == dst.drive.upper():
+        try: os.replace(str(src), str(dst)); return
+        except OSError: pass
+    ck = [0.0]; D = {src.drive.upper()[:2], dst.drive.upper()[:2], 'C:'}
+    def busy():
+        d = getattr(getattr(win, 'sysmon', None), 'data', None) or {}
+        if not d.get('t') or time.time() - float(d['t']) > 30: return False
+        return float(d.get('cpu') or 0) >= 90 or max([float(v) for k, v in (d.get('disk_busy') or {}).items() if str(k).upper()[:2] in D] or [0]) >= 85
+    def wait():
+        if time.time() - ck[0] < 2: return
+        t0 = time.time()
+        while busy() and time.time() - t0 < 60 and not _app_closing(): time.sleep(2)
+        ck[0] = time.time()
+    _thr_copy(src, dst, stop=_app_closing, wait=wait); src.unlink()
 
 
 def _thr_copy(src, dst, prog=None, stop=None, wait=None):

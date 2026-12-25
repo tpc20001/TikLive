@@ -754,7 +754,7 @@ try { NLConnect | Out-Null; Unset
             if tgt is None: loop.pub_t = time.time() + 3600; return
             for f in jpg:
                 if loop.dead: return
-                try: shutil.move(str(f), str(tgt / f.name)); time.sleep(0.03)
+                try: _calm_move(self, f, tgt / f.name); time.sleep(0.03)
                 except OSError as e:
                     if not f.exists(): continue
                     self._badp_add(tgt, e); loop.pub_t = time.time() + 30; return  # 下一輪改放新的資料夾

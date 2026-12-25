@@ -2183,7 +2183,7 @@ class MainWindow:
                 except Exception: pass
             stem = meta.get('base') or fin.stem; dst = self._pfx_vdir(meta['u']) / (stem + fin.suffix); k_ = 2
             while dst.exists(): dst = dst.with_name(f'{stem}_{k_}{fin.suffix}'); k_ += 1
-            shutil.move(str(fin), str(dst))
+            _calm_move(self, fin, dst)
             try: fin.with_suffix('.log').unlink()
             except Exception: pass
             iid = None

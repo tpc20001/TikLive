@@ -1279,7 +1279,7 @@ class MainWindow:
                                 if dst.exists(): continue
                                 z = p.stat().st_size
                                 if Path(p.anchor) == Path(rd.anchor): os.replace(str(p), str(dst))
-                                else: shutil.move(str(p), str(dst))
+                                else: _calm_move(self, p, dst)
                                 J['mv'] += 1; J['b'] += z
                             except Exception: J['err'] += 1
                         if str(sid) not in O: O[str(sid)] = {'u': u, 'name': u, 'ls': None, 'sa': None, 'ea': None, 't': round(time.time()), 'rd': 1}

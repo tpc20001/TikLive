@@ -351,7 +351,7 @@ class MainWindow:
             for f in sorted(files):
                 if f.name == 'clips.json' or f.name.endswith('.part.mp4'): continue
                 if loop.dead: return
-                shutil.move(str(f), str(tgt / f.name)); mv += 1; time.sleep(0.05)
+                _calm_move(self, f, tgt / f.name); mv += 1; time.sleep(0.05)
             if old is not None:
                 tj = tgt / 'clips.tmp'; tj.write_text(json.dumps(old, ensure_ascii=False), encoding='utf-8'); os.replace(tj, tgt / 'clips.json')
                 try: (d / 'clips.json').unlink()
@@ -581,7 +581,7 @@ class MainWindow:
                     try: f.unlink()
                     except Exception: pass
                     continue
-                shutil.move(str(f), str(tgt / f.name)); time.sleep(0.05)
+                _calm_move(self, f, tgt / f.name); time.sleep(0.05)
             try: d.rmdir()
             except Exception: pass
             self._wd_log(f'批量剪輯：{d.name} 搬到 {tgt}')
@@ -1358,7 +1358,7 @@ class MainWindow:
                     sz = f.stat().st_size
                     if t2.exists() and f.name != 'project.json' and t2.stat().st_size != sz: t2 = tgt / (f.stem + '_2' + f.suffix)
                     if not (t2.exists() and t2.stat().st_size == sz and f.name != 'project.json'):
-                        part = t2.with_name(t2.name + '.copying'); shutil.copy2(str(f), str(part)); os.replace(str(part), str(t2))     # 複製完整才改名（不會留下半截的影片）
+                        _thr_copy(f, t2, stop=_app_closing)      # V1.5.99 照共用速度上限；複製完整才改名（不會留下半截的影片）
                     f.unlink()                                                    # 正在播放／下載刪不掉：下次再刪（不會再複製一次）
                 except Exception: pass
                 time.sleep(0.05)
