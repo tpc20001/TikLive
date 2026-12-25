@@ -965,6 +965,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'host' and method == 'GET':                               # TK_V1.0.42 主播總覽（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_info(u_)); return True
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
+    if name == 'keeplist' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('keeplist').scan(win)); return True   # V1.5.64 🧾 還留在硬碟的原檔：每一場為什麼還沒刪（只讀）
     if name == 'yt/holdfile' and method == 'GET':
         p_ = win._yt_hold_file(str(q.get('f', '') or ''))
         if p_ is None: win._phone_send(sock, '404 Not Found', 'not found'); return True

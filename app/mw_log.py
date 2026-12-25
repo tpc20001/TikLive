@@ -1515,6 +1515,8 @@ try { NLConnect | Out-Null; Unset
                     if m_: dl_f += int(m_.group(1)); dl_g += float(m_.group(2))
                 try: hd_, ho_ = self._dkf_hold(); kp_ = self.__dict__.get('_dkf_keep') or (0, 0, 0); hn_ = f'；現在等著刪 {kp_[2]} 個（{sum(hd_.values()) / 1e9:.0f} GB' + (f'，最舊放了 {(time.time() - ho_) / 86400:.1f} 天' if ho_ else '') + f'）、版權被擋故意留著 {kp_[0]} 個（{kp_[1] / 1e9:.0f} GB）'   # V1.5.61
                 except Exception: hn_ = ''
+                try: o.append(_side_module('keeplist').line(self))               # V1.5.64 🧾 還在硬碟的原檔（只有數字）
+                except Exception: pass
                 if mv_n or dl_f or hn_: o.append(f'🗑 YouTube 隔離區：移進去 {mv_n} 場（{mv_f} 個 MP4、{mv_g:.1f} GB）' + (f'，還在 C 槽先不移 {mv_c} 場' if mv_c else '') + f'；確認過 YouTube 自動刪原檔 {dl_f:.0f} 個（{dl_g:.1f} GB）' + hn_)
             except Exception: pass
             if F:
