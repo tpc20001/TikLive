@@ -62,7 +62,7 @@ main{padding:10px 10px calc(30px + var(--safe))}
 .mst{display:grid;grid-template-columns:1fr 1fr;gap:2px 6px;margin-top:5px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--sub)}
 .mst span{overflow:hidden;text-overflow:ellipsis}.c.live .mst .t{color:var(--green);font-weight:700}.c.grace .mst .t{color:var(--orange);font-weight:700}
 .c{background:var(--card);border:1px solid var(--line2);border-radius:9px;padding:7px 9px 5px;cursor:pointer}
-.grid.hh .c{position:relative}.grid.hh .c::after{content:"";position:absolute;top:0;right:0;bottom:0;left:62%;border-radius:0 7px 7px 0;background:linear-gradient(105deg,rgba(150,170,255,.16),rgba(150,170,255,.07));clip-path:polygon(26.3% 0,100% 0,100% 100%,0 100%);pointer-events:none}
+.grid.hh .c{position:relative}.grid.hh .c::after{content:"";position:absolute;top:0;right:0;bottom:0;left:62%;border-radius:0 7px 7px 0;background:linear-gradient(105deg,rgba(150,170,255,.16),rgba(150,170,255,.07));clip-path:polygon(26.3% 0,100% 0,100% 100%,0 100%);pointer-events:none}.wsGa{font-style:normal;font-size:18px;color:#ffb020;margin-right:2px}
 .c.pri{border:2px solid var(--red)}.c.stale{border:2px solid var(--purple)}.c.live{border:2px solid var(--green)}.c.grace{border:2px solid var(--orange)}
 .c:active,.hr:active{background:var(--hover)}
 .cb{display:flex;gap:9px;align-items:center}
@@ -1020,6 +1020,7 @@ html[data-mode=light] .gfxb:not(.gxbig):not(.gxhuge) .gxn{color:#e5107a;text-sha
 .sflash{outline:2px solid #3fb6f2;outline-offset:3px;border-radius:8px;transition:outline-color .3s}
 .tlh{display:flex;align-items:center;gap:10px;margin:0 0 8px}.tlh b{font-size:16px}.tlh .back{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--tab,transparent);color:inherit;font-size:20px}
 .tgh{font-weight:800;font-size:14px;margin:14px 2px 6px;color:var(--sub)}
+.wsCard{position:relative}.wsNo{position:absolute;right:8px;top:7px;font-style:normal;font-weight:800;font-size:17px;line-height:1;color:#ffb020;font-variant-numeric:tabular-nums;pointer-events:none}
 .tbgS{padding:12px;border-radius:12px;border:1px solid rgba(63,182,242,.4);background:rgba(63,182,242,.1);font-size:13.5px;cursor:pointer}.tbgS span{float:right;opacity:.75}
 .tool1{padding:10px}
 @media (max-width:520px){.scat button small{display:none}.snote2{display:none}}
@@ -2099,7 +2100,7 @@ function qsLocal(){const R=[];
   if(typeof PAGES!=="undefined"&&document.getElementById("themeBtn"))R.push({ic:"◐",t:"切換深色／淺色",s:"動作 · 只改這個瀏覽器",act:1,d:["a","theme"]});
   if(typeof khpOpen==="function")R.push({ic:"⌨",t:"快速鍵",s:"所有鍵盤快速鍵（也可以按 ?）",d:["k"]});
   if(typeof NAV!=="undefined")for(const g of NAV)for(const it of g[2])R.push({ic:it[2],t:it[1],s:g[0],d:["p",it[0]]});
-  if(typeof TOOLS!=="undefined")for(const g of TOOLS)for(const it of g[1])R.push({ic:it[1],t:it[2],s:it[3]||g[0],d:["t",it[0]]});
+  if(typeof TOOLS!=="undefined")for(const g of TOOLS)for(const it of g[1])R.push({ic:it[1],t:(typeof TNO!=="undefined"&&TNO[it[0]]?TNO[it[0]]+" ":"")+it[2],s:it[3]||g[0],d:["t",it[0]]});
   if(typeof LSET!=="undefined"&&typeof S!=="undefined"){const gs=(cat,k)=>["c",cat,k];window.qsSet=(cat,k)=>{S.scat=cat;S.setQ="";if(location.hash==="#set"&&typeof drawSetCat==="function")drawSetCat();else location.hash="set";   /* TK_V1.0.36 設定也找得到 */
       setTimeout(()=>{const el=document.querySelector(`#sbody [data-k="${CSS.escape(k)}"]`);const row=el&&(el.closest(".si,.pi,.prow")||el);if(row){row.scrollIntoView({block:"center"});row.classList.add("sflash");setTimeout(()=>row.classList.remove("sflash"),1800);}},600);};
     const tx=h=>String(h||"").replace(/<[^>]+>/g,"");for(const c of LSET)for(const sec of c.secs)for(const it of sec.items)R.push({ic:"⚙",t:tx(it.t),s:c.name+(it.h?" · "+tx(it.h):""),set:1,d:gs(c.cat,it.k)});
@@ -2754,7 +2755,10 @@ function drawSetSearch(){const q=(S.setQ||"").trim().toLowerCase(),sb=$("#sbody"
 const TOOLS=[["🧰 小工具",[["kit","🧰","小工具（兩台電腦共用）","幫手電腦、無邊界滑鼠、ComfyRemote、AI 判斷跳舞、幫 3060 更新、YouTube 剪輯工具…每張卡片寫現在狀態和怎麼用"]]],["緊急事件",[["emg","🚨","緊急處理","C／I 槽堆積、轉檔與搬檔進度、速度、模式、顯示卡"]]],["🧪 實驗工作區",[["slab","🎤","唱歌實驗室","選主播、選一場，讓 3060 用好幾種 AI 工作流找出每一首歌：歌曲卡片點開就播、每種結果分開比、估時間、全自動照順序跑"],["exp","🧪","實驗工作區","新想法先放這裡：同一件事的幾種做法並排，A／B 對照自動比較"]]],["資料",[["gift","🎁","送禮者","誰送了多少、送禮排行、每位的紀錄"],["hrank","🏆","主播收禮排行","每位主播收了多少鑽石、裡面誰送最多（送禮者反過來看）"]]],["影片工具",[["fxh","🎬","精彩畫面","所有剪好的片段一頁看（禮物片段、剪輯成品、手機特效剪輯、禮物陣列、GIF…）：點一下就播、往上滑看下一支、⬇ 存到這台"],["vg","▦","檔案總管（影片快速瀏覽 v2）","每幾秒一張圖排滿畫面，選起來初剪；上面分頁也可以直接進"],["tkd","📥","TKDownloader","新增主播頁貼影片網址下載的短影片：篩選、播放、存到手機"],["igd","📸","IGDownloader","新增主播頁貼 IG 網址下載的照片／影片：篩選、看、存到手機"],["feat","⏯","精選／審核 開關","暫停省效能（功能保留），之後在這裡再打開"],["sp","✂","批量剪輯","選主播＋禮物，一次剪很多段"],["org","🗂","整理 MP4","依保存等級／已剪輯過的，一次刪 MP4"],["shp","📸","批量截 20 張","歷史場次先截好 20 張圖（不用等刪 MP4）"],["yt","▶","YouTube 上傳","自動上傳（不公開）、拿到網址後移到暫放"],["pfx","📲","手機錄特效","一支安卓手機接電腦：主播開播自動打開直播間、錄下有禮物特效的手機畫面（scrcpy）"],["gav","🎛","禮物陣列影片","手機特效的禮物排成陣列：5 張預覽挑、一起循環播、每格 ±0.1 秒對齊、選排法輸出 MP4"],["phr","📱","手機錄屏","從外接硬碟限速匯入手機錄的畫面，用聲音自動對上是哪一場，回放可以切換版本"],["cul","🌐","Chrome 上傳限速","看 K 槽忙不忙自動調 Chrome 的上傳速度"],["stt","🎙","語音轉字幕","下播後自動轉；進度、效能上限"]]],
   ["電腦與連線",[["sched","🚦","效能調度（只能看）","三台電腦、每套軟體現在在做什麼、誰在用顯示卡。要調整：按裡面的按鈕開「調度 App」"],["hlp","🤝","幫手電腦（喚醒＋轉字幕＋無邊界滑鼠）","家裡另一台電腦：你按「喚醒」叫醒它、讓它幫忙轉字幕（全速）；兩台共用一組滑鼠鍵盤，Alt＋1 切換"],["res","📊","效能紀錄與背景工作","每分鐘記一筆：CPU、顯示卡、硬碟、記憶體，和精華／轉字幕／精選在跑還是在等、為什麼等；顯示卡夠不夠"],["bg","🖥","後台狀態","現在在跑什麼、排隊什麼，可以取消"],["stat","📈","開播統計","主播什麼時候開播、播多久"],["prof","🧭","主播特性","習慣、PK 比例、你標的等級、錄到幾成 → 建議"],["csv","📤","匯出場次表（Excel）","最近 7／30／90 天或一年的場次，或只匯出某位主播，CSV 直接用 Excel 開"],["dtl","📅","一天的時間軸","今天（或任一天）每位主播幾點播到幾點、錄到哪裡、漏了開頭沒有"],["keep","🧾","還留在硬碟的原檔（為什麼沒刪）","已經傳到 YouTube、原檔卻還在硬碟的場次；被 +1／+2、等級、收藏留住的；10 月、11 月還在的。每一場寫為什麼還沒刪。只列不刪"],["ythold","🗑","YouTube 已上傳-刪除隔離區","傳好 YouTube 的原檔都在這：逐項抽查 YouTube／原檔，沒問題就一次全部刪"],["mig","💽","E → R 搬硬碟","把 E 槽整顆慢慢複製到 R 槽（斷電安全），最後一次切換"],["merge","⧉","合併重複場次","程式重開、斷電切成好幾段的同一場直播，合成一場（影片照時間接著播）"],["gsd","🎛","顯示卡供需","顯示卡每天閒多久、忙多久；字幕每天錄到的量轉不轉得完（要不要換顯示卡看這裡）"],["hp","🩺","一頁健檢","所有要處理／要留意的事一次看，加上記憶體、熱更新、備份、字幕搜尋庫等數字"],["host","👤","主播總覽","選一位主播：開播時段、下次可能開播、等級、禮物、筆記、最近場次"],["dhh","🩺","硬碟健康紀錄","每顆硬碟 30 天的溫度、讀寫錯誤趨勢；錯誤一直變多就該換了"],["hevc","🧪","HEVC 壓縮試算","拿一分鐘影片用顯示卡壓成 H.265，看能省多少空間、畫質比較（只試，不動原檔）"],["act","🕘","自動處理紀錄","程式自己做了什麼：刪除、YouTube、手機錄屏、自動分級、備份、重開"],["sbk","🗂","小檔備份","每天自動備份設定／分級／YouTube 排隊／手機錄屏紀錄，可以下載"],["chv","🆕","版本與更新","這次更新了什麼：可以搜尋、依版本收合，新的標 🆕"],["wkr","📰","每週報告","上週錄了多少、錄到幾成、最精彩的 5 段"],["cg","🚦","連線管控","排隊、被限制時自動放慢"],["conn","🩺","連線狀況","每位主播的連線情形"],["logx","📋","LOG 與問題","錯誤紀錄、異常、自動處理結果"],["rules","📖","規則說明","程式實際怎麼做：等級、刪除、YouTube、回放延遲、控溫…"]]],
   ["主播與畫面",[["cats","🗂","主播分類","分類顏色、資料夾"],["gfx","🎁","送禮動畫","直播畫面上的送禮動畫"]]]];
-function toolName(k){if(k==="host")return "👤 主播總覽";if(k==="gifs")return "🎞 GIF 製作";for(const [,L] of TOOLS)for(const x of L)if(x[0]===k)return x[1]+" "+x[2];return "工具";}
+/* V1.5.71 使用者 12/25：每一格都編號：分類照順序 A、B、C、D…，每一類各自從 01 排（A01、B01、D04），有新增後面的跟著改；緊急處理平常不顯示＝固定 Z01，跳出來時別的號碼不會變 */
+const TNO={},TNG={};{let c=0;for(const [g,L] of TOOLS){const a=g==="緊急事件"?"Z":String.fromCharCode(65+c++);TNG[g]=a;L.forEach((x,i)=>{TNO[x[0]]=a+String(i+1).padStart(2,"0");});}}
+const tno=k=>TNO[k]?`<em class="wsNo">${TNO[k]}</em>`:"";
+function toolName(k){if(TNO[k])for(const [,L] of TOOLS)for(const x of L)if(x[0]===k)return TNO[k]+" "+x[1]+" "+x[2];if(k==="host")return "👤 主播總覽";if(k==="gifs")return "🎞 GIF 製作";for(const [,L] of TOOLS)for(const x of L)if(x[0]===k)return x[1]+" "+x[2];return "工具";}
 /* V0.7.42.026 智慧功能狀態：點一行跳到那一頁 */
 /* TK_V1.0.21 「工具」分頁上的紅點：今天要處理的件數（智慧狀態卡裡 warn／bad 的待辦項目），5 分鐘看一次 */
 const TODO_K=["nvexp","orphm","pup","ytauth","mem","guard","err","dhealth","pfx","dead"];
@@ -2768,7 +2772,7 @@ function smtGo(k){if(k==="today"){location.hash="tool/dtl";return;}if(k==="hlpw"
 if(k==="mem"){S.scat="perf";location.hash="set";return;}if(k==="err"){S.scat="logx";location.hash="set";return;}if(k==="dhealth"){location.hash="tool/dhh";return;}if(k==="chv"){location.hash="tool/chv";return;}if(k==="pup"){if(typeof pupOpen==="function")pupOpen();return;}if(k==="nvexp"||k==="orphm"){window.LVS_KIND_NEXT=k==="nvexp"?"nv":"orph";location.hash="fx";return;}   /* TK_V1.0.09 */
   const H={pfx:"tool/pfx",dead:"tool/cg",nows:"tool/cg",smart:"tool/cg",review:"tool/cg",rescue:"tool/cg",today:"tool/cg",hl:"hl",reel:"hl",yt:"tool/yt",ytauth:"tool/yt",disk:"tool/org",guard:"bg"};if(H[k])location.hash=H[k];}
 function viewTools(){$("#clk").textContent="";
-  V().innerHTML=`<div id="smtT"></div><div class="tbgS" id="tbgS">🖥 後台狀態讀取中…</div>`+TOOLS.filter(([g])=>g!=="緊急事件"||(typeof LEND!=="undefined"&&LEND.d&&LEND.d.emg_show)).map(([g,L])=>`<div class="tgh">${g}</div><div class="wsGrid">${L.map(([k,ic,t,sub])=>`<button class="wsCard" data-tl="${k}"><i>${ic}</i><b>${t}</b><small>${sub}</small></button>`).join("")}</div>`).join("");
+  V().innerHTML=`<div id="smtT"></div><div class="tbgS" id="tbgS">🖥 後台狀態讀取中…</div>`+TOOLS.filter(([g])=>g!=="緊急事件"||(typeof LEND!=="undefined"&&LEND.d&&LEND.d.emg_show)).map(([g,L])=>`<div class="tgh"><em class="wsGa">${TNG[g]}</em> ${g}</div><div class="wsGrid">${L.map(([k,ic,t,sub])=>`<button class="wsCard" data-tl="${k}">${tno(k)}<i>${ic}</i><b>${t}</b><small>${sub}</small></button>`).join("")}</div>`).join("");
   V().onclick=e=>{const b=e.target.closest("[data-tl]");if(b){const k=b.dataset.tl;if(k==="vb")vbOpen();else if(k==="slab")location.href=B+"/api/pc/lab/page";else if(k==="vg")location.hash="fx";else if(k==="sp")spOpen();else if(k==="nv")nvOpen();else if(k==="bg")location.hash="bg";else if(k==="gift")location.hash="gift";else if(k==="hrank")location.hash="hrank";else location.hash="tool/"+k;return;}if(e.target.closest("#tbgS"))location.hash="bg";};
   if(typeof smtLoad==="function")smtLoad($("#smtT"));   /* V0.7.42.026 智慧功能狀態 */
   J("/api/pc/bg/status").then(d=>{const el=$("#tbgS");if(!el||!d||!d.sections)return;let r=0,w=0;for(const s of d.sections)for(const x of s.items||[])x.state==="run"?r++:w++;
@@ -3187,8 +3191,8 @@ async function kgLoad(root){const W=root.querySelector("#kgW");if(!W||!root.isCo
     ${c.capset?`<div class="us">🚦 TikLive 上限 <b data-kgv>${ew(c.cap)}%</b>${c.capnote?" · "+ew(c.capnote):""}<br><small>要調整：工具 → 🚦 效能調度 → 開調度 App</small></div>`:`<div class="us">${ew(c.capnote||"")}</div>`}`}</div>`;
   for(const [k,lab] of R){h+=`<div class="kgR">${lab}</div>`;for(const c of j.cols){const L=c[k]||[];h+=`<div class="kgC${c.off?" off":""}">${L.length?L.map(it).join(""):'<small style="opacity:.5">—</small>'}</div>`;}}
   h+=`</div>${j.jam?`<div class="kgJ">🚦 ${ew(j.jam)}</div>`:""}`;
-  if(W.querySelector("input[data-kgcap]:active"))return;W.innerHTML=h;
-  W.querySelectorAll("[data-kgcap]").forEach(r=>{r.oninput=()=>{const v=r.parentNode.querySelector("[data-kgv]");if(v)v.textContent=r.value+"%";};r.onchange=async()=>{let x=null;try{x=typeof rvPost==="function"?await rvPost("/api/pc/kit/cap",{pc:r.dataset.kgcap,cap:+r.value}):null;}catch(e){}if(typeof toast==="function")toast((x&&x.message)||(x&&x.ok?"改好了":"沒改成"));};});}
+  W.innerHTML=h;
+}
 /* V1.5.52 🚦 效能調度：這裡只能看；能調的只有調度 App（1060 另一個埠） */
 function schedHtml(j){const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);if(!j||!j.ok)return '<div class="hlpBox">讀不到</div>';
   const u=(j.urls||[])[0]||"",V=j.view||[],https=location.protocol==="https:",v=V.find(x=>!https||x.startsWith("https:"))||"";
@@ -4197,7 +4201,7 @@ function hlpSelfOpen(){if(document.getElementById("hlpLive"))return;const o=docu
       ${LT&&LT.sched?(c=>`<div class="hlvCard"><b>🚦 效能調度</b><p>${c.linked?(c.enabled?`連著中央 · 現在最多給 TikLive ${ew(c.cpu_share)}%、留給你 ${ew(c.reserve_now)}%`:"連著中央 · 調度關著（只看，照原本的拉桿跑）"):"還沒連上 1060 的中央（照原本的方式跑）"}${(c.urls||[])[0]?` · <a href="${ew(c.urls[0])}/" target="_blank" rel="noopener" style="color:#93c5fd">開調度 App</a>`:""}</p></div>`)(LT.sched):""}
       <div class="hlvBt"><button data-v="off">改回一般版</button></div>`;
     tm=setTimeout(draw,4000);};
-  o.onchange=async e=>{const sl=e.target.closest("[data-cap],[data-pre]");if(sl){clearTimeout(tm);const r=sl.dataset.cap?await kPost("/api/pc/helper/capset",{cap:+sl.value}):await kPost("/api/pc/helper/want",{pre:+sl.value});toast((r&&r.message)||"");tm=setTimeout(draw,1500);return;}
+  o.onchange=async e=>{const sl=e.target.closest("[data-pre]");if(sl){clearTimeout(tm);const r=await kPost("/api/pc/helper/want",{pre:+sl.value});toast((r&&r.message)||"");tm=setTimeout(draw,1500);return;}
     const c=e.target.closest("[data-w]");if(!c)return;clearTimeout(tm);const r=await kPost("/api/pc/helper/want",{[c.dataset.w]:c.checked});toast((r&&r.message)||"");tm=setTimeout(draw,4000);};   /* V1.4.03 */
   o.onclick=async e=>{const b=e.target.closest("[data-v]");if(!b)return;if(b.dataset.v==="x"){close();return;}
     if(b.dataset.v==="aiinst"){b.disabled=true;const r=await kPost("/api/pc/helper/aiinst",{});toast((r&&r.message)||"");clearTimeout(tm);tm=setTimeout(draw,1500);return;}   /* V1.4.35 🤖 */
