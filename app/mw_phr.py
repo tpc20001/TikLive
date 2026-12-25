@@ -1979,7 +1979,7 @@ class MainWindow:
         try:
             con.execute('PRAGMA busy_timeout=60000'); con.execute('BEGIN IMMEDIATE')
             nick = self.PHR_UNKNOWN_NICK if u == self.PHR_UNKNOWN else (getattr(self, 'streamer_names', {}) or {}).get(u, u)
-            sid = int(con.execute('SELECT COALESCE(MAX(id),?) FROM sessions WHERE id>=?', (self.PHONE_SID_BASE, self.PHONE_SID_BASE)).fetchone()[0]) + 1
+            sid = int(con.execute('SELECT COALESCE(MAX(id),?) FROM sessions WHERE id>=? AND id<9500000', (self.PHONE_SID_BASE, self.PHONE_SID_BASE)).fetchone()[0]) + 1
             iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
             con.execute('INSERT INTO sessions(id,username,streamer_name,room_id,started_at,ended_at,live_start_epoch,time_source,status) VALUES(?,?,?,?,?,?,?,?,?)',
                         (sid, u, nick, 'phone_rec', iso(S0), iso(S0 + dur), S0, 'PHONE_REC', 'ENDED'))

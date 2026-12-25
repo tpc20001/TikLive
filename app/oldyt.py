@@ -445,7 +445,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):
@@ -466,6 +466,9 @@ def do(win, op, d=None):
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
     if op == 'whoall': return who_all(win)
+    if op == 'run1': return G(win)['_side_module']('oldrun').start(win, str((d or {}).get('v') or ''))
+    if op in ('auto1', 'auto0'): return G(win)['_side_module']('oldrun').auto(win, op == 'auto1')
+    if op == 'run1stop': return G(win)['_side_module']('oldrun').stop(win)
     if op in ('top', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])
     if op == 'try1':
         v = str((d or {}).get('v') or ''); return _start(win, '試這一部', lambda: _try(win, v)) if re.fullmatch(r'[\w-]{11}', v) else {'ok': False, 'message': '不認得這一部'}

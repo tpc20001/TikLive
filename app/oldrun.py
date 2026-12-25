@@ -1,0 +1,403 @@
+"""📦▶ 舊 YouTube 帳號：一場從頭跑到尾（V1.5.87，使用者 12/26：「讓我看到 3060 開始跑，AI 都跑完，丟到 1060 待傳，在那位主播底下找得到這一場、看得到分析和截圖」）.
+
+一場的步驟：改不公開 → 3060 從 YouTube 抓最高畫質（放它的 SSD 暫存）→ 傳到 1060 → 建場次、收進影片庫、截 60 張、排字幕 → 3060 看動作、AI 看跳舞 → 排 YouTube 上傳.
+從「建場次」以後都是本來就有的程式（跟手機錄屏匯入同一條、跟平常的場次同一條），這裡只管前半段和「做到哪」。
+「跑一場」＝按一次做一場；「每天自動做」＝照核對好的順序一直做（12/26 01:55「從頭到尾理一遍、今天就開始做」）：
+・3060 手上等著看的不到 3 場才抓下一部（不閒著、也不會堆）；CPU／顯示卡照效能調度。
+・R 槽裡舊帳號的最多 1.2 TB，滿了先不抓；上傳名額 1060 的監控優先，舊帳號用剩下的（以前積欠的還多就先 20 部）。
+舊帳號上的影片不刪。做到一半關掉、更新：打開自己接著做。
+"""
+import json, os, re, sqlite3, sys, threading, time, urllib.request
+from datetime import datetime
+from pathlib import Path
+
+RUN = 'yt_old_run.json'
+SID0 = 9500000                                                                  # 舊帳號的場次編號從這裡開始（畫面寫 Y0001；手機錄屏是 9000000 起、寫 P0001）
+STEP = ['改成不公開', '3060 從 YouTube 下載', '傳到 1060', '建場次、收進影片庫、截 60 張', '3060 看動作、AI 看跳舞', '排進 YouTube 上傳']
+_LK = threading.Lock()
+
+
+def G(win): return sys.modules[type(win).__module__].__dict__
+def O(win): return G(win)['_side_module']('oldyt')
+
+
+def load(win):
+    c = win.__dict__.get('_oldrun_d')
+    if c is None: c = win.__dict__['_oldrun_d'] = O(win)._jl(win, RUN, {}) or {}
+    c.setdefault('items', []); return c
+
+
+def save(win):
+    with _LK: O(win)._js(win, RUN, load(win))
+
+
+BUF = 1.2e12                                                                    # R 槽給舊帳號的緩衝（使用者 12/26）
+FREE = 100e9                                                                    # 影片庫那顆至少要剩這麼多才傳過來
+AHEAD = 3                                                                       # 3060 手上最多幾場等著看動作、AI
+
+
+def cur(win): return next((x for x in load(win)['items'] if x.get('st') == 'run' and int(x['k']) <= 3), None)      # 正在抓、傳、整理的那一部（一次一部）
+def runs(win): return [x for x in load(win)['items'] if x.get('st') == 'run']
+
+
+def quota(win):
+    """今天舊帳號可以放幾部進上傳：總共的（98）－每天新的；以前積欠的還超過 60 部就先 20 部."""
+    try: cap = int((win._yt_w24() or {}).get('cap') or 98); new = float((win._yt_inflow() or {}).get('a7') or 50)
+    except Exception: return 20
+    O_ = olds(win, False); wait = sum(1 for i in win._yt_q().get('items') or [] if i.get('state') == 'wait' and int(i.get('sid') or 0) not in O_)
+    return 20 if wait > 60 else int(max(20, min(60, cap - new - 5)))
+
+
+def day_n(win, k='rel'): return sum(1 for x in load(win)['items'] if time.time() - float(x.get(k) or 0) < 86400)
+def buf(win): return sum(int(x.get('size') or 0) for x in load(win)['items'] if x.get('sid') and x.get('up') != 'ready')
+
+
+def auto(win, on):
+    d = load(win); d['auto'] = int(bool(on)); d['why'] = ''; d['er'] = 0; save(win)
+    if on: kick(win)
+    return {'ok': True, 'message': '開始每天自動做' if on else '停了：手上做到一半的會做完，不再抓新的'}
+
+
+def fill(win):
+    """自動的：該不該再抓一部. 回 ''＝加了一部；不然是現在在等什麼."""
+    d = load(win)
+    if cur(win): return ''
+    n = sum(1 for x in runs(win) if int(x['k']) == 4)
+    if n >= AHEAD: return f'3060 手上還有 {n} 場等著看，看完再抓'
+    b = buf(win)
+    if b >= BUF: return f'R 槽的緩衝滿了（{b / 1e12:.2f} TB），等傳掉再抓'
+    if win._yt_state().get('pause_until', 0) > time.time() + 86400: return 'YouTube 上傳停著，先不抓'
+    r, why = pick(win, first=True)
+    if not r: return why
+    _add(win, r); return ''
+
+
+def olds(win, open_only=True):
+    """舊帳號來的場次 {編號: 那一筆}；open_only＝還沒傳上 YouTube 的（不准照保留天數刪、不准自己排上傳）."""
+    try: return {int(x['sid']): x for x in load(win)['items'] if x.get('sid') and not (open_only and x.get('up') == 'ready')}
+    except Exception: return {}
+
+
+def keep(win):
+    """原檔保留期限用：這些先不要刪（順便記下哪些已經傳好）."""
+    A = olds(win); ch = 0
+    for i in (win._yt_q().get('items') or []) if A else []:
+        x = A.get(int(i.get('sid') or 0))
+        if x is not None and i.get('state') == 'ready' and x.get('st') == 'done': x['up'] = 'ready'; ch = 1; [x.pop(k, None) for k in ('tk', 'parts', 'it', 'jid', 'nt', 'pct')]
+    if ch: save(win); A = olds(win)
+    return A
+
+
+# ---------- 挑一場 ----------
+def alone(L):
+    """旁邊一小時內還有同一位的另一段＝可能是同一場被切開的（之後要合併），先不拿."""
+    T = {}; bad = set()
+    for r in L: T.setdefault(r['to'], []).append(r)
+    for A in T.values():
+        A = sorted((r for r in A if r['w'] and r['h']), key=lambda r: r['w'])
+        for a, b in zip(A, A[1:]):
+            if b['w'] - (a['w'] + a['d']) < 3600: bad |= {a['v'], b['v']}
+    return [r for r in L if r['v'] not in bad]
+
+
+def pick(win, vid='', first=False):
+    """→ (那一部, 不行的原因). 沒指定＝核對過的裡面最短、10 分鐘以上、有時間、沒被切開的；first＝照排好的順序拿第一部."""
+    Q = O(win).queue(win); done = {x['v'] for x in load(win)['items'] if x.get('st') != 'err'}; RO = set(win._roster_ids())
+    if not Q: return None, '先核對主播：至少把一位「並入」，才知道這一場是誰的'
+    if vid:
+        r = next((r for r in Q if r['v'] == vid), None)
+        if not r: return None, '這一部的主播還沒並入（或已經有、重複、傳壞的）'
+        if vid in done: return None, '這一部已經做過了'
+        if r['to'] not in RO: return None, '「新增」的主播還沒做，先選「並入」的'
+        if not r['w'] or not r['h']: return None, '檔名看不出開播時間，先換一部'
+        return r, ''
+    A = [r for r in alone(Q) if r['v'] not in done and r['to'] in RO and r['w'] and r['h'] and r['s'] == 'processed']
+    if first: return (A[0], '') if A else (None, '並入的主播都做完了（被切成好幾段的、檔名沒有時間的先沒做）')
+    B = [r for r in A if r['d'] >= 600] or A
+    return (min(B, key=lambda r: r['d']), '') if B else (None, '並入的主播裡沒有可以跑的（都做過了，或檔名沒有時間）')
+
+
+def start(win, vid=''):
+    if win._hlp_role(): return {'ok': False, 'message': '請在 1060 的網頁上按'}
+    if cur(win): return {'ok': False, 'message': '正在抓一部，等它傳到 1060 再按'}
+    if not win._hlp_base(): return {'ok': False, 'message': '還沒設定 3060 幫手'}
+    r, why = pick(win, vid)
+    if not r: return {'ok': False, 'message': why}
+    _add(win, r); win._wd_log('📦 舊 YouTube 帳號：開始跑一場'); kick(win); return {'ok': True, 'message': '開始跑一場'}
+
+
+def _add(win, r):
+    d = load(win); d['items'] = [x for x in d['items'] if x['v'] != r['v']]
+    d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to'], r['to']), 'w': r['w'], 'd': r['d'], 'z': r['z'], 'f': (r['f'] or r['t'])[:120], 'st': 'run', 'k': 0, 'msg': '開始', 't': round(time.time()), 'tk': {}})
+    save(win)
+
+
+def stop(win):
+    x = cur(win)
+    if not x: return {'ok': False, 'message': '現在沒有在跑'}
+    if int(x['k']) >= 3: return {'ok': False, 'message': '場次已經在建了，後面照平常的排隊做，不用停'}
+    x['st'] = 'err'; x['msg'] = '你停掉了'; save(win)
+    if x.get('jid'):
+        try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': x['jid']}, timeout=10)
+        except Exception: pass
+    return {'ok': True, 'message': '停掉了'}
+
+
+def kick(win):
+    """每分鐘（和按下去的時候）：有還沒跑完的、線沒開 → 開一條. 很輕，畫面執行緒叫也可以."""
+    if win.__dict__.get('_oldrun_on') or win._hlp_role() or not (runs(win) or load(win).get('auto')): return
+    win.__dict__['_oldrun_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldRun', daemon=True).start()
+
+
+def _gone(win): return G(win)['_app_closing']() or getattr(win, '_handoff', False) or G(win)['_side_module']('oldrun').__dict__ is not globals()      # 關程式、換新版（熱更新後這條線還是舊的）→ 收工，下一分鐘用新的接著做
+
+
+def _work(win):
+    try:
+        while not _gone(win):
+            d = load(win); now = time.time()
+            if d.get('auto') and now > float(d.get('nt') or 0):
+                w = fill(win); d['nt'] = now + 60 if w else 0
+                if w != d.get('why'): d['why'] = w; save(win)
+            L = [x for x in runs(win) if now >= float(x.get('nt') or 0)]; x = next((x for x in L if int(x['k']) > 3), None) or next(iter(L), None)      # 等著看的先問一下（很快），再做抓檔那一部
+            if x is None:
+                if not runs(win) and not d.get('auto'): return
+                time.sleep(3); continue
+            _one(win, x)
+            if _gone(win): return
+            time.sleep(0.2)
+    finally: win.__dict__['_oldrun_on'] = False
+
+
+def _one(win, x):
+    k0 = int(x['k']); d = load(win); wait = 0
+    try: wait = [_s0, _s1, _s2, _s3, _s4, _s5][k0](win, x)                        # 回 None＝這一步好了；數字＝等幾秒再看
+    except Stop: save(win); return
+    except Exception as ex:
+        x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = f'{str(ex)[:150]}'; wait = 60
+        if x['bad'] >= 5 or isinstance(ex, Fatal):
+            x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + 1
+            if d['er'] >= 3 and d.get('auto'): d['auto'] = 0; d['why'] = '連續 3 部沒成功，先停下來（看下面的原因）'; win._wd_log('📦 舊 YouTube 帳號：連續 3 部沒成功，自動的先停')
+        else: x['msg'] += f"（第 {x['bad']} 次，1 分鐘後再試）"
+    else:
+        if wait is None:
+            x['tk'][str(k0)] = round(time.time()); x['bad'] = 0; x['k'] = k0 + 1
+            if k0 == 3: d['er'] = 0
+            if x['k'] >= len(STEP): x['st'] = 'done'; x['msg'] = '跑完了，排隊等上傳'; x.pop('it', None); win._wd_log('📦 舊 YouTube 帳號：一場從頭跑到尾了，排隊等上傳')
+    x['nt'] = time.time() + float(wait or 0); save(win)
+
+
+class Fatal(Exception): pass
+class Stop(Exception): pass
+
+
+def _chk(win, x):
+    if x.get('st') != 'run' or _gone(win): raise Stop()
+
+
+# ---------- 一步一步 ----------
+def _s0(win, x):
+    o = O(win); x['msg'] = '問 YouTube 現在的狀態'; st = o._state(win, x['v'])
+    if not st: raise Fatal('YouTube 上找不到這一部')
+    if st.get('privacyStatus') == 'private':
+        e = o._priv(win, x['v'], 'unlisted')
+        if e: raise RuntimeError('改不公開沒成功：' + e)
+    r = next((r for r in o.rows(win) if r['v'] == x['v']), None)
+    if r and r['p'] == 'private': r['p'] = 'unlisted'
+
+
+def _s1(win, x):
+    if not x.get('jid'):
+        r = win._hlp_http('helper/oldget', data={'op': 'start', 'vid': x['v'], 'label': f"📦 @{x['u']}"[:80], 'who': x['nm']}, timeout=30)
+        if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '3060 沒有開始（幫手要更新到 V1.5.87）')
+        x['jid'] = r['id']; x['msg'] = '3060 準備下載'; save(win)
+    while True:
+        _chk(win, x); time.sleep(4)
+        r = win._hlp_http('helper/oldget', data={'op': 'stat', 'id': x['jid']}, timeout=20); s = r.get('st')
+        if s == 'done': x['size'] = int(r['size']); return None
+        if s == 'gone': x.pop('jid', None); raise RuntimeError('3060 重開過，重新下載')
+        if s == 'err':
+            x.pop('jid', None); m = str(r.get('msg') or ''); H = G(win)['_side_module']('hlp2')
+            if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = f'{m[:80]} → 休息一下再抓'; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
+            raise RuntimeError(m or '3060 下載沒成功')
+        x['msg'] = str(r.get('step') or '')[:80]; x['pct'] = r.get('pct')
+
+
+def _tmp(win, x): return win._phr_root() / '_work' / f"old_{x['v']}.mp4"
+
+
+def _s2(win, x):
+    """從 3060 拿檔案：斷了從斷的地方接；硬碟或電腦忙就停一下；最快 60 MB/s."""
+    p = _tmp(win, x); size = int(x['size']); p.parent.mkdir(parents=True, exist_ok=True); part = p.with_suffix('.part')
+    if p.exists() and p.stat().st_size == size: return None
+    import shutil
+    if shutil.disk_usage(str(p.parent)).free < size + FREE: raise RuntimeError('影片庫那顆硬碟剩不到 100 GB，先不傳')
+    drv = win._jh_hdd_drv(p); off = part.stat().st_size if part.exists() else 0
+    if off > size: part.unlink(); off = 0
+    pw = str(win._hlp_cfg().get('pw') or ''); h = {'X-Pw': pw, 'Range': f'bytes={off}-'}
+    if pw: h['X-TLM-PW'] = pw
+    if off < size:
+        rq = urllib.request.Request(win._hlp_base() + '/api/pc/helper/oldfile?id=' + x['jid'], headers=h); op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with op.open(rq, timeout=60) as r, open(part, 'ab') as f:
+            if off and r.status != 206: raise RuntimeError('3060 不給接著傳')
+            t0 = time.time(); n = 0; tp = 0.0
+            while True:
+                b = r.read(4 << 20)
+                if not b: break
+                f.write(b); n += len(b); _chk(win, x); w = n / 60e6 - (time.time() - t0)
+                if w > 0: time.sleep(min(2.0, w))
+                if time.time() - tp > 3:
+                    tp = time.time(); x['pct'] = round((off + n) * 100 / size, 1); x['msg'] = f'{(off + n) / 1e9:.1f}／{size / 1e9:.1f} GB'; tw = time.time()
+                    while win._jh_scan_pause(drv) and time.time() - tw < 40: x['msg'] = '1060 忙，先停一下'; time.sleep(2); t0 += 2
+    if part.stat().st_size != size: raise RuntimeError(f'傳到一半斷了（{part.stat().st_size / 1e9:.1f}／{size / 1e9:.1f} GB），接著傳')
+    os.replace(part, p)
+
+
+def _new_sid(win, x):
+    DB = G(win)['DB_PATH']; con = sqlite3.connect(DB, timeout=60); iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
+    try:
+        con.execute('PRAGMA busy_timeout=60000'); con.execute('BEGIN IMMEDIATE')
+        sid = int(con.execute('SELECT COALESCE(MAX(id),?) FROM sessions WHERE id>=?', (SID0, SID0)).fetchone()[0]) + 1
+        con.execute('INSERT INTO sessions(id,username,streamer_name,room_id,started_at,ended_at,live_start_epoch,time_source,status) VALUES(?,?,?,?,?,?,?,?,?)', (sid, x['u'], x['nm'], 'old_yt', iso(x['w']), iso(x['w'] + x['dur']), float(x['w']), 'OLD_YT', 'ENDED'))
+        con.commit(); return sid
+    except Exception:
+        try: con.rollback()
+        except Exception: pass
+        raise
+    finally: con.close()
+
+
+def _s3(win, x):
+    if not x.get('sid'):
+        p = _tmp(win, x); d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), p)[3] or 0)
+        if d < 5 or abs(d - x['d']) > max(60, x['d'] * .03): p.unlink(missing_ok=True); x['k'] = 1; x.pop('jid', None); raise RuntimeError(f"長度不對（拿到 {d / 60:.0f} 分鐘，YouTube 是 {x['d'] / 60:.0f} 分鐘），重新下載")
+        x['dur'] = d; x['sid'] = _new_sid(win, x); x['it'] = {'id': 'old_' + x['v'], 'psid': x['sid'], 'u': x['u'], 'start': float(x['w']), 'dur': d, 'path': str(p), 'orig': x['f'], 'yt': False, 'pstep': 0}; save(win)
+    P = {'msg': ''}; x['msg'] = '收進影片庫、截 60 張'; x['pct'] = None; it = x['it']; tm = threading.Event()
+    def show():
+        while not tm.wait(2): x['msg'] = str(P.get('msg') or '').replace(win._sid_label(x['sid']), '').strip() or x['msg']; save(win)
+    threading.Thread(target=show, name='TikLiveOldRunMsg', daemon=True).start()
+    try: win._phr_sess_one(it, P)
+    finally: tm.set()
+    if int(it.get('pstep') or 0) < 5: raise RuntimeError(it.get('msg') or '還沒整理好')
+    x['shot'] = it.get('perr') or ''
+    for k in ('_vb_idx',): win.__dict__.get(k, {}).update(t=0)
+    if x.get('jid'):                                                            # 1060 收好、進影片庫了 → 3060 那份可以清掉
+        try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': x['jid']}, timeout=10)
+        except Exception: pass
+
+
+def parts(win, x):
+    """後面照平常排隊做的：各做好了沒."""
+    s = int(x['sid']); D = win._jh_load('done', {}) or {}
+    return {'motion': str(s) in D, 'ai': win._jh_ai_p(s).exists(), 'stt': (G(win)['_stt_subs_dir']() / f'{s}.json').exists(), 'prev': str(s) in win._vgi_done()}
+
+
+def _s4(win, x):
+    p = x['parts'] = parts(win, x); x['msg'] = '、'.join(t + (' ✔' if p[k] else ' 等 3060') for k, t in (('motion', '看動作'), ('ai', 'AI 看跳舞'))); x['pct'] = None
+    nohlp = str(x['sid']) in (win._jh_S().get('nohlp') or set()) or x['u'] in win._noai()
+    return None if p['motion'] and (p['ai'] or nohlp) else 45
+
+
+def _s5(win, x):
+    q = quota(win); n = day_n(win)
+    if n >= q: x['msg'] = f'等上傳名額（舊帳號今天 {n}／{q} 部，1060 的新場次優先）'; return 300
+    r = win._yt_enqueue([x['sid']], 'rd')                                       # rd＝跟現在的穿插，新的兩部、舊的一部
+    if not any(int(i.get('sid') or 0) == x['sid'] for i in win._yt_q().get('items') or []): raise RuntimeError('排不進上傳：' + str(r.get('message') or ''))
+    x['rel'] = round(time.time())
+
+
+# ---------- 給其他程式問 ----------
+def cands(win, done):
+    """看動作那條線：舊帳號等著看動作的場次."""
+    out = []
+    for s, x in olds(win).items():
+        if int(x.get('k') or 0) == 4 and str(s) not in done and x['u'] not in (win._jh_pz() or ()): g = (win._jh_grades() or {}).get(x['u'], 'N'); out.append((s, x['u'], g, float(x['w']), float(x['w'] + x['dur'])))
+    return out
+
+
+def mix(A, B):
+    """舊的一場、新的兩場、舊的一場…（A＝舊、B＝新）：兩邊都往前走，新下播的不會被擋住."""
+    out = []; a, b = list(A), list(B)
+    while a: out.append(a.pop(0)); out += b[:2]; del b[:2]
+    return out + b
+
+
+def held(win):
+    """還沒輪到它上傳的（自己排的先不要排它）."""
+    return {s for s, x in olds(win).items() if int(x.get('k') or 0) <= 5 and x.get('st') != 'done'}
+
+
+def info(win):
+    d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; L = ([x for x in I if x.get('st') != 'run'][-4:] + act)[-12:]; q = {}
+    for i in win._yt_q().get('items') or []: q[int(i.get('sid') or 0)] = i
+    out = []
+    for x in L:
+        y = {k: x.get(k) for k in ('v', 'u', 'nm', 'w', 'd', 'f', 'st', 'k', 'msg', 'pct', 'size', 'sid', 't', 'shot', 'tk')}
+        if x.get('sid'):
+            i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
+        out.append(y)
+    done = sum(1 for x in I if x.get('st') == 'done')
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}}
+
+
+# ---------- 3060 那一邊 ----------
+def h_dir(win): return win._hlp_jdir() / 'old'
+
+
+def h_do(win, d):
+    """POST helper/oldget（要密碼）：start＝抓一部最高畫質放在暫存；stat＝做到哪；free＝不用了刪掉. 只收影片編號."""
+    if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+    op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
+    if op == 'start':
+        vid = str(d.get('vid') or ''); ff = win._experiment_ffmpeg()
+        if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid): return {'ok': False, 'message': '影片編號不對'}
+        if not ff: return {'ok': False, 'message': '3060 沒有 FFmpeg'}
+        h_sweep(win); jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldget', 'label': str(d.get('label') or '')[:80], 'who': str(d.get('who') or '')[:60], 'fn': '舊帳號的影片', 'step': '▶ 等著下載', 'best': 1}
+        threading.Thread(target=_h_run, args=(win, jid, x, vid, ff, H), name='TikLiveHelperOld', daemon=True).start(); return {'ok': True, 'id': jid}
+    jid = str(d.get('id') or '')
+    if not re.fullmatch(r'[0-9a-f]{16}', jid): return {'ok': False, 'message': '編號不對'}
+    x = J.get(jid); f = h_dir(win) / f'{jid}.mp4'
+    if op == 'free':
+        if x: x['cancel'] = True
+        try: f.unlink()
+        except OSError: pass
+        return {'ok': True}
+    if op == 'stat':
+        if f.exists(): return {'ok': True, 'st': 'done', 'size': f.stat().st_size}
+        if not x: return {'ok': True, 'st': 'gone'}
+        return {'ok': True, 'st': 'err' if x['st'] == 'err' else 'run', 'pct': x.get('pct'), 'step': x.get('step'), 'msg': x.get('msg')}
+    return {'ok': False, 'message': '不認得'}
+
+
+def _h_run(win, jid, x, vid, ff, H):
+    st = win.__dict__.setdefault('_hlp2_dl', threading.Lock())                   # 跟 YouTube 舊場次共用：這台一次只下載一部
+    try:
+        with st:
+            if x.get('cancel'): raise RuntimeError('取消了')
+            x['t1'] = time.time(); tool = H._yt_tool(win, x)
+            if not tool: raise RuntimeError('YouTube 下載工具沒裝好')
+            x['st'] = 'run'; H._yt_pause(win, x); blk = False
+            while G(win)['_side_module']('sched').job_hold(win, x) and not x.get('cancel'): time.sleep(1)
+            if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
+            try: f = H._yt_get(win, jid, x, vid, ff, 40, tool)
+            except RuntimeError as e: blk = any(b in str(e) for b in H.YT_BLK); raise
+            finally: H._yt_paced(win, H.YT_GAP, blk)
+        D = h_dir(win); D.mkdir(parents=True, exist_ok=True); os.replace(f, D / f'{jid}.mp4'); x['gb'] = round((D / f'{jid}.mp4').stat().st_size / 1e9, 2); x['st'] = 'taken'; x['step'] = '抓好了，等 1060 來拿'
+    except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+    finally:
+        x['end'] = time.time(); win._hlp_joblog(x)
+        for f in win._hlp_jdir().glob(f'{jid}.yt.*'):
+            try: f.unlink()
+            except Exception: pass
+
+
+def h_sweep(win):
+    """3 天沒人拿的刪掉."""
+    try:
+        for f in h_dir(win).glob('*.mp4'):
+            if time.time() - f.stat().st_mtime > 3 * 86400: f.unlink()
+    except Exception: pass
+
+
+def h_file(win, jid):
+    f = h_dir(win) / f'{jid}.mp4'; return f if re.fullmatch(r'[0-9a-f]{16}', str(jid or '')) and win._hlp_role() and f.exists() else None

@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.86"
+APP_VERSION = "1.5.87"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -8225,8 +8225,10 @@ class MainWindow(QMainWindow):
         try: DN = self._jh_load('done', {}) or {}
         except Exception: DN = {}
         R = self._grade_rule_of(); U = self._sid_users(sids); busy = set(self._busy_session_ids() or ())
-        try: fav = self._hlf_sids() or {}
+        try: fav = dict(self._hlf_sids() or {})
         except Exception: fav = {}
+        try: fav.update({s_: 1 for s_ in _side_module('oldrun').keep(self)})      # V1.5.87 舊帳號收進來的：還沒傳上 YouTube 以前不照保留天數刪（開播日期很舊，會被當成早就到期）
+        except Exception: return {'be': 0, 'yt7': 0, 'ytnow': 0}
         notes = self._snote_all()
         q = self._yt_q(); qst = {}; rdy_t = {}
         for x in q.get('items') or []:
@@ -10732,7 +10734,7 @@ class MainWindow(QMainWindow):
     @classmethod
     def _sid_label(cls, sid):
         sid = int(sid or 0)
-        return f'P{sid - cls.PHONE_SID_BASE:04d}' if sid >= cls.PHONE_SID_BASE else f'#{sid:05d}'
+        return f'Y{sid - 9500000:04d}' if sid >= 9500000 else f'P{sid - cls.PHONE_SID_BASE:04d}' if sid >= cls.PHONE_SID_BASE else f'#{sid:05d}'      # V1.5.87 Y＝舊 YouTube 帳號收進來的
 
     def _phr_users(self): return _lz('mw_phr', '_phr_users')(self)
 
@@ -17844,6 +17846,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         if m_: ids.append(int(m_.group(1)))
         m_ = re.fullmatch(r'[Pp](\d{1,5})', q)
         if m_: ids.append(self.PHONE_SID_BASE + int(m_.group(1)))
+        m_ = re.fullmatch(r'[Yy](\d{1,5})', q)
+        if m_: ids.append(9500000 + int(m_.group(1)))
         try: act = set(self._web_active_sids())
         except Exception: act = set()
         live = set()

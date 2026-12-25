@@ -12,10 +12,12 @@ class MainWindow:
         try: VB = self._vb_index() or {}
         except Exception: VB = {}
         SGU = self._jh_sgu()                                                    # V1.4.78 勾唱歌的主播不管哪一級都要讓 AI 聽（那位 AS 之前被擋掉）
+        try: OL_ = set(_side_module('oldrun').olds(self))                       # V1.5.87 📦 舊帳號收進來的：不管哪一級都看
+        except Exception: OL_ = set()
         for k, v in D.items():
             try: sid = int(k)
             except Exception: continue
-            if (v.get('g') not in ('S', 'A', 'AD') and str(v.get('u') or '') not in SGU) or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue   # V1.4.59 使用者 12/13：快被刪的 S／A／AD 都補（其他等級不用）
+            if (v.get('g') not in ('S', 'A', 'AD') and str(v.get('u') or '') not in SGU and sid not in OL_) or v.get('st') not in ('done', 'none') or str(sid) in nohlp: continue   # V1.4.59 使用者 12/13：快被刪的 S／A／AD 都補（其他等級不用）
             if self._jh_ai_p(sid).exists(): continue                          # V1.4.40 使用者：以前的 AD 全部拿來給 AI 看（不限 30 天，影片還在就補）
             fs = [Path(str(p)) for p in (VB.get(sid) or []) if str(p).lower().endswith('.mp4')]
             has = bool(fs) and all(f.exists() for f in fs)

@@ -929,6 +929,11 @@ def route(win, sock, method, rest, q, body):
         _bg(win, sock, lambda: win._jh_ai_stat()); return True
     if name == 'helper/info' and method == 'GET':                        # V1.3.94 🤝 幫手電腦：我能不能轉字幕（只讀）
         J(win._hlp_info()); return True
+    if name == 'helper/oldfile' and method == 'GET':                     # V1.5.87 📦 1060 來拿抓好的影片（編號是這台亂數產生的）
+        f_ = G['_side_module']('oldrun').h_file(win, str(q.get('id', '')))
+        if f_: win._web_send_file(sock, f_, 'video/mp4', touch=False)
+        else: _send(win, sock, {'ok': False, 'message': '沒有這個檔'}, '404 Not Found')
+        return True
     if name == 'helper/stt' and method == 'GET':                         # V1.3.94 幫手：這個工作轉好了沒（只讀；id 是傳檔那邊亂數產生的）
         J(win._hlp_stat(str(q.get('id', '')))); return True
     if name == 'sched/info' and method == 'GET': J(G['_side_module']('sched').info(win)); return True   # V1.5.52 🚦 效能調度（只能看）
@@ -1138,6 +1143,7 @@ def route(win, sock, method, rest, q, body):
         act_ = str(d.get('act') or ''); _bg(win, sock, lambda: win._wel_web_do(act_)); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）
         J(win._ai_install()); return True
+    if name == 'helper/oldget': _bg(win, sock, lambda: G['_side_module']('oldrun').h_do(win, d)); return True   # V1.5.87 📦 舊帳號的影片：這台抓最高畫質（要密碼）
     if name == 'helper/aiyt': J(G['_side_module']('hlp2').yt_start(win, d)); return True   # V1.5.50 這台自己從 YouTube 下載 480P 來看
     if name == 'helper/aiurl':                                           # V1.4.35 🤖 1060 給 YouTube 串流網址，這台的 AI 邊讀邊看（要密碼）
         J(win._hlp_ai_url(d)); return True

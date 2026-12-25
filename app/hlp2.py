@@ -280,10 +280,10 @@ def _kill(p):
 
 def _yt_get(win, jid, x, vid, ff, rate, tool):
     y, dn = tool; D = win._hlp_jdir(); D.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(str(D)).free < 20 * 1024 ** 3: raise RuntimeError('這台的硬碟剩不到 20 GB，先不下載')
+    if shutil.disk_usage(str(D)).free < (60 if x.get('best') else 20) * 1024 ** 3: raise RuntimeError(f"這台的硬碟剩不到 {60 if x.get('best') else 20} GB，先不下載")
     # -S res:480＝短邊 480（直的影片是 480×854，不會變成 270×480）；H.264 優先，顯示卡解得最快
     soft = not win.__dict__.get('_yt_nosoft')                                    # V1.5.63 放慢的參數；這台的下載工具不認得的話（見下面）就照以前的
-    cmd = [str(y), '--ignore-config', '--no-playlist', '--newline', '--js-runtimes', f'deno:{dn}', '--ffmpeg-location', str(Path(ff).parent), '-f', 'bv*+ba/b', '-S', 'res:480,vcodec:h264,acodec:aac', '--merge-output-format', 'mp4',
+    cmd = [str(y), '--ignore-config', '--no-playlist', '--newline', '--js-runtimes', f'deno:{dn}', '--ffmpeg-location', str(Path(ff).parent), '-f', 'bv*+ba/b', '-S', 'res,fps,vcodec:h264,acodec:aac' if x.get('best') else 'res:480,vcodec:h264,acodec:aac', '--merge-output-format', 'mp4',
            '--limit-rate', f'{int(rate * 1000)}K', '--retries', '10' if soft else '20', '--fragment-retries', '10' if soft else '20', '--socket-timeout', '30'] + (YT_SOFT if soft else []) + ['-o', str(D / f'{jid}.yt.%(ext)s'), f'https://www.youtube.com/watch?v={vid}']
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **G(win)['_no_window_kwargs'](idle=True)); tail = []
     try:

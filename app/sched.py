@@ -966,7 +966,7 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
 ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'))
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 

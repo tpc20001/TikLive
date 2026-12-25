@@ -240,7 +240,7 @@ class MainWindow:
             busy = self._busy_session_ids()
             try: conv = set(self._converting_sids())
             except Exception: conv = set()
-            have = {int(x['sid']) for x in self._yt_q().get('items') or []}
+            have = {int(x['sid']) for x in self._yt_q().get('items') or []} | _side_module('oldrun').held(self)      # V1.5.87 舊帳號的：還沒輪到不要自己排
             sids = [int(s) for s in vi if int(s) not in have and int(s) not in busy and int(s) not in conv]
             U = self._sid_users(sids); N = self._snote_all(); vg = self._vgi_done(); sd = _stt_subs_dir(); now = time.time()
             for sid in sids:
@@ -269,7 +269,7 @@ class MainWindow:
         try:
             vi = self._vb_index() or {}; S = {s for s in S if vi.get(s)}
             if not S: return set()
-            by = {}
+            OH_ = _side_module('oldrun').held(self); by = {}
             for x in self._yt_q().get('items') or []:
                 s = int(x['sid'])
                 if s in S: by.setdefault(s, []).append(x)
@@ -282,7 +282,7 @@ class MainWindow:
                 done = bool(names) and all(any(x['name'] == n and x.get('state') == 'ready' for x in L) for n in names)
                 if done: continue
                 r = R.get(U.get(s, ''))
-                if r and r[1]: out.add(s)
+                if (r and r[1]) or s in OH_: out.add(s)
             return out
         except Exception: return set(S)                                         # 查不到：寧可先不刪
 
@@ -387,6 +387,8 @@ class MainWindow:
                     sids = [x for x in sids if not bad_(int(x))]
                 except Exception: pass
                 try: sids = list(dict.fromkeys(list(sids) + self._yt_grade_ready()))   # TK_V1.0.97 照等級自動上傳（G 也在裡面）
+                except Exception: pass
+                try: OH_ = _side_module('oldrun').held(self); sids = [x for x in sids if int(x) not in OH_]
                 except Exception: pass
             for sid in sorted(set(int(x) for x in sids)):
                 if sid in busy: continue
@@ -1739,6 +1741,8 @@ class MainWindow:
         return ok, ('' if ok else f'只在 {a_}:00～{b_}:00 上傳（設定 → 自動化 → YouTube 上傳時段），{a_}:00 開始')
 
     def _yt_tick(self):
+        try: _side_module('oldrun').kick(self)                                  # V1.5.87 📦 舊帳號那一場做到一半（更新、重開）→ 接著做
+        except Exception: pass
         try: self._yt_auth_remind()
         except Exception: pass
         if not self.__dict__.get('_yt_refind_done'):                            # TK_V0.9.83 開程式／熱更新後一次：把誤標「檔案不見了」的找回來

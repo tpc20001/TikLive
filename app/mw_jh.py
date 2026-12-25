@@ -636,6 +636,9 @@ class MainWindow:
                 if dk != 'done' or g == 'S' or cfg.get('a_on', True): out.append((int(sid), str(u), g, t0, te))
         SGU = self._jh_sgu()                                                    # V1.4.82 使用者 12/15：勾唱歌的主播插隊（看動作也排最前面，才接得到 AI 聽歌）
         out.sort(key=lambda x: (x[1] not in SGU, -x[4]))
+        if dk == 'done':                                                        # V1.5.87 📦 舊帳號收進來的（日期很舊，上面照天數撈不到）
+            try: OL_ = _side_module('oldrun').cands(self, done); h_ = {x[0] for x in OL_}; out = _side_module('oldrun').mix(OL_, [x for x in out if x[0] not in h_])
+            except Exception: pass
         return out
 
     def _jh_outdir(self, u, sid, t0):
