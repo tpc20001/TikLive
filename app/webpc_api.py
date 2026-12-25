@@ -965,6 +965,8 @@ def route(win, sock, method, rest, q, body):
     if name == 'host' and method == 'GET':                               # TK_V1.0.42 主播總覽（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_info(u_)); return True
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
+    if name in ('oldyt/info', 'oldyt/rows') and method == 'GET':        # V1.5.77 📦 舊 YouTube 帳號整理（只讀）
+        oy_ = G['_side_module']('oldyt'); u_, g_ = str(q.get('u', '') or ''), str(q.get('g', '') or ''); _bg(win, sock, (lambda: oy_.info(win)) if name == 'oldyt/info' else (lambda: oy_.some(win, u_, g_))); return True
     if name == 'keeplist' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('keeplist').scan(win)); return True   # V1.5.64 🧾 還留在硬碟的原檔：每一場為什麼還沒刪（只讀）
     if name == 'yt/holdfile' and method == 'GET':
         p_ = win._yt_hold_file(str(q.get('f', '') or ''))
@@ -1410,6 +1412,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'reel/build':
         dd = str(d.get('d') or '')
         J(win._reel_start(dd) if (re.fullmatch(r'\d{4}-\d{2}-\d{2}', dd) or dd == 'fav') else {'ok': False, 'message': '日期不對'}); return True   # V0.7.42.034 fav＝把收藏做成一支
+    if name == 'oldyt/do': op_ = str(d.get('op') or ''); _bg(win, sock, lambda: G['_side_module']('oldyt').do(win, op_)); return True   # V1.5.77 📦（要密碼）
     if name == 'yt/client': J(win._yt_client_set(d.get('id'), d.get('secret'))); return True       # V0.7.42.005 YouTube（要網頁密碼）
     if name == 'yt/link': _bg(win, sock, win._yt_link_start); return True       # V0.7.42.016 連 Google 可能慢：背景做，不卡畫面
     if name == 'yt/unlink': _bg(win, sock, win._yt_unlink); return True
