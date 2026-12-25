@@ -156,16 +156,17 @@ def rows(win):
 
 
 # ---------- 照檔名對主播、日期 ----------
-_DT = re.compile(r'(?<!\d)(20[12]\d)\s*[-_./年 ]\s*(1[0-2]|0?[1-9])\s*[-_./月 ]\s*(3[01]|[12]\d|0?[1-9])\s*日?(?!\d)(?:[\sT_\-]*(2[0-3]|[01]?\d)[-:_.時點h]?([0-5]\d)(?:[-:_.分m]?([0-5]\d))?(?!\d))?')
+_DT = re.compile(r'(?<!\d)(20[12]\d)\s*[-_./年 ]\s*(1[0-2]|0?[1-9])\s*[-_./月 ]\s*(3[01]|[12]\d|0?[1-9])\s*日?(?!\d)(?:[\sT_\-]*(2[0-3]|[01]?\d)[-:_.時點h ]?([0-5]\d)(?:[-:_.分m ]?([0-5]\d))?(?!\d))?')
+_D2 = re.compile(r'(?<!\d)(2[0-9]) (0[1-9]|1[0-2]) (3[01]|[12]\d|0[1-9]) ([01]\d|2[0-3]) ([0-5]\d) ([0-5]\d)(?!\d)')   # V1.5.78 早期的「24 09 10 00 35 40」
 _D8 = re.compile(r'(?<!\d)(20[12]\d)(0[1-9]|1[0-2])(3[01]|[12]\d|0[1-9])(?:[\sT_\-]*([01]\d|2[0-3])[-:_.]?([0-5]\d)(?:[-:_.]?([0-5]\d))?)?(?!\d)')
 
 
 def when(tx):
     """檔名裡的日期 → (秒, 有沒有時間)；沒有＝(0, False)."""
-    for R in (_D8, _DT):
+    for R in (_D8, _DT, _D2):
         for m in R.finditer(tx):
             y, mo, d, h, mi, se = m.groups()
-            try: return round(datetime(int(y), int(mo), int(d), int(h or 0), int(mi or 0), int(se or 0)).timestamp()), h is not None
+            try: return round(datetime(int(y) + (2000 if int(y) < 100 else 0), int(mo), int(d), int(h or 0), int(mi or 0), int(se or 0)).timestamp()), h is not None
             except ValueError: continue
     return 0, False
 
@@ -185,10 +186,13 @@ def names(win):
         if u: u = A.setdefault(str(u).casefold(), str(u)); add(u, n)
     for x in G(win)['_side_module']('hostmerge').load(win):
         if x.get('st') == 'ok': u = A.get(str(x['new']).casefold(), x['new']); A[str(x['old']).casefold()] = u; add(u, x.get('oname'))
-    return A, N
+    K = defaultdict(set)                                                         # V1.5.78 名字開頭一樣（「安玥 …」對「安玥🦚Ann」）；兩位都一樣就不猜
+    for u, n in dict(getattr(win, 'streamer_names', {}) or {}).items():
+        if key(n): K[key(n)].add(str(u))
+    return A, N, K
 
 
-def who(tx, A, NL):
+def who(tx, A, NL, K=None):
     """→ (帳號, 怎麼對到的)；對到兩位以上＝('', 'many')."""
     for tk in re.findall(r'[a-z0-9_.]+', tx.casefold()):
         ps = tk.strip('.').split('_')
@@ -201,30 +205,39 @@ def who(tx, A, NL):
     for k, us in NL:
         if len(k) < best: break
         if k in n: best = len(k); U |= us
+    if not U and K: U = K.get(key(tx)) or set()
     return (next(iter(U)), 'name') if len(U) == 1 else ('', 'many' if U else '')
+
+
+def key(tx):
+    """名字開頭那一段（拿掉 D／F 這種單個字母的記號、表情、數字）：「D 小魚同學🐟1024 別滑啦」＝「小魚同學」."""
+    for w in _D2.sub(' ', _DT.sub(' ', _D8.sub(' ', str(tx or '')))).split():
+        k = ''.join(c for c in norm(w) if not c.isdigit())
+        if len(k) >= 2: return k
+    return ''
 
 
 def rest(tx):
     """拿掉日期、編號、副檔名之後剩下的字（對不到的照這個分堆）."""
-    x = _D8.sub(' ', re.sub(r'\.(mp4|mkv|flv|mov|ts|avi|webm)$', '', tx, flags=re.I)); x = _DT.sub(' ', x)
+    x = _D8.sub(' ', re.sub(r'\.(mp4|mkv|flv|mov|ts|avi|webm)$', '', tx, flags=re.I)); x = _D2.sub(' ', _DT.sub(' ', x))
     x = re.sub(r'[#＃(（\[]?\d+[)）\]]?', ' ', x); return re.sub(r'[\s_\-.,~|()（）\[\]【】]+', ' ', x).strip()[:40] or '（只有數字）'
 
 
 def match(win, L):
-    A, N = names(win); NL = sorted(N.items(), key=lambda x: -len(x[0])); SE = defaultdict(list)
+    A, N, K = names(win); NL = sorted(N.items(), key=lambda x: -len(x[0])); SE = defaultdict(list)
     for sid, u, e, sa in win._web_db('SELECT id, username, live_start_epoch, started_at FROM sessions'):
         try: SE[str(u)].append((float(e) if e else datetime.fromisoformat(str(sa)).timestamp(), int(sid)))
         except Exception: pass
     for i, r in enumerate(L):
         T = [x for x in (r['f'], r['t']) if x]; u = ''; how = ''
         for x in T:
-            u, h = who(x, A, NL); how = how or h
+            u, h = who(x, A, NL, K); how = how or h
             if u: how = h; break
         r['u'], r['how'] = u, how; r['w'], r['h'] = 0, 0
         for x in T:
             w, h = when(x)
             if w: r['w'], r['h'] = w, int(h); break
-        r['g'] = '' if u else rest(T[0] if T else '')
+        r['g'] = '' if u else (key(T[0]) or rest(T[0]) if T else '（沒有名字）')
         r['x'] = next((s for t, s in SE.get(u, ()) if abs(t - r['w']) <= 900), 0) if u and r['h'] else 0    # 前後 15 分鐘內這邊已經有一場
         if i % 200 == 199: time.sleep(0.02)
     return L
