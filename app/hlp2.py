@@ -133,6 +133,7 @@ class P:
             if self.raw().get('jh', True) is False or self._hlp_cfg().get('jh', True) is False: self._hlp_ai_lane_start(i)   # 不傳檔的時候，AI 元件也要顧
             c = self._jh_cfg()
             y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else f"YouTube 擋下載或連續讀不到：休息到 {time.strftime('%H:%M', time.localtime(float(S.get('yt_off') or 0)))}，到時候自己接著做" if time.time() < float(S.get('yt_off') or 0) else ''
+            y = y or G(d['_w'])['_side_module']('sched').off(self, 'yt_old')     # V1.5.67 🚦
             if y: S['yt_why'] = y; return
             for k in ('_y1', '_y2'):
                 if not d.get(k): d[k] = True; threading.Thread(target=self._ai_lane, args=(False, k), name='TikLiveHlp2Yt', daemon=True).start(); time.sleep(3)
@@ -184,6 +185,7 @@ class P:
                 if loc and self._hlp_cfg().get('jh', True) is False: return
                 if not loc and (self.raw().get('yt', True) is False or time.time() < float(S.get('yt_off') or 0)): return
                 if loc and w._hlp_jh_pending() and self.__dict__.get('_hlp_jl_run'): cur[flag] = '⏸ 舊場次先等新下播的'; time.sleep(60); continue
+                if G(w)['_side_module']('sched').off(self, 'ai_dance' if loc else 'yt_old'): return   # V1.5.67 🚦 這台的這個功能在效能調度按了先停
                 i = self._hlp_ping()
                 if not i or not (i.get('ai') or {}).get('ok'): return
                 n = self._ai_next(seen, loc)
@@ -318,7 +320,8 @@ def _yt_run(win, jid, x, vid, ff, rate, gap=None):
             if not tool: raise RuntimeError('YouTube 下載工具沒裝好')
             x['st'] = 'run'; blk_ = False
             _yt_pause(win, x)                                                   # V1.5.63 上一部抓完歇一下再抓這一部
-            if x.get('cancel'): raise RuntimeError('取消了')
+            while G(win)['_side_module']('sched').job_hold(win, x) and not x.get('cancel'): time.sleep(1)      # V1.5.67 🚦 被叫停：先不抓
+            if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
             try:
                 try: f = _yt_get(win, jid, x, vid, ff, rate, tool)
                 except RuntimeError as e1:

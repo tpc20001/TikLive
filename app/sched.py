@@ -814,6 +814,101 @@ def paused(win):
     return bool(m) and not any(a.get('go') for a in m)
 
 
+# ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
+ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'))
+HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
+
+
+def hname(win):
+    """win 後面那台幫手叫什麼：主視窗＝第一台；hlp2 的代理人＝第二台."""
+    w = real(win)
+    if win is not w: return str(G(w)['_side_module']('hlp2').nm(w))
+    q = w.__dict__.get('_hlp_pc'); return str(((q[1] if q else None) or {}).get('nm') or '3060')
+
+
+def fn(win, aid):
+    """1060 派工作給幫手之前問：那一台的這個功能，中央現在怎麼說（{go, hold, rank, …}）. 調度關著 → None＝照原本的."""
+    w = real(win)
+    if not central_on(w): return None
+    A = calc(w, 3.0)
+    if not A['on']: return None
+    m = hname(win); g = A['act'].get((m, 'TikLive', aid))
+    if g: return g
+    h = _held(cfg(w), 'TikLive', aid, m); return {'go': not h, 'hold': h, 'rank': None}      # 那台還沒回報：只看有沒有按停
+
+
+def off(win, aid):
+    """1060：這台幫手的這個功能被按了「先停」→ 回原因，沒有 → ''. 只看「先停」；暫時讓給別人的照樣先送過去排隊（幫手會停在原地等）.
+    回的字裡一定有「幫手」兩個字：派工作的線看到這兩個字才知道是那台不做、不是這一場壞掉."""
+    try: g = fn(win, aid)
+    except Exception: return ''
+    return f"🚦 效能調度按了「先停」：{hname(win)} 幫手的{dict(ACTS).get(aid, aid)}" if g and g.get('hold') else ''
+
+
+def before(win, a, b):
+    """1060：使用者在效能調度把 a 排到 b 前面了嗎. 調度關著、還沒回報 → False＝照原本的順序."""
+    try: x, y = (fn(win, a) or {}).get('rank'), (fn(win, b) or {}).get('rank')
+    except Exception: return False
+    return bool(x and y and x < y)
+
+
+def sig(win):
+    """1060：跟「做什麼、先做哪個」有關的設定濃縮成一個東西；排好隊的線每一場比一次，變了就重新排."""
+    return tuple(bool(off(win, i)) for i in ('ai_dance', 'yt_old', 'clip_ai')) + (before(win, 'ai_dance', 'motion'), before(win, 'yt_old', 'motion'), before(win, 'yt_old', 'ai_dance'))
+
+
+def job_fn(win, x):
+    """幫手：手上這件工作的功能，中央最近一次怎麼說（精華裡面的 AI 那一半同時算「AI 看跳舞」和「看動作」）. 沒在管 → []."""
+    try:
+        r = resp(win)
+        if not r or central_on(win) or not isinstance(x, dict): return []
+        A = r.get('actions') or {}; K = [KIND.get(str(k), 'stt') for k in (x.get('kind') or 'stt', x.get('kind2')) if k]
+        return [A[i] for i in K if isinstance(A.get(i), dict)]
+    except Exception: return []                                                 # 調度這邊出什麼錯都不能影響手上的工作
+
+
+def job_hold(win, x):
+    """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊."""
+    L_ = [a for a in job_fn(win, x) if not a.get('go', True)]
+    if not L_: x.pop('pz', None); x.pop('pz_t', None); return ''
+    h = next((a for a in L_ if a.get('hold')), None); why = str((h or L_[0]).get('why') or '先等一下')[:60]; now = time.time()
+    if not x.get('pz'): x['pz'] = 1
+    if not h: x.pop('pz_t', None)                                               # 讓給別人的：一直等到它做完，不放掉
+    elif now - x.setdefault('pz_t', now) > HOLD_DROP and not x.get('cancel'): x['why'] = '🚦 效能調度按了「先停」超過 10 分鐘：這一件先放掉，放行以後重做'; x['cancel'] = True
+    x['step'] = '🚦 停在原地：' + why; return why
+
+
+def job_turn(win, x):
+    """幫手：輪到這件工作拿顯示卡了嗎——排隊的裡面，有別的功能先後排在它前面就讓它先；調度關著 → 一律 True（跟以前一樣，誰先等到誰先）."""
+    rk = lambda L: min([int(_n(a.get('rank'), 0, 99, 99)) or 99 for a in L] or [0])
+    r = rk(job_fn(win, x))
+    if not r: return True
+    for v in list((real(win).__dict__.get('_hlp_j') or {}).values()):
+        if v is x or not v.get('lkq') or v.get('cancel') or v.get('st') != 'wait': continue
+        L_ = job_fn(win, v)
+        if L_ and all(a.get('go', True) for a in L_) and rk(L_) < r: return False
+    return True
+
+
+class turn:
+    """with turn(win, 工作, 鎖)：排隊等顯示卡那把鎖（一次一件）——照效能調度排的先後拿、被叫停就先不拿；等的時候被取消 → 不拿鎖直接進去（裡面會看 cancel）."""
+    def __init__(self, win, x, lk): self.win, self.x, self.lk, self.got = win, x, lk, False
+
+    def __enter__(self):
+        x = self.x; x['lkq'] = 1
+        try:
+            while not x.get('cancel'):
+                if not job_hold(self.win, x) and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; break
+                time.sleep(0.5)
+        finally: x.pop('lkq', None)
+        return self
+
+    def __exit__(self, *a):
+        if self.got: self.got = False; self.lk.release()
+        return False
+
+
 class _LII(ctypes.Structure):                                                   # 型別只在載入這個檔時建一次（V1.5.42 的教訓：不要每次呼叫都建）
     _fields_ = [('cbSize', ctypes.c_uint), ('dwTime', ctypes.c_uint)]
 
@@ -913,17 +1008,17 @@ def _sing_busy(w):
 
 def helper_actions(w):
     """幫手在做什麼：照手上的工作（_hlp_j）歸成六種動作. 被中央叫停的，跑到一半的也報「在等」."""
-    K = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'emb': 'clip_ai', 'stt': 'stt'}; agg = {}
+    K = KIND; agg = {}
     for x in list((w.__dict__.get('_hlp_j') or {}).values()):
         s = x.get('st')
         if s not in ('run', 'wait'): continue
         a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}); a[s] += 1
         if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100); a['ph'] = '下載中' if '下載' in str(x.get('step') or '') else ''
     if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': ''}
-    pz = paused(w); out = []
-    for i, lab in (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段')):
+    pz = paused(w); out = []; A = (resp(w) or {}).get('actions') or {}
+    for i, lab in ACTS:
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
-        if s == 'run' and pz: s = 'wait'
+        if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         out.append(_act(i, lab, 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t)))
     return out
 
@@ -962,7 +1057,10 @@ def log_line(win):
             s += f"；幫手自己說：{'、'.join(hn) or '還沒收到（幫手要 V1.5.58 以上才會說）'}"
             b = A.get('boost')
             if b: s += f"；絕對優先 {b.get('app')}"
-            held = sorted({f'{k[1]}@{k[0]}' for k, v in A['act'].items() if not v.get('go')})
+            held = sorted({f'{k[1]}@{k[0]}' for k, v in A['act'].items() if not v.get('go') and not v.get('hold')})
             if held: s += f"；現在被叫停：{'、'.join(held)}"
+            C_ = cfg(w); hs = sorted(k for k, v in (C_.get('holds') or {}).items() if v); ts = sorted(f'{k}={v}' for k, v in (C_.get('tiers') or {}).items() if '@' in k)      # V1.5.67 每個功能單獨調的
+            if hs: s += f"；按了先停的功能：{'、'.join(hs)[:300]}"
+            if ts: s += f"；單獨調過順位的功能：{'、'.join(ts)[:300]}"
         except Exception: pass
     return s

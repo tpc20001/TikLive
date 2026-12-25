@@ -173,6 +173,9 @@ class MainWindow:
                 SC_ = self._hlp_ai_sing_cands(); ss_ = {r[2] for r in SC_}
                 C = SC_ + [r for r in C if r[2] not in ss_]
             except Exception as ex: self._jh_log(f'🎤 唱歌場次排不進 AI：{ex}')
+            Q_ = _side_module('sched'); sg0 = Q_.sig(self); ow_ = {True: Q_.off(self, 'ai_dance'), False: Q_.off(self, 'yt_old')}   # V1.5.67 🚦 每個功能分開：按了先停的不排；使用者把 YouTube 調到前面就先做 YouTube
+            if any(ow_.values()): C = [r for r in C if not ow_[bool(r[0])]]
+            if sg0[5]: C.sort(key=lambda r: bool(r[0]))
             SGU = self._jh_sgu()
             if SGU: C.sort(key=lambda r: r[3] not in SGU)
             HS = self._jh_sing_hold()
@@ -186,7 +189,7 @@ class MainWindow:
             if not C and not self._jh_focus():                                  # V1.4.81 🧠 沒有別的要補 → 慢慢做大腦（有新場次就先讓）；V1.4.91 專注時不做
                 for _i in range(20):                                            # V1.4.98 ✂ 初剪片段先
                     ET_ = self._jh_ed_todo()
-                    if not ET_ or _app_closing() or self._hlp_jh_pending(): break
+                    if not ET_ or _app_closing() or (not sg0[3] and self._hlp_jh_pending()): break
                     S['ai_now'] = {'edit': 1, 'n': len(ET_)}
                     try:
                         if self._jh_ed_one(ET_[0]) is None: return
@@ -225,7 +228,8 @@ class MainWindow:
                                     if self._jh_brain_one(BT[0]) is None: return
                                 except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}
                                 continue
-                    if u not in SGU and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
+                    if Q_.sig(self) != sg0: S['ai_why'] = '🚦 效能調度改了順序，一分鐘內重新排'; return   # V1.5.67
+                    if u not in SGU and not sg0[3 if local else 4] and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
                     if _side_module('hlp2').took(self, sid) or (not local and self._jh_ai_p(sid).exists()): continue   # V1.5.46 第二台幫手正在做／做完了
                     S['ai_cur'] = f"#{sid} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
                     info = self._hlp_ping()
@@ -236,8 +240,9 @@ class MainWindow:
                         self._jh_ai_apply(sid, rescore=True)
                         if not local: S['yt_seg'] = int(S.get('yt_seg') or 0) + int(self._jh_ai_yt_items(sid, u) or 0)
                     elif ok is False and not local and time.time() < float(S.get('yt_off') or 0): S['ai_why'] = '⏸ YouTube 連續下載失敗，休息 2 小時'; return
-                    elif ok is None: S['ai_why'] = '⏸ 3060 那邊出事（睡著／斷線），一分鐘後再試'; return   # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
+                    elif ok is None: S['ai_why'] = '⏸ ' + (Q_.off(self, 'ai_dance' if local else 'yt_old') or '3060 那邊出事（睡著／斷線），一分鐘後再試'); return   # 幫手那邊出事（睡著、斷線）→ 先停，下一分鐘再看
             S['ai_now'] = None; S['ai_q'] = []; S['ai_qn'] = 0
+            if any(ow_.values()): S['ai_why'] = '⏸ ' + next(v for v in ow_.values() if v)
         finally:
             S['ai_cur'] = ''; S['ai_now'] = None; S['ai_t'] = time.time(); self.__dict__['_hlp_al_run'] = False
 
@@ -282,6 +287,7 @@ class MainWindow:
         for i, pth in enumerate(paths):
             nm = pth.name
             if nm not in rng: continue
+            if _side_module('sched').off(self, 'ai_dance'): return None         # V1.5.67 🚦 做到一半按了先停：這一支不傳
             try:
                 size = pth.stat().st_size; jid = self._hlp_fjid('ai', pth, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 S['ai_cur'] = f'#{sid} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
@@ -325,6 +331,7 @@ class MainWindow:
                 continue
             st = r.get('st')
             if st in ('run', 'wait'):
+                if r.get('pz'): t1 += 5                                         # V1.5.67 🚦 停在原地等（調度叫它讓）：這段時間不算「看太久」
                 if time.time() - t1 > limit:
                     try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
                     except Exception: pass
@@ -333,6 +340,7 @@ class MainWindow:
             if st == 'done' and isinstance(r.get('ai'), dict): return r['ai']
             if st == 'gone': return None
             self.__dict__.setdefault('_hlp_s', {})['last_err'] = str(r.get('message') or st)[:120]
+            if str(r.get('message') or '').startswith('🚦'): return None        # V1.5.67 按了「先停」它才放掉的：不是這一場壞掉，不記失敗，放行以後重做
             return {}
         return None
 
@@ -1063,6 +1071,9 @@ class MainWindow:
         b = self._hlp_base()
         if not b: raise RuntimeError('還沒設定幫手電腦的網址')
         if time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0) and str(path).split('?')[0] in ('helper/up', 'helper/start', 'helper/aiurl'): raise RuntimeError('3060 現在讓給唱歌實驗室')   # V1.5.28
+        if data is not None and str(path) in ('helper/start', 'helper/aiyt', 'helper/aiurl'):   # V1.5.67 🚦 最後一道：效能調度按了「先停」的功能，這裡不送（各條線自己開始前也會看；更新前就在跑的舊線靠這裡）
+            S_ = _side_module('sched'); k_ = str(data.get('kind') or 'stt') if str(path) == 'helper/start' else 'aiurl'; w_ = S_.off(self, S_.KIND[k_]) if k_ in S_.KIND else ''
+            if w_: raise RuntimeError(w_)
         h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
         if h['X-Pw']: h['X-TLM-PW'] = h['X-Pw']                                 # V1.4.21 幫手設了網頁密碼、網址沒帶代碼時：讀資料（GET）也要帶密碼，不然 401
         if raw is not None: body = raw; h['Content-Type'] = 'application/octet-stream'
@@ -1143,7 +1154,7 @@ class MainWindow:
         """要用幫手時：開著「讓幫手分擔轉字幕」、幫手電腦醒著、轉字幕元件裝好 → 回 info；否則 None（這台自己轉）.
         使用者 12/10：一定由我按「喚醒」才叫醒，程式不會自己叫醒（1060 自己跑得動，3060 只是我需要快的時候來支援）."""
         c = self._hlp_cfg()
-        if not c.get('stt') or not self._hlp_base(): return None
+        if not c.get('stt') or not self._hlp_base() or _side_module('sched').off(self, 'stt'): return None
         r = self._hlp_ping()
         return r if r and r.get('stt') else None
 
@@ -1209,6 +1220,8 @@ class MainWindow:
         try:
             t_up = 0.0; t_ = time.time(); stg = self._hlp_stage(paths, sid, u); t_stg = time.time() - t_                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
+                w_ = _side_module('sched').off(self, 'motion')                  # V1.5.67 🚦 按了先停：後面的不傳，這場留著之後做
+                if w_: raise RuntimeError(w_)
                 onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = self._hlp_fjid('jh', onm, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
                 self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
@@ -1222,7 +1235,7 @@ class MainWindow:
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
                 t_up += time.time() - tb; ia_ = info.get('ai') or {}
-                ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI
+                ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False and not _side_module('sched').off(self, 'ai_dance')) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI；V1.5.67 🚦 只停「AI 看跳舞」→ 動作照看，AI 之後補
                 r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
@@ -1239,6 +1252,7 @@ class MainWindow:
                         continue
                     st = r.get('st')
                     if st in ('run', 'wait'):
+                        if r.get('pz'): t1 += 5.0 / max(1, len(left))             # V1.5.67 🚦 停在原地等的時間不算
                         if time.time() - t1 > 3 * 3600: raise RuntimeError('幫手看太久（3 小時）')
                         continue
                     left.pop(nm, None)
@@ -1307,13 +1321,13 @@ class MainWindow:
             try:
                 info = self._hlp_ping()
                 if not info: self._hlp_wake_hint(); return
-                self.__dict__['_hlp_whint'] = ''
-                if w_stt and info.get('stt') and not self.__dict__.get('_hlp_sl_run') and _stt_state().get('bq2'):
+                self.__dict__['_hlp_whint'] = ''; of_ = _side_module('sched').off   # V1.5.67 🚦 按了先停的功能：不開那條線
+                if w_stt and info.get('stt') and not self.__dict__.get('_hlp_sl_run') and _stt_state().get('bq2') and not of_(self, 'stt'):
                     self.__dict__['_hlp_sl_run'] = True; threading.Thread(target=self._hlp_stt_lane, name='TikLiveHlpStt', daemon=True).start()
                 if w_jh and not info.get('jh') and time.time() - float(self.__dict__.get('_hlp_ff_t') or 0) > 6 * 3600 and not self.__dict__.get('_hlp_ff_run'):
                     self.__dict__['_hlp_ff_t'] = time.time(); self.__dict__['_hlp_ff_run'] = True
                     threading.Thread(target=self._hlp_push_ffmpeg, name='TikLiveHlpFf', daemon=True).start()
-                if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True):
+                if w_jh and info.get('jh') and not self.__dict__.get('_hlp_jl_run') and self._jh_cfg().get('on', True) and not of_(self, 'motion'):
                     self.__dict__['_hlp_jl_run'] = True; threading.Thread(target=self._hlp_jh_lane, name='TikLiveHlpJh', daemon=True).start()
                 if w_jh and info.get('jh'): self._hlp_ai_lane_start(info)       # V1.4.35 🤖 舊場次補跑 AI
             except Exception: pass
@@ -1730,13 +1744,16 @@ class MainWindow:
     def _hlp_why(self):
         """V1.4.12 3060 為什麼閒著（給簡單畫面看）."""
         c = self._hlp_cfg(); P = self.__dict__.get('_hlp_pc'); info = P[1] if P and time.time() - P[0] < 120 else None; st = _stt_state()
+        of_ = _side_module('sched').off                                         # V1.5.67 🚦
         if not c.get('stt'): ws = '沒勾「分擔轉字幕」'
+        elif of_(self, 'stt'): ws = of_(self, 'stt')
         elif self.__dict__.get('_hlp_sl_run'): ws = ''
         elif not info: ws = '連不到 3060（睡著或網路不通）'
         elif not info.get('stt'): ws = '3060 的轉字幕元件沒裝好'
         elif not st.get('bq2'): ws = '轉字幕排隊是空的（下播的場次每 5 分鐘加進來）'
         else: ws = '一分鐘內開始'
         if c.get('jh', True) is False: wj = '沒勾「分擔精華看動作」'
+        elif of_(self, 'motion'): wj = of_(self, 'motion')
         elif self.__dict__.get('_hlp_jl_run'): wj = ''
         elif not info: wj = '連不到 3060'
         elif not info.get('jh'): wj = '3060 沒有 FFmpeg' + ('（正在從 1060 傳過去）' if self.__dict__.get('_hlp_ff_run') else '（會自動從 1060 傳過去）')
@@ -1767,7 +1784,7 @@ class MainWindow:
         try:
             while not _app_closing():
                 info = self._hlp_ping()
-                if not self._hlp_cfg().get('stt') or not info or not info.get('stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
+                if not self._hlp_cfg().get('stt') or not info or not info.get('stt') or _side_module('sched').off(self, 'stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
                 q = st['bq2']; job = None
                 if len(q) < (12 if slot == 'hlp2' else 6):                      # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙
                     break
@@ -1817,7 +1834,7 @@ class MainWindow:
         try:
             while not _app_closing():
                 info = self._hlp_ping()
-                if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True): break
+                if self._hlp_cfg().get('jh', True) is False or not info or not info.get('jh') or not self._jh_cfg().get('on', True) or _side_module('sched').off(self, 'motion'): break
                 fly = [t for t in fly if t.is_alive()]
                 SGU = self._jh_sgu()
                 if time.time() - tC > (60 if SGU else 300): C = list(self._jh_cands()); tC = time.time()   # V1.4.83 有勾唱歌的主播 → 1 分鐘看一次有沒有她的新場次
@@ -2193,6 +2210,18 @@ class MainWindow:
                     try: self._wd_log('🤝 ' + x['msg'] + f"：{x.get('label', '')}")
                     except Exception: pass
                     break
+                if _side_module('sched').job_hold(self, x):                     # V1.5.67 🚦 調度叫這個功能先停：整個停在原地（以前只是走走停停），放行就接著跑
+                    h = ctypes.c_void_p(int(p._handle)); _kill_job_add(p); nt.NtSuspendProcess(h)      # 程式要是這時候當掉，它跟著結束，不會留一個停住的佔著顯示卡
+                    try:
+                        while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not ctx.get('cancel') and not _app_closing() and p.poll() is None: time.sleep(1)
+                    finally: nt.NtResumeProcess(h)
+                    lt = time.time()
+                    if x.get('cancel') or ctx.get('cancel') or _app_closing():
+                        ctx['cancel'] = True
+                        try: p.kill()
+                        except Exception: pass
+                        break
+                    continue
                 ov = self._hlp_over()
                 if ov > 0:
                     h = ctypes.c_void_p(int(p._handle)); nt.NtSuspendProcess(h)
@@ -2206,7 +2235,8 @@ class MainWindow:
         es = None; x['step'] = '排隊，等前一場轉完'                             # V1.4.27 卡片寫每一步
         try:
             with lk:                                                            # 一次辨識一個（第二個在旁邊等、順便收檔）
-                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not _app_closing(): time.sleep(1)   # V1.5.67 🚦
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
                 x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '載入模型'
                 if os.name == 'nt':
                     try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 辨識中不要睡著
@@ -2224,13 +2254,13 @@ class MainWindow:
                 rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
                 srt = base.with_suffix('.srt')
                 if (rc != 0 or not srt.exists()) and not ctx.get('cancel'): rc = self._stt_run(cmd(False), wl, low=False, ctx=ctx)
-                if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = f'辨識失敗（代碼 {rc}）'; return
+                if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = x.get('why') or f'辨識失敗（代碼 {rc}）'; return
                 x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '做完，等 1060 來拿字幕'
                 try: srt.unlink()
                 except Exception: pass
                 try: self._wd_log(f'🤝 幫別台轉字幕：{wav.stat().st_size / 32000 / 60:.0f} 分鐘的聲音，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
                 except Exception: pass
-        except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
+        except Exception as ex: x['st'] = 'err'; x['msg'] = x.get('why') or str(ex)[:160]
         finally:
             if x.get('st') == 'run': x['st'] = 'err'
             x.setdefault('end', time.time()); self._hlp_joblog(x)
@@ -2256,41 +2286,52 @@ class MainWindow:
                 except Exception: pass
         except Exception: pass
         lk2 = self.__dict__.setdefault('_hlp_jl2', threading.Lock()); got = None; x['step'] = '排隊，等前一支看完'
-        while got is None and not x.get('cancel'):                              # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
-            if lk.acquire(False): got = lk; break
-            try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(60.0, self._hlp_cap() * 0.7)
-            except Exception: spare = False
-            if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
-            time.sleep(2)
+        x['lkq'] = 1; Q_ = _side_module('sched')
+        try:
+            while got is None and not x.get('cancel'):                          # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
+                if Q_.job_hold(self, x) or not Q_.job_turn(self, x): time.sleep(2); continue   # V1.5.67 🚦 被叫停、或有排在前面的功能在等：先不拿
+                if lk.acquire(False): got = lk; break
+                try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(60.0, self._hlp_cap() * 0.7)
+                except Exception: spare = False
+                if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
+                time.sleep(2)
+        finally: x.pop('lkq', None)                                             # 不管怎麼離開都拿掉「在排隊」的記號（不然後面的功能會一直讓它）
         if got is None: got = threading.Lock(); got.acquire()
         got.release()
+        def go_(ts=0):                                                          # 看動作時每 2 秒問一次：True＝取消、'pz'＝停在原地（V1.5.67 🚦）、False＝繼續
+            self._hlp_jh_prog(x, ts)
+            if x.get('cancel'): return True
+            if _side_module('sched').job_hold(self, x): return True if x.get('cancel') else 'pz'
+            self._hlp_cap_wait(); return bool(x.get('cancel'))
         try:
             with got:
-                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
                 x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '開始看動作'; x['tsp'] = {'q': round(time.time() - float(x.get('t') or time.time())), 'dur': round(float(x.get('dur') or 0))}
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)   # 看的時候不要睡著
                     except Exception: es = None
                 y = None; t_ai = time.time()
-                if str(x.get('ai') or '') == '1' and self._ai_exe():            # V1.5.34 🤖 AI 跟看動作同時做（以前看完動作才開始）
-                    y = {'cancel': False, 'sing': x.get('sing')}
+                hA_ = any(a.get('hold') for a in _side_module('sched').job_fn(self, {'kind': 'ai'}))   # V1.5.67 🚦 「AI 看跳舞」正按著先停：這支只看動作，AI 之後補
+                if str(x.get('ai') or '') == '1' and self._ai_exe() and not hA_:  # V1.5.34 🤖 AI 跟看動作同時做（以前看完動作才開始）
+                    y = {'cancel': False, 'sing': x.get('sing'), 'kind': 'ai', 'kind2': 'jh'}   # V1.5.67 🚦 AI 那一半：「AI 看跳舞」或「看動作」其中一個被叫停就停
                     def ai_run_(y=y):
                         try: y['r'] = self._hlp_ai_scan(y, mp4, ff, auto=True, dur=float(x.get('dur') or 0))
                         except Exception as e_: y['ai_err'] = str(e_)[:160]
                         y['secs'] = round(time.time() - t_ai)
                     yt = threading.Thread(target=ai_run_, name='TikLiveHlpAi', daemon=True); yt.start()
-                R = self._jh_scan_file(ff, mp4, 0, helper=lambda ts=0: (self._hlp_jh_prog(x, ts), self._hlp_cap_wait(), bool(x.get('cancel')))[2])   # V1.4.13 超過你設的上限就慢下來
+                R = self._jh_scan_file(ff, mp4, 0, helper=go_)                    # V1.4.13 超過你設的上限就慢下來
                 if R is None:
                     if y: y['cancel'] = True; yt.join(20)
-                    x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else '看到一半停了'; return
+                    x['st'] = 'err'; x['msg'] = (x.get('why') or '取消了') if x.get('cancel') else '看到一半停了'; return
                 x['tsp']['s'] = round(time.time() - x['t1'])
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
                 if y:                                                           # V1.4.35 🤖 同一支影片給 AI 看（找人、姿勢、CLIP、節拍）
                     while yt.is_alive():
-                        x['pct'] = y.get('pct', 0); x['step'] = y.get('step') or '🤖 AI'; y['cancel'] = bool(x.get('cancel')); yt.join(1)
+                        x['pct'] = y.get('pct', 0); x['step'] = y.get('step') or '🤖 AI'; y['cancel'] = bool(y.get('cancel') or x.get('cancel')); yt.join(1)
                     x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
                     if y.get('ai_err'): x['ai_err'] = y['ai_err']; x['tsp']['ae'] = str(y['ai_err'])[:120]
-                elif str(x.get('ai') or '') != '1': x['tsp']['ae'] = '1060 沒叫它看（AI 元件還沒好）'
+                elif hA_: x['tsp']['ae'] = '效能調度按了先停「AI 看跳舞」（之後補）'
+                elif str(x.get('ai') or '') != '1': x['tsp']['ae'] = '1060 沒叫它看（AI 元件還沒好、或在效能調度按了先停）'
                 else: x['tsp']['ae'] = '3060 沒有 AI 元件（正在裝？）'
                 x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = f'做完 {len(R)} 張，等 1060 來拿結果'
                 try: self._wd_log(f'🤝 幫別台看精華動作：{x.get("gb")} GB，{len(R)} 張，花 {(time.time() - float(x.get("t") or time.time())) / 60:.1f} 分鐘')
@@ -2456,7 +2497,7 @@ class MainWindow:
                 except Exception: pass
                 return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
             x['ai_err'] = str(e_)[:160]; return None
-        t0 = time.time(); tq = 0.0; pz = False
+        t0 = time.time(); tq = 0.0; pz = False; hd = ''
         try:
             while p.poll() is None:
                 time.sleep(1); self.__dict__['_hlp_ai_on'] = time.time()        # V1.5.42 告訴唱歌的工人：現在在看跳舞
@@ -2464,13 +2505,15 @@ class MainWindow:
                     tq = time.time()
                     try: cq = self._hlp_comfy_q() or 0
                     except Exception: cq = 0
-                    pz = bool(self._hlp_over() > 0 or cq > 0)
+                    hd = _side_module('sched').job_hold(self, x)                # V1.5.67 🚦 這個功能被叫停
+                    pz = bool(hd or self._hlp_over() > 0 or cq > 0)
                     wctl({'pause': pz, 'cancel': bool(x.get('cancel'))})
                 try: pr = json.loads(prog.read_text(encoding='utf-8'))
                 except Exception: pr = {}
                 if pr:
                     x['pct'] = pr.get('pct', 0)
-                    x['step'] = f"🤖 AI {pr.get('stage', '')} {round(float(pr.get('pct') or 0))}%" + (' · 讓路中（ComfyUI／超過上限）' if pz else '')
+                    x['step'] = f"🤖 AI {pr.get('stage', '')} {round(float(pr.get('pct') or 0))}%" + (f' · 🚦 停在原地：{hd}' if hd else ' · 讓路中（ComfyUI／超過上限）' if pz else '')
+                if hd: t0 += 1                                                  # 停在原地的時間不算「看太久」
                 if x.get('cancel'): wctl({'cancel': True})
                 if time.time() - t0 > 4 * 3600: p.kill(); x['ai_err'] = 'AI 看太久（4 小時）'; return None
             if p.returncode != 0:
@@ -2495,8 +2538,8 @@ class MainWindow:
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock())
         x['step'] = '排隊，等前一支看完'
         try:
-            with lk:
-                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+            with _side_module('sched').turn(self, x, lk):                       # V1.5.67 🚦 照效能調度排的先後拿；沒開調度跟以前一樣
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
                 x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '🧠 AI 大腦看片段'
                 r = subprocess.run([str(self._ai_exe()), 'embed', '--ff', str(ff), '--src', str(src), '--every', '2', '--max', '180'], capture_output=True, timeout=1800, **_no_window_kwargs(low_priority=True))
                 L = [l_ for l_ in r.stdout.decode('utf-8', 'replace').strip().splitlines() if l_.startswith('{')]
@@ -2533,14 +2576,14 @@ class MainWindow:
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
         x['step'] = '排隊，等前一支看完'
         try:
-            with lk:
-                if x.get('cancel'): x['st'] = 'err'; x['msg'] = '取消了'; return
+            with _side_module('sched').turn(self, x, lk):                       # V1.5.67 🚦 照效能調度排的先後拿；沒開調度跟以前一樣
+                if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
                 x['st'] = 'run'; x['t1'] = time.time()
                 if os.name == 'nt':
                     try: es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000000 | 0x00000001)
                     except Exception: es = None
                 res = self._hlp_ai_scan(x, src, ff, win=x.get('win', ''), auto=True, thumbs='auto' if url else '', dur=float(x.get('dur') or 0))
-                if res is None: x['st'] = 'err'; x['msg'] = '取消了' if x.get('cancel') else (x.get('ai_err') or 'AI 沒跑完'); return
+                if res is None: x['st'] = 'err'; x['msg'] = (x.get('why') or '取消了') if x.get('cancel') else (x.get('ai_err') or 'AI 沒跑完'); return
                 x['ai_res'] = res; x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '🤖 AI 看完，等 1060 來拿'
                 try: x['dur'] = float(res.get('dur') or x.get('dur') or 0)          # V1.5.23 影片多長（算倍速）
                 except Exception: pass
@@ -2574,6 +2617,7 @@ class MainWindow:
         x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
+        if x.get('pz') and x.get('st') in ('run', 'wait'): o['pz'] = 1          # V1.5.67 🚦 停在原地等：1060 不要算它「看太久」
         if x.get('st') == 'done':
             if x.get('kind') == 'jh': o['tsp'] = x.get('tsp'); o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
             elif x.get('kind') in ('ai', 'aiurl'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'

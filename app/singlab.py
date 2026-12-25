@@ -662,6 +662,7 @@ def auto_next(win):
     """3060 閒著 → 下一場的工作（沒有回 None）."""
     c = win._jh_cfg()
     if c.get('on', True) is False or c.get('ai', True) is False: return None
+    if G(win)['_side_module']('sched').off(win, 'sing'): return None              # V1.5.67 🚦 「聽唱歌」在效能調度按了先停：不派新的，手上那場停在原地
     from datetime import datetime
     f = next(x for x in core()['ns']['FLOWS'] if x['id'] == AUTO_WF); f = dict(f, steps=[[a, b, u] for a, b, u in core()['ns']['flow_steps'](f)]); w = {k: v for k, v in f.items() if k not in ('steps', 'sys', 'old')}
     for sid, u, src, te in auto_cands(win)[:20]:
@@ -782,6 +783,7 @@ def a_ctl(win):
             elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
             elif (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
             elif sys.modules[type(win).__module__].__dict__['_side_module']('sched').paused(win): w = '調度中心叫這台先等'   # V1.5.53 🚦
+            elif [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'sing'}) if not a.get('go', True)]: w = '效能調度叫聽唱歌先停'   # V1.5.67 🚦 每個功能分開
             else:                                                                 # V1.5.42 跳舞和唱歌輪流用顯示卡：一起跑時加起來超過上限，跳舞一直被暫停（4～8 分鐘變 90 分鐘）
                 on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15; t_ = time.time()
                 if not on: s['dz'] = 0

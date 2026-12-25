@@ -818,7 +818,9 @@ class MainWindow:
                         last = time.time()
                         if _app_closing(): p.kill(); return None
                         if helper:                                               # V1.4.03 幫手電腦幫別台看：不看這台的精華設定／忙不忙（這台本來就是拿來幫忙的），只看有沒有被取消
-                            if callable(helper) and helper(TS[-1] if TS else 0): p.kill(); return None   # V1.4.20 告訴幫手看到第幾秒（顯示進度）
+                            r_ = helper(TS[-1] if TS else 0) if callable(helper) else False   # V1.4.20 告訴幫手看到第幾秒（顯示進度）
+                            while r_ == 'pz' and not _app_closing(): time.sleep(1); WD['t'] = time.time(); r_ = helper(TS[-1] if TS else 0)   # V1.5.67 🚦 效能調度叫這個功能先停：不讀 → FFmpeg 也停；看門狗不算
+                            if r_: p.kill(); return None
                             continue
                         try: lv_ = int(self._cg2_level() or 0)
                         except Exception: lv_ = 0
@@ -1676,6 +1678,7 @@ class MainWindow:
         return {'ok': True, 'items': L}
 
     def _jh_brain_todo(self):
+        if _side_module('sched').off(self, 'clip_ai'): return []                # V1.5.67 🚦 「AI 看片段」按了先停
         I = self._jh_load('items', {}); B = self._jh_brain(); out = []
         for x in I.values():
             if x.get('k') != 'dance' or x.get('hid') or x.get('del') or x['id'] in B: continue
@@ -2394,6 +2397,7 @@ class MainWindow:
     def _jh_ed_todo(self):
         """V1.4.98 使用者 12/16 02:00：「初剪」做出來的片段交給 AI 再剪一刀（只留真的在跳的）、放進精彩；原檔搬到影片庫那顆硬碟最外層的 delete（使用者自己看過再刪）.
         → 影片庫 ALL_EDIT 裡還沒做過的初剪片段（一節一節的，不含「全部合併」那支），新的先. 回 [dict(path, sid, u, t0, eid, i)]."""
+        if _side_module('sched').off(self, 'ai_dance'): return []               # V1.5.67 🚦 「AI 看跳舞」按了先停
         c = self.__dict__.get('_jh_edc')
         if c and time.time() - c[0] < 600: return c[1]
         D = self._jh_load_any(self._jh_ed_p(), {}); out = []
