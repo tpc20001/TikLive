@@ -371,6 +371,12 @@ def calc(win, keep=0.5):
             else:
                 t = work.get(app) or _tier(C, app, '*')
                 CPU[(m, app)] = max(round(fl), round(avo * w(t) / (w(t) + sum(w(tt) for a2, tt in work.items() if a2 != app))))
+        fz = S.get('flash')
+        if on and fz and fz['m'] == m and fz['until'] > now and not lk:           # V1.5.97 🔍 使用者正在搜尋：這台先讓它（幾秒）
+            for x in X:
+                if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['hold']: ACT[x['k']].update(go=False, share=0, unload=False, why='先讓精彩搜尋（幾秒）'); NXT[(x['frm'], x['app'])] = 2
+            for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
+            PF = {}
         if PF and on and not bapp:
             q = {a: CPU[(m, a)] * PF.get(a, 1.0) for a in work}; k_ = min(1.0, avo / max(1.0, sum(q.values())))
             for a in q: CPU[(m, a)] = max(round(fl), round(q[a] * k_))
@@ -1023,6 +1029,22 @@ def sig(win):
     return tuple(bool(off(win, i)) for i in ('ai_dance', 'yt_old', 'clip_ai')) + (before(win, 'ai_dance', 'motion'), before(win, 'yt_old', 'motion'), before(win, 'yt_old', 'ai_dance'))
 
 
+def flash(win, sec):
+    """V1.5.97 使用者 12/26：「我在用搜尋的瞬間讓它變最高」. 1060：接下來 sec 秒，那台幫手上別的顯示卡工作先停一下（不卸模型）、CPU 先給 TikLive；sec=0 ＝找完了、馬上還回去. 1060 的錄影是鎖定最高，不受影響."""
+    try:
+        w = real(win); S = st(w); S['flash'] = {'m': hname(win), 'until': time.time() + sec} if sec else None; S['calc'] = None
+    except Exception: pass
+
+
+def srch(win, on):
+    """幫手：正在幫搜尋算 → 自己手上的工作先停在原地（最多 60 秒，出錯也會自己放行）."""
+    S = st(win)
+    with S['lk']: S['srch'] = max(0, int(S.get('srch') or 0) + (1 if on else -1)); S['srch_t'] = time.time()
+
+
+def srching(win): S = st(win); return bool(S.get('srch') and time.time() - float(S.get('srch_t') or 0) < 60)
+
+
 def job_fn(win, x):
     """幫手：手上這件工作的功能，中央最近一次怎麼說（精華裡面的 AI 那一半同時算「AI 看跳舞」和「看動作」）. 沒在管 → []."""
     try:
@@ -1036,6 +1058,7 @@ def job_fn(win, x):
 def job_hold(win, x, drop=True):
     """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊.
     停著的時候把「一次一件」的位子（鎖）讓出來，別的功能才能先用；可以跑了要先拿回位子（V1.5.68：以前被停的還佔著位子，按「先做」的那個功能進不來，兩邊都不動）."""
+    if srching(win) and not x.get('lkoff') and x.get('st') == 'run': x['pz'] = 1; x['step'] = '🚦 停在原地：先讓精彩搜尋（幾秒）'; return '先讓精彩搜尋（幾秒）'      # V1.5.97
     L_ = [a for a in job_fn(win, x) if not a.get('go', True)]
     if not L_:
         if x.get('lkoff'):

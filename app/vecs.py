@@ -5,7 +5,7 @@ AI 看跳舞時每場本來就存了畫面特徵（每 10 秒一個，從 AI 第
 3060：收著全部索引，搜尋時由它比對（vecq.py，用它已經有的 numpy 執行環境）。3060 還沒收齊、太舊 → 1060 自己搜最近 400 場（以前的做法）。
 4080 看的場次結果也是交回 1060 存，所以走同一條路。
 """
-import base64, json, os, re, shutil, struct, subprocess, sys, threading, time
+import base64, io, json, os, re, shutil, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 GAP = 2.5                                                                       # 補一場歇幾秒
@@ -129,7 +129,8 @@ def _work(win):
         if n: win._jh_log(f"🔍 搜尋資料：補了 {n} 場以前看過的，還欠 {S['left']} 場")
         if not close(): sync(win)
         if not close() and time.time() >= S.get('ar_t', 0): ar_round(win); S['ar_t'] = time.time() + (60 if S.get('ar_left') else 3600)
-        S['next'] = time.time() + (50 if S['left'] or S.get('push') or S.get('ar_left') else 600)
+        if not close(): tx_get(win)                                             # V1.5.97 3060 沒開時 1060 自己找要用的那一小塊
+        S['next'] = time.time() + (50 if S.get('tx_why') and not S.get('tx_run') and not S.get('tx_next') or S['left'] or S.get('push') or S.get('ar_left') else 600)
     except Exception as ex: S['err'] = f'{type(ex).__name__}: {ex}'[:120]; S['next'] = time.time() + 300
     finally:
         try: G_['_io_background'](False)
@@ -192,7 +193,21 @@ def h_put(win, B):
     return {'ok': True, 'n': n}
 
 
+def h_text(win, q, hi=False):
+    """3060：文字 → 向量；hi＝使用者正在等（搜尋）→ 這台手上的工作先停幾秒."""
+    if not hi: return win._hlp_aitext(q)
+    C = G(win)['_side_module']('sched'); C.srch(win, True)
+    try: return win._hlp_aitext(q)
+    finally: C.srch(win, False)
+
+
 def h_query(win, q, top=80, lv=4, q2='', sids=None):
+    C = G(win)['_side_module']('sched'); C.srch(win, True)                       # V1.5.97 使用者在等：先讓搜尋
+    try: return _h_query(win, q, top, lv, q2, sids)
+    finally: C.srch(win, False)
+
+
+def _h_query(win, q, top, lv, q2, sids):
     """中文字 → 文字向量 → 比全部場次."""
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     x = win._ai_fast_exe(); d = hdir(win)
@@ -206,19 +221,159 @@ def h_query(win, q, top=80, lv=4, q2='', sids=None):
         A_['v2'] = r2['v']
     if isinstance(sids, list): A_['sids'] = [int(x) for x in sids[:6000]]
     env = dict(os.environ, TLM_VEC_ARGS=json.dumps(A_))
-    p = subprocess.run([str(x[0]), 'test', str(Path(__file__).resolve().parent / 'vecq.py')], stdin=subprocess.DEVNULL, capture_output=True, timeout=120, env=env, **G(win)['_no_window_kwargs'](low_priority=True))
+    p = subprocess.run([str(x[0]), 'test', str(Path(__file__).resolve().parent / 'vecq.py')], stdin=subprocess.DEVNULL, capture_output=True, timeout=120, env=env, **G(win)['_no_window_kwargs']())
     L = [l for l in p.stdout.decode('utf-8', 'replace').splitlines() if l.startswith('{"ok"')]
     return json.loads(L[-1]) if L else {'ok': False, 'message': (p.stderr.decode('utf-8', 'replace')[-160:] or '比對沒有結果')}
 
 
+# ---------- 1060：文字 → 向量（使用者 12/26：「3060 有開優先用 3060，否則用 1060，慢慢等」；跟 4080 無關） ----------
+TXU = 'https://github.com/{r}/releases/download/ai-v1.0.6/TikLive_AI_V1.0.6.zip'
+TXM = ('mtext.onnx', 'mvocab.txt', 'mdense.npy')
+_TL = threading.Lock()
+
+
+def tx_dir(win): return Path(G(win)['PACKAGE_ROOT']) / 'tools' / 'ai_txt'
+
+
+def tx_exe(win):
+    d = tx_dir(win); p = d / 'tlm_ai' / ('tlm_ai.exe' if os.name == 'nt' else 'tlm_ai')
+    return p if (d / 'ok.txt').exists() and p.exists() else None
+
+
+class _RF(io.RawIOBase):
+    """網路上的 zip 當檔案讀：只抓要的那幾段（整包 1.2 GB，裡面看影片的模型 1060 用不到）. 一次 1 MB、最快約 5 MB/s，電腦一忙就停."""
+    def __init__(s, url, wait): s.u, s.w, s.p, s.r, s.rp = url, wait, 0, None, -1; s.n = 0; s.n = int(s._open(0).headers.get('Content-Range', '/0').rsplit('/', 1)[1])
+    def _open(s, a):
+        import urllib.request
+        if s.r is not None:
+            try: s.r.close()
+            except Exception: pass
+        s.r = urllib.request.urlopen(urllib.request.Request(s.u, headers={'User-Agent': 'TikLive', 'Range': f'bytes={a}-'}), timeout=60); s.rp = a
+        if s.r.status != 206: raise OSError('那邊不給分段下載')
+        return s.r
+    def seekable(s): return True
+    def readable(s): return True
+    def tell(s): return s.p
+    def seek(s, o, wh=0): s.p = o if wh == 0 else s.p + o if wh == 1 else s.n + o; return s.p
+    def read(s, k=-1):
+        k = s.n - s.p if k is None or k < 0 else min(k, s.n - s.p); out = b''
+        while k > 0:
+            z = min(k, 1 << 20)
+            if z > 1 << 16: s.w()
+            for i in range(6):
+                try:
+                    if s.rp != s.p or s.r is None: s._open(s.p)
+                    b = s.r.read(z)
+                    if not b: raise OSError('斷線')
+                    break
+                except Exception:
+                    s.r = None
+                    if i == 5: raise
+                    time.sleep(3 * (i + 1))
+            s.p += len(b); s.rp = s.p; k -= len(b); out += b
+        return out
+
+
+def tx_get(win):
+    """1060：把「文字 → 向量」那一小塊準備好（一次就好；斷了下次從還沒好的那個檔接著）."""
+    import zipfile
+    S = st(win); d = tx_dir(win); GG = G(win)
+    if not win._hlp_base() or tx_exe(win) or S.get('tx_run') or time.time() < S.get('tx_next', 0): return
+    w = ar_calm(win, 'x')
+    if w: S['tx_why'] = w; return
+    if shutil.disk_usage(str(GG['PACKAGE_ROOT'])).free < 20e9: S['tx_why'] = '硬碟剩不到 20 GB'; return
+    S['tx_run'] = True; S['tx_why'] = '下載中'
+    def wait():
+        time.sleep(.2)
+        if time.time() - S.get('tx_ck', 0) < 2: return
+        while True:
+            if GG['_app_closing'](): raise OSError('程式在關')
+            w = ar_calm(win, 'x'); S['tx_ck'] = time.time(); S['tx_why'] = w or '下載中'
+            if not w: return
+            time.sleep(5)
+    def run():
+        try:
+            GG['_io_background'](True); z = zipfile.ZipFile(_RF(TXU.format(r=win.AI_REPO), wait))
+            L = [m for m in z.infolist() if not m.is_dir() and m.filename.startswith('tlm_ai/') and '..' not in m.filename.split('/') and ('/models/' not in m.filename or m.filename.rsplit('/', 1)[1] in TXM)]
+            tot = sum(m.file_size for m in L) or 1; got = 0
+            if sum(m.filename.rsplit('/', 1)[1] in TXM for m in L) < 3: raise OSError('那一包裡沒有要的檔')
+            for m in L:
+                f = d / m.filename
+                if not (f.exists() and f.stat().st_size == m.file_size):
+                    f.parent.mkdir(parents=True, exist_ok=True); tp = f.with_name(f.name + '.part')
+                    with z.open(m) as a, open(tp, 'wb') as b:
+                        while True:
+                            c = a.read(1 << 20)
+                            if not c: break
+                            b.write(c); got += len(c); S['tx_pct'] = round(got * 100 / tot)
+                            if len(c) > 1 << 16: time.sleep(.05)
+                    os.replace(tp, f)
+                else: got += m.file_size
+            (d / 'ok.txt').write_text('1'); S['tx_why'] = ''; win._jh_log('🔍 1060 的搜尋備用元件好了：3060 沒開也能搜')
+        except Exception as ex: S['tx_why'] = f'沒下載完（{type(ex).__name__}），一小時後接著'; S['tx_next'] = time.time() + 3600
+        finally:
+            try: GG['_io_background'](False)
+            except Exception: pass
+            S['tx_run'] = False
+    threading.Thread(target=run, name='TikLiveTxt', daemon=True).start()
+
+
+def tx_local(win, q):
+    """1060 自己算：只用處理器、最多 2 個核心、低優先權；電腦忙就等（最多一分鐘）."""
+    S = st(win); x = tx_exe(win)
+    if not x: return {'ok': False, 'message': '3060 沒開；1060 自己找要用的元件還沒好' + (f"（{S['tx_why']}" + (f" {S['tx_pct']}%" if S.get('tx_pct') else '') + '）' if S.get('tx_why') else '')}
+    with _TL:
+        t0 = time.time()
+        while float((win.sysmon.data or {}).get('cpu') or 0) >= 80 or float((win.sysmon.data or {}).get('ram') or 0) >= 90:
+            if time.time() - t0 > 60: return {'ok': False, 'message': '3060 沒開、1060 現在很忙（錄影優先），等一下再試'}
+            time.sleep(2)
+        try:
+            p = subprocess.Popen([str(x), 'text', '--q', q, '--cpu'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **G(win)['_no_window_kwargs'](low_priority=True))
+            if os.name == 'nt':
+                try:
+                    import ctypes
+                    n = os.cpu_count() or 4; ctypes.windll.kernel32.SetProcessAffinityMask(ctypes.c_void_p(int(p._handle)), ctypes.c_size_t(3 << max(0, min(n, 62) - 2)))      # 只給最後兩個核心
+                except Exception: pass
+            try: o, _ = p.communicate(timeout=120)
+            except subprocess.TimeoutExpired: p.kill(); p.communicate(); return {'ok': False, 'message': '1060 算太久，先停了'}
+            L = [l for l in o.decode('utf-8', 'replace').splitlines() if l.startswith('{')]
+            return json.loads(L[-1]) if L else {'ok': False, 'message': '1060 沒算出來'}
+        except Exception as ex: return {'ok': False, 'message': f'1060 沒算出來（{type(ex).__name__}）'}
+
+
+def textvec(win, q):
+    """一句話 → 512 個數字（None＝這次沒辦法，原因在 st['msg']）. 算過的記在檔案裡，下次兩台都不用算."""
+    S = st(win); q = str(q or '').strip()[:100]; f = win._jh_d() / 'textvec.json'; C = S.get('txc')
+    if C is None: C = S['txc'] = _jl(f, {})
+    def un(v): b = base64.b64decode(v); return struct.unpack('<512e', b) if len(b) == 1024 else None
+    if q in C:
+        try: return un(C[q])
+        except Exception: C.pop(q, None)
+    r = {}; S['src'] = '3060'
+    if win._hlp_base() and win._hlp_ping():
+        try: r = win._hlp_http('helper/aitext', data={'q': q, 'hi': 1}, timeout=90)
+        except Exception as ex: r = {'message': win._hlp_err_text(ex)}
+    if not (isinstance(r, dict) and r.get('ok') and r.get('v')): S['src'] = '1060'; r = tx_local(win, q)
+    try: v = un(r['v']) if r.get('ok') else None
+    except Exception: v = None
+    if v is None: S['msg'] = str(r.get('message') or '沒算出來')[:120]; return None
+    with _TL:
+        C[q] = r['v']
+        while len(C) > 500: C.pop(next(iter(C)))
+        try: f.parent.mkdir(parents=True, exist_ok=True); _js(f, C)
+        except Exception: pass
+    return v
+
+
 # ---------- 1060：搜尋 ----------
-TOPN = {1: 600, 2: 400, 3: 250, 4: 150, **{i: 120 for i in range(5, 11)}}                                   # V1.5.95 越寬鬆列越多
+TOPN = {1: 1200, 2: 900, 3: 600, 4: 400, 5: 250, 6: 150, **{i: 120 for i in range(7, 11)}}                                   # V1.5.95 越寬鬆列越多
 
 
 def search(win, q, top=80, lv=4, q2='', sids=None):
     """回 [(場次, 主播, 起, 迄, 分數)]；3060 收到的比 1060 有的少一半以上、或問不到 → None（呼叫的人用以前的做法）."""
     S = st(win); S['msg'] = ''; M = S.get('far')
-    if not M or len(M) < 0.5 * len(_ids(win._jh_vec_dir())): return None
+    if not M or len(M) < 0.5 * len(_ids(win._jh_vec_dir())) or not win._hlp_ping(): return None
+    S['src'] = '3060'
     try: r = win._hlp_http('helper/vecq', data={'q': q, 'top': top, 'lv': lv, 'q2': q2, 'sids': sids}, timeout=150)
     except Exception as ex: S['msg'] = win._hlp_err_text(ex); return None
     if not r.get('ok'): S['msg'] = str(r.get('message') or '')[:120]; return None
@@ -235,13 +390,13 @@ def info(win):
     if time.time() - S.get('cnt_t', 0) > 3600 and not S['run']:
         try: todo(win)
         except Exception: pass
-    return {'ai': S.get('ai', 0), 'have': S.get('have', 0), 'left': max(0, S.get('left', 0)), 'none': S.get('none', 0), 'far': len(S.get('far') or {}), 'msg': S.get('msg', '')}
+    return {'ai': S.get('ai', 0), 'have': S.get('have', 0), 'left': max(0, S.get('left', 0)), 'none': S.get('none', 0), 'far': len(S.get('far') or {}), 'fw': S.get('far_why', ''), 'src': S.get('src', ''), 'msg': S.get('msg', '')}
 
 
 def line(win):
     """LOG 一行（只有數字）."""
     I = info(win); S = st(win)
-    return f"🔍 整場畫面搜尋：AI 看過 {I['ai']} 場、可以搜 {I['have']} 場、還欠 {I['left']} 場、沒有畫面特徵 {I['none']} 場；3060 收到 {I['far']} 場；預覽圖留底 {S.get('ar_have', 0)} 支、還欠 {S.get('ar_left', 0)}{'（' + S['ar_why'] + '）' if S.get('ar_why') and S.get('ar_left') else ''}" + ''.join(f'；{t}：{S[k]}' for k, t in (('why', '停著等'), ('far_why', '3060'), ('err', '出錯')) if S.get(k))
+    return f"🔍 整場畫面搜尋：AI 看過 {I['ai']} 場、可以搜 {I['have']} 場、還欠 {I['left']} 場、沒有畫面特徵 {I['none']} 場；3060 收到 {I['far']} 場；預覽圖留底 {S.get('ar_have', 0)} 支、還欠 {S.get('ar_left', 0)}{'（' + S['ar_why'] + '）' if S.get('ar_why') and S.get('ar_left') else ''}" + ''.join(f'；{t}：{S[k]}' for k, t in (('why', '停著等'), ('far_why', '3060'), ('tx_why', '1060 備用搜尋'), ('err', '出錯')) if S.get(k))
 
 
 # ---------- 截圖（使用者 12/25：「每一格放那個畫面的截圖，四張」） ----------
@@ -389,3 +544,17 @@ def shot(win, sid, k):
     d = win._jh_d() / 'shots'; o = _jl(d / f'{sid}_{int(m.group(1))}.json', {}).get('o') or []; j = int(m.group(2))
     if j + 1 >= len(o): return None
     with open(d / f'{sid}_{int(m.group(1))}.bin', 'rb') as f: f.seek(o[j]); return f.read(o[j + 1] - o[j])
+
+
+_HOT = {'n': 0}
+
+
+def hot(win, f):
+    """V1.5.97 使用者正在搜尋：效能調度讓它排最前面（最多 60 秒；找完馬上還回去）."""
+    C = G(win)['_side_module']('sched')
+    with LK: _HOT['n'] += 1
+    C.flash(win, 60)
+    try: return f()
+    finally:
+        with LK: _HOT['n'] -= 1; e = _HOT['n'] <= 0
+        if e: C.flash(win, 0)

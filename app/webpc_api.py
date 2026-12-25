@@ -1030,7 +1030,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'fxh/new' and method == 'GET': s_ = q.get('since', ''); _bg(win, sock, lambda: win._fxh_new(s_)); return True                          # V1.2.74 分頁上的小數字（只讀）
     if name == 'fxh/hot' and method == 'GET': q_ = dict(q); _bg(win, sock, lambda: win._hot_feed(q_)); return True                                    # V1.2.74 🔥 熱門時刻（只讀；go=1 只是去算，不改任何東西）
     if name == 'jh/aiprompt' and method == 'GET': J(win._jh_ai_prinfo()); return True                                       # V1.4.99 AI 看跳舞的提示詞（只讀）
-    if name == 'jh/search' and method == 'GET': q_ = str(q.get('q', '') or ''); q2_ = str(q.get('q2', '') or '').strip()[:60]; lv_ = max(1, min(10, int(q['lv']))) if str(q.get('lv', '')).isdigit() else 4; pg_ = min(99, int(q['pg'])) if str(q.get('pg', '')).isdigit() else 0; _bg(win, sock, lambda: win._jh_search(q_, lv_, q2_, pg_)); return True   # V1.4.80 🔍 精彩搜尋（只讀）
+    if name == 'jh/search' and method == 'GET': q_ = str(q.get('q', '') or ''); q2_ = str(q.get('q2', '') or '').strip()[:60]; lv_ = max(1, min(10, int(q['lv']))) if str(q.get('lv', '')).isdigit() else 4; pg_ = min(99, int(q['pg'])) if str(q.get('pg', '')).isdigit() else 0; _bg(win, sock, lambda: G['_side_module']('vecs').hot(win, lambda: win._jh_search(q_, lv_, q2_, pg_))); return True   # V1.4.80 🔍 精彩搜尋（只讀）
     if name == 'jh/favs' and method == 'GET': _bg(win, sock, win._jh_favs); return True                                  # V1.4.56 ⭐ 最愛（只讀）
     if name == 'jh/home' and method == 'GET': _bg(win, sock, lambda: win._jh_home()); return True                                       # V1.2.80 🎬 精華（新版）：等級分組＋每位幾支新的（只讀）
     if name == 'jh/new' and method == 'GET': _bg(win, sock, lambda: win._jh_newlist()); return True                                  # V1.2.86 全部還沒看過的（只讀）
@@ -1132,8 +1132,8 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
         op_ = str(d.get('op') or ''); _bg(win, sock, lambda: win._hlp_rcu(op_ if op_ in ('check', 'update') else '')); return True
     if name == 'helper/veclist': _bg(win, sock, lambda: G['_side_module']('vecs').h_list(win)); return True       # V1.5.69 🔍（要密碼）
-    if name == 'helper/vecq': q_ = str(d.get('q') or '')[:100]; tp_ = max(1, min(600, int(d.get('top') or 80))); _bg(win, sock, lambda: G['_side_module']('vecs').h_query(win, q_, tp_, d.get('lv') or 4, str(d.get('q2') or '')[:100], d.get('sids'))); return True
-    if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
+    if name == 'helper/vecq': q_ = str(d.get('q') or '')[:100]; tp_ = max(1, min(1200, int(d.get('top') or 80))); _bg(win, sock, lambda: G['_side_module']('vecs').h_query(win, q_, tp_, d.get('lv') or 4, str(d.get('q2') or '')[:100], d.get('sids'))); return True
+    if name == 'helper/aitext': q_ = str(d.get('q') or ''); hi_ = bool(d.get('hi')); _bg(win, sock, lambda: G['_side_module']('vecs').h_text(win, q_, hi_)); return True                 # V1.4.81 🧠（要密碼）
     if name == 'kit/cap': J({'ok': False, 'message': '上限改到「🚦 效能調度」調，這裡不能改了'}); return True   # V1.5.70                     # V1.4.66 調 3060 上限（要密碼）
     if name == 'yt/songs': J(win._yt_songs_set(d)); return True                                       # V1.5.27 台灣不能用的歌單：新增／刪除／改（要密碼）
     if name == 'yt/blkset': J(win._yt_blk_set(d.get('vid'), str(d.get('st') or ''))); return True   # V1.5.10 版權工作流按鈕（要密碼）

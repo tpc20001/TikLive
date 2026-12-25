@@ -21,8 +21,8 @@ def run(a):
     T = [threading.Thread(target=work) for _ in range(4)]; [t.start() for t in T]; [t.join() for t in T]
     if not R: return {'ok': True, 'n': 0, 'r': []}
     A = np.concatenate(list(R.values())); A = A[np.isfinite(A)]; mu = float(A.mean()); sd = float(A.std()) or 0.01
-    K = {1: (0, -1), 2: (1.8, .18), 3: (2.5, .205), 4: (3, .22), 5: (3.3, .232), 6: (3.6, .245), 7: (3.9, .258), 8: (4.3, .272), 9: (4.7, .286), 10: (5.2, .3)}; g = int(a.get('lv') or 4); k, fl = K.get(g, K[4])      # V1.5.95 十檔：1＝幾乎亂搜 … 4＝普通 … 10＝最準（會漏掉一些）
-    if v2 is not None: A2 = np.concatenate(list(R2.values())); A2 = A2[np.isfinite(A2)]; m2 = float(A2.mean()); s2 = float(A2.std()) or 0.01; h2 = m2 + max(1.5, k - 1) * s2
+    K = {1: (-9, -1), 2: (1, .15), 3: (1.4, .165), 4: (1.8, .18), 5: (2.5, .205), 6: (3, .22), 7: (3.5, .24), 8: (4, .262), 9: (4.6, .283), 10: (5.2, .3)}; g = int(a.get('lv') or 4); k, fl = K.get(g, K[4])      # V1.5.95 十檔：1＝幾乎亂搜 … 4＝普通 … 10＝最準（會漏掉一些）
+    if v2 is not None: A2 = np.concatenate(list(R2.values())); A2 = A2[np.isfinite(A2)]; m2 = float(A2.mean()); s2 = float(A2.std()) or 0.01; h2 = m2 + max(2, k - 1) * s2
     hi = max(fl, mu + k * sd); lo = max(fl - .02, mu + (k - 1) * sd); out = []           # 門檻跟以前一樣：比平常像很多才開始，還算像就接著算同一段
     for p, s in R.items():
         if only is not None and os.path.basename(p)[:-4] not in only: continue
@@ -34,7 +34,7 @@ def run(a):
         for i in np.nonzero(s >= lo)[0]:
             if i >= len(t): break
             x = float(s[i]); y = float(t[i])
-            if cur and g < 3 and y - cur[0] > 300: out.append([sid] + cur); cur = None      # 很鬆的時候一段最長 5 分鐘，不然整場黏成一段
+            if cur and g < 5 and y - cur[0] > 300: out.append([sid] + cur); cur = None      # 很鬆的時候一段最長 5 分鐘，不然整場黏成一段
             if cur and y - cur[1] <= 20: cur[1] = y; cur[2] = max(cur[2], x)
             elif x >= hi:
                 if cur: out.append([sid] + cur)
@@ -46,7 +46,11 @@ def run(a):
                 w = z[(t_ >= r[1] - 10) & (t_ <= r[2] + 10)]; m = float(w.max()) if w.size else -1
                 if m >= h2: G.append(r[:3] + [r[3], (m - m2) / s2])
             out[b0:] = G
-    out.sort(key=(lambda r: -r[4]) if v2 is not None else (lambda r: -r[3])); out = [r[:4] for r in out]; return {'ok': True, 'n': len(R), 'mu': mu, 'sd': sd, 'lv': 1, 'tot': len(out), 'r': out[:int(a.get('top') or 80)]}
+    out.sort(key=(lambda r: -r[4]) if v2 is not None else (lambda r: -r[3])); out = [r[:4] for r in out]; C = {}; O = []      # V1.5.97 使用者 12/26：同一場最多三段（留最像的）
+    for r in out:
+        C[r[0]] = C.get(r[0], 0) + 1
+        if C[r[0]] <= 3: O.append(r)
+    out = O; return {'ok': True, 'n': len(R), 'mu': mu, 'sd': sd, 'lv': 1, 'tot': len(out), 'r': out[:int(a.get('top') or 80)]}
 
 
 if os.environ.get('TLM_VEC_ARGS'):

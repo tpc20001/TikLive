@@ -1716,7 +1716,7 @@ class MainWindow:
         回 [{sid,u,name,a,b,sc}]（開播後秒數，前後各多留 5 秒），最像的在前."""
         import base64, struct as _st, operator
         d = self._jh_vec_dir()
-        if not d.is_dir() or not self._hlp_base(): return []
+        if not d.is_dir(): return []
         V_ = _side_module('vecs'); s0 = V_.st(self); A_ = set(int(x) for x in V_._ids(d)); W_ = {}      # V1.5.95 使用者 12/26：一次搜 400 場（新的在前），滑到底再加 400 場
         for i_, u_, t_ in self._web_db('SELECT id, username, started_at FROM sessions', ()) or []:
             if int(i_) in A_: W_[int(i_)] = (str(t_ or ''), u_)
@@ -1728,16 +1728,7 @@ class MainWindow:
         if far is not None: ok_ = set(ids); return self._jh_vs_rows([r_ for r_ in far if r_[0] in ok_], top)      # 舊版的 3060 不認得「只比這幾場」→ 這裡再篩一次
         s0['searched'] = 0; s0['oldh'] = 0; s0['mu'] = s0['sd'] = None
         from array import array
-        def tv(q_):                                                             # 文字 → 向量（3060 算；同一句話記著）
-            C_ = s0.setdefault('tvc', {})
-            if q_ not in C_:
-                r = self._hlp_http('helper/aitext', data={'q': q_}, timeout=150)
-                if not r.get('ok') or not r.get('v'): s0['msg'] = str(r.get('message') or '3060 沒有回答')[:80]; return None
-                rv = base64.b64decode(r['v']); v_ = _st.unpack(f'<{len(rv) // 2}e', rv)
-                if len(v_) != 512: return None
-                if len(C_) > 40: C_.clear()
-                C_[q_] = v_
-            return C_[q_]
+        def tv(q_): return V_.textvec(self, q_)                                 # 3060 有開用 3060，沒開 1060 自己算
         v = tv(q)
         if v is None: return []
         mul = operator.mul; ky = (q, ids[0], ids[-1], len(ids)); CA = s0.setdefault('sca', {})      # V1.5.96 同一句話、同一批：每格的分數記 10 分鐘 → 拉拉桿、再找一次不用重算（1060 才不費力）
@@ -1751,7 +1742,7 @@ class MainWindow:
                     if not n: continue
                     F = _st.unpack(f'<{n * 512}e', raw[:n * 1024])
                     S.append((int(jf.stem), str(M.get('u') or ''), array('d', T[:n]), array('f', (sum(map(mul, v, F[i * 512:(i + 1) * 512])) for i in range(n)))))
-                    SM += [raw[i * 1024:(i + 1) * 1024] for i in range(n // 2 % 40, n, 40)]
+                    SM += [raw[i * 1024:(i + 1) * 1024] for i in range(n // 2 % 40, n, 40)]; time.sleep(.01)      # 每一場歇一下，錄影先
                 except Exception: continue
             while len(CA) >= 4: CA.pop(min(CA, key=lambda k_: CA[k_][0]), None)
             CA[ky] = (time.time(), S, SM)
@@ -1759,12 +1750,12 @@ class MainWindow:
         if not S: return []
         allv = [x for _s, _u, _t, sc in S for x in sc]; mu = sum(allv) / len(allv)
         sd = math.sqrt(sum((x - mu) ** 2 for x in allv) / len(allv)) or 0.01
-        k_, f_ = {1: (0, -1), 2: (1.8, .18), 3: (2.5, .205), 4: (3, .22), 5: (3.3, .232), 6: (3.6, .245), 7: (3.9, .258), 8: (4.3, .272), 9: (4.7, .286), 10: (5.2, .3)}[lv]; s0['mu'], s0['sd'] = mu, sd; hi = max(f_, mu + k_ * sd); lo = max(f_ - .02, mu + (k_ - 1) * sd)                 # 比平常像很多（3 個標準差、至少 0.22）才開始；還算像（2 個標準差）就接著算同一段
+        k_, f_ = {1: (-9, -1), 2: (1, .15), 3: (1.4, .165), 4: (1.8, .18), 5: (2.5, .205), 6: (3, .22), 7: (3.5, .24), 8: (4, .262), 9: (4.6, .283), 10: (5.2, .3)}[lv]; s0['mu'], s0['sd'] = mu, sd; hi = max(f_, mu + k_ * sd); lo = max(f_ - .02, mu + (k_ - 1) * sd)                 # 比平常像很多（3 個標準差、至少 0.22）才開始；還算像（2 個標準差）就接著算同一段
         out = []
         for sid, u, T, sc in S:
             cur = None
             for t, x in zip(T, sc):
-                if cur and lv < 3 and t - cur[0] > 300: out.append((sid, u) + tuple(cur)); cur = None      # 很鬆的時候一段最長 5 分鐘，不然整場黏成一段
+                if cur and lv < 5 and t - cur[0] > 300: out.append((sid, u) + tuple(cur)); cur = None      # 很鬆的時候一段最長 5 分鐘，不然整場黏成一段
                 if cur and x >= lo and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x); continue
                 if x < hi: continue
                 if cur and t - cur[1] <= 20: cur[1] = t; cur[2] = max(cur[2], x)
@@ -1778,7 +1769,7 @@ class MainWindow:
             if w2 is None: s0['oldh'] = 2; out = []
             else:
                 X = [sum(map(mul, w2, _st.unpack('<512e', b_))) for b_ in SM] or [0.0]; m2 = sum(X) / len(X); s2 = math.sqrt(sum((x - m2) ** 2 for x in X) / len(X)) or 0.01
-                h2 = m2 + max(1.5, k_ - 1) * s2; TT = {sid: T for sid, _u, T, _c in S}; out.sort(key=lambda r_: -r_[4]); G2 = []
+                h2 = m2 + max(2, k_ - 1) * s2; TT = {sid: T for sid, _u, T, _c in S}; out.sort(key=lambda r_: -r_[4]); G2 = []
                 for sid, u, a, b, x in out[:3000]:
                     T = TT[sid]; i0 = bisect.bisect_left(T, a - 10); i1 = bisect.bisect_right(T, b + 10)
                     try:
@@ -1792,9 +1783,9 @@ class MainWindow:
     def _jh_vs_rows(self, out, top):
         """[(場次, 主播, 起, 迄, 分數)] → 畫面要的卡片；場次紀錄沒了、也不在 Others 的（點了沒地方去）不列."""
         NM = getattr(self, 'streamer_names', {}) or {}
-        O = self._others(); R = []; T0 = {}
+        O = self._others(); R = []; T0 = {}; NS_ = {}
         try:                                                                    # V1.5.09 點卡片要直接跳到那個時間：回放用「開播時間＋秒數」
-            ss_ = sorted({r_[0] for r_ in out})[:900]
+            ss_ = sorted({r_[0] for r_ in out})[:950]
             for sid_, ls_, sa_ in self._web_db(f"SELECT id, live_start_epoch, started_at FROM sessions WHERE id IN ({','.join('?' * len(ss_))})", tuple(ss_)) or []:
                 try: T0[int(sid_)] = float(ls_) if ls_ else datetime.fromisoformat(str(sa_)).timestamp()
                 except Exception: pass
@@ -1802,6 +1793,7 @@ class MainWindow:
         CS_ = {}
         for sid, u, a, b, x in out:
             if len(R) >= top: break
+            if NS_.get(sid, 0) >= 3: continue                                   # V1.5.97 使用者 12/26：同一場最多三段（最像的先）
             if sid not in T0 and str(sid) not in O: continue
             r_ = {'sid': sid, 'u': u, 'name': NM.get(u, u) or (O.get(str(sid)) or {}).get('name') or u, 'a': round(max(0.0, a - 10), 1), 'b': round(b + 10, 1), 'sc': round(x, 3), 't0': T0.get(sid) or 0}
             try: r_['sh'] = _side_module('vecs').frames(self, sid, a - 5, b + 5, CS_)   # V1.5.69 🖼 那一段的 4 張截圖
@@ -1809,16 +1801,14 @@ class MainWindow:
             if str(sid) in O:                                                   # V1.5.03 📦 Others：場次紀錄沒了 → 直接開 YouTube 那個時間
                 try: r_['yt'] = self._yt_at(sid, max(0.0, a - 10)); r_['oth'] = 1
                 except Exception: pass
-            R.append(r_)
+            R.append(r_); NS_[sid] = NS_.get(sid, 0) + 1
         return R
 
     def _jh_brain_sim(self, q):
         """中文字 → 3060 算向量 → 跟每支片段每 2 秒的圖向量比，取最像的那一張. 回 {id: (分數, 第幾秒)}."""
         import base64, struct as _st
-        if not self._hlp_base(): return {}
-        r = self._hlp_http('helper/aitext', data={'q': q}, timeout=150)
-        if not r.get('ok') or not r.get('v'): return {}
-        raw = base64.b64decode(r['v']); v = _st.unpack(f'<{len(raw) // 2}e', raw); out = {}
+        v = _side_module('vecs').textvec(self, q); out = {}
+        if v is None: return {}
         for id_, o in self._jh_brain().items():
             best = (-1.0, 0.0)
             for k, e in enumerate(o.get('E') or []):
