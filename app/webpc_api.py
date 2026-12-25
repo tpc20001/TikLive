@@ -1412,7 +1412,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'reel/build':
         dd = str(d.get('d') or '')
         J(win._reel_start(dd) if (re.fullmatch(r'\d{4}-\d{2}-\d{2}', dd) or dd == 'fav') else {'ok': False, 'message': '日期不對'}); return True   # V0.7.42.034 fav＝把收藏做成一支
-    if name == 'oldyt/do': op_ = str(d.get('op') or ''); _bg(win, sock, lambda: G['_side_module']('oldyt').do(win, op_)); return True   # V1.5.77 📦（要密碼）
+    if name == 'oldyt/do': op_ = str(d.get('op') or ''); _bg(win, sock, lambda: G['_side_module']('oldyt').do(win, op_, d)); return True   # V1.5.77 📦（要密碼）
     if name == 'yt/client': J(win._yt_client_set(d.get('id'), d.get('secret'))); return True       # V0.7.42.005 YouTube（要網頁密碼）
     if name == 'yt/link': _bg(win, sock, win._yt_link_start); return True       # V0.7.42.016 連 Google 可能慢：背景做，不卡畫面
     if name == 'yt/unlink': _bg(win, sock, win._yt_unlink); return True

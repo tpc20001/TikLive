@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-TOK, LIST, TRY = 'yt_old_token.json', 'yt_old_list.json', 'yt_old_try.json'
+TOK, LIST, TRY, PLAN = 'yt_old_token.json', 'yt_old_list.json', 'yt_old_try.json', 'yt_old_plan.json'
 MARK = {'private': '私人', 'unlisted': '不公開', 'public': '公開'}
 
 
@@ -62,10 +62,10 @@ def _poll(win, dv, cl):
                 tok.update(channel=(it.get('snippet') or {}).get('title', ''), channel_id=it['id'], up=((it.get('contentDetails') or {}).get('relatedPlaylists') or {}).get('uploads', ''), vn=int((it.get('statistics') or {}).get('videoCount') or 0))
                 old = _jl(win, TOK, {})
                 if old.get('channel_id') and old['channel_id'] != it['id']:
-                    for nm in (LIST, TRY):
+                    for nm in (LIST, TRY, PLAN):
                         try: _p(win, nm).unlink()
                         except Exception: pass
-                    s.pop('rows', None)
+                    s.pop('rows', None); s.pop('plan', None); s.pop('sum', None)
                 _js(win, TOK, tok); dv['msg'] = f"✔ 已連結：{tok['channel']}"; win._wd_log('📦 舊 YouTube 帳號：連結好了'); return
             er = j.get('error', '')
             if er == 'authorization_pending': continue
@@ -145,7 +145,7 @@ def _read(win):
         if not pg: break
         if G(win)['_app_closing'](): raise RuntimeError('程式要關了，下次再讀')
         time.sleep(0.4)                                                         # 慢慢讀，不搶現在的上傳
-    match(win, rows); _js(win, LIST, {'t': round(time.time()), 'ch': tok.get('channel_id'), 'rows': rows}); s['rows'] = rows; s.pop('sum', None)
+    match(win, rows); _js(win, LIST, {'t': round(time.time()), 'ch': tok.get('channel_id'), 'rows': rows}); s['rows'] = rows; s.pop('sum', None); s.pop('plan', None)
     return f'✔ 讀到 {len(rows)} 部'
 
 
@@ -246,7 +246,7 @@ def match(win, L):
 def rematch(win):
     L = [dict(x) for x in rows(win)]
     if not L: raise RuntimeError('還沒有清單')
-    match(win, L); d = _jl(win, LIST, {}); d['rows'] = L; _js(win, LIST, d); S(win)['rows'] = L; S(win).pop('sum', None); return '✔ 重新對過了'
+    match(win, L); d = _jl(win, LIST, {}); d['rows'] = L; _js(win, LIST, d); S(win)['rows'] = L; S(win).pop('sum', None); S(win).pop('plan', None); return '✔ 重新對過了'
 
 
 # ---------- 先試 3 部 ----------
@@ -269,9 +269,10 @@ def _priv(win, v, want):
     return '' if st.get('privacyStatus') == want else f"YouTube 說好了，但還是「{MARK.get(st.get('privacyStatus'), '?')}」"
 
 
-def _try(win):
+def _try(win, one=''):
     T = _jl(win, TRY, []); done = {x['v'] for x in T}; s = S(win)
     C = sorted((r for r in rows(win) if r['p'] == 'private' and r['v'] not in done and r['s'] in ('processed', 'uploaded') and r['d'] >= 60), key=lambda r: (r['s'] != 'processed', r['d']))[:3]
+    if one: C = [r for r in rows(win) if r['v'] == one and r['p'] == 'private']; T = [x for x in T if x['v'] != one]      # V1.5.84 自己挑一部（Studio 上寫「草稿」的）
     if not C: raise RuntimeError('沒有可以試的（要先讀清單，而且要有私人或草稿的影片）')
     s['tot'] = len(C)
     for r in C:
@@ -283,7 +284,7 @@ def _try(win):
         T.append(x); _js(win, TRY, T); s['n'] += 1
         if '額度' in e: break
         time.sleep(5)
-    s.pop('sum', None); k = sum(x['ok'] for x in T[-s['n']:]); win._wd_log(f"📦 舊 YouTube 帳號：試改不公開 {s['n']} 部，成功 {k} 部")
+    s.pop('sum', None); s.pop('plan', None); k = sum(x['ok'] for x in T[-s['n']:]); win._wd_log(f"📦 舊 YouTube 帳號：試改不公開 {s['n']} 部，成功 {k} 部")
     return f"試了 {s['n']} 部，成功 {k} 部"
 
 
@@ -299,7 +300,51 @@ def _back(win):
             x['back'] = 1; x['msg'] = ''
             if x['v'] in R: R[x['v']]['p'] = 'private'
         _js(win, TRY, T); s['n'] += 1; time.sleep(2)
-    s.pop('sum', None); return f'改回私人 {len(L) - bad} 部' + (f'，{bad} 部沒成功' if bad else '')
+    s.pop('sum', None); s.pop('plan', None); return f'改回私人 {len(L) - bad} 部' + (f'，{bad} 部沒成功' if bad else '')
+
+
+# ---------- V1.5.84 排順序（使用者 12/26：一萬多部、四百多位主播全部排好，照順序做） ----------
+def _todo(L):
+    """→ (要做的, 不用做的 {原因: 幾部})：上傳失敗的、這邊已經有的、同一個檔傳了兩次的不排."""
+    A = []; N = Counter(); seen = set()
+    for r in L:
+        if r['s'] not in ('processed', 'uploaded') or not r['d']: N['bad'] += 1; continue
+        if r['x']: N['have'] += 1; continue
+        k = (norm(r['f'] or r['t']), r['d'], r['z'])
+        if k[0] and r['z'] and k in seen: N['twice'] += 1; continue
+        seen.add(k); A.append(r)
+    return A, dict(N)
+
+
+def plan(win):
+    """一位一位排：你指定最前面的 → 照等級（跟主播清單同一個順序）→ 沒分等級 → 不在清單上的 → 對不到的；同一段裡部數多的先. 跳過的放最後、不算. 同一位裡新的先."""
+    s = S(win)
+    if s.get('plan'): return s['plan']
+    c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; skip = set(c.get('skip') or []); NM = dict(getattr(win, 'streamer_names', {}) or {})
+    GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; A, no = _todo(rows(win)); D = {}
+    for r in A:
+        k = 'u:' + r['u'] if r['u'] else 'g:' + r['g']; z = D.setdefault(k, {'k': k, 'u': r['u'], 'name': NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(r['u'] in NM), 'n': 0, 'h': 0, 'b': 0}); z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']
+    for z in D.values():
+        z['g'] = str((GR.get(z['u']) or {}).get('g') or '') if z['on'] else ''; z['top'] = int(z['k'] in top); z['skip'] = int(z['k'] in skip); z['h'] = round(z['h'] / 3600, 1)
+    P = sorted(D.values(), key=lambda z: (z['skip'], 0 if z['top'] else 1, top.get(z['k'], 0), 0 if z['on'] else 1 if z['u'] else 2, GO.get(z['g'], 98), -z['n'], z['name']))
+    go = [z for z in P if not z['skip']]; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len(go), 'no': no}; return o
+
+
+def queue(win):
+    """照上面的順序，一部一部排出來（之後下載照這個拿）."""
+    R = {z['k']: i for i, z in enumerate(plan(win)['P']) if not z['skip']}; key_ = lambda r: 'u:' + r['u'] if r['u'] else 'g:' + r['g']
+    return sorted((r for r in _todo(rows(win))[0] if key_(r) in R), key=lambda r: (R[key_(r)], -(r['w'] or 0), r['v']))
+
+
+def order(win, op, k):
+    if not re.match(r'[ug]:.', k): return {'ok': False, 'message': '不認得這一位'}
+    s = S(win)
+    with s['lk']:
+        c = _jl(win, PLAN, {}); T = [x for x in c.get('top') or [] if x != k]; K = [x for x in c.get('skip') or [] if x != k]
+        if op == 'top': T.insert(0, k)
+        elif op == 'skip': K.append(k)
+        _js(win, PLAN, {'top': T, 'skip': K}); s.pop('plan', None)
+    return {'ok': True, 'message': {'top': '排到最前面了', 'skip': '這一位先不做', 'norm': '照原本的順序'}[op]}
 
 
 # ---------- 給畫面 ----------
@@ -324,7 +369,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):
@@ -337,12 +382,15 @@ def some(win, u, g):
     return {'ok': True, 'n': len(L), 'L': [{k: r[k] for k in ('v', 't', 'f', 'z', 'd', 'p', 'w', 'h', 'x', 'a')} for r in L[:200]]}
 
 
-def do(win, op):
+def do(win, op, d=None):
     if win._hlp_role(): return {'ok': False, 'message': '請在 1060 的網頁上按'}
     if op == 'link': return link(win)
     if op == 'unlink': return {'ok': False, 'message': '正在忙，等它做完'} if S(win)['run'] else unlink(win)
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
+    if op in ('top', 'skip', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])
+    if op == 'try1':
+        v = str((d or {}).get('v') or ''); return _start(win, '試這一部', lambda: _try(win, v)) if re.fullmatch(r'[\w-]{11}', v) else {'ok': False, 'message': '不認得這一部'}
     if op == 'try': return _start(win, '試 3 部', lambda: _try(win))
     if op == 'back': return _start(win, '改回私人', lambda: _back(win))
     return {'ok': False, 'message': '不認得'}
