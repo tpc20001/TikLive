@@ -369,12 +369,14 @@ def plan(win):
         u = z['to'] or r['u']
         if u and r['h'] and _near(HV.get(u, ()), r['w']): no['have'] += 1; continue      # 這邊已經有那一場
         z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
+    OR_ = G(win)['_side_module']('oldrun')
+    for k, z in D.items(): L_ = Q.get(k, ()); z['m'] = len(OR_.groups([dict(r, to=k) for r in L_])) + sum(1 for r in L_ if not r['h'])      # V1.5.90 合起來大約幾場
     T = defaultdict(lambda: [0, 999])
     for z in D.values():
         t = z['to'] or z['tn'] or z['k']; T[t][0] += z['n']; T[t][1] = min(T[t][1], top.get(z['k'], 999)); z['h'] = round(z['h'] / 3600, 1)
     def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'out': 2}[z['st']], T[t][1], GO.get(z['g'], 98), -T[t][0], t, -z['n'], z['name'])
     P = sorted(D.values(), key=od); go = [z for z in P if z['st'] in ('join', 'new')]; C = {k: [sum(1 for z in P if z['st'] == k), sum(z['all'] for z in P if z['st'] == k)] for k in ('', 'join', 'new', 'out')}
-    s['Q'] = Q; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
+    s['Q'] = Q; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'm': sum(z['m'] for z in go), 'mall': sum(z['m'] for z in P), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
 
 
 def queue(win):
