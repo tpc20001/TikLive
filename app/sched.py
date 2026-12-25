@@ -769,6 +769,7 @@ def _post(url, k, obj, timeout=4):
 
 def step(win):
     """回報一次；回下次幾秒後再報."""
+    reap(win)                                                                   # V1.5.80 清掉沒人要的 AI 程式（只有幫手、一分鐘一次）
     S = st(win); c = S['cli']; now = time.time(); rep = my_report(win)
     S['mine'] = {a['id']: (a['kind'], a['state']) for a in rep['actions']}
     if central_on(win):
@@ -837,17 +838,21 @@ def part(win, sing):
 
 
 def box(win, p=None):
-    """V1.5.79 幫手的 AI（和它開的解影片程式）放進 Windows 的「CPU 上限」：Windows 自己擋，不會超過這一份. p＝剛開的程式；沒給＝只更新數字. 出錯就算了（照舊用暫停的方式）."""
+    """V1.5.80 也綁在主程式上：TikLive 關掉（含當掉），它們跟著結束。
+    V1.5.79 幫手的 AI（和它開的解影片程式）放進 Windows 的「CPU 上限」：Windows 自己擋，不會超過這一份. p＝剛開的程式；沒給＝只更新數字. 出錯就算了（照舊用暫停的方式）."""
     try:
         w = real(win); c = float(w._hlp_cap_eff()[0]); v = 100 if c >= 100 else max(5, int(c * part(w, False) * 0.92))
         if os.name != 'nt': return v
         J = getattr(sys, '_tlm_hcpu', None)
         if J is None:
-            if p is None or v >= 100: return v
+            if p is None: return v
             k = ctypes.WinDLL('kernel32', use_last_error=True); k.CreateJobObjectW.restype = ctypes.c_void_p; k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
             k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]; k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong]
             h = k.CreateJobObjectW(None, None)
             if not h: return v
+            class BL(ctypes.Structure): _fields_ = [('a', ctypes.c_int64), ('b', ctypes.c_int64), ('f', ctypes.c_ulong), ('mn', ctypes.c_size_t), ('mx', ctypes.c_size_t), ('apl', ctypes.c_ulong), ('aff', ctypes.c_size_t), ('pc', ctypes.c_ulong), ('sc', ctypes.c_ulong)]
+            class EL(ctypes.Structure): _fields_ = [('b', BL), ('io', ctypes.c_ulonglong * 6), ('pm', ctypes.c_size_t), ('jm', ctypes.c_size_t), ('pp', ctypes.c_size_t), ('pj', ctypes.c_size_t)]
+            z = EL(); z.b.f = 0x2000; k.SetInformationJobObject(h, 9, ctypes.byref(z), ctypes.sizeof(z))      # 主程式一結束，裡面的全部跟著關
             J = sys._tlm_hcpu = {'h': h, 'k': k, 'v': None}
         if v != J['v']:
             class CR(ctypes.Structure): _fields_ = [('f', ctypes.c_ulong), ('r', ctypes.c_ulong)]
@@ -856,6 +861,46 @@ def box(win, p=None):
         if p is not None: J['k'].AssignProcessToJobObject(J['h'], int(p._handle))
         return v
     except Exception: return None
+
+
+def strays(P, me_):
+    """P＝{pid: (爸爸, 小寫檔名)} → 名字是我們的 AI、但不是我（me_）開的那些（一路往上找爸爸）."""
+    def mine(p):
+        for _ in range(8):
+            if p == me_: return True
+            if p not in P: return False
+            p = P[p][0]
+        return False
+    return [p for p, (_, n) in P.items() if n in ('tlm_ai.exe', 'tlm_aifast.exe') and not mine(p)]
+
+
+def reap(win):
+    """V1.5.80 幫手：TikLive 以前關掉或當掉時留下來的 AI 程式（沒人要它的結果了）→ 關掉. 只關 TikLive 自己資料夾裡的；SortCut 也有同名的，不碰. 一分鐘看一次."""
+    w = real(win); S = st(w); now = time.time()
+    if os.name != 'nt' or not w._hlp_role() or now - S.get('reap_t', 0) < 60: return 0
+    S['reap_t'] = now; n = 0
+    try:
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        class PE(ctypes.Structure): _fields_ = [('dwSize', ctypes.c_ulong), ('cntUsage', ctypes.c_ulong), ('pid', ctypes.c_ulong), ('hp', ctypes.c_size_t), ('mod', ctypes.c_ulong), ('th', ctypes.c_ulong), ('pp', ctypes.c_ulong), ('pc', ctypes.c_long), ('fl', ctypes.c_ulong), ('exe', ctypes.c_wchar * 260)]
+        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p; k.OpenProcess.restype = ctypes.c_void_p
+        h = k.CreateToolhelp32Snapshot(2, 0); e = PE(); e.dwSize = ctypes.sizeof(PE); P = {}
+        try:
+            ok = k.Process32FirstW(ctypes.c_void_p(h), ctypes.byref(e))
+            while ok: P[e.pid] = (e.pp, e.exe.lower()); ok = k.Process32NextW(ctypes.c_void_p(h), ctypes.byref(e))
+        finally: k.CloseHandle(ctypes.c_void_p(h))
+        X = strays(P, os.getpid())
+        if not X: return 0
+        D = [str(Path(d).resolve()).lower().rstrip('\\') + '\\' for d in (w._ai_dir(), G(w)['_side_module']('singlab').a_dir(w))]
+        for p in X:
+            h = k.OpenProcess(0x1000 | 0x0001, False, p)
+            if not h: continue
+            try:
+                b = ctypes.create_unicode_buffer(1024); z = ctypes.c_ulong(1024)
+                if k.QueryFullProcessImageNameW(ctypes.c_void_p(h), 0, b, ctypes.byref(z)) and any(str(Path(b.value).resolve()).lower().startswith(d) for d in D) and k.TerminateProcess(ctypes.c_void_p(h), 1): n += 1
+            finally: k.CloseHandle(ctypes.c_void_p(h))
+        if n: w._wd_log(f'🧹 關掉 {n} 個上次留下來、沒有人在用的 AI 程式')
+    except Exception: pass
+    return n
 
 
 def peer(win, app):

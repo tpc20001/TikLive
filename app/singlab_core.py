@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.2.2'
+CORE_VER = '1.2.3'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -84,6 +84,7 @@ def yield_why():
     try:
         z = json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
         if time.time() - float(z.get('t') or 0) < 40: return str(z.get('why') or '先等') if z.get('pause') else ''
+        return 'TikLive 小幫手關著'                                                # V1.5.80 使用者 12/25：「我已經關掉 3060 的程式，為什麼還有在跑」→ 小幫手關掉，自動的就停；打開自己接著做
     except Exception: pass
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8188/queue', timeout=1) as r: q = json.loads(r.read().decode('utf-8', 'replace') or '{}')
@@ -120,13 +121,13 @@ def cpu_cap(p):
 
 
 def limit():
-    """V1.5.44 照 3060 拉桿的上限跑（3 秒看一次）：小幫手開著＝現在的上限（SortCut 也在跑會減半、玩遊戲、太熱都算）；關著＝最後一次拉桿設的. 回 %."""
+    """V1.5.44 照 3060 拉桿的上限跑（3 秒看一次）：小幫手開著＝現在的上限（SortCut 也在跑會減半、玩遊戲、太熱都算）；關著＝最多 40%（V1.5.80：以前用最後一次拉桿設的，拉桿早就拿掉了＝沒有上限，一個程式吃到 80% 以上）. 回 %."""
     n = time.time()
     if n - LIM['t'] < 3: return LIM['cap']
     LIM['t'] = n; p = LIM['cap']
     try:
         z = json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
-        p = int(z.get('cap') or 100) if n - float(z.get('t') or 0) < 40 else int(z.get('set') or 100)
+        p = int(z.get('cap') or 100) if n - float(z.get('t') or 0) < 40 else min(40, int(z.get('set') or 100))
     except (OSError, ValueError, TypeError): pass
     p = max(5, min(100, p))
     if p != LIM['cap'] or LIM['ok'] is None: LIM['cap'] = p; LIM['ok'] = cpu_cap(p)
@@ -687,8 +688,8 @@ class Runner:
 
     def prog(s, f, msg=''):
         if s.stop(): raise Cancel()
-        c0 = LIM['cap']; k0 = LIM['ok']; c = limit()
-        if c != c0 or k0 is None: s.log(f"上限 {c}%（CPU {'Windows 擋住' if LIM['ok'] else '沒設成'}、顯示卡算一下休息一下）")
+        c = limit()
+        if s.__dict__.get('lc') != c: s.lc = c; s.log(f"上限 {c}%（CPU {'Windows 擋住' if LIM['ok'] else '沒設成'}、顯示卡算一下休息一下）")
         s.cb(s.k, float(f), msg)
         if s.j.get('auto') and time.time() - s.pzc > 3:                            # 自動的：玩遊戲、太熱、ComfyUI 在跑就先停
             with s.pzl:
@@ -991,7 +992,7 @@ def download(url, dst, prog=None):
     raise RuntimeError(f'下載不了（{er}）：{url[:90]}')
 
 
-# ================= 3060 工人：一直問 1060「有沒有工作」（小幫手關掉也照跑） =================
+# ================= 3060 工人：一直問 1060「有沒有工作」（小幫手關掉，自動的就先停） =================
 class Hub:
     def __init__(s, base, key): s.b = base.rstrip('/'); s.key = key
     def req(s, path, data=None, tmo=20, raw=False):
@@ -1081,7 +1082,10 @@ def agent_main(ctx):
         if job.get('ck'): shutil.rmtree(os.path.join(data, 'cache', str(job['ck'])), ignore_errors=True)       # 自動的：做完就清（整場的聲音很大）
         jdump(os.path.join(outd, job['run'] + '.json'), out); share_gpu(False); tidy()
         with lk: st.clear(); st['idle'] = 1
-    tg = 0.0; rep = {}
+    tg = 0.0; rep = {}; me = sys._tlm_guard = object()
+    def guard():                                                                # V1.5.80 上限變了 3 秒內就套上去；以前要等到下一次報進度，用 CPU 認字的那一段會拖很久
+        while getattr(sys, '_tlm_guard', None) is me: limit(); time.sleep(3)
+    threading.Thread(target=guard, name='cap', daemon=True).start()
     while not ctx['quit']():
         for f in os.listdir(outd):                                              # 做好的結果送回去；沒送成就留著等一下再送
             if not f.endswith('.json'): continue

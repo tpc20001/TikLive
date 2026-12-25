@@ -2,7 +2,7 @@
 
 分工：
   1060（主程式）  這個檔的 route()：網頁 api/pc/lab/…、排隊、結果；只做「抽聲音（照抄不重新壓縮）」這種很輕的事
-  3060（工人）    tlm_sing.exe：自己一直問 1060 有沒有工作（所以小幫手關掉也照跑），分析程式是 1060 傳過去的 singlab_core.py
+  3060（工人）    tlm_sing.exe：自己一直問 1060 有沒有工作（V1.5.80：小幫手關掉它就停，不佔 CPU；打開自己接著做），分析程式是 1060 傳過去的 singlab_core.py
 資料：_DB_SSD/singlab/（runs 每次結果、rates 每步的速度、fb 你按的 👍👎、aud 抽出來的聲音、th 封面）
 """
 import hashlib, hmac, json, os, re, shutil, subprocess, sys, threading, time
@@ -552,7 +552,7 @@ def a_held(win): return time.time() < float((win.__dict__.get('_slab_a') or {}).
 
 
 def a_run(win, d):
-    """寫好設定 → 沒裝就下載 → 開工人（跟小幫手分開的程式，小幫手關掉它照跑）."""
+    """寫好設定 → 沒裝就下載 → 開工人（跟小幫手分開的程式；V1.5.80 小幫手關掉，自動的就先停）."""
     H = [str(x) for x in (d.get('hubs') or []) if re.fullmatch(r'https?://[\w.\-]+(:\d{1,5})?', str(x))][:6]; key = str(d.get('key') or '')
     if not H or not re.fullmatch(r'[0-9a-f]{48}', key): return {'ok': False, 'message': '1060 給的資料不對'}
     g = G(win); s = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0})
@@ -577,7 +577,7 @@ def a_run(win, d):
             dk = Path(os.environ.get('USERPROFILE') or Path.home()) / 'Desktop'; od = Path(os.environ.get('OneDrive') or 'x') / 'Desktop'; dk = od if od.exists() else dk
             if dk.exists(): (dk / 'TikLive 唱歌實驗室.cmd').write_text(f'@echo off\r\nchcp 65001 >nul\r\nstart "" /min "{ex}" agent "{D / "agent.json"}"\r\n', encoding='utf-8')
         except Exception: pass
-        return '✔ 3060 的工人啟動了（小幫手關掉它也會繼續跑）'
+        return '✔ 3060 的工人啟動了（小幫手關掉，它會跟著先停）'
     if a_exe(win) and a_ver(win) >= RT_WANT:
         try: m = launch(); s.update(msg=m, inst='ok'); return {'ok': True, 'message': m}
         except Exception as e: s.update(msg=str(e), inst='err'); return {'ok': False, 'message': str(e)}
