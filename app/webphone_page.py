@@ -9331,7 +9331,7 @@ async function keepMount(root){root.innerHTML='<div class="sbkE">讀取中…（
   const D=t=>{if(!t)return"日期不明";const x=new Date(t*1000);return `${x.getFullYear()}/${x.getMonth()+1}/${x.getDate()}`;};
   const YT={ok:"✔ YouTube 有了",q:"⏳ YouTube 排隊中",bad:"✖ YouTube 沒傳成",no:"— 沒排 YouTube"};
   const why=r=>{const k=d.kinds[r.k]||{name:r.k};let t=k.name;if(r.left!=null&&r.left>0)t+=`（還有 ${r.left} 天）`;if(r.ex)t+=`｜${r.ex}`;return t;};
-  const stay=Object.values(d.kinds).filter(x=>!x.auto),stN=stay.reduce((a,x)=>a+x.n,0),stB=stay.reduce((a,x)=>a+x.b,0);
+  const stay=Object.values(d.kinds).filter(x=>!x.auto),stN=stay.reduce((a,x)=>a+x.n,0),stB=stay.reduce((a,x)=>a+x.b,0),yt=d.yt&&d.yt.ok?d.yt:null;
   const pick=f=>f==="old7"?(r=>r.yt==="ok"&&(r.age||0)>=7):f==="stay"?(r=>d.kinds[r.k]&&!d.kinds[r.k].auto):f==="all"?(r=>true):f.startsWith("m:")?(r=>r.mo===f.slice(2)):(r=>r.k===f);
   const draw=()=>{const q=KEEP.q.trim().toLowerCase(),f=pick(KEEP.f);
     const L=d.rows.filter(r=>f(r)&&(!q||String(r.nick).toLowerCase().includes(q)||String(r.u).toLowerCase().includes(q)||String(r.sid)===q.replace(/^#0*/,"")));
@@ -9348,6 +9348,7 @@ async function keepMount(root){root.innerHTML='<div class="sbkE">讀取中…（
 <div class="yhcBar"><input id="keepQ" placeholder="🔍 主播／#場次" value="${E(KEEP.q)}"><span style="font-size:13px;opacity:.85">這裡列出 ${L.length} 場 · ${GB(sb)}</span></div>
 <div>${L.slice(0,KEEP.n).map(r=>`<div class="keepR"><b>${E(r.nick)}</b> <small>#${String(r.sid).padStart(5,"0")} · ${D(r.t)}${r.age!=null?`（${Math.round(r.age)} 天前）`:""} · ${E(r.gn)} · ${GB(r.b)}（${r.n} 個檔）· ${E((r.dr||[]).join("、")||"?")} · ${YT[r.yt]||""}</small><div class="keepW${d.kinds[r.k]&&!d.kinds[r.k].auto?" no":""}">${E(why(r))}</div></div>`).join("")||'<div class="sbkE">這一類沒有</div>'}</div>
 ${L.length>KEEP.n?`<button class="pill" data-km="1">再看 200 場（還有 ${L.length-KEEP.n} 場）</button>`:""}${d.more?`<div class="keepN">場次太多，只送了前面 ${d.rows.length} 場（最舊的先），還有 ${d.more} 場沒列。</div>`:""}
+${yt?`<div class="keepN"><b>▶ YouTube 對帳</b>（部＝YouTube 上的一支影片；場＝一場直播，一場可能切成好幾部）<ul><li>這邊有紀錄、已經在 YouTube 的：<b>${yt.v} 部＝${yt.s} 場</b>${yt.pfx?`（另有手機錄特效 ${yt.pfx} 部）`:""}</li>${yt.chan!=null?`<li>YouTube 頻道上實際：<b>${yt.chan} 部</b>${yt.chan-yt.v-yt.pfx>0?`，其中 <b>${yt.chan-yt.v-yt.pfx} 部這邊沒有紀錄</b>`:"（跟這邊的紀錄對得上）"}</li>`:"<li>YouTube 頻道上實際幾部：這次問不到（沒連結帳號或網路不通）</li>"}${(yt.names||[]).filter(x=>yt.r[x[0]]&&yt.r[x[0]].s).map(x=>`<li>${E(x[1])}：${yt.r[x[0]].s} 場（${yt.r[x[0]].v} 部）</li>`).join("")}${Object.keys(yt.q||{}).length?`<li>還在排隊／上傳／處理的：${Object.values(yt.q).reduce((a,b)=>a+b,0)} 部</li>`:""}</ul></div>`:""}
 <div class="keepN"><b>另外兩個地方也有檔案：</b><ul><li>隔離區（傳好 YouTube、等確認後刪）：${d.hold.n} 個、${GB(d.hold.b)}${d.hold.blk_n?`；其中版權被擋、故意留著的 ${d.hold.blk_n} 個（${GB(d.hold.blk_b)}）`:""}。到「🗑 YouTube 已上傳-刪除隔離區」看。</li>${oth||"<li>沒對上場次的 MP4：還沒掃過。到容量圖的「📋 系統檔案清單」按一次「🔄 重新掃描」，這裡就會有數字。</li>"}</ul>
 <b>現在的規則：</b>自動清原檔${d.rule.on?"開著":"<b>關著</b>"}；不傳 YouTube 的等級下播 ${d.rule.be_d} 天刪；傳好 YouTube 又留原檔的等級再留 ${d.rule.yk_d} 天；隔離區確認後自動刪${d.rule.auto?"開著":"<b>關著</b>"}。</div>`;
     const qi=root.querySelector("#keepQ");qi.oninput=()=>{KEEP.q=qi.value;const p=qi.selectionStart;draw();const n=root.querySelector("#keepQ");n.focus();n.setSelectionRange(p,p);};};

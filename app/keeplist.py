@@ -146,8 +146,13 @@ def scan(win, limit=8000):
     return {'ok': True, 't': now, 'n': tot[0], 'b': tot[1], 'rows': rows[:limit], 'more': max(0, len(rows) - limit),
             'kinds': {k: {'name': v[0], 'auto': v[1], 'n': S.get(k, [0, 0])[0], 'b': S.get(k, [0, 0])[1]} for k, v in KINDS.items() if k in S},
             'months': [{'m': k, 'n': v[0], 'b': v[1]} for k, v in sorted(M.items())], 'drives': [{'d': k, 'n': v[0], 'b': v[1]} for k, v in sorted(D.items())],
-            'old7': {'n': len(old7), 'b': sum(r_['b'] for r_ in old7)}, 'hold': hold, 'other': other,
+            'old7': {'n': len(old7), 'b': sum(r_['b'] for r_ in old7)}, 'hold': hold, 'other': other, 'yt': _yt_safe(win) if limit > 1 else None,
             'rule': {'be_d': be_d, 'yk_d': yk_d, 'on': bool(win.cfg('ret.on')), 'auto': bool(win.cfg('yt.hold_auto'))}}
+
+
+def _yt_safe(win):
+    try: r = ytsum(win); r['names'] = [list(x) for x in YT_NAMES]; return r
+    except Exception as ex: return {'ok': False, 'error': f'{type(ex).__name__}: {ex}'[:120]}
 
 
 def line(win):
@@ -160,4 +165,82 @@ def line(win):
     if stay: s += '；不會自己刪的：' + '、'.join(f'{nm} {n} 場（{gb(b)}）' for n, b, nm in sorted(stay, key=lambda t: -t[1])[:6])
     old = [m for m in r['months'] if m['m'] != '不知道' and m['m'] < time.strftime('%Y-%m', time.localtime(r['t'] - 40 * 86400))]
     if old: s += '；一個多月以前的：' + '、'.join(f"{m['m'][5:]} 月 {m['n']} 場（{gb(m['b'])}）" for m in old[-4:])
+    return s
+
+
+# ---------- YouTube 對帳（使用者 12/25：「後台看到的是已經完成上傳 4160 部，剛剛說還剩一千多，我不太敢相信」） ----------
+def chan_total(win, force=False):
+    """頻道上實際有幾部（含不公開的）：問一次「上傳清單」的總數（1 個配額單位），6 小時問一次；問不到回 None."""
+    c = win.__dict__.get('_yt_chant')
+    if c and not force and time.time() - c[0] < (6 * 3600 if c[1] is not None else 600): return c[1]   # 問不到的話 10 分鐘後再問
+    n = None
+    try:
+        tok = win._yt_json('yt_token.json', {}) or {}; cid = str(tok.get('channel_id') or ''); acc = win._yt_access(); _, Ap = win._yt_urls()
+        if acc and cid.startswith('UC'):
+            code, _h, b = win._yt_http('GET', Ap + f'/youtube/v3/playlistItems?part=id&maxResults=1&playlistId=UU{cid[2:]}', headers={'Authorization': 'Bearer ' + acc})
+            if code == 200: n = int(((json.loads(b.decode('utf-8')).get('pageInfo') or {}).get('totalResults')) or 0)
+    except Exception: n = None
+    win.__dict__['_yt_chant'] = (time.time(), n); return n
+
+
+def ytsum(win, ask=True):
+    """YouTube 上的影片，這邊每一類各有幾部／幾場（只有數字）：
+    部＝YouTube 上的一支影片；場＝一場直播（一場可能切成好幾部）。「還沒給 AI 看」的才是幫手在排的那個數字."""
+    V = 0; P = 0; S = {}; ST = {}
+    for x in (win._yt_q() or {}).get('items') or []:
+        st = str(x.get('state') or ''); ST[st] = ST.get(st, 0) + 1
+        if not x.get('url'): continue
+        if x.get('pfx'): P += 1; continue                                       # 手機錄特效的短片：不是場次
+        try: sid = int(x['sid'])
+        except Exception: continue
+        V += 1; S[sid] = S.get(sid, 0) + 1
+    sids = sorted(S); U = {}
+    for i in range(0, len(sids), 400):
+        ch = sids[i:i + 400]
+        try:
+            for sid, u in win._web_db(f"SELECT id,username FROM sessions WHERE id IN ({','.join('?' * len(ch))})", tuple(ch)) or []: U[int(sid)] = str(u or '')
+        except Exception: pass
+    try: VB = win._vb_index() or {}
+    except Exception: VB = {}
+    try: nohlp = set(win._jh_S().get('nohlp', set()))
+    except Exception: nohlp = set()
+    try: NA = set(win._noai() | win._jh_pz())
+    except Exception: NA = set()
+    try: SG = set(win._jh_sgu() or ())
+    except Exception: SG = set()
+    try: O = win._others() or {}
+    except Exception: O = {}
+    try: oai = win._jh_cfg().get('others_ai', True) is not False
+    except Exception: oai = True
+    R = {k: [0, 0] for k in ('done', 'local', 'todo', 'oth', 'noai', 'sing', 'skip', 'lost')}     # [場, 部]
+    def add(k, sid): R[k][0] += 1; R[k][1] += S[sid]
+    for sid in sids:
+        try:
+            if win._jh_ai_p(sid).exists(): add('done', sid); continue
+        except Exception: pass
+        fs = [str(p) for p in (VB.get(sid) or VB.get(str(sid)) or []) if str(p).lower().endswith('.mp4')]
+        if fs and all(os.path.exists(f) for f in fs): add('local', sid); continue
+        u = U.get(sid, ''); ou = '' if u else str((O.get(str(sid)) or {}).get('u') or '')
+        if str(sid) in nohlp: add('skip', sid)
+        elif not u and not (ou and oai): add('lost', sid)
+        elif (u or ou) in NA: add('noai', sid)
+        elif (u or ou) in SG: add('sing', sid)
+        elif u: add('todo', sid)
+        else: add('oth', sid)
+    return {'ok': True, 't': time.time(), 'v': V, 's': len(sids), 'pfx': P, 'chan': chan_total(win) if ask else None, 'r': {k: {'s': v[0], 'v': v[1]} for k, v in R.items()},
+            'q': {k: ST.get(k, 0) for k in ('wait', 'up', 'proc') if ST.get(k)}, 'others': len(O)}
+
+
+YT_NAMES = (('done', 'AI 看過了'), ('todo', '還沒給 AI 看（幫手在排的）'), ('oth', '主播已經刪掉、放在 Others，還沒看'), ('local', '原檔還在這台（走本地那條線）'),
+            ('sing', '勾唱歌的主播（找跳舞那條線不看）'), ('noai', '主播設成不用 AI，或封存中'), ('skip', '這場設成不給幫手看'), ('lost', '找不到是哪位主播（也不在 Others）'))
+
+
+def ytline(win):
+    """LOG 用的一行（只有數字）."""
+    try: r = ytsum(win)
+    except Exception as ex: return f'▶ YouTube 對帳：算不出來（{type(ex).__name__}）'
+    s = f"▶ YouTube 對帳：這邊有紀錄的 {r['v']} 部＝{r['s']} 場" + (f"（另有手機錄特效 {r['pfx']} 部）" if r['pfx'] else '')
+    if r['chan'] is not None: s += f"；頻道上實際 {r['chan']} 部" + (f"，其中 {r['chan'] - r['v'] - r['pfx']} 部這邊沒有紀錄" if r['chan'] - r['v'] - r['pfx'] > 0 else '')
+    s += '；' + '、'.join(f"{nm} {r['r'][k]['s']} 場（{r['r'][k]['v']} 部）" for k, nm in YT_NAMES if r['r'][k]['s'])
+    if r['q']: s += f"；還在排隊／上傳／處理的 {sum(r['q'].values())} 部"
     return s
