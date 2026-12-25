@@ -436,6 +436,7 @@ def poll(win, d):
                 c['seen'] = now; k = int(st.get('k') or 0)
                 if k != c.get('k'): c.setdefault('kt', {})[str(k)] = now; c['k'] = k
                 c['f'] = st.get('f'); c['msg'] = st.get('msg')
+                if c['job'].get('auto') and d.get('sha') and d['sha'] != C['sha'] and not c.get('stop'): c['stop'] = 1; s['msg'] = '有新版：自動的先停，換好再做'      # V1.5.81 工人要閒著才會換新版；一場要跑很久，修好的上限一直用不到（使用者 12/25 23:59：關了還是 73%）
                 if c.get('stop'): o['stop'] = c['job']['run']
             elif st.get('idle') and now - c['seen'] > 25:                          # 工人重開過、這個工作不見了 → 再排一次（最多 1 次）
                 s['cur'] = None
