@@ -478,8 +478,8 @@ class MainWindow:
         except Exception: pass
         try:
             YA = self._yt_auth_info()
-            if YA.get('linked') and (YA.get('bad') or (YA.get('left') is not None and float(YA['left']) < 2)):
-                add('ytauth', '🔑', 'YouTube 授權', '授權失效了，要續授權' if YA.get('bad') else f"授權剩 {float(YA['left']):.1f} 天，記得續", 'bad' if YA.get('bad') or float(YA.get('left') or 0) < 1 else 'warn')
+            if YA.get('linked') and YA.get('bad'):                              # V1.6.05 過期才提醒
+                add('ytauth', '🔑', 'YouTube 授權', '授權失效了，要續授權', 'bad')
         except Exception: pass
         d = {'ok': True, 'items': out, 't': now}; self.__dict__['_smt_c'] = {'t': now, 'd': d}; return d
 

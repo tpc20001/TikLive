@@ -1703,18 +1703,17 @@ class MainWindow:
         tok = self._yt_json('yt_token.json', {}); st = self._yt_state(); dv = st.get('dev') or {}
         left = round(7 - (time.time() - float(tok['t'])) / 86400, 2) if tok.get('t') else None
         return {'ok': True, 'linked': bool(tok.get('refresh')), 'left': left, 'bad': st.get('auth_bad') or '', 'email': tok.get('email', ''), 'want': self._yt_want(),
-                'need': bool(tok.get('refresh')) and (bool(st.get('auth_bad')) or (left is not None and left < 1.5)),
+                'need': bool(tok.get('refresh')) and bool(st.get('auth_bad')),
                 'dev': {'user_code': dv.get('user_code'), 'url': dv.get('url'), 'msg': dv.get('msg'), 'exp': dv.get('exp')} if dv else None}
 
     def _yt_auth_remind(self):
-        """TK_V0.9.84 授權快到期（連結滿 6 天）或已經過期：每 6 小時提醒一次（後台狀態／異常通知）."""
+        """TK_V0.9.84 V1.6.05 使用者 12/26：「過期才提醒」（他要故意放到過期，看還要不要 7 天續一次）→ 真的被 Google 拒絕才提醒，每 6 小時一次."""
         if time.time() - self.__dict__.get('_yt_ar_t', 0) < 6 * 3600: return
         tok = self._yt_json('yt_token.json', {}); st = self._yt_state()
         if not tok.get('refresh'): return
-        left = 7 - (time.time() - float(tok.get('t') or time.time())) / 86400
-        if not st.get('auth_bad') and left > 1.2: return
+        if not st.get('auth_bad'): return
         self._yt_ar_t = time.time()
-        msg = 'YouTube 授權過期了，上傳停住' if st.get('auth_bad') or left <= 0 else f'YouTube 授權約 {max(1, round(left * 24))} 小時後到期'
+        msg = 'YouTube 授權過期了，上傳停住'
         try: self._anom('yt_auth', 'warn', '🔑 ' + msg, '到「工具 → YouTube 上傳」按「🔗 續授權」，手機打開 google.com/device 輸入代碼、按允許（約 1 分鐘）', 'Google「測試中」的應用程式授權約 7 天要續一次')
         except Exception: pass
         try: self._yt_note('🔑 ' + msg + '：按「🔗 續授權」')
@@ -1787,7 +1786,7 @@ class MainWindow:
         try:
             for x in self._yt_q()['items']:
                 t = float(x.get('done_t') or 0)
-                if t: ev.setdefault((int(x['sid']), datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M')), t)
+                if t and not any((int(x['sid']), datetime.fromtimestamp(t + k_).strftime('%Y-%m-%d %H:%M')) in ev for k_ in (-60, 0, 60)): ev[(int(x['sid']), datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M'))] = t      # V1.6.05 紀錄檔和排隊檔差幾秒、剛好跨過一分鐘 → 同一部被算兩次
         except Exception: pass
         T = sorted(ev.values()); now = time.time(); days = Counter(datetime.fromtimestamp(t).strftime('%Y-%m-%d') for t in T)
         mx = 0; mx_t = None; j = 0
@@ -1872,7 +1871,9 @@ class MainWindow:
         st = self._yt_state(); tok = self._yt_json('yt_token.json', {}); cl = self._yt_json('yt_client.json', {}); q = self._yt_q(); nm = getattr(self, 'streamer_names', {}) or {}
         its = q['items']; dv = st.get('dev') or {}
         names = {}
-        for (sid, u) in self._web_db(f"SELECT id, username FROM sessions WHERE id IN ({','.join(str(int(x['sid'])) for x in its[-400:]) or '0'})"): names[int(sid)] = nm.get(u, u)
+        SH_ = sorted([x for x in its if not (x.get('state') == 'skip' and str(x.get('err') or '').startswith('退回分類'))], key=self._yt_disp_key()); PO_ = {id(x): i_ for i_, x in enumerate([x for x in SH_ if x.get('state') == 'wait'])}
+        OD_ = [x for x in SH_ if int(x['sid']) >= 9500000][:60]; oi_ = {id(x) for x in OD_}; SH_ = OD_ + [x for x in SH_ if id(x) not in oi_][:200]      # V1.6.05 只列前 200 部 → 舊帳號的（排很後面）看不到（使用者 12/26 04:10）→ 一定列出來、寫前面還有幾部
+        for (sid, u) in self._web_db(f"SELECT id, username FROM sessions WHERE id IN ({','.join(str(int(x['sid'])) for x in SH_) or '0'})"): names[int(sid)] = nm.get(u, u)
         cnt = Counter(x.get('state') for x in its)
         try: notes_ = self._snote_all() or {}
         except Exception: notes_ = {}
@@ -1886,8 +1887,8 @@ class MainWindow:
                 'hdd': self._yt_hdd_view(st), 'today': int(q.get('n') or 0) if q.get('day') == datetime.now().strftime('%Y-%m-%d') else 0,
                 'daily': int(self.cfg('yt.daily') or 50), 'order': str(self.cfg('yt.order') or 'big'), 'hold_new': float(self.cfg('yt.hold_new_days') or 0), 'hours': str(self.cfg('yt.hours') or 'all'), 'level': int(self.cfg('yt.level') or 2), 'auto_delete': bool(self.cfg('yt.auto_delete')), 'mbps': int(self.cfg('yt.mbps') if self.cfg('yt.mbps') is not None else 20),
                 'cnt': dict(cnt), 'ready_sids': len(self._yt_ready_sids()), 'hold': self._yt_hold_info(), 'notes': list(reversed(st.get('notes') or []))[:8],
-                'items': [{'sid': int(x['sid']), 'pri': 1 if x.get('pri') else 0, 'name': names.get(int(x['sid']), ''), 'file': x['name'], 'k': x.get('k'), 'n': x.get('n'), 'size': x.get('size'), 'sent': x.get('sent', 0), 'prep': (x.get('prep', '') if x.get('state') == 'wait' else (self._yt_prep_ok(x['sid'])[1] if x.get('state') == 'ready' else '')),
-                           'state': x.get('state'), 'url': x.get('url', ''), 'err': x.get('err', ''), 'lv': (notes_.get(str(int(x['sid']))) or {}).get('lv')} for x in sorted([x for x in its if not (x.get('state') == 'skip' and str(x.get('err') or '').startswith('退回分類'))], key=self._yt_disp_key())[:200]]}   # TK_V0.9.41 退回分類的不列出來（資料留著：再設 +2 會自動回來）
+                'items': [{'sid': int(x['sid']), 'lb': self._sid_label(x['sid']), 'pos': PO_.get(id(x)), 'pri': 1 if x.get('pri') else 0, 'name': names.get(int(x['sid']), ''), 'file': x['name'], 'k': x.get('k'), 'n': x.get('n'), 'size': x.get('size'), 'sent': x.get('sent', 0), 'prep': (x.get('prep', '') if x.get('state') == 'wait' else (self._yt_prep_ok(x['sid'])[1] if x.get('state') == 'ready' else '')),
+                           'state': x.get('state'), 'url': x.get('url', ''), 'err': x.get('err', ''), 'lv': (notes_.get(str(int(x['sid']))) or {}).get('lv')} for x in SH_]}   # TK_V0.9.41 退回分類的不列出來（資料留著：再設 +2 會自動回來）
 
     def _ytd_skip(self, sid, ok):
         """V1.5.33 傳好 YouTube 要移走、但截圖一直截不夠的場次：不要每 8 分鐘重試（12/23 有 6 場一下午重做 53 輪，還擋住精華）.

@@ -104,7 +104,7 @@ def api(win, m, path, q, body=None):
     _, Ap = win._yt_urls(); h = {'Authorization': 'Bearer ' + access(win)}
     if body is not None: h['Content-Type'] = 'application/json; charset=UTF-8'
     c, _h, b = win._yt_http(m, Ap + '/youtube/v3/' + path + '?' + urllib.parse.urlencode(q), json.dumps(body).encode('utf-8') if body is not None else None, h)
-    if c == 200: return json.loads(b.decode('utf-8') or '{}')
+    if c in (200, 204): return json.loads(b.decode('utf-8') or '{}')
     e = _err(b); raise RuntimeError('YouTube 今天的查詢額度用完了，明天下午再按一次' if 'quota' in e.lower() else f'YouTube 回 {c}：{e}')
 
 
@@ -391,19 +391,20 @@ def plan(win):
     """每一堆（同一個名字的影片）現在是什麼狀態、排第幾. 並入／新增的才做：你排最前面的 → 照等級 → 新增的；同一位的幾堆放一起."""
     s = S(win)
     if s.get('plan'): return s['plan']
-    c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; W = _jl(win, WHO, {}); NM = dict(getattr(win, 'streamer_names', {}) or {}); L = rows(win); DP = _dup(win, L); HV = _have(win)
+    c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; W = _jl(win, WHO, {}); NM = dict(getattr(win, 'streamer_names', {}) or {}); L = rows(win); DP = _dup(win, L); HV = _have(win); LF = []
     GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; D = {}; no = Counter(); Q = defaultdict(list); H_ = s['hv'] = []
     SP = _sp(win)
     for r in L:
         k = _k(r, SP); z = D.get(k); sp = k[0] == 's'
         if z is None:
             w = W.get(k) or {}; st = w.get('to') or ''; to = w.get('u') or '' if st == 'join' else ''
-            z = D[k] = {'k': k, 'u': '' if sp else r['u'], 'name': k[2:] if sp else NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(not sp and r['u'] in NM), 'sp': int(sp), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st == 'new' else '', 'top': int(k in top)}
+            z = D[k] = {'k': k, 'u': '' if sp else r['u'], 'name': k[2:] if sp else NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(not sp and r['u'] in NM), 'sp': int(sp), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st in ('new', 'life') else '', 'top': int(k in top)}
             if st == 'new': z['to'] = to = hid(win, z['tn'])
             z['g'] = str((GR.get(to) or {}).get('g') or ('H' if to.startswith('h_') else '')) if to else ''
         z['all'] += 1
         if r['w']: z['a'] = min(z['a'] or r['w'], r['w']); z['z'] = max(z['z'], r['w'])
         if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
+        if z['st'] == 'life': z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; LF.append(dict(r, cat=z['tn'])); continue      # V1.6.05 🏠 生活：只下載，不比重複、不算場次
         if r['v'] in DP: no['twice'] += 1; continue
         u = z['to'] or ('' if sp else r['u'])
         sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] else 0
@@ -414,9 +415,9 @@ def plan(win):
     T = defaultdict(lambda: [0, 999])
     for z in D.values():
         t = z['to'] or z['tn'] or z['k']; T[t][0] += z['n']; T[t][1] = min(T[t][1], top.get(z['k'], 999)); z['h'] = round(z['h'] / 3600, 1)
-    def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'out': 2}[z['st']], T[t][1], GO.get(z['g'], 98), -T[t][0], t, -z['n'], z['name'])
-    P = sorted(D.values(), key=od); go = [z for z in P if z['st'] in ('join', 'new')]; C = {k: [sum(1 for z in P if z['st'] == k), sum(z['all'] for z in P if z['st'] == k)] for k in ('', 'join', 'new', 'out')}
-    s['Q'] = Q; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'm': sum(z['m'] for z in go), 'mall': sum(z['m'] for z in P), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
+    def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'life': 2, 'out': 3}[z['st']], T[t][1], GO.get(z['g'], 98), -T[t][0], t, -z['n'], z['name'])
+    P = sorted(D.values(), key=od); go = [z for z in P if z['st'] in ('join', 'new')]; C = {k: [sum(1 for z in P if z['st'] == k), sum(z['all'] for z in P if z['st'] == k)] for k in ('', 'join', 'new', 'life', 'out')}
+    s['Q'] = Q; s['life'] = LF; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'm': sum(z['m'] for z in go), 'mall': sum(z['m'] for z in P), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
 
 
 def queue(win):
@@ -467,11 +468,12 @@ def like(win, k):
 def who_set(win, d):
     """把一堆標成：join＝並入某一位、new＝新增、out＝排除、''＝還沒決定. 只記下來，隨時可以改；不動 YouTube 上的影片、不動主播清單."""
     HM = G(win)['_side_module']('hostmerge'); k = str(d.get('k') or '')[:200]; to = str(d.get('to') or ''); s = S(win); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
-    if not z or to not in ('join', 'new', 'out', ''): return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
+    if not z or to not in ('join', 'new', 'life', 'out', ''): return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
     x = {'to': to, 't': round(time.time())}
     if to == 'join':
         u = str(d.get('u') or ''); x['u'] = HM._who(win, u) or (u if u and u == z['u'] else '')
         if not x['u']: return {'ok': False, 'message': '主播清單裡沒有這位'}
+    if to == 'life': x['name'] = G(win)['_side_module']('oldlife').clean(d.get('name'), 40) or '生活'
     if to == 'new':
         x['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
         if not x['name']: return {'ok': False, 'message': '先打名字'}
@@ -481,7 +483,7 @@ def who_set(win, d):
             if to: W[k_] = dict(x)
             else: W.pop(k_, None)
         _js(win, WHO, W); s.pop('plan', None)
-    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
+    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'life': f"歸到生活「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
 
 
 def who_all(win):
@@ -516,7 +518,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):
@@ -537,6 +539,7 @@ def do(win, op, d=None):
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
+    if op.startswith('life'): return G(win)['_side_module']('oldlife').do(win, op, d or {})
     if op == 'whoall': return who_all(win)
     if op == 'split': return split(win, (d or {}).get('vs'), (d or {}).get('name'))
     if op == 'unsplit': return unsplit(win, str((d or {}).get('k') or '')[:200])

@@ -189,6 +189,8 @@ def stop(win):
 def kick(win):
     try: win._hlp_role() or names(win)
     except Exception: pass
+    try: G(win)['_side_module']('oldlife').kick(win)                             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
+    except Exception: pass
     _kick(win)
 
 
@@ -580,6 +582,7 @@ def h_do(win, d):
     """POST helper/oldget（要密碼）：start＝抓一部最高畫質放在暫存；stat＝做到哪；free＝不用了刪掉. 只收影片編號."""
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
+    if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
     if op == 'start':
         vid = str(d.get('vid') or ''); ff = win._experiment_ffmpeg()
         if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid): return {'ok': False, 'message': '影片編號不對'}
@@ -608,6 +611,7 @@ def h_do(win, d):
     if op == 'stat':
         if f.exists(): return {'ok': True, 'st': 'done', 'size': f.stat().st_size}
         if not x: return {'ok': True, 'st': 'gone'}
+        if x.get('kept'): return {'ok': True, 'st': 'done', 'size': 0}
         return {'ok': True, 'st': 'err' if x['st'] == 'err' else 'run', 'pct': x.get('pct'), 'step': x.get('step'), 'msg': x.get('msg')}
     return {'ok': False, 'message': '不認得'}
 
