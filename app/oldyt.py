@@ -4,12 +4,12 @@
 全部跟現在的上傳分開：自己的授權檔（yt_old_token.json）、自己的清單，不碰 yt_token.json、不碰上傳排隊。
 只有使用者按「先試 3 部」才會改舊帳號上的影片，而且只改那 3 部、可以改回私人。
 """
-import json, os, re, sys, threading, time, unicodedata, urllib.parse
+import bisect, json, os, re, sys, threading, time, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-TOK, LIST, TRY, PLAN = 'yt_old_token.json', 'yt_old_list.json', 'yt_old_try.json', 'yt_old_plan.json'
+TOK, LIST, TRY, PLAN, WHO = 'yt_old_token.json', 'yt_old_list.json', 'yt_old_try.json', 'yt_old_plan.json', 'yt_old_who.json'
 MARK = {'private': '私人', 'unlisted': '不公開', 'public': '公開'}
 
 
@@ -62,7 +62,7 @@ def _poll(win, dv, cl):
                 tok.update(channel=(it.get('snippet') or {}).get('title', ''), channel_id=it['id'], up=((it.get('contentDetails') or {}).get('relatedPlaylists') or {}).get('uploads', ''), vn=int((it.get('statistics') or {}).get('videoCount') or 0))
                 old = _jl(win, TOK, {})
                 if old.get('channel_id') and old['channel_id'] != it['id']:
-                    for nm in (LIST, TRY, PLAN):
+                    for nm in (LIST, TRY, PLAN, WHO):
                         try: _p(win, nm).unlink()
                         except Exception: pass
                     s.pop('rows', None); s.pop('plan', None); s.pop('sum', None)
@@ -303,48 +303,124 @@ def _back(win):
     s.pop('sum', None); s.pop('plan', None); return f'改回私人 {len(L) - bad} 部' + (f'，{bad} 部沒成功' if bad else '')
 
 
-# ---------- V1.5.84 排順序（使用者 12/26：一萬多部、四百多位主播全部排好，照順序做） ----------
-def _todo(L):
-    """→ (要做的, 不用做的 {原因: 幾部})：上傳失敗的、這邊已經有的、同一個檔傳了兩次的不排."""
-    A = []; N = Counter(); seen = set()
+# ---------- V1.5.84 排順序；V1.5.86 一位一位核對（使用者 12/26：「一對一核對，全權讓我做：並入、新增、排除；並入的才開始做」） ----------
+def _k(r): return 'u:' + r['u'] if r['u'] else 'g:' + r['g']
+
+
+def _dup(win, L):
+    """同一個檔傳了兩次（檔名、長度、大小都一樣）→ {多的那部的編號}. 清單沒變就不重算."""
+    s = S(win)
+    if s.get('dupv') and s['dupv'][0] is L: return s['dupv'][1]
+    seen = set(); D = set()
     for r in L:
-        if r['s'] not in ('processed', 'uploaded') or not r['d']: N['bad'] += 1; continue
-        if r['x']: N['have'] += 1; continue
+        if not r['z'] or r['s'] not in ('processed', 'uploaded') or not r['d']: continue
         k = (norm(r['f'] or r['t']), r['d'], r['z'])
-        if k[0] and r['z'] and k in seen: N['twice'] += 1; continue
-        seen.add(k); A.append(r)
-    return A, dict(N)
+        if not k[0]: continue
+        if k in seen: D.add(r['v'])
+        else: seen.add(k)
+    s['dupv'] = (L, D); return D
+
+
+def _have(win):
+    """{主播: [這邊每一場的開播時間（排好）]}；五分鐘內用同一份."""
+    s = S(win); c = s.get('have')
+    if c and time.time() - c[0] < 300: return c[1]
+    D = defaultdict(list)
+    for sid, u, e, sa in win._web_db('SELECT id, username, live_start_epoch, started_at FROM sessions'):
+        try: D[str(u)].append(float(e) if e else datetime.fromisoformat(str(sa)).timestamp())
+        except Exception: pass
+    for v in D.values(): v.sort()
+    s['have'] = (time.time(), D); return D
+
+
+def _near(T, w):
+    i = bisect.bisect_left(T, w - 900); return i < len(T) and T[i] <= w + 900
 
 
 def plan(win):
-    """一位一位排：你指定最前面的 → 照等級（跟主播清單同一個順序）→ 沒分等級 → 不在清單上的 → 對不到的；同一段裡部數多的先. 跳過的放最後、不算. 同一位裡新的先."""
+    """每一堆（同一個名字的影片）現在是什麼狀態、排第幾. 並入／新增的才做：你排最前面的 → 照等級 → 新增的；同一位的幾堆放一起."""
     s = S(win)
     if s.get('plan'): return s['plan']
-    c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; skip = set(c.get('skip') or []); NM = dict(getattr(win, 'streamer_names', {}) or {})
-    GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; A, no = _todo(rows(win)); D = {}
-    for r in A:
-        k = 'u:' + r['u'] if r['u'] else 'g:' + r['g']; z = D.setdefault(k, {'k': k, 'u': r['u'], 'name': NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(r['u'] in NM), 'n': 0, 'h': 0, 'b': 0}); z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']
+    c = _jl(win, PLAN, {}); top = {k: i for i, k in enumerate(c.get('top') or [])}; W = _jl(win, WHO, {}); NM = dict(getattr(win, 'streamer_names', {}) or {}); L = rows(win); DP = _dup(win, L); HV = _have(win)
+    GR = win._rv_grades() or {}; GO = {x['k']: i for i, x in enumerate(win._rv_gdefs())}; D = {}; no = Counter(); Q = defaultdict(list)
+    for r in L:
+        k = _k(r); z = D.get(k)
+        if z is None:
+            w = W.get(k) or {}; st = w.get('to') or ''; to = w.get('u') or '' if st == 'join' else ''
+            z = D[k] = {'k': k, 'u': r['u'], 'name': NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(r['u'] in NM), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st == 'new' else '', 'top': int(k in top)}
+            z['g'] = str((GR.get(to) or {}).get('g') or '') if to else ''
+        z['all'] += 1
+        if r['w']: z['a'] = min(z['a'] or r['w'], r['w']); z['z'] = max(z['z'], r['w'])
+        if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
+        if r['v'] in DP: no['twice'] += 1; continue
+        u = z['to'] or r['u']
+        if u and r['h'] and _near(HV.get(u, ()), r['w']): no['have'] += 1; continue      # 這邊已經有那一場
+        z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
+    T = defaultdict(lambda: [0, 999])
     for z in D.values():
-        z['g'] = str((GR.get(z['u']) or {}).get('g') or '') if z['on'] else ''; z['top'] = int(z['k'] in top); z['skip'] = int(z['k'] in skip); z['h'] = round(z['h'] / 3600, 1)
-    P = sorted(D.values(), key=lambda z: (z['skip'], 0 if z['top'] else 1, top.get(z['k'], 0), 0 if z['on'] else 1 if z['u'] else 2, GO.get(z['g'], 98), -z['n'], z['name']))
-    go = [z for z in P if not z['skip']]; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len(go), 'no': no}; return o
+        t = z['to'] or z['tn'] or z['k']; T[t][0] += z['n']; T[t][1] = min(T[t][1], top.get(z['k'], 999)); z['h'] = round(z['h'] / 3600, 1)
+    def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'out': 2}[z['st']], T[t][1], GO.get(z['g'], 98) if z['st'] == 'join' else 99, -T[t][0], t, -z['n'], z['name'])
+    P = sorted(D.values(), key=od); go = [z for z in P if z['st'] in ('join', 'new')]; C = {k: [sum(1 for z in P if z['st'] == k), sum(z['all'] for z in P if z['st'] == k)] for k in ('', 'join', 'new', 'out')}
+    s['Q'] = Q; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
 
 
 def queue(win):
-    """照上面的順序，一部一部排出來（之後下載照這個拿）."""
-    R = {z['k']: i for i, z in enumerate(plan(win)['P']) if not z['skip']}; key_ = lambda r: 'u:' + r['u'] if r['u'] else 'g:' + r['g']
-    return sorted((r for r in _todo(rows(win))[0] if key_(r) in R), key=lambda r: (R[key_(r)], -(r['w'] or 0), r['v']))
+    """核對過的（並入、新增）一部一部排出來：照人的順序，同一位新的先（之後下載照這個拿）."""
+    R = {}; out = []; P = plan(win)['P']; Q = S(win)['Q']
+    for z in P:
+        if z['st'] in ('join', 'new'): R.setdefault(z['to'] or z['tn'], []).append(z['k'])
+    for t, ks in R.items(): out += [dict(r, to=t) for r in sorted((r for k in ks for r in Q.get(k, ())), key=lambda r: (-(r['w'] or 0), r['v']))]
+    return out
 
 
 def order(win, op, k):
     if not re.match(r'[ug]:.', k): return {'ok': False, 'message': '不認得這一位'}
     s = S(win)
     with s['lk']:
-        c = _jl(win, PLAN, {}); T = [x for x in c.get('top') or [] if x != k]; K = [x for x in c.get('skip') or [] if x != k]
+        T = [x for x in _jl(win, PLAN, {}).get('top') or [] if x != k]
         if op == 'top': T.insert(0, k)
-        elif op == 'skip': K.append(k)
-        _js(win, PLAN, {'top': T, 'skip': K}); s.pop('plan', None)
-    return {'ok': True, 'message': {'top': '排到最前面了', 'skip': '這一位先不做', 'norm': '照原本的順序'}[op]}
+        _js(win, PLAN, {'top': T}); s.pop('plan', None)
+    return {'ok': True, 'message': '排到最前面了' if op == 'top' else '照原本的順序'}
+
+
+def pick(win, k):
+    """核對一位：這一堆長什麼樣子＋可以並入誰（最像的先）."""
+    HM = G(win)['_side_module']('hostmerge'); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
+    if not z: return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
+    R = sorted((r for r in rows(win) if _k(r) == k), key=lambda r: -(r['w'] or 0)); st = max(1, len(R) // 6); F, C = HM._facts(win); GR = win._rv_grades() or {}; PZ = win._paused() or {}; ES = dict(getattr(win, 'engine_status', {}) or {}); L = []
+    for u in win._roster_ids():
+        f = F.get(str(u).casefold()) or (0, 0, 0); n = HM._name(win, u)
+        L.append({'u': u, 'name': n, 'g': str((GR.get(u) or {}).get('g') or ''), 's': 9 if u == z['u'] else round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '封存' if u in PZ else C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')})
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in R[::st][:6]], 'L': L}
+
+
+def who_set(win, d):
+    """把一堆標成：join＝並入某一位、new＝新增、out＝排除、''＝還沒決定. 只記下來，隨時可以改；不動 YouTube 上的影片、不動主播清單."""
+    HM = G(win)['_side_module']('hostmerge'); k = str(d.get('k') or '')[:200]; to = str(d.get('to') or ''); s = S(win); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
+    if not z or to not in ('join', 'new', 'out', ''): return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
+    x = {'to': to, 't': round(time.time())}
+    if to == 'join':
+        u = str(d.get('u') or ''); x['u'] = HM._who(win, u) or (u if u and u == z['u'] else '')
+        if not x['u']: return {'ok': False, 'message': '主播清單裡沒有這位'}
+    if to == 'new':
+        x['name'] = re.sub(r'\s+', ' ', str(d.get('name') or '')).strip()[:40]
+        if not x['name']: return {'ok': False, 'message': '先打名字'}
+    with s['lk']:
+        W = _jl(win, WHO, {})
+        if to: W[k] = x
+        else: W.pop(k, None)
+        _js(win, WHO, W); s.pop('plan', None)
+    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to]}
+
+
+def who_all(win):
+    """程式已經用帳號或名字對到、還沒核對的：一次全部並入那一位."""
+    s = S(win); A = [z for z in plan(win)['P'] if not z['st'] and z['u'] and z['on']]
+    with s['lk']:
+        W = _jl(win, WHO, {})
+        for z in A: W[z['k']] = {'to': 'join', 'u': z['u'], 't': round(time.time())}
+        _js(win, WHO, W); s.pop('plan', None)
+    return {'ok': True, 'message': f'並入 {len(A)} 位'}
 
 
 # ---------- 給畫面 ----------
@@ -388,7 +464,9 @@ def do(win, op, d=None):
     if op == 'unlink': return {'ok': False, 'message': '正在忙，等它做完'} if S(win)['run'] else unlink(win)
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
-    if op in ('top', 'skip', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])
+    if op == 'who': return who_set(win, d or {})
+    if op == 'whoall': return who_all(win)
+    if op in ('top', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])
     if op == 'try1':
         v = str((d or {}).get('v') or ''); return _start(win, '試這一部', lambda: _try(win, v)) if re.fullmatch(r'[\w-]{11}', v) else {'ok': False, 'message': '不認得這一部'}
     if op == 'try': return _start(win, '試 3 部', lambda: _try(win))
