@@ -36,7 +36,7 @@ footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 14px 2
 #login,#pop{position:fixed;inset:0;z-index:20;display:none;place-items:center;background:#000a;padding:16px}#login.on,#pop.on{display:grid}
 .box{width:min(420px,100%);background:#111827;border:1px solid #374151;border-radius:14px;padding:16px;display:grid;gap:10px}.box h2{margin:0;font-size:17px}.box p{margin:0;color:#9ca3af;font-size:13px}
 .box input,.box select{width:100%;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px 10px}.box label{display:grid;gap:4px;font-size:13px;color:#cbd5e1}
-.cu{margin-left:auto;font-size:11.5px;font-weight:600;color:#86efac}.cu.ov{color:#fff;background:#dc2626;border-radius:6px;padding:0 6px}.cu.no{color:#fbbf24}.cu+.bz{margin-left:0}.t2.lm{color:#7dd3fc}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.box code{display:block;word-break:break-all;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px;font-size:12.5px;user-select:all}
+.rs.pnH{margin-left:6px}.pnF{background:#1f2937;border-radius:10px;padding:9px 12px;margin:8px 0}.pnF b{font-size:20px}.pnF.y b{color:#86efac}.pnF small{display:block;color:#94a3b8}.pnR{margin:9px 0}.pnR>div{display:flex;gap:6px;align-items:center;margin-top:4px}.pnR b{min-width:54px;text-align:center;font-size:17px}.pnR .pill{min-width:46px;min-height:38px}.pill:disabled{opacity:.35}.cu{margin-left:auto;font-size:11.5px;font-weight:600;color:#86efac}.cu.ov{color:#fff;background:#dc2626;border-radius:6px;padding:0 6px}.cu.no{color:#fbbf24}.cu+.bz{margin-left:0}.t2.lm{color:#7dd3fc}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.box code{display:block;word-break:break-all;background:#0b0f14;border:1px solid #374151;border-radius:8px;padding:8px;font-size:12.5px;user-select:all}
 .err{color:#fca5a5;font-size:13px;min-height:18px}
 body.ro #sw,body.ro footer button,body.ro .bz{display:none}body.ro .rs,body.ro .tg{cursor:default;opacity:1}#adj{text-decoration:none;color:#e5e7eb}body:not(.ro) #adj{display:none}
 .old{color:#fbbf24}#roll b{font-weight:600}#roll .y{color:#86efac}#roll .n{color:#6b7280}
@@ -64,17 +64,27 @@ function mt(k,v,t){return `<div class="mt ${lv(v)}" title="${E(t||"")}"><i style
 function tile(a,x,m){const run=a.on&&x.state==="run",wait=a.on&&x.state==="wait",ic=x.hold&&S.enabled?"⏸":run?(x.go?"▶":"⏸"):wait?(x.go?"⏳":"⏸"):"·";
   const sub=x.hold?(S.enabled?"你按了先停":"先停（調度關著，還沒生效）"):!a.on?"":x.why?x.why:run?((x.prog!=null?x.prog+"% ":"")+(x.note||"")):wait?(x.note||"排隊等"):"";
   const lm=x.limit&&a.on?`<div class="t2 lm"><span>${run?E(Math.round(x.limit.now)+" "+x.limit.unit)+"・":""}${x.lim||x.limit.cap?"上限 "+E(x.lim||x.limit.cap):"自動"}</span></div>`:"";
-  const sh=S.enabled&&x.kind==="compute"&&(run||wait)&&!x.lock&&x.share!=null&&x.go?`<em>${x.share}%</em>`:"";
+  const sh=S.enabled&&x.kind==="compute"&&(run||wait)&&!x.lock&&x.share!=null&&x.go?`<em>${x.pin?"🎚":""}${x.share}%</em>`:"";
   return `<div class="tl ${run?"run":wait?"wait":"idle"}${x.go&&!x.hold?"":" hold"}"><div class="t1" title="${E(x.label)}">${ic}${run&&x.kind==="compute"&&x.go?"🟢":""}${x.boost?"⚡":""} ${E(x.label)}</div><div class="t2"><span>${E(sub)}</span>${sh}</div>${lm}
   <div class="t3"><u>${x.kind==="encode"?"編碼":x.kind==="cpu"?"CPU":x.exclusive?"整張卡":"顯示卡"}</u>${x.lock?'<span class="tg lk">🔒</span>':`<button class="tg t${x.tier}" data-ac="${E(a.app)}|${E(x.id)}|${E(m)}" ${S.can?"":"disabled"} title="點一下：調這個功能的順位、先做、先停">${TN[x.tier]||"中"}${S.can?" ▾":""}</button>`}</div></div>`;}
 /* V1.5.66 每個功能單獨調（使用者 12/25）：點功能右下角的「高／中／低」→ 順位、⚡ 先做這個、⏸ 先停／▶ 放行。只改那一台的那個功能 */
 function actPop(app,id,m){const M=S.machines[m]||{},a=(M.apps||[]).find(z=>z.app===app&&z.actions.some(q=>q.id===id)),x=a&&a.actions.find(q=>q.id===id);if(!x)return;const k=E(app+"|"+id+"|"+m);
   pop(`<h2>${E(m)}・${E(app)}・${E(x.label)}</h2>${S.enabled?"":'<p style="color:#fbbf24">調度現在關著（只看）：這裡設的會先記住，要等右上角打開以後才會生效。</p>'}
 <label>順位：同一台大家都要用的時候，高的先做、分得多</label><div class="row">${[3,2,1].map(v=>`<button class="pill${x.tier===v?" on":""}" data-at="${v}" data-k="${k}">${TN[v]}</button>`).join("")}</div>
+${x.kind==="compute"&&!x.exclusive&&!x.lock?`<label>🎚 百分比${x.share!=null&&S.enabled&&(x.state==="run"||x.state==="wait")?`（現在 ${x.share}%${x.pin?"，你調過的":"，照順位算的"}）`:""}：想要更細就微調</label><div class="row"><button class="pill" data-pn="${E(m)}">🎚 微調這台的百分比</button></div>`:""}
 <label>⚡ 先做這個：它有工作的時候，同一台其他背景工作先讓它；時間到自動取消</label><div class="row">${x.boost?`<button class="pill on" data-ab="off" data-k="${k}">取消「先做」</button>`:[[30,"30 分"],[60,"1 小時"],[120,"2 小時"]].map(v=>`<button class="pill" data-ab="${v[0]}" data-k="${k}">${v[1]}</button>`).join("")}</div>
 <label>⏸ 先停這個：這個功能先不做，其他照常；要再做回來按「放行」</label><div class="row">${x.hold?`<button class="pill on" data-ah="0" data-k="${k}">▶ 放行</button>`:`<button class="pill" data-ah="1" data-k="${k}">⏸ 先停</button>`}</div>
 ${x.limit||x.lim?`<label>🚚 速度上限${x.limit?`（現在 ${E(x.limit.now)} ${E(x.limit.unit)}）`:""}：跟它自己的設定比，取慢的</label><div class="row">${[...new Set([0,...((x.limit||{}).set||[])])].map(v=>`<button class="pill${(x.lim||0)===v?" on":""}" data-al="${v}" data-k="${k}">${v||"自動"}</button>`).join("")}</div><div class="row"><input id="lmv" type="number" min="1" max="5000" inputmode="numeric" placeholder="自己打 1～5000" value="${x.lim||""}"><button class="pill" data-al="in" data-k="${k}">用這個</button></div><div class="err" id="lme"></div>`:""}
 <p>只改 ${E(m)} 這一台的這個功能。1060 的錄影不受影響。</p><button class="pill" data-x="1">關閉</button>`);}
+/* V1.5.85 🎚 微調百分比（使用者 12/26：「跟硬碟移植空間一樣，要先把空的挪出來，才可以加給第二個」） */
+let PN=null;
+function pinPop(m){const M=S.machines[m]||{},R=[];for(const a of M.apps||[])if(a.on)for(const x of a.actions)if(x.kind==="compute"&&!x.exclusive&&!x.lock&&!x.hold&&x.go&&x.share&&(x.state==="run"||x.state==="wait"))R.push({k:a.app+"/"+x.id,n:a.app+"・"+x.label,v:x.share});
+  const b=S.boost&&(!S.boost.machine||S.boost.machine===m);
+  if(!S.enabled||b||!R.length){pop(`<h2>🎚 ${E(m)}：微調百分比</h2><p>${!S.enabled?"調度關著，還沒有在分。先把右上角打開。":b?"現在有「⚡ 先做」，時間到或取消以後再調。":"這台現在沒有正在分顯示卡的工作（或整張卡被一個工作拿著）。有工作在跑的時候再調。"}</p>${M.pin?`<button class="pill" data-pz="${E(m)}">↺ 恢復自動</button> `:""}<button class="pill" data-x="1">好</button>`);return;}
+  PN={m,cap:M.avo,R};let t=R.reduce((p,r)=>p+r.v,0);while(t>PN.cap){const z=R.reduce((p,r)=>r.v>p.v?r:p);if(z.v<2)break;z.v--;t--;}pop('<div id="pnB"></div>');pinDraw();}
+function pinDraw(){const f=PN.cap-PN.R.reduce((p,r)=>p+r.v,0),M=S.machines[PN.m]||{};
+  $("#pnB").innerHTML=`<h2>🎚 ${E(PN.m)}：微調百分比</h2><div class="pnF${f?" y":""}">還可以分 <b>${f}%</b><small>這台現在總共可以分 ${PN.cap}%</small></div>${PN.R.map((r,i)=>`<div class="pnR"><span>${E(r.n)}</span><div>${[-5,-1].map(d=>`<button class="pill" data-pd="${i}|${d}" ${r.v>1?"":"disabled"}>−${-d}</button>`).join("")}<b>${r.v}%</b>${[1,5].map(d=>`<button class="pill" data-pd="${i}|${d}" ${f>0?"":"disabled"}>＋${d}</button>`).join("")}</div></div>`).join("")}
+<p>${f?"沒分出去的會空著。可以加給別的，也可以就這樣留著。":"現在分完了。先把一個降下來，才能加給別的。"}那一套的 CPU 也會跟著變多、變少。</p><div class="err" id="pnE"></div><div class="row"><button class="pill on" data-ps="1">儲存</button>${M.pin?`<button class="pill" data-pz="${E(PN.m)}">↺ 恢復自動</button>`:""}<button class="pill" data-x="1">取消</button></div>`;}
 function appB(m,a){const b=S.boost&&S.boost.app===a.app&&!S.boost.action,lock=a.actions.some(x=>x.lock);
   return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}${a.on&&S.enabled&&a.obey===false?' · <span class="old">還在用舊的方式</span>':""}</small>${lock?'<span class="lk">🔒 最高</span>':`${cpuT(a)}<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x,m)).join("")}</div></div>`;}
 /* V1.5.79 每套實際用了多少 CPU、分到多少；超過就紅（使用者 12/25：「留給我 20% 沒有留，到底是誰」） */
@@ -85,7 +95,7 @@ function restT(M,A,m){const c=(M.sys||{}).cpu,W=A.filter(a=>a.on&&a.from===m&&a.
 function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.length?Math.max(...D.map(d=>d.busy)):null,vr=sy.vram;
   const who=!on?"沒有回報":M.active?"有人用":(M.idle_s!=null?"沒人用 "+dur(M.idle_s):"沒人用");
   const A=(M.apps||[]).slice().sort((p,q)=>((p.from!==m)-(q.from!==m))||((ORD.indexOf(p.app)+99)%99-(ORD.indexOf(q.app)+99)%99)||(p.app<q.app?-1:1));
-  return `<section class="mc${on?"":" off"}" style="--c:${COL[m]||"#64748b"}"><h2><span class="bd">${E(m[0])}</span>${E(m)}<small>${who}</small><button class="rs" data-rs="${E(m)}" ${S.can?"":"disabled"}>留給我 ${M.reserve_now}%</button></h2>
+  return `<section class="mc${on?"":" off"}" style="--c:${COL[m]||"#64748b"}"><h2><span class="bd">${E(m[0])}</span>${E(m)}<small>${who}</small><button class="rs" data-rs="${E(m)}" ${S.can?"":"disabled"}>留給我 ${M.reserve_now}%</button>${S.can&&A.some(a=>a.on)&&!A.some(a=>a.actions.some(x=>x.lock))?`<button class="rs pnH" data-pn="${E(m)}">🎚 微調</button>`:""}</h2>
   <div class="mts">${mt("CPU",sy.cpu)}${mt("顯示卡",sy.gpu)}${mt("顯存",vr?vr[0]/vr[1]*100:null,vr?vr[0]+" / "+vr[1]+" GB":"")}${mt("記憶體",sy.ram)}<div data-dk="${E(m)}" title="點一下看每一顆">${mt("硬碟",dm)}</div></div>
   ${dk[m]&&D.length?`<div class="dks">${D.map(d=>`<span class="${lv(d.busy)}">${E(d.n)} 槽 ${d.busy}%</span>`).join("")}${vr?`<span>顯存 ${vr[0]} / ${vr[1]} GB</span>`:""}</div>`:""}
   ${M.hint?`<div class="none" style="color:#fbbf24">${E(M.hint)}</div>`:""}${restT(M,A,m)}${A.length?A.map(a=>appB(m,a)).join(""):(M.hint?"":'<div class="none">這台還沒有軟體回報</div>')}</section>`;}
@@ -106,6 +116,10 @@ async function act(p,body){const r=await api(p,body);if(!r.ok){pop(`<h2>沒有�
 document.addEventListener("click",async e=>{const t=e.target.closest("button,[data-dk]");if(!t)return;
   if(t.dataset.x){shut();return;}
   if(t.dataset.dk){dk[t.dataset.dk]=!dk[t.dataset.dk];draw();return;}
+  if(t.dataset.pn){pinPop(t.dataset.pn);return;}
+  if(t.dataset.pd){const [i,d]=t.dataset.pd.split("|").map(Number),r=PN.R[i],f=PN.cap-PN.R.reduce((p,z)=>p+z.v,0);r.v=Math.max(1,r.v+Math.min(d,f));pinDraw();return;}
+  if(t.dataset.ps){const r=await api("api/sched/set",{pcts:{[PN.m]:Object.fromEntries(PN.R.map(z=>[z.k,z.v]))}});if(r.ok)shut();else $("#pnE").textContent=r.message||"沒有改成";return;}
+  if(t.dataset.pz){if(await act("api/sched/set",{pcts:{[t.dataset.pz]:null}}))shut();return;}
   if(t.dataset.ac){const p=t.dataset.ac.split("|");actPop(p[0],p[1],p[2]);return;}
   if(t.dataset.al){const p=t.dataset.k.split("|"),v=t.dataset.al==="in"?Number($("#lmv").value):+t.dataset.al;if(t.dataset.al==="in"&&!(Number.isInteger(v)&&v>=1&&v<=5000)){$("#lme").textContent="請打 1 到 5000 的數字";return;}
     if(await act("api/sched/set",{limits:{[p[0]+"/"+p[1]+"@"+p[2]]:v}}))shut();return;}

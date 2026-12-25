@@ -261,6 +261,26 @@ def _held(C, app, aid, m):
     return bool((C.get('holds') or {}).get(f'{app}/{aid}@{m}'))
 
 
+def _pins(C, m):
+    """V1.5.85 使用者微調的百分比（某一台）→ {功能: %}、當時沒分出去的、當時總共可以分的. 沒有＝({}, 0, 100)."""
+    d = (C.get('pcts') or {}).get(m)
+    if not isinstance(d, dict) or not isinstance(d.get('v'), dict): return {}, 0.0, 100.0
+    cap = _n(d.get('cap'), 1, 100, 80); return {k: x for k, x in ((k, _n(v, 1, 100)) for k, v in d['v'].items()) if x}, _n(d.get('free'), 0, cap, 0), cap
+
+
+def _split(C, m, sh, avo, w):
+    """照順位分；使用者微調過的照他的數字（他故意留著沒分的就空著；微調過的停工了，份量給其他還在做的；新來的先拿空著的）. → {k: 份量}."""
+    sw = sum(w(x['tier']) for x in sh) or 1.0; N = {x['k']: avo * w(x['tier']) / sw for x in sh}
+    pin, free, cap = _pins(C, m); P = {x['k']: pin[f"{x['app']}/{x['a']['id']}"] for x in sh if f"{x['app']}/{x['a']['id']}" in pin}
+    if not P: return N
+    B = avo * (1 - free / cap); sp = sum(P.values()); o = {k: B * v / sp for k, v in P.items()}; A = [x for x in sh if x['k'] not in P]
+    if A:
+        q = {**{k: v * avo / cap for k, v in P.items()}, **{x['k']: N[x['k']] for x in A}}; t = sum(q.values()); o = {k: min(o[k], avo * q[k] / t) for k in P}
+        left = avo - sum(o.values()); aw = sum(w(x['tier']) for x in A)
+        for x in A: o[x['k']] = left * w(x['tier']) / aw
+    return o
+
+
 def calc(win, keep=0.5):
     """全部重算一次（keep 秒內算過就用那一次）. 回 {on, boost, M:{機器:…}, act:{(from,app,id):…}, cpu:{(機器,app):%}, next:{(from,app):秒}}."""
     S = st(win); now = time.time(); c = S.get('calc')
@@ -280,7 +300,7 @@ def calc(win, keep=0.5):
         active = idle_s is not None and idle_s < _n(mc.get('idle_after_min'), 1, 600, 10) * 60
         res = _n(mc.get('reserve_active'), 0, 90, 20) if active else max(_n(mc.get('reserve_idle'), 0, 90, 5), fl)
         sy = max((v for v in R if v.get('sys')), key=lambda v: v['t'], default=None)
-        M[m] = {'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
+        M[m] = {'avo': round(100 - res), 'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
     L = {}
     for (frm, app), v in live.items():
         for ix, a in enumerate(v['acts']):
@@ -294,7 +314,7 @@ def calc(win, keep=0.5):
         X = L.get(m) or []; av = M[m]['avail']; lk = [x for x in X if x['lock']]
         # 這台有鎖定最高的（1060 的 TikLive）：別人能用的＝可分配量，再跟它自己說的「可以給別人多少」取小的
         lcap = min([x['use']['cap'] for x in lk if x['use'].get('cap') is not None] or [100])
-        avo = max(fl, min(av, lcap)) if lk else av
+        avo = max(fl, min(av, lcap)) if lk else av; M[m]['avo'] = round(avo); PF = {}
         for x in X:
             ACT[x['k']] = {'go': True, 'share': 100 if (x['lock'] or x['a']['kind'] != 'compute' or not on) else round(avo), 'unload': False, 'tier': x['tier'], 'lock': x['lock'], 'why': '', 'hold': x['hold'], 'boost': x['boost'], 'rank': 99}
             if on and x['hold']:                                                # V1.5.66 按了「先停這個」：這個功能不做（不管它是用顯示卡還是 CPU），其他照常
@@ -334,9 +354,11 @@ def calc(win, keep=0.5):
                     if not yk or yk['k'] != ('pre', m): yk = Y[m] = {'k': ('pre', m), 't': now}
                     hold_ = now - yk['t'] <= max(DEAD, min(180.0, max([x['a'].get('eta_s') or 0 for x in blk] or [0])))
                 else: Y.pop(m, None)
-                sw = sum(w(x['tier']) for x in sh) or 1.0
+                Z = _split(C, m, sh, avo, w); sw = sum(w(x['tier']) for x in sh) or 1.0; pn_ = _pins(C, m)[0]
+                if pn_ and any(f"{x['app']}/{x['a']['id']}" in pn_ for x in sh):    # V1.5.85 那一套的 CPU 跟著微調：顯示卡的份量變成原本的幾成，CPU 也是幾成
+                    for ap in {x['app'] for x in sh}: xs = [x for x in sh if x['app'] == ap]; PF[ap] = sum(Z[x['k']] for x in xs) / max(0.1, sum(avo * w(x['tier']) / sw for x in xs))
                 for x in sh:
-                    ACT[x['k']].update(share=max(1, round(avo * w(x['tier']) / sw)))
+                    ACT[x['k']].update(share=max(1, round(Z[x['k']])), pin=f"{x['app']}/{x['a']['id']}" in pn_)
                     if hold_: ACT[x['k']].update(go=False, why=f"等 {blk[0]['app']} 做完這一段"); NXT[(x['frm'], x['app'])] = 2
         else: Y.pop(m, None)
         work = {}; lapp = {x['app'] for x in lk}                                 # CPU：這台有工作的各套照順位分
@@ -349,6 +371,9 @@ def calc(win, keep=0.5):
             else:
                 t = work.get(app) or _tier(C, app, '*')
                 CPU[(m, app)] = max(round(fl), round(avo * w(t) / (w(t) + sum(w(tt) for a2, tt in work.items() if a2 != app))))
+        if PF and on and not bapp:
+            q = {a: CPU[(m, a)] * PF.get(a, 1.0) for a in work}; k_ = min(1.0, avo / max(1.0, sum(q.values())))
+            for a in q: CPU[(m, a)] = max(round(fl), round(q[a] * k_))
     by = {}                                                                     # V1.5.66 先後（rank）：每一套自己的功能排一排——⚡ 先做的最前面、再照順位高到低、同順位照它自己列的順序；按了先停的排最後
     for xs in L.values():
         for x in xs: by.setdefault((x['frm'], x['app']), []).append(x)
@@ -364,7 +389,7 @@ def state(win, can=False):
     with S['lk']: rep = dict(S['rep'])
     def mach(m):
         x = A['M'].get(m) or {'active': False, 'idle_s': None, 'reserve_now': 5, 'sys': None, 'seen': 0}
-        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'sys': x['sys'], 'apps': []}
+        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'avo': x.get('avo'), 'pin': int(bool(_pins(C, m)[0])), 'sys': x['sys'], 'apps': []}
     out = {m: mach(m) for m in A['M']}
     for (frm, app) in sorted(set(cat) | set(rep)):
         v = rep.get((frm, app)); onl = bool(v and now - v['t'] < DEAD); cv = cat.get((frm, app)) or {}
@@ -378,13 +403,22 @@ def state(win, can=False):
                 rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
-                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'rank': g.get('rank', 99) if g else 99})
+                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99})
             out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
+
+
+def _unpin(C, k):
+    """重新選了高／中／低：那個功能的微調拿掉，照順位."""
+    a, _, m = k.partition('@')
+    for mm, d in list((C.get('pcts') or {}).items()):
+        if m and mm != m: continue
+        for x in [x for x in (d.get('v') or {}) if x == a or (a.endswith('/*') and x.startswith(a[:-1]))]: d['v'].pop(x)
+        if not d.get('v'): C['pcts'].pop(mm, None)
 
 
 def set_cfg(win, d):
@@ -401,7 +435,7 @@ def set_cfg(win, d):
             if x is not None: o[k] = int(round(x)); n += 1
     for k, v in (d.get('tiers') if isinstance(d.get('tiers'), dict) else {}).items():
         x = _n(v, 1, 3)
-        if x is not None and re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/(\*|[0-9A-Za-z_\-]{1,32})(@[0-9A-Za-z_\-]{1,16})?', str(k)) and (str(k) in C['tiers'] or len(C['tiers']) < 300): C['tiers'][str(k)] = int(round(x)); n += 1   # V1.5.66 後面可以加 @哪一台
+        if x is not None and re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/(\*|[0-9A-Za-z_\-]{1,32})(@[0-9A-Za-z_\-]{1,16})?', str(k)) and (str(k) in C['tiers'] or len(C['tiers']) < 300): C['tiers'][str(k)] = int(round(x)); n += 1; _unpin(C, str(k))   # V1.5.66 後面可以加 @哪一台
     for k, v in (d.get('holds') if isinstance(d.get('holds'), dict) else {}).items():      # V1.5.66 先停／放行：某一台的某個功能
         if not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
         H_ = C.setdefault('holds', {})
@@ -414,6 +448,15 @@ def set_cfg(win, d):
         L_ = C.setdefault('limits', {}); x = int(round(x))
         if x and (str(k) in L_ or len(L_) < 100): L_[str(k)] = x; n += 1
         elif not x: L_.pop(str(k), None); n += 1
+    for m, v in (d.get('pcts') if isinstance(d.get('pcts'), dict) else {}).items():         # V1.5.85 微調百分比：一次送這台正在分的那幾個；加起來不能超過可以分的；空的＝恢復自動
+        m = _id(m, 16); PC = C.setdefault('pcts', {})
+        if not v:
+            PC.pop(m, None); n += 1; continue
+        cap = ((calc(win, 0.0)['M'].get(m)) or {}).get('avo') or 0
+        if not isinstance(v, dict) or not cap or len(v) > 32 or not all(re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}', str(k)) and _n(x, -1, 101) is not None and 1 <= _n(x, -1, 101) <= 100 for k, x in v.items()): return {'ok': False, 'message': '數字不對：每個至少 1%'}
+        V = {str(k): int(round(float(x))) for k, x in v.items()}; t_ = sum(V.values())
+        if t_ > cap: return {'ok': False, 'message': f'加起來 {t_}%，現在最多只能分 {cap}%：先把別的降下來'}
+        PC[m] = {'v': dict(list({**_pins(C, m)[0], **V}.items())[-60:]), 'free': cap - t_, 'cap': cap}; n += 1
     if not n: return {'ok': False, 'message': '沒有可以改的東西'}
     cfg_save(win); st(win)['calc'] = None
     return {'ok': True}
