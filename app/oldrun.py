@@ -102,7 +102,7 @@ def fill(win):
         if not r: return why
         _add(win, r); return ''
     n = sum(1 for x in runs(win) if int(x['k']) == 4)
-    if n >= AHEAD: return f'3060 手上還有 {n} 場等著看，看完再抓'
+    if n >= ahead(win): return f'3060 手上還有 {n} 場等著看，看完再抓'
     b = buf(win)
     if b >= BUF: return f'R 槽的緩衝滿了（{b / 1e12:.2f} TB），等傳掉再抓'
     if win._yt_state().get('pause_until', 0) > time.time() + 86400: return 'YouTube 上傳停著，先不抓'
@@ -122,7 +122,7 @@ def keep(win):
     A = olds(win); ch = 0
     for i in (win._yt_q().get('items') or []) if A else []:
         x = A.get(int(i.get('sid') or 0))
-        if x is not None and i.get('state') == 'ready' and x.get('st') == 'done': x['up'] = 'ready'; ch = 1; [x.pop(k, None) for k in ('tk', 'parts', 'it', 'jid', 'nt', 'pct')]
+        if x is not None and i.get('state') == 'ready' and x.get('st') == 'done': x['up'] = 'ready'; x['upt'] = round(time.time()); ch = 1; [x.pop(k, None) for k in ('parts', 'it', 'jid', 'nt', 'pct')]
     if ch: save(win); A = olds(win)
     return A
 
@@ -234,7 +234,47 @@ def kick(win):
     except Exception: pass
     try: G(win)['_side_module']('oldlife').kick(win)                             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
     except Exception: pass
+    try: G(win)['_side_module']('olddel').kick(win); weekly(win)                 # V1.6.08
+    except Exception: pass
     _kick(win)
+
+
+def weekly(win):
+    """清單滿 7 天：清晨 5～9 點自己重讀一次（大約 600 點額度）；沒成功隔天再試."""
+    o = O(win); t = o._mt(win); now = time.time()
+    if win._hlp_role() or not t or now - t < 7 * 86400 or not 5 <= datetime.now().hour < 9 or now - float(win.__dict__.get('_oldrun_wk') or 0) < 20 * 3600 or o.S(win)['run'] or not o._jl(win, o.TOK, {}).get('refresh'): return
+    win.__dict__['_oldrun_wk'] = now; o._start(win, '讀清單（每週一次）', lambda: o._read(win))
+
+
+def ahead(win):
+    """3060 手上最多幾場等著看：從 3 場開始，看它有沒有閒著，一天調一格（2～6）."""
+    d = load(win); n = max(2, min(6, int(d.get('ah') or AHEAD))); now = time.time(); n4 = sum(1 for x in runs(win) if int(x['k']) == 4)
+    if d.get('auto') and not n4 and any(int(x['k']) < 4 for x in runs(win)): d['ah0'] = int(d.get('ah0') or 0) + 1
+    if now - float(d.get('aht') or 0) > 86400:
+        if d.get('aht') and AHEAD == 3: z = int(d.get('ah0') or 0); n = min(6, n + 1) if z >= 60 else max(2, n - 1) if z == 0 and n > 3 else n
+        d.update(aht=now, ah0=0, ah=n)
+    return n if AHEAD == 3 else AHEAD
+
+
+def days(win):
+    """最近 14 天：每天抓好幾場、幾 GB、AI 看完幾場、傳好幾場."""
+    T = {}
+    for x in load(win)['items']:
+        for k, j in (('1', 0), ('4', 2)):
+            t = float((x.get('tk') or {}).get(k) or 0)
+            if t: z = T.setdefault(datetime.fromtimestamp(t).strftime('%Y-%m-%d'), [0, 0.0, 0, 0]); z[j] += 1; z[1] += (float(x.get('size') or 0) / 1e9 if j == 0 else 0)
+        t = float(x.get('upt') or 0)
+        if t: T.setdefault(datetime.fromtimestamp(t).strftime('%Y-%m-%d'), [0, 0.0, 0, 0])[3] += 1
+    return [[k[5:].replace('-', '/'), a, round(b), c, u] for k, (a, b, c, u) in sorted(T.items())[-14:]]
+
+
+def brief(win):
+    """首頁那一行：(字, 要不要黃色)；沒在用回 None."""
+    d = load(win); I = d['items']
+    if not I: return None
+    e = sum(1 for x in I if x.get('st') == 'err'); dn = sum(1 for x in I if x.get('st') == 'done'); L = left(win); t0 = min([float(x.get('t') or 0) for x in I if x.get('t')] or [time.time()]); r = sum(len(vids(x)) for x in I if x.get('st') == 'done') / max(1.0, (time.time() - t0) / 86400); td = sum(1 for x in I if time.time() - float((x.get('tk') or {}).get('4') or 0) < 86400)
+    bad = e >= 1 or '連續 3 部' in str(d.get('why') or ''); eta = datetime.fromtimestamp(time.time() + L / r * 86400).strftime('%Y/%m') if r >= 1 and L and dn >= 5 else ''
+    return f"今天看完 {td} 場、一共 {dn} 場，還有約 {L} 部" + (f'，照這速度 {eta} 做完' if eta else '') + (f'；⚠ {e} 場沒成功' if e else '') + (f"；{str(d['why'])[:40]}" if d.get('why') else ''), bad
 
 
 def _kick(win):
@@ -380,7 +420,7 @@ def room(win):
     """選了 3060 暫存硬碟：1060 這邊有位子才傳過來（最多 3 場等著看、R 槽最多 400 GB）. 回等什麼，''＝可以傳."""
     if not load(win).get('bufd'): return ''
     n = sum(1 for x in runs(win) if int(x['k']) in (3, 4)); b = buf(win)
-    return f'抓好了，放在 3060 的暫存硬碟；前面還有 {n} 場在看' if n >= AHEAD else '抓好了，放在 3060 的暫存硬碟；等 1060 傳掉一些' if b >= BUFR else ''
+    return f'抓好了，放在 3060 的暫存硬碟；前面還有 {n} 場在看' if n >= ahead(win) else '抓好了，放在 3060 的暫存硬碟；等 1060 傳掉一些' if b >= BUFR else ''
 
 
 def _s2(win, x):
@@ -493,6 +533,16 @@ def _new_sid(win, x):
     finally: con.close()
 
 
+def _face(win, x):
+    """「新增」的主播沒有頭像：從影片裡拿一張（三成的地方、上面那一塊），做不出來就算了."""
+    import subprocess
+    try:
+        if not x['u'].startswith('h_') or win._avatar_info(x['u']).get('avatar'): return
+        r = subprocess.run([str(win._experiment_ffmpeg()), '-hide_banner', '-v', 'error', '-nostdin', '-ss', f"{x['ps'][0]['dur'] * .3:.1f}", '-i', str(_tmp(win, x['ps'][0])), '-frames:v', '1', '-vf', "crop='min(iw,ih)':'min(iw,ih)':(iw-ow)/2:(ih-oh)*0.25,scale=240:240", '-f', 'mjpeg', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, **G(win)['_no_window_kwargs'](low_priority=True))
+        if len(r.stdout) > 1000: win._save_avatar_bytes(x['u'], r.stdout)
+    except Exception: pass
+
+
 def _s3(win, x):
     if not x.get('sid'):
         for i, p in enumerate(x['ps']):
@@ -500,7 +550,7 @@ def _s3(win, x):
             if d < 5 or abs(d - p['d']) > max(60, p['d'] * .03): f.unlink(missing_ok=True); no_ = _no(x, i); _undo(x); raise RuntimeError(f"{no_}長度不對（拿到 {d / 60:.0f} 分鐘，YouTube 是 {p['d'] / 60:.0f} 分鐘），重新下載")
             p['dur'] = d
         x['dur'] = max(p['w'] + p['dur'] for p in x['ps']) - x['w']; x['sid'] = _new_sid(win, x)
-        x['it'] = {'id': 'old_' + x['v'], 'psid': x['sid'], 'u': x['u'], 'start': float(x['w']), 'dur': x['dur'], 'path': str(_tmp(win, x['ps'][0])), 'orig': x['f'], 'yt': False, 'pstep': 0}; save(win)
+        x['it'] = {'id': 'old_' + x['v'], 'psid': x['sid'], 'u': x['u'], 'start': float(x['w']), 'dur': x['dur'], 'path': str(_tmp(win, x['ps'][0])), 'orig': x['f'], 'yt': False, 'pstep': 0}; save(win); _face(win, x)
     if len(x['ps']) > 1 and int(x['it'].get('pstep') or 0) < 1: x['msg'] = f"{len(x['ps'])} 段接成一場"; _multi(win, x)
     P = {'msg': ''}; x['msg'] = '收進影片庫、截 60 張'; x['pct'] = None; it = x['it']; tm = threading.Event()
     def show():
@@ -628,7 +678,7 @@ def info(win):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': dups_pub(win)}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'days': days(win), 'ah': int(d.get('ah') or 3), 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': dups_pub(win)}
 
 
 # ---------- 3060 那一邊 ----------

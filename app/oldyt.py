@@ -62,10 +62,10 @@ def _poll(win, dv, cl):
                 tok.update(channel=(it.get('snippet') or {}).get('title', ''), channel_id=it['id'], up=((it.get('contentDetails') or {}).get('relatedPlaylists') or {}).get('uploads', ''), vn=int((it.get('statistics') or {}).get('videoCount') or 0))
                 old = _jl(win, TOK, {})
                 if old.get('channel_id') and old['channel_id'] != it['id']:
-                    for nm in (LIST, TRY, PLAN, WHO):
+                    for nm in (LIST, TRY, PLAN, WHO, SPL, DATE):
                         try: _p(win, nm).unlink()
                         except Exception: pass
-                    s.pop('rows', None); s.pop('plan', None); s.pop('sum', None)
+                    s.pop('rows', None); s.pop('plan', None); s.pop('sum', None); s.pop('sp', None); s.pop('date', None)
                 _js(win, TOK, tok); dv['msg'] = f"✔ 已連結：{tok['channel']}"; win._wd_log('📦 舊 YouTube 帳號：連結好了'); return
             er = j.get('error', '')
             if er == 'authorization_pending': continue
@@ -149,10 +149,49 @@ def _read(win):
     return f'✔ 讀到 {len(rows)} 部'
 
 
+DATE = 'yt_old_date.json'
+
+
+def _dates(win, L):
+    """V1.6.08 看不出開播時間的：①使用者填過的 ②檔名只有日期、那位那天又沒有別的場次 → 照檔名的順序排成那一天的一場（時間不準，從 0 點算）."""
+    s = S(win); D = s.get('date')
+    if D is None: D = s['date'] = _jl(win, DATE, {}) or {}
+    for r in L:
+        if isinstance(D.get(r['v']), (int, float)): r['w'], r['h'], r['x'] = D[r['v']], 1, 0
+    T = defaultdict(list); H = set()
+    for r in L:
+        if r['w']:
+            k = (r['u'] or r['g'], datetime.fromtimestamp(r['w']).strftime('%Y%m%d'))
+            if r['h'] and not r.get('dd'): H.add(k)
+            elif not r['h']: T[k].append(r)
+    for k, A in T.items():
+        if k in H or not k[0] or sum(r['d'] + 1 for r in A) > 86000: continue
+        t = datetime.fromtimestamp(A[0]['w']).replace(hour=0, minute=0, second=0).timestamp()
+        for r in sorted(A, key=lambda r: (r['f'] or r['t'], r['v'])): r['w'], r['h'], r['dd'] = round(t), 1, 1; t += r['d'] + 1
+    return L
+
+
 def rows(win):
     s = S(win)
     if s.get('rows') is None: s['rows'] = _jl(win, LIST, {}).get('rows') or []
+    if s.get('dtd') is not s['rows']: s['dtd'] = _dates(win, s['rows'])
     return s['rows']
+
+
+def date_set(win, v, t):
+    """使用者填一部的開播時間（t＝「2025-01-28T02:53」；skip＝不管它了）."""
+    if not any(r['v'] == v for r in rows(win)): return {'ok': False, 'message': '不認得這一部'}
+    if t != 'skip':
+        try: t = round(datetime.strptime(str(t)[:16], '%Y-%m-%dT%H:%M').timestamp())
+        except ValueError: return {'ok': False, 'message': '日期和時間都要填'}
+        if not 1.4e9 < t < time.time(): return {'ok': False, 'message': '日期不對'}
+    s = S(win)
+    with s['lk']: s['date'][v] = t; _js(win, DATE, s['date']); s.pop('dtd', None); s.pop('plan', None); s.pop('sum', None)
+    return {'ok': True, 'message': '跳過這部' if t == 'skip' else '記好了'}
+
+
+def nodate(win):
+    rows(win); D = S(win).get('date') or {}; return [{'v': r['v'], 'f': r['f'] or r['t'], 'nm': r['u'] or r['g'], 'd': r['d'], 'a': r['a'], 'w': r['w']} for r in rows(win) if not r['h'] and r['v'] not in D]
 
 
 # ---------- 照檔名對主播、日期 ----------
@@ -407,7 +446,8 @@ def plan(win):
         if z['st'] == 'life': z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; LF.append(dict(r, cat=z['tn'])); continue      # V1.6.05 🏠 生活：只下載，不比重複、不算場次
         if r['v'] in DP: no['twice'] += 1; continue
         u = z['to'] or ('' if sp else r['u'])
-        sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] else 0
+        if r.get('dd') and u and any(a < datetime.fromtimestamp(r['w']).replace(hour=0, minute=0).timestamp() + 86400 and b > datetime.fromtimestamp(r['w']).replace(hour=0, minute=0).timestamp() for a, b, _s in HV.get(u, ())): no['day'] += 1; continue      # V1.6.08 只有日期、那天這邊已經有場次：可能是同一場，也可能不是 → 不做、也不算重疊（不會進可以刪的清單）
+        sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] and not r.get('dd') else 0
         if sd: no['have'] += 1; H_.append((r['v'], sd, u, r['w'], r['d'])); continue      # 這邊已經有那一場
         z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
     OR_ = G(win)['_side_module']('oldrun')
@@ -518,7 +558,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': G(win)['_side_module']('olddel').info(win) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):
@@ -527,6 +567,7 @@ def _mt(win):
 
 
 def some(win, u, g, k='', al=0):
+    if k == 'nd': L = nodate(win); return {'ok': True, 'n': len(L), 'L': L[:200]}
     k = k or ('u:' + u if u else 'g:' + g); SP = _sp(win); L = [r for r in rows(win) if _k(r, SP) == k]; L.sort(key=lambda r: -(r['w'] or 0))
     if al: return {'ok': True, 'n': len(L), 'L': [{'v': r['v'], 'f': r['f'] or r['t'], 'd': r['d'], 'w': r['w'], 'h': r['h']} for r in L[:5000]]}
     return {'ok': True, 'n': len(L), 'L': [{k: r[k] for k in ('v', 't', 'f', 'z', 'd', 'p', 'w', 'h', 'x', 'a')} for r in L[:200]]}
@@ -539,6 +580,8 @@ def do(win, op, d=None):
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
+    if op == 'date': return date_set(win, str((d or {}).get('v') or ''), (d or {}).get('t'))
+    if op in ('delgo', 'delstop', 'delretry'): return G(win)['_side_module']('olddel').do(win, op, d or {})
     if op.startswith('life'): return G(win)['_side_module']('oldlife').do(win, op, d or {})
     if op == 'whoall': return who_all(win)
     if op == 'split': return split(win, (d or {}).get('vs'), (d or {}).get('name'))

@@ -477,6 +477,10 @@ class MainWindow:
             if PB: add('pup', '📤', '手機上傳中斷', f"{len(PB)} 支沒傳完（{', '.join(str(x.get('name', '')) for x in PB[:2])}{'…' if len(PB) > 2 else ''}）：打開上傳頁重選就會接著傳", 'warn')
         except Exception: pass
         try:
+            OB_ = _side_module('oldrun').brief(self)
+            if OB_: add('oldacct', '📦', '舊 YouTube 帳號', OB_[0], 'warn' if OB_[1] else '')
+        except Exception: pass
+        try:
             YA = self._yt_auth_info()
             if YA.get('linked') and YA.get('bad'):                              # V1.6.05 過期才提醒
                 add('ytauth', '🔑', 'YouTube 授權', '授權失效了，要續授權', 'bad')
