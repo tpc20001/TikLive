@@ -40,6 +40,8 @@ def save(win):
 GAP1 = 3600                                                                     # 中間斷不到這麼久＝同一場
 BUF = 1.2e12                                                                    # R 槽給舊帳號的緩衝（使用者 12/26）
 FREE = 100e9                                                                    # 影片庫那顆至少要剩這麼多才傳過來
+BUFR = 4e11                                                                     # 3060 選了暫存硬碟以後：R 槽只放這麼多，其他先留在 3060
+KEEP3 = 150e9                                                                   # 3060 那顆暫存硬碟至少留這麼多，不塞滿
 AHEAD = 3                                                                       # 3060 手上最多幾場等著看動作、AI
 
 
@@ -82,15 +84,23 @@ def up(win):
     except Exception: return False
 
 
-WAITW = ('效能調度', '重開過')                                                    # 這些不是這一場壞掉：不算失敗，等一下再做
+WAITW = ('效能調度', '重開過', '硬碟不見')                                                    # 這些不是這一場壞掉：不算失敗，等一下再做
 
 
 def fill(win):
     """自動的：該不該再抓一部. 回 ''＝加了一部；不然是現在在等什麼."""
     d = load(win)
-    if cur(win): return ''
+    if any(int(x['k']) <= 1 for x in runs(win)) or (not d.get('bufd') and cur(win)): return ''
     w = held_by(win)
     if w: return w + '，放行以後自己接著做'
+    if d.get('bufd'):                                                           # V1.6.07 選了 3060 的暫存硬碟：不等 1060，一直抓到那顆剩 150 GB（使用者 12/26：「先把那顆硬碟填滿，一直下載、一直做」）
+        try: z = d['bufi'] = win._hlp_http('helper/oldget', data={'op': 'linfo'}, timeout=15)
+        except Exception: return '3060 沒開或連不到，開機以後自己接著做'
+        if not z.get('dir'): return '3060 的暫存硬碟不見了（拔掉了？），插回來會自己接著做' if z.get('ok') else '3060 要更新到 V1.6.07 以上'
+        if float(z.get('free') or 0) < KEEP3 + 30e9: return f"3060 的暫存硬碟快滿了（剩 {float(z['free']) / 1e9:.0f} GB），等做掉再抓"
+        r, why = pick(win, first=True)
+        if not r: return why
+        _add(win, r); return ''
     n = sum(1 for x in runs(win) if int(x['k']) == 4)
     if n >= AHEAD: return f'3060 手上還有 {n} 場等著看，看完再抓'
     b = buf(win)
@@ -181,7 +191,7 @@ def pick(win, vid='', first=False):
 
 def start(win, vid=''):
     if win._hlp_role(): return {'ok': False, 'message': '請在 1060 的網頁上按'}
-    if cur(win): return {'ok': False, 'message': '正在抓一部，等它傳到 1060 再按'}
+    if cur(win) and not load(win).get('bufd'): return {'ok': False, 'message': '正在抓一部，等它傳到 1060 再按'}
     if not win._hlp_base(): return {'ok': False, 'message': '還沒設定 3060 幫手'}
     r, why = pick(win, vid)
     if not r: return {'ok': False, 'message': why}
@@ -200,6 +210,15 @@ def _free(win, x):
         if p.get('jid'):
             try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
             except Exception: pass
+
+
+def setbuf(win, p):
+    """1060：選 3060 的暫存硬碟（空的＝不用）."""
+    try: r = win._hlp_http('helper/oldget', data={'op': 'lbuf', 'p': str(p or '')[:240]}, timeout=20)
+    except Exception: return {'ok': False, 'message': '連不到 3060'}
+    if '編號不對' in str(r.get('message') or ''): return {'ok': False, 'message': '3060 要先更新到 V1.6.07 以上'}
+    if not r.get('ok'): return r
+    d = load(win); d['bufd'] = r.get('p') or ''; d.pop('bufi', None); d['nt'] = 0; save(win); kick(win); return {'ok': True, 'message': '之後先抓到這裡放著' if d['bufd'] else '不用暫存硬碟了（已經抓好的照樣做完）'}
 
 
 def stop(win):
@@ -357,7 +376,16 @@ def _undo(x):
 def _tmp(win, p): return win._phr_root() / '_work' / f"old_{p['v']}.mp4"
 
 
+def room(win):
+    """選了 3060 暫存硬碟：1060 這邊有位子才傳過來（最多 3 場等著看、R 槽最多 400 GB）. 回等什麼，''＝可以傳."""
+    if not load(win).get('bufd'): return ''
+    n = sum(1 for x in runs(win) if int(x['k']) in (3, 4)); b = buf(win)
+    return f'抓好了，放在 3060 的暫存硬碟；前面還有 {n} 場在看' if n >= AHEAD else '抓好了，放在 3060 的暫存硬碟；等 1060 傳掉一些' if b >= BUFR else ''
+
+
 def _s2(win, x):
+    w = room(win)
+    if w and not any(_tmp(win, p).exists() for p in x['ps']): x['msg'] = w; x['pct'] = None; return 30
     for i, p in enumerate(x['ps']): _fetch(win, x, p, _no(x, i))
 
 
@@ -375,6 +403,7 @@ def _fetch(win, x, q, no):
         rq = urllib.request.Request(win._hlp_base() + '/api/pc/helper/oldfile?id=' + q['jid'], headers=h); op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try: r = op.open(rq, timeout=60)
         except urllib.error.HTTPError as ex:
+            if ex.code == 404 and load(win).get('bufd') and not (win._hlp_http('helper/oldget', data={'op': 'linfo'}, timeout=15) or {}).get('dir'): raise RuntimeError('3060 的暫存硬碟不見了（拔掉了？），插回來會自己接著做')
             if ex.code == 404: _undo(x); raise RuntimeError('3060 上的檔不見了，重新下載')
             raise
         with r, open(part, 'ab') as f:
@@ -590,7 +619,7 @@ def all_n(win):
 
 
 def info(win):
-    d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; L = ([x for x in I if x.get('st') != 'run'][-4:] + act)[-12:]; q = {}
+    d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; ac_ = [x for x in act if int(x['k']) != 2] + [x for x in act if int(x['k']) == 2][:3]; L = ([x for x in I if x.get('st') != 'run'][-4:] + ac_)[-12:]; q = {}
     for i in win._yt_q().get('items') or []: q[int(i.get('sid') or 0)] = i
     out = []
     for x in L:
@@ -599,11 +628,47 @@ def info(win):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': dups_pub(win)}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': dups_pub(win)}
 
 
 # ---------- 3060 那一邊 ----------
-def h_dir(win): return win._hlp_jdir() / 'old'
+BUFF, BUFN = 'yt_old_buf.json', 'TikLive 舊帳號暫存'
+
+
+def _bufc(win): return O(win)._jl(win, BUFF, {}) or {}
+
+
+def h_dir(win):
+    """抓好的放哪裡：使用者選了 3060 的暫存硬碟就放那裡（不見了就講，不偷偷換地方），沒選＝工作暫存."""
+    d = str(_bufc(win).get('dir') or '')
+    if not d: return win._hlp_jdir() / 'old'
+    if not Path(d).is_dir(): raise RuntimeError('3060 的暫存硬碟不見了（拔掉了？）')
+    return Path(d) / BUFN
+
+
+def h_dirs(win):
+    """可能放著檔案的每個地方（換過硬碟，以前那顆的也找得到）."""
+    c = _bufc(win); return [win._hlp_jdir() / 'old'] + [Path(d) / BUFN for d in dict.fromkeys([c.get('dir') or '', *(c.get('old') or [])]) if d]
+
+
+def h_buf(win, p):
+    """選／取消 3060 的暫存硬碟."""
+    c = _bufc(win); o = str(c.get('dir') or '')
+    if p:
+        q = G(win)['_side_module']('oldlife')._ok(p)
+        if q is None: return {'ok': False, 'message': '3060 上沒有這個資料夾（C 槽不給選）'}
+        try: (q / BUFN).mkdir(exist_ok=True)
+        except OSError: return {'ok': False, 'message': '這個資料夾不能寫入'}
+        p = str(q)
+    if o and o != p: c['old'] = [x for x in dict.fromkeys([o, *(c.get('old') or [])]) if x != p][:5]
+    c['dir'] = p; O(win)._js(win, BUFF, c); return {'ok': True, 'p': p}
+
+
+def h_info(win):
+    import shutil
+    d = str(_bufc(win).get('dir') or '')
+    if not d or not Path(d).is_dir(): return {'ok': True, 'dir': ''}
+    F = [f.stat().st_size for f in (Path(d) / BUFN).glob('*.mp4')] if (Path(d) / BUFN).is_dir() else []; u = shutil.disk_usage(d); return {'ok': True, 'dir': d, 'free': u.free, 'total': u.total, 'n': len(F), 'b': sum(F)}
 
 
 def h_do(win, d):
@@ -611,6 +676,8 @@ def h_do(win, d):
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
     if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
+    if op == 'linfo': return h_info(win)
+    if op == 'lbuf': return h_buf(win, str(d.get('p') or '')[:240])
     if op == 'start':
         vid = str(d.get('vid') or ''); ff = win._experiment_ffmpeg()
         if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid): return {'ok': False, 'message': '影片編號不對'}
@@ -626,18 +693,20 @@ def h_do(win, d):
         a = h_file(win, str(d.get('from') or '')); t = str(d.get('to') or '')
         if a is None or not re.fullmatch(r'[0-9a-f]{8,32}', t) or a.stat().st_size != int(d.get('size') or 0): return {'ok': False}
         b = win._hlp_jdir() / f'{t}.part'
+        if b.name in win.__dict__.get('_oldrun_ld', {}): return h_lend(win, a, b)
         try: b.unlink(missing_ok=True); os.link(a, b); return {'ok': True}
-        except OSError: return {'ok': False}
+        except OSError: pass
+        return h_lend(win, a, b)                                                # 不同顆硬碟：慢慢複製到 SSD 再看（1060 會一直問到好）
     jid = str(d.get('id') or '')
     if not re.fullmatch(r'[0-9a-f]{16}', jid): return {'ok': False, 'message': '編號不對'}
-    x = J.get(jid); f = h_dir(win) / f'{jid}.mp4'
+    x = J.get(jid); f = h_file(win, jid)
     if op == 'free':
         if x: x['cancel'] = True
-        try: f.unlink()
+        try: f and f.unlink()
         except OSError: pass
         return {'ok': True}
     if op == 'stat':
-        if f.exists(): return {'ok': True, 'st': 'done', 'size': f.stat().st_size}
+        if f: return {'ok': True, 'st': 'done', 'size': f.stat().st_size}
         if not x: return {'ok': True, 'st': 'gone'}
         if x.get('kept'): return {'ok': True, 'st': 'done', 'size': 0}
         return {'ok': True, 'st': 'err' if x['st'] == 'err' else 'run', 'pct': x.get('pct'), 'step': x.get('step'), 'msg': x.get('msg')}
@@ -649,7 +718,7 @@ def _h_run(win, jid, x, vid, ff, H):
     try:
         with st:
             if x.get('cancel'): raise RuntimeError('取消了')
-            x['t1'] = time.time(); tool = H._yt_tool(win, x)
+            h_dir(win); x['t1'] = time.time(); tool = H._yt_tool(win, x)
             if not tool: raise RuntimeError('YouTube 下載工具沒裝好')
             x['st'] = 'run'; H._yt_pause(win, x); blk = False
             while G(win)['_side_module']('sched').job_hold(win, x) and not x.get('cancel'): time.sleep(1)
@@ -657,7 +726,7 @@ def _h_run(win, jid, x, vid, ff, H):
             try: f = H._yt_get(win, jid, x, vid, ff, 40, tool)
             except RuntimeError as e: blk = any(b in str(e) for b in H.YT_BLK); raise
             finally: H._yt_paced(win, H.YT_GAP, blk)
-        D = h_dir(win); D.mkdir(parents=True, exist_ok=True); os.replace(f, D / f'{jid}.mp4'); x['gb'] = round((D / f'{jid}.mp4').stat().st_size / 1e9, 2); x['st'] = 'taken'; x['step'] = '抓好了，等 1060 來拿'
+        D = h_dir(win); D.mkdir(parents=True, exist_ok=True); x['step'] = '存到暫存硬碟'; G(win)['_calm_move'](win, f, D / f'{jid}.mp4'); x['gb'] = round((D / f'{jid}.mp4').stat().st_size / 1e9, 2); x['st'] = 'taken'; x['step'] = '抓好了，等 1060 來拿'
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
     finally:
         x['end'] = time.time(); win._hlp_joblog(x)
@@ -690,7 +759,7 @@ def _h_join(win, jid, x, ids, ff):
             r = subprocess.run([str(ff), '-hide_banner', '-nostdin', '-i', str(f)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, **g['_no_window_kwargs']()); return b'Audio:' in (r.stderr or b'')
         A = [snd(f) for f in F]
         if len({i[:3] for i in I}) == 1 and len(set(A)) == 1:
-            lst.write_text(''.join(f"file '{f.name}'\n" for f in F), encoding='utf-8')
+            lst.write_text(''.join("file '" + str(f).replace('\\', '/').replace("'", "'\\''") + "'\n" for f in F), encoding='utf-8')
             if run(base + ['-f', 'concat', '-safe', '0', '-i', str(lst), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', str(t)], tot, '直接接') and good():
                 at = 0.0; ok = True
                 for i in I[:-1]:
@@ -722,18 +791,42 @@ def lend(win, sid, size, to):
     """1060：這一場 3060 手上還留著同一個檔 → 請它直接用（省一趟來回）；沒有就 False，照平常的傳."""
     try:
         x = olds(win).get(int(sid)) if int(sid) >= SID0 else None
-        j = next((p['jid'] for p in (x or {}).get('ps') or [] if p.get('jid') and int(p.get('size') or 0) == int(size)), '')
-        return bool(j and win._hlp_http('helper/oldget', data={'op': 'lend', 'from': j, 'to': to, 'size': int(size)}, timeout=20).get('ok'))
+        j = next((p['jid'] for p in (x or {}).get('ps') or [] if p.get('jid') and int(p.get('size') or 0) == int(size)), ''); t0 = time.time()
+        while j and time.time() - t0 < 2700 and not G(win)['_app_closing']():     # 在暫存硬碟的：3060 自己慢慢搬到 SSD（最多等 45 分）
+            r = win._hlp_http('helper/oldget', data={'op': 'lend', 'from': j, 'to': to, 'size': int(size)}, timeout=20)
+            if r.get('ok') or not r.get('wait'): return bool(r.get('ok'))
+            time.sleep(3)
+        return False
     except Exception: return False
 
 
+def h_lend(win, a, b):
+    """暫存硬碟 → SSD：開一條線慢慢複製，1060 每 3 秒問一次."""
+    import shutil
+    L = win.__dict__.setdefault('_oldrun_ld', {}); k = b.name; z = L.get(k)
+    if z == 'run': return {'ok': False, 'wait': 1}
+    if z == 'ok': L.pop(k); return {'ok': b.exists()}
+    if z == 'err': L.pop(k); return {'ok': False}
+    if shutil.disk_usage(str(b.parent)).free < a.stat().st_size + 30e9: return {'ok': False}
+    L[k] = 'run'; ck = b.with_suffix('.cp')
+    def go():
+        try: G(win)['_thr_copy'](a, ck, stop=G(win)['_app_closing']); os.replace(ck, b); L[k] = 'ok'
+        except Exception:
+            L[k] = 'err'
+            try: ck.unlink()
+            except OSError: pass
+    threading.Thread(target=go, name='TikLiveOldLend', daemon=True).start(); return {'ok': False, 'wait': 1}
+
+
 def h_sweep(win):
-    """3 天沒人拿的刪掉."""
-    try:
-        for f in h_dir(win).glob('*.mp4'):
-            if time.time() - f.stat().st_mtime > 3 * 86400: f.unlink()
-    except Exception: pass
+    """沒人拿的刪掉：工作暫存 3 天；使用者選的暫存硬碟 60 天（平常看完 1060 就會叫它清）."""
+    for d in h_dirs(win):
+        try:
+            for f in d.glob('*.mp4'):
+                if time.time() - f.stat().st_mtime > (3 if d == win._hlp_jdir() / 'old' else 60) * 86400: f.unlink()
+        except Exception: pass
 
 
 def h_file(win, jid):
-    f = h_dir(win) / f'{jid}.mp4'; return f if re.fullmatch(r'[0-9a-f]{16}', str(jid or '')) and win._hlp_role() and f.exists() else None
+    if not re.fullmatch(r'[0-9a-f]{16}', str(jid or '')) or not win._hlp_role(): return None
+    return next((f for f in (d / f'{jid}.mp4' for d in h_dirs(win)) if f.exists()), None)

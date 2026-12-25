@@ -545,6 +545,7 @@ def do(win, op, d=None):
     if op == 'unsplit': return unsplit(win, str((d or {}).get('k') or '')[:200])
     if op == 'run1': return G(win)['_side_module']('oldrun').start(win, str((d or {}).get('v') or ''))
     if op in ('auto1', 'auto0'): return G(win)['_side_module']('oldrun').auto(win, op == 'auto1')
+    if op == 'bufdir': return G(win)['_side_module']('oldrun').setbuf(win, (d or {}).get('p'))
     if op == 'run1stop': return G(win)['_side_module']('oldrun').stop(win)
     if op in ('top', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])
     if op == 'try1':

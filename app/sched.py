@@ -228,7 +228,7 @@ def ingest(win, d):
         since = {a['id']: (ow[a['id']] if a['id'] in ow and ow[a['id']][0] == a['state'] else (a['state'], now)) for a in acts}
         S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
                                 'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None},
-                                'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0))}
+                                'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0)), 'rev': int(_n(d.get('rev'), 0, 999, 0))}
         sy_ = S['rep'][(frm, app)]['sys']
         if sy_ and sy_.get('gpu') is not None:                                   # V1.6.06 顯示卡最近幾分鐘平均用多少（一下高一下低，不能只看一瞬間）
             g_ = S.setdefault('gavg', {}).get(frm); k_ = 1.0 if not g_ or now - g_[0] > 120 else min(1.0, (now - g_[0]) / 180); S['gavg'][frm] = (now, sy_['gpu'] if not g_ else g_[1] + (sy_['gpu'] - g_[1]) * k_, now if not g_ or now - g_[0] > 120 else g_[2])
@@ -409,7 +409,27 @@ def waitn(win, app, a, m):
             except Exception: n = None
             c = st(win)['oldq'] = (time.time(), n)
         q = c[1]
+    if app == 'TikLive' and m == '3060' and a['id'] in ('motion', 'ai_dance'):  # 排隊在 1060 這邊，3060 只知道手上那一件
+        try:
+            w = real(win); n = int(((w._jh_S() if a['id'] == 'motion' else w.__dict__.get('_hlp_s') or {}) or {}).get('qn' if a['id'] == 'motion' else 'ai_qn') or 0); q = max(int(q or 0), n) or q
+        except Exception: pass
     return q
+
+
+def blocked(win, app, a, m):
+    """被誰、為什麼停著：它自己報的；TikLive 的幫手被唱歌實驗室占著時，1060 這邊才知道."""
+    if a.get('blk'): return a['blk']
+    if app == 'TikLive' and m == '3060' and a['id'] != 'sing' and time.time() < float((real(win).__dict__.get('_slab') or {}).get('hold') or 0): return '唱歌實驗室在用這台'
+    return ''
+
+
+def stuck(x, on, rev, app, now):
+    """按了繼續一分鐘還沒動：寫為什麼（使用者：不知道是誰停的、解不開）."""
+    if x['hold'] or not x['fc'] or not 60 <= now - x['fc'] < 86400 or x['state'] == 'run': return ''
+    if not on: return '那套軟體沒開（或電腦關著）'
+    if x['blk']: return '還被停著：' + x['blk'] + ('（它要先更新才會聽調度）' if app != 'TikLive' and rev < 4 else '')
+    if x['why']: return x['why']
+    return '有東西在等，還沒開始' if x['state'] == 'wait' or (x.get('q') or 0) > 0 else ''
 
 
 def alerts(win, out):
@@ -444,8 +464,9 @@ def state(win, can=False):
                 rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
-                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99, 'q': waitn(win, app, a, m) if onl else None, 'blk': (a.get('blk') or '') if onl else '', 'fc': int((C.get('forces') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'hp': a.get('hp') or ('1060' if app == 'TikLive' and m != '1060' else '')})
-            out.setdefault(m, mach(m))['apps'].append({'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
+                             'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99, 'q': waitn(win, app, a, m) if onl else None, 'blk': blocked(win, app, a, m) if onl else '', 'fc': int((C.get('forces') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'hp': a.get('hp') or ('1060' if app == 'TikLive' and m != '1060' else '')})
+            for x_ in rows: x_['stk'] = stuck(x_, onl, int((v or {}).get('rev') or 0), app, now)
+            out.setdefault(m, mach(m))['apps'].append({'rev': int((v or {}).get('rev') or 0) if onl else 0, 'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
                                                        'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
@@ -480,12 +501,16 @@ def set_cfg(win, d):
     for k, v in (d.get('holds') if isinstance(d.get('holds'), dict) else {}).items():      # V1.5.66 先停／放行：某一台的某個功能
         if not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
         H_ = C.setdefault('holds', {})
+        C['log'] = (C.get('log') or [])[-19:] + [[round(time.time()), str(k), 0 if v else 1]]      # 最近 20 次停、繼續（只有軟體、功能、機器）
         F_ = C.setdefault('forces', {})                                          # V1.6.06 使用者 12/26 04:25：「我按繼續，別的軟體擋它的通通聽調度的」→ 放行＝記下時間，回報時帶 force 給那一套；按先停就取消
         if v:
             if str(k) in H_ or len(H_) < 200: H_[str(k)] = True; F_.pop(str(k), None); n += 1
         else:
             H_.pop(str(k), None); F_[str(k)] = round(time.time()); n += 1
             for z in sorted(F_, key=F_.get)[:-200]: F_.pop(z)
+            if str(k).startswith('TikLive/') and str(k).endswith('@3060'):      # 唱歌實驗室占著 3060 的：按繼續就還回來
+                sl_ = real(win).__dict__.get('_slab')
+                if isinstance(sl_, dict) and sl_.get('hold'): threading.Thread(target=lambda: G(win)['_side_module']('singlab').hold_off(real(win)), name='TikLiveSlabOff', daemon=True).start()
     for k, v in (d.get('limits') if isinstance(d.get('limits'), dict) else {}).items():     # V1.5.79 速度上限：某一台的某個功能；0＝自動
         x = _n(v, 0, 5000)
         if x is None or not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue

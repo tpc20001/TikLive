@@ -189,7 +189,7 @@ class Dispatch:
         for a in list(self.actions() or [])[:32]:
             if isinstance(a, dict) and a.get('id'): acts.append(a)
         self.mine = {str(a['id']): a.get('state', 'idle') for a in acts}
-        d = {'v': 2, 'from': self.machine, 'app': self.app, 'ver': self.ver, 'actions': acts, 'obey': self.mode() == 'central', 'ui': self.ui}
+        d = {'v': 2, 'from': self.machine, 'app': self.app, 'ver': self.ver, 'actions': acts, 'obey': self.mode() == 'central', 'ui': self.ui, 'rev': REV}
         try:
             i = self.idle_fn() if self.idle_fn else None
             if i is not None: d['idle_s'] = round(i)
