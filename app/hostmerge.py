@@ -38,6 +38,15 @@ def _who(win, u):
     return next((x for x in win._roster_ids() if str(x).casefold() == k), '')
 
 
+def _old(win, u):
+    """舊的那一位：主播清單裡的；或 H 級（V1.5.88 舊 YouTube 帳號收進來的，不在清單上）."""
+    k = str(u or '').strip().lstrip('@').casefold()
+    return _who(win, u) or next((x for x, g in (win._rv_grades() or {}).items() if isinstance(g, dict) and g.get('g') == 'H' and str(x).casefold() == k), '')
+
+
+def _is_h(win, u): return (win._rv_grades() or {}).get(u, {}).get('g') == 'H'
+
+
 def _like(a, b):
     """名字像不像（把像的排前面，只是方便選）."""
     A, B = [{c for c in str(x).casefold() if c.isalnum()} for x in (a, b)]
@@ -59,16 +68,16 @@ def _facts(win):
 
 
 def pick(win, old):
-    o = _who(win, old); PZ = win._paused() or {}; GR = win._rv_grades() or {}; on = _name(win, o); F, C = _facts(win); ES = dict(getattr(win, 'engine_status', {}) or {})
+    o = _old(win, old); PZ = win._paused() or {}; GR = win._rv_grades() or {}; on = _name(win, o); F, C = _facts(win); ES = dict(getattr(win, 'engine_status', {}) or {})
     def ex(u): f = F.get(str(u).casefold()) or (0, 0, 0); return {'c': f[0], 'a': f[1], 'b': f[2], 'cat': C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')}
     L = [{'u': u, 'name': _name(win, u), 'g': str((GR.get(u) or {}).get('g') or ''), 's': round(max(_like(on, _name(win, u)), _like(o, u)), 2), **ex(u)} for u in win._roster_ids() if u != o and u not in PZ]
     L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': bool(o), 'u': o, 'name': on, 'me': {'u': o, 'name': on, 'g': str((GR.get(o) or {}).get('g') or ''), **ex(o)}, 'L': L, 'message': '' if o else '主播清單裡沒有這位'}
 
 
 def check(win, old, new):
-    o, n = _who(win, old), _who(win, new); PZ = win._paused() or {}
+    o, n = _old(win, old), _who(win, new); PZ = win._paused() or {}
     if not o: return o, n, '主播清單裡沒有這個舊帳號'
-    if o not in PZ: return o, n, '只能合併「封存」的主播，先把舊帳號封存'
+    if o not in PZ and not _is_h(win, o): return o, n, '只能合併「封存」的主播，先把舊帳號封存'
     if not n or n == o: return o, n, '先選他現在的新帳號'
     if n in PZ: return o, n, '新帳號也封存著，請選正在監控的那個'
     if (getattr(win, 'engine_status', {}) or {}).get(o) == 'LIVE': return o, n, '舊帳號那一場還沒收尾，等幾分鐘再試'
@@ -165,17 +174,20 @@ def run(win, old, new):
         L = load(win); S = sess(win, o); on, nn = _name(win, o), _name(win, n); bz = win._busy_session_ids()
         if any(s in bz for s, _ in S): return {'ok': False, 'message': '舊帳號有一場還在收尾，等幾分鐘再試'}
         gr = win._rv_grades(); of = win._cat_of()
-        R = next((x for x in L if x.get('st') == 'run' and x['old'] == o and x['new'] == n), None)
+        h_ = _is_h(win, o); R = next((x for x in L if x.get('st') == 'run' and x['old'] == o and x['new'] == n), None)
         if R is None: R = {'id': f'{int(time.time() * 1000):x}', 't': round(time.time()), 'old': o, 'new': n, 'oname': on, 'sids': [], 'g': gr.get(o), 'cat': of.get(o, ''), 'pt': (win._paused() or {}).get(o), 'st': 'run'}; L.append(R)
         have = {s for s, _ in R['sids']}; R['sids'] += [[s, nm] for s, nm in S if s not in have]; save(win, L)      # 先記下來（中途斷電再按一次就接著做、也拆得回來）
         _move(win, [(s, n, nn) for s, _ in S]); _relabel(win, [s for s, _ in R['sids']], n)
+        def ui_h():                                                             # H 級：本來就不在主播清單，只要拿掉等級
+            with G(win)['_RV_LOCK']: gr.pop(o, None)
+            win._rv_save()
         def ui():
             r = win._roster_remove_many([o], why='合併到 @' + n)                  # 先離開清單、再離開封存：中間出錯也不會變成又開始監控舊帳號
             if _who(win, o): raise RuntimeError(str((r or {}).get('message') or '主播清單拿不掉舊帳號'))
             win._paused().pop(o, None); win._paused_save(); win._pzlog_add(o, 'merge', '→ @' + n)
             with G(win)['_RV_LOCK']: gr.pop(o, None)
             win._rv_save()
-        e = _ui(win, ui)
+        e = _ui(win, ui_h if h_ else ui)
         if e: return {'ok': False, 'message': f'場次都合併好了，但舊帳號還在清單上（{e}），再按一次就好'}
         R['st'] = 'ok'; save(win, L); _fresh(win, o, n); win._wd_log(f'🔗 合併主播：{on}（@{o}）→ {nn}（@{n}），{len(R["sids"])} 場')
         return {'ok': True, 'n': len(R['sids']), 'message': f'{on} 的 {len(R["sids"])} 場已經合併到 {nn}'}
@@ -190,6 +202,9 @@ def undo(win, rid):
         o, n = R['old'], R['new']; cur = {s for s, _ in sess(win, n)}; back = [(s, o, nm) for s, nm in R['sids'] if s in cur]
         def ui():
             g = G(win)
+            if (R.get('g') or {}).get('g') == 'H':
+                with g['_RV_LOCK']: win._rv_grades()[o] = R['g']
+                win._rv_save(); win.streamer_names[o] = R.get('oname') or o; return
             win._paused()[o] = R.get('pt') or time.time(); win._paused_save(); win._pzlog_add(o, 'pause', '拆開合併')      # 先封存再放回清單，不會開始監控
             if not _who(win, o):
                 it = g['QListWidgetItem'](); it.setData(g['Qt'].UserRole, o); it.setCheckState(g['Qt'].Checked); win.stream_list.addItem(it); win.streamer_names[o] = R.get('oname') or o

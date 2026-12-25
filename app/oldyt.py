@@ -337,6 +337,18 @@ def _near(T, w):
     i = bisect.bisect_left(T, w - 900); return i < len(T) and T[i] <= w + 900
 
 
+def hid(win, name):
+    """「新增」的主播在這邊的帳號：h_＋名字算出來的 8 碼（同一個名字永遠一樣）；之後被合併到真的帳號 → 就是那個帳號."""
+    import hashlib
+    u = 'h_' + hashlib.sha1(norm(name).encode('utf-8') or str(name).encode('utf-8')).hexdigest()[:8]
+    try: M = {str(x['old']): str(x['new']) for x in G(win)['_side_module']('hostmerge').load(win) if x.get('st') == 'ok'}
+    except Exception: M = {}
+    for _ in range(5):
+        if u not in M: break
+        u = M[u]
+    return u
+
+
 def plan(win):
     """每一堆（同一個名字的影片）現在是什麼狀態、排第幾. 並入／新增的才做：你排最前面的 → 照等級 → 新增的；同一位的幾堆放一起."""
     s = S(win)
@@ -348,7 +360,8 @@ def plan(win):
         if z is None:
             w = W.get(k) or {}; st = w.get('to') or ''; to = w.get('u') or '' if st == 'join' else ''
             z = D[k] = {'k': k, 'u': r['u'], 'name': NM.get(r['u'], r['u']) if r['u'] else r['g'], 'on': int(r['u'] in NM), 'n': 0, 'h': 0, 'b': 0, 'all': 0, 'a': 0, 'z': 0, 'st': st, 'to': to, 'tn': NM.get(to, to) if st == 'join' else (w.get('name') or '') if st == 'new' else '', 'top': int(k in top)}
-            z['g'] = str((GR.get(to) or {}).get('g') or '') if to else ''
+            if st == 'new': z['to'] = to = hid(win, z['tn'])
+            z['g'] = str((GR.get(to) or {}).get('g') or ('H' if to.startswith('h_') else '')) if to else ''
         z['all'] += 1
         if r['w']: z['a'] = min(z['a'] or r['w'], r['w']); z['z'] = max(z['z'], r['w'])
         if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
@@ -359,17 +372,17 @@ def plan(win):
     T = defaultdict(lambda: [0, 999])
     for z in D.values():
         t = z['to'] or z['tn'] or z['k']; T[t][0] += z['n']; T[t][1] = min(T[t][1], top.get(z['k'], 999)); z['h'] = round(z['h'] / 3600, 1)
-    def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'out': 2}[z['st']], T[t][1], GO.get(z['g'], 98) if z['st'] == 'join' else 99, -T[t][0], t, -z['n'], z['name'])
+    def od(z): t = z['to'] or z['tn'] or z['k']; return ({'join': 0, 'new': 0, '': 1, 'out': 2}[z['st']], T[t][1], GO.get(z['g'], 98), -T[t][0], t, -z['n'], z['name'])
     P = sorted(D.values(), key=od); go = [z for z in P if z['st'] in ('join', 'new')]; C = {k: [sum(1 for z in P if z['st'] == k), sum(z['all'] for z in P if z['st'] == k)] for k in ('', 'join', 'new', 'out')}
     s['Q'] = Q; o = s['plan'] = {'P': P, 'n': sum(z['n'] for z in go), 'h': round(sum(z['h'] for z in go)), 'b': sum(z['b'] for z in go), 'who': len({z['to'] or z['tn'] for z in go}), 'no': dict(no), 'c': C, 'sug': sum(1 for z in P if not z['st'] and z['u'] and z['on'])}; return o
 
 
 def queue(win):
     """核對過的（並入、新增）一部一部排出來：照人的順序，同一位新的先（之後下載照這個拿）."""
-    R = {}; out = []; P = plan(win)['P']; Q = S(win)['Q']
+    R = {}; NN = {}; out = []; P = plan(win)['P']; Q = S(win)['Q']
     for z in P:
-        if z['st'] in ('join', 'new'): R.setdefault(z['to'] or z['tn'], []).append(z['k'])
-    for t, ks in R.items(): out += [dict(r, to=t) for r in sorted((r for k in ks for r in Q.get(k, ())), key=lambda r: (-(r['w'] or 0), r['v']))]
+        if z['st'] in ('join', 'new'): R.setdefault(z['to'], []).append(z['k']); NN[z['to']] = z['tn'] or z['name']
+    for t, ks in R.items(): out += [dict(r, to=t, tn=NN[t]) for r in sorted((r for k in ks for r in Q.get(k, ())), key=lambda r: (-(r['w'] or 0), r['v']))]
     return out
 
 

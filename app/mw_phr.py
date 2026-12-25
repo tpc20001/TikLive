@@ -498,9 +498,11 @@ class MainWindow:
         if not L: L = [{'k': k, 'n': n, 'c': c, 'yt': self.RV_GRULE0.get(k, (0, 1))[0], 'keep': self.RV_GRULE0.get(k, (0, 1))[1]} for k, n, c in self.RV_GDEF0]
         for k, n, c in self.RV_GDEF0:
             if k in self.RV_GSYS and k not in [x['k'] for x in L]: L.append({'k': k, 'n': n, 'c': c, 'yt': self.RV_GRULE0.get(k, (0, 1))[0], 'keep': self.RV_GRULE0.get(k, (0, 1))[1]})
+        if 'H' not in [x['k'] for x in L]: L.insert(next((i for i, x in enumerate(L) if x['k'] in ('G', 'F')), len(L)), {'k': 'H', 'n': '舊帳號', 'c': '#c08a5a', 'yt': 1, 'keep': 0})      # V1.5.88
         for x in L:
+            if x['k'] == 'H': x['yt'], x['keep'] = 1, 0
             if x['k'] == 'F': x['yt'] = 0                                       # F 要刪的不傳
-        for x in L: x['sys'] = self.RV_GSYS.get(x['k'], '')
+        for x in L: x['sys'] = self.RV_GSYS.get(x['k'], '') or ('舊 YouTube 帳號收進來的主播，不監控' if x['k'] == 'H' else '')
         return L
 
     def _rv_gedit(self, d):
@@ -529,7 +531,7 @@ class MainWindow:
             if 'keep' in d: x['keep'] = 1 if d.get('keep') in (1, '1', True) else 0
             if 'yt' in d or 'keep' in d: msg = f'{k}：' + ('傳 YouTube' if x['yt'] else '不傳 YouTube') + ('、傳好原檔留著' if x['keep'] else '、傳好原檔移到隔離區')
         elif op == 'del':
-            if k in self.RV_GSYS: return {'ok': False, 'message': f'{k} 有特別作用（{self.RV_GSYS[k]}），只能改名、改色'}
+            if k in self.RV_GSYS or k == 'H': return {'ok': False, 'message': f'{k} 有特別作用（{self.RV_GSYS.get(k) or "舊 YouTube 帳號收進來的"}），只能改名、改色'}
             used = [u for u, x in (self._rv_grades() or {}).items() if isinstance(x, dict) and x.get('g') == k and not x.get('done')]
             if used: return {'ok': False, 'message': f'還有 {len(used)} 位主播是 {k}，先把他們改成別的等級再刪'}
             L.pop(keys.index(k)); msg = f'刪掉 {k}'
@@ -572,6 +574,8 @@ class MainWindow:
         if not u or len(u) > 80 or '/' in u or '\\' in u: return {'ok': False, 'message': '沒有主播'}
         if g and g not in self.RV_G: return {'ok': False, 'message': '分級只有 ' + '／'.join(self.RV_G)}
         gr = self._rv_grades(); prev = dict(gr.get(u) or {})
+        if prev.get('g') == 'H' and g != 'H': return {'ok': False, 'message': 'H 是舊帳號收進來的，沒有在監控，不能直接改等級。先把他現在的帳號加進主播清單、分好等級，再長按這位 →「合併到他的新帳號」'}   # V1.5.88 使用者 12/26：直接改成 A 會變成一直未開播
+        if g == 'H' and prev.get('g') != 'H': return {'ok': False, 'message': 'H 只給舊 YouTube 帳號收進來的主播用'}
         with _RV_LOCK:
             if g: gr[u] = {'g': g, 't': round(time.time())}
             else: gr.pop(u, None)

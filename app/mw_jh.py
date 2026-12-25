@@ -195,7 +195,7 @@ class MainWindow:
             for u in list(getattr(self, 'engines', {}) or {}):
                 if str(u) not in G: G[str(u)] = 'N'
         except Exception: pass
-        return {u: (g if g in self.JH_DGRADES else 'N') for u, g in G.items() if g not in ('G', 'F')}   # G＝只錄聲音（沒畫面）、F＝刪除：不找
+        return {u: (g if g in self.JH_DGRADES or g == 'H' else 'N') for u, g in G.items() if g not in ('G', 'F')}   # G＝只錄聲音（沒畫面）、F＝刪除：不找
 
     def _jh_talk_find(self, subs):
         """字幕 [[開始, 結束, 文字]…] → [(開始, 結束, 分數, 類別, 那一句)]：一場最多 3 段、每類最多 1 段."""
@@ -636,8 +636,8 @@ class MainWindow:
                 if dk != 'done' or g == 'S' or cfg.get('a_on', True): out.append((int(sid), str(u), g, t0, te))
         SGU = self._jh_sgu()                                                    # V1.4.82 使用者 12/15：勾唱歌的主播插隊（看動作也排最前面，才接得到 AI 聽歌）
         out.sort(key=lambda x: (x[1] not in SGU, -x[4]))
-        if dk == 'done':                                                        # V1.5.87 📦 舊帳號收進來的（日期很舊，上面照天數撈不到）
-            try: OL_ = _side_module('oldrun').cands(self, done); h_ = {x[0] for x in OL_}; out = _side_module('oldrun').mix(OL_, [x for x in out if x[0] not in h_])
+        if dk in ('done', 'tdone'):                                             # V1.5.87 📦 舊帳號收進來的（日期很舊，上面照天數撈不到）
+            try: OL_ = _side_module('oldrun').cands(self, done, dk); h_ = {x[0] for x in OL_}; out = _side_module('oldrun').mix(OL_, [x for x in out if x[0] not in h_])
             except Exception: pass
         return out
 
@@ -1955,22 +1955,23 @@ class MainWindow:
 
     def _jh_home(self):
         G = self._jh_grades(); I = self._jh_load('items', {}); SN = self._jh_load('seen', {})
-        per = {}; son_ = self._jh_sing_ai_on()
+        per = {}; ws_ = {}; son_ = self._jh_sing_ai_on()
         for it in list(I.values()):
             if it.get('hid') or it.get('del') or it.get('k') == 'combo': continue   # V1.2.81 👎／重找藏起來的不算；V1.2.89 合集＝同樣的片段接起來，不重複算；V1.5.08 🗑 刪掉的不算
             if it.get('k') == 'sing' and not son_ and not it.get('sg2'): continue                     # V1.5.08 唱歌 AI 停用中：以前試驗切的唱歌片段不算（巫娜那 31 段）
-            u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})
+            u = it.get('u'); p = per.setdefault(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0, 'ns': 0}); w_ = ws_.setdefault(u, (set(), set()))
             p['n'] += 1; p['last'] = max(p['last'], float(it.get('made') or 0))
             if it.get('id') not in SN:
                 if it.get('k') in ('talk', 'gift'): p['nb'] = p.get('nb', 0) + 1      # V1.5.17 有趣的話／禮物：藍圈（左上），跳舞：紅圈（右上）
-                else: p['new'] += 1
+                else: w_[1 if it.get('k') == 'sing' else 0].add(it.get('sid') or it.get('id'))
+        for u, (a_, b_) in ws_.items(): per[u]['new'], per[u]['ns'] = len(a_), len(b_)      # V1.5.88 使用者 12/26：右上紅色＝跳舞、右下紫色＝唱歌，都算「幾場」不算幾支（唱歌一場常常 50 首，太分心）
         live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
         groups = []; DN = self._jh_load('done', {}); dz = Counter(); nn = Counter()   # V1.2.96 還沒有片段的：處理過幾場沒找到／幾場沒有手機錄屏（影片）
         for v in list(DN.values()):
             if v.get('st') == 'none': nn[v.get('u')] += 1
             elif v.get('st') == 'done' and not v.get('n'): dz[v.get('u')] += 1
         PZ_ = self._jh_pz()                                                     # V1.5.22 封存的主播：不在等級裡，收到最下面「封存」
-        for g in self.JH_DGRADES:
+        for g in tuple(self.JH_DGRADES) + ('H',):                               # V1.5.88 H＝舊 YouTube 帳號收進來的
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
             rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g and u not in PZ_]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))

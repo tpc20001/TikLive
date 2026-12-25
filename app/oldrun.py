@@ -102,16 +102,16 @@ def alone(L):
 
 def pick(win, vid='', first=False):
     """→ (那一部, 不行的原因). 沒指定＝核對過的裡面最短、10 分鐘以上、有時間、沒被切開的；first＝照排好的順序拿第一部."""
-    Q = O(win).queue(win); done = {x['v'] for x in load(win)['items'] if x.get('st') != 'err'}; RO = set(win._roster_ids())
+    Q = O(win).queue(win); done = {x['v'] for x in load(win)['items'] if x.get('st') != 'err'}; RO = set(win._roster_ids()); isn = lambda u: u in RO or u.startswith('h_')
     if not Q: return None, '先核對主播：至少把一位「並入」，才知道這一場是誰的'
     if vid:
         r = next((r for r in Q if r['v'] == vid), None)
         if not r: return None, '這一部的主播還沒並入（或已經有、重複、傳壞的）'
         if vid in done: return None, '這一部已經做過了'
-        if r['to'] not in RO: return None, '「新增」的主播還沒做，先選「並入」的'
+        if not isn(r['to']): return None, '這位不在主播清單了，重新核對一次'
         if not r['w'] or not r['h']: return None, '檔名看不出開播時間，先換一部'
         return r, ''
-    A = [r for r in alone(Q) if r['v'] not in done and r['to'] in RO and r['w'] and r['h'] and r['s'] == 'processed']
+    A = [r for r in alone(Q) if r['v'] not in done and isn(r['to']) and r['w'] and r['h'] and r['s'] == 'processed']
     if first: return (A[0], '') if A else (None, '並入的主播都做完了（被切成好幾段的、檔名沒有時間的先沒做）')
     B = [r for r in A if r['d'] >= 600] or A
     return (min(B, key=lambda r: r['d']), '') if B else (None, '並入的主播裡沒有可以跑的（都做過了，或檔名沒有時間）')
@@ -128,7 +128,7 @@ def start(win, vid=''):
 
 def _add(win, r):
     d = load(win); d['items'] = [x for x in d['items'] if x['v'] != r['v']]
-    d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to'], r['to']), 'w': r['w'], 'd': r['d'], 'z': r['z'], 'f': (r['f'] or r['t'])[:120], 'st': 'run', 'k': 0, 'msg': '開始', 't': round(time.time()), 'tk': {}})
+    d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to']) or r.get('tn') or r['to'], 'w': r['w'], 'd': r['d'], 'z': r['z'], 'f': (r['f'] or r['t'])[:120], 'st': 'run', 'k': 0, 'msg': '開始', 't': round(time.time()), 'tk': {}})
     save(win)
 
 
@@ -144,6 +144,12 @@ def stop(win):
 
 
 def kick(win):
+    try: win._hlp_role() or names(win)
+    except Exception: pass
+    _kick(win)
+
+
+def _kick(win):
     """每分鐘（和按下去的時候）：有還沒跑完的、線沒開 → 開一條. 很輕，畫面執行緒叫也可以."""
     if win.__dict__.get('_oldrun_on') or win._hlp_role() or not (runs(win) or load(win).get('auto')): return
     win.__dict__['_oldrun_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldRun', daemon=True).start()
@@ -253,7 +259,26 @@ def _s2(win, x):
     os.replace(part, p)
 
 
+def names(win):
+    """H 級的名字（不在主播清單，程式重開要再放回去）."""
+    H = load(win).get('hs') or {}; NM = win.__dict__.get('streamer_names')
+    if isinstance(NM, dict):
+        for u, n in list(H.items()):
+            if (win._rv_grades().get(u) or {}).get('g') == 'H': NM.setdefault(u, n)
+
+
+def _mk_h(win, x):
+    """V1.5.88 「新增」的主播：建在 H 級（不監控、不進主播清單的監控名單；跳舞、有趣的話、關鍵字預設都做）."""
+    u = x['u']; gr = win._rv_grades()
+    if not u.startswith('h_') or (gr.get(u) or {}).get('g') == 'H': return
+    with G(win)['_RV_LOCK']: gr[u] = {'g': 'H', 't': round(time.time()), 'auto': 'old_yt'}
+    win._rv_save(); load(win).setdefault('hs', {})[u] = x['nm']; save(win); names(win)
+    try: win._talkon(); CF = win._jh_cfg(); CF['talkon'] = sorted({*CF.get('talkon', []), u}); win._jh_save('cfg')
+    except Exception: pass
+
+
 def _new_sid(win, x):
+    _mk_h(win, x)
     DB = G(win)['DB_PATH']; con = sqlite3.connect(DB, timeout=60); iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
     try:
         con.execute('PRAGMA busy_timeout=60000'); con.execute('BEGIN IMMEDIATE')
@@ -307,11 +332,11 @@ def _s5(win, x):
 
 
 # ---------- 給其他程式問 ----------
-def cands(win, done):
+def cands(win, done, dk='done'):
     """看動作那條線：舊帳號等著看動作的場次."""
     out = []
     for s, x in olds(win).items():
-        if int(x.get('k') or 0) == 4 and str(s) not in done and x['u'] not in (win._jh_pz() or ()): g = (win._jh_grades() or {}).get(x['u'], 'N'); out.append((s, x['u'], g, float(x['w']), float(x['w'] + x['dur'])))
+        if (int(x.get('k') or 0) == 4 if dk == 'done' else int(x.get('k') or 0) >= 4 and (G(win)['_stt_subs_dir']() / f'{s}.json').exists()) and str(s) not in done and x['u'] not in (win._jh_pz() or ()): g = (win._jh_grades() or {}).get(x['u'], 'N'); out.append((s, x['u'], g, float(x['w']), float(x['w'] + x['dur'])))
     return out
 
 
