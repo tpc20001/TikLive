@@ -301,7 +301,7 @@ def calc(win, keep=0.5):
                 lim = max(DEAD, min(180.0, max([x['a'].get('eta_s') or 0 for x in blk] or [0])))    # 快做完的讓它做完：最多等 3 分鐘
                 ready = not blk or now - yk['t'] > lim
                 for x in oth:
-                    ACT[x['k']].update(go=False, share=0, unload=True, why=f"讓給 {top['app']}")
+                    ACT[x['k']].update(go=False, share=0, unload=True, why=f"讓給 {top['app'] if x['app'] != top['app'] else top['a']['label']}")      # V1.5.68 讓給同一套的另一個功能：寫功能的名字
                     if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
                 sw = sum(w(x['tier']) for x in grp)
                 for x in grp:
@@ -853,6 +853,20 @@ def before(win, a, b):
     return bool(x and y and x < y)
 
 
+def boosted(win, aid):
+    """1060：使用者正按著「⚡ 先做」這台幫手的這一個功能嗎（整套一起先做的不算）."""
+    try:
+        w = real(win); b = cfg(w).get('boost') or {}
+        return bool(central_on(w) and cfg(w).get('enabled') and b.get('app') == 'TikLive' and b.get('action') == aid and float(b.get('until') or 0) > time.time() and (not b.get('machine') or b['machine'] == hname(win)))
+    except Exception: return False
+
+
+def my_before(win, a, b):
+    """幫手：中央說 a 排在 b 前面嗎；沒在管 → False."""
+    try: A = (resp(win) or {}).get('actions') or {}; x, y = int(_n((A.get(a) or {}).get('rank'), 0, 99, 0)), int(_n((A.get(b) or {}).get('rank'), 0, 99, 0)); return bool(not central_on(win) and x and y and x < y)
+    except Exception: return False
+
+
 def sig(win):
     """1060：跟「做什麼、先做哪個」有關的設定濃縮成一個東西；排好隊的線每一場比一次，變了就重新排."""
     return tuple(bool(off(win, i)) for i in ('ai_dance', 'yt_old', 'clip_ai')) + (before(win, 'ai_dance', 'motion'), before(win, 'yt_old', 'motion'), before(win, 'yt_old', 'ai_dance'))
@@ -868,27 +882,49 @@ def job_fn(win, x):
     except Exception: return []                                                 # 調度這邊出什麼錯都不能影響手上的工作
 
 
-def job_hold(win, x):
-    """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊."""
+def job_hold(win, x, drop=True):
+    """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊.
+    停著的時候把「一次一件」的位子（鎖）讓出來，別的功能才能先用；可以跑了要先拿回位子（V1.5.68：以前被停的還佔著位子，按「先做」的那個功能進不來，兩邊都不動）."""
     L_ = [a for a in job_fn(win, x) if not a.get('go', True)]
-    if not L_: x.pop('pz', None); x.pop('pz_t', None); return ''
+    if not L_:
+        if x.get('lkoff'):
+            x['lkq'] = 1
+            if not (job_turn(win, x) and x['lk'].acquire(False)): x['step'] = '🚦 可以跑了，等前一支看完就接著跑'; return '等前一支看完'
+            x.pop('lkoff', None); x.pop('lkq', None)
+        x.pop('pz', None); x.pop('pz_t', None); return ''
+    if x.get('lk') is not None and not x.get('lkoff'): x['lkoff'] = 1; x['lk'].release()
     h = next((a for a in L_ if a.get('hold')), None); why = str((h or L_[0]).get('why') or '先等一下')[:60]; now = time.time()
     if not x.get('pz'): x['pz'] = 1
     if not h: x.pop('pz_t', None)                                               # 讓給別人的：一直等到它做完，不放掉
-    elif now - x.setdefault('pz_t', now) > HOLD_DROP and not x.get('cancel'): x['why'] = '🚦 效能調度按了「先停」超過 10 分鐘：這一件先放掉，放行以後重做'; x['cancel'] = True
+    elif now - x.setdefault('pz_t', now) > HOLD_DROP and drop and not x.get('cancel'): x['why'] = '🚦 效能調度按了「先停」超過 10 分鐘：這一件先放掉，放行以後重做'; x['cancel'] = True
     x['step'] = '🚦 停在原地：' + why; return why
 
 
 def job_turn(win, x):
     """幫手：輪到這件工作拿顯示卡了嗎——排隊的裡面，有別的功能先後排在它前面就讓它先；調度關著 → 一律 True（跟以前一樣，誰先等到誰先）."""
     rk = lambda L: min([int(_n(a.get('rank'), 0, 99, 99)) or 99 for a in L] or [0])
-    r = rk(job_fn(win, x))
+    r = rk(job_fn(win, x)); me_ = (r, 0 if x.get('lkoff') else 1)               # 同一個功能：做到一半被叫停的先接著做
     if not r: return True
     for v in list((real(win).__dict__.get('_hlp_j') or {}).values()):
-        if v is x or not v.get('lkq') or v.get('cancel') or v.get('st') != 'wait': continue
+        if v is x or not (v.get('lkq') or v.get('lkoff')) or v.get('cancel') or v.get('st') not in ('wait', 'run'): continue
         L_ = job_fn(win, v)
-        if L_ and all(a.get('go', True) for a in L_) and rk(L_) < r: return False
+        if L_ and all(a.get('go', True) for a in L_) and (rk(L_), 0 if v.get('lkoff') else 1) < me_: return False
     return True
+
+
+def _give(x, lk):
+    """做完（或放掉）：把位子還回去；停在原地時已經讓出去的就不用再還."""
+    off_ = x.pop('lkoff', None); x.pop('lk', None); x.pop('lkq', None)
+    if not off_: lk.release()
+
+
+class keep:
+    """with keep(工作, 已經拿到的鎖)：記下這件工作拿著哪個位子（停在原地時 job_hold 會先讓出來），離開時還回去."""
+    def __init__(self, x, lk): self.x, self.lk = x, lk
+
+    def __enter__(self): self.x['lk'] = self.lk; return self
+
+    def __exit__(self, *a): _give(self.x, self.lk); return False
 
 
 class turn:
@@ -899,13 +935,13 @@ class turn:
         x = self.x; x['lkq'] = 1
         try:
             while not x.get('cancel'):
-                if not job_hold(self.win, x) and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; break
+                if not job_hold(self.win, x) and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; x['lk'] = self.lk; break
                 time.sleep(0.5)
         finally: x.pop('lkq', None)
         return self
 
     def __exit__(self, *a):
-        if self.got: self.got = False; self.lk.release()
+        if self.got: self.got = False; _give(self.x, self.lk)
         return False
 
 

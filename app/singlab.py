@@ -782,10 +782,10 @@ def a_ctl(win):
             if win._hlp_game(): w = '有全螢幕遊戲'
             elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
             elif (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
+            elif [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'sing'}) if not a.get('go', True)]: w = '效能調度：聽唱歌先停'   # V1.5.67 🚦 每個功能分開
             elif sys.modules[type(win).__module__].__dict__['_side_module']('sched').paused(win): w = '調度中心叫這台先等'   # V1.5.53 🚦
-            elif [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'sing'}) if not a.get('go', True)]: w = '效能調度叫聽唱歌先停'   # V1.5.67 🚦 每個功能分開
             else:                                                                 # V1.5.42 跳舞和唱歌輪流用顯示卡：一起跑時加起來超過上限，跳舞一直被暫停（4～8 分鐘變 90 分鐘）
-                on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15; t_ = time.time()
+                on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15 and not G(win)['_side_module']('sched').my_before(win, 'sing', 'ai_dance'); t_ = time.time()      # V1.5.68 🚦 使用者把「聽唱歌」排到「AI 看跳舞」前面：不用先讓跳舞
                 if not on: s['dz'] = 0
                 elif t_ >= s.get('sing_t', 0):                                      # 跳舞連續超過 25 分鐘 → 換唱歌跑 10 分鐘
                     if not s.get('dz'): s['dz'] = t_

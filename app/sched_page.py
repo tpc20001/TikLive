@@ -75,6 +75,7 @@ function actPop(app,id,m){const M=S.machines[m]||{},a=(M.apps||[]).find(z=>z.app
 <p>只改 ${E(m)} 這一台的這個功能。1060 的錄影不受影響。</p><button class="pill" data-x="1">關閉</button>`);}
 function appB(m,a){const b=S.boost&&S.boost.app===a.app&&!S.boost.action,lock=a.actions.some(x=>x.lock);
   return `<div class="ap${a.on?"":" off"}"><h3>${E(a.app)}<small>${E(a.ver)}${a.from!==m?`（${E(a.from)} 派）`:""}${a.on?"":" · 沒開"}${a.on&&S.enabled&&a.obey===false?' · <span class="old">還在用舊的方式</span>':""}</small>${lock?'<span class="lk">🔒 最高</span>':`<label class="bz" title="絕對優先"><input type="checkbox" data-bz="${E(a.app)}" ${b?"checked":""} ${S.can?"":"disabled"}>⚡</label>`}</h3><div class="ts">${a.actions.map(x=>tile(a,x,m)).join("")}</div></div>`;}
+function lbl(app,id){for(const m in S.machines)for(const a of S.machines[m].apps||[])if(a.app===app)for(const x of a.actions)if(x.id===id)return x.label;return id;}
 function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.length?Math.max(...D.map(d=>d.busy)):null,vr=sy.vram;
   const who=!on?"沒有回報":M.active?"有人用":(M.idle_s!=null?"沒人用 "+dur(M.idle_s):"沒人用");
   const A=(M.apps||[]).slice().sort((p,q)=>((p.from!==m)-(q.from!==m))||((ORD.indexOf(p.app)+99)%99-(ORD.indexOf(q.app)+99)%99)||(p.app<q.app?-1:1));
@@ -84,7 +85,7 @@ function mach(m,M){const sy=M.sys||{},on=(S.t-M.seen)<20,D=sy.disk||[],dm=D.leng
   ${M.hint?`<div class="none" style="color:#fbbf24">${E(M.hint)}</div>`:""}${A.length?A.map(a=>appB(m,a)).join(""):(M.hint?"":'<div class="none">這台還沒有軟體回報</div>')}</section>`;}
 function draw(){if(!S)return;const b=S.boost,left=b?Math.max(0,b.until-(Date.now()/1000+skew)):0;
   $("#st").className="dot "+(live?"ok":"bad");$("#st").textContent=live?(S.enabled?"調度中":"只看，不控制"):"連不到中央";
-  $("#bst").innerHTML=b&&left>0?`⚡ ${b.action?"先做":"絕對優先"}：${b.machine?E(b.machine)+" 的 ":""}${E(b.app)}${b.action?"／"+E(b.action):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
+  $("#bst").innerHTML=b&&left>0?`⚡ ${b.action?"先做":"絕對優先"}：${b.machine?E(b.machine)+" 的 ":""}${E(b.app)}${b.action?"／"+E(lbl(b.app,b.action)):""}　剩 ${Math.max(1,Math.ceil(left/60))} 分${S.can?' <button class="pill" data-bx="more">＋30 分</button><button class="pill" data-bx="off">取消</button>':""}`:"";
   const sw=$("#sw");sw.hidden=!S.can;sw.className="pill"+(S.enabled?" on":"");sw.textContent=S.enabled?"調度：開著":"調度：關著（只看）";
   const ms=Object.keys(S.machines).sort((a,b)=>(["1060","3060","4080"].indexOf(a)+9)%9-(["1060","3060","4080"].indexOf(b)+9)%9||(a<b?-1:1));
   $("#grid").innerHTML=ms.map(m=>mach(m,S.machines[m])).join("");

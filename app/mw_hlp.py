@@ -1315,6 +1315,8 @@ class MainWindow:
             self.__dict__['_hlp_peer_run'] = True; threading.Thread(target=self._hlp_peer_loop, name='TikLiveHlpPeer', daemon=True).start()
         c = self._hlp_cfg(); w_stt = bool(c.get('stt')); w_jh = c.get('jh', True) is not False
         if not (w_stt or w_jh): return
+        if w_jh and '_w' not in self.__dict__ and self.__dict__.get('_hlp_al_run') and not self.__dict__.get('_hlp_xl') and any(_side_module('sched').boosted(self, a) for a in ('ai_dance', 'yt_old', 'clip_ai')):   # V1.5.68 ⚡ 使用者按了先做：不等 AI 那條線手上那一場
+            self.__dict__['_hlp_xl'] = True; threading.Thread(target=_side_module('hlp2').extra, args=(self,), name='TikLiveHlpX', daemon=True).start()
         if (not w_stt or self.__dict__.get('_hlp_sl_run')) and (not w_jh or self.__dict__.get('_hlp_jl_run')) and (not w_jh or self.__dict__.get('_hlp_al_run')): return
         self.__dict__['_hlp_lane_chk'] = True
         def chk():
@@ -1786,7 +1788,7 @@ class MainWindow:
                 info = self._hlp_ping()
                 if not self._hlp_cfg().get('stt') or not info or not info.get('stt') or _side_module('sched').off(self, 'stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
                 q = st['bq2']; job = None
-                if len(q) < (12 if slot == 'hlp2' else 6):                      # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙
+                if len(q) < (1 if _side_module('sched').boosted(self, 'stt') else 12 if slot == 'hlp2' else 6):   # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙；V1.5.68 ⚡ 按了先做這台的「轉字幕」：有一場就送過去
                     break
                 with st['lock']:
                     busy = self._stt_busy()
@@ -2297,14 +2299,13 @@ class MainWindow:
                 time.sleep(2)
         finally: x.pop('lkq', None)                                             # 不管怎麼離開都拿掉「在排隊」的記號（不然後面的功能會一直讓它）
         if got is None: got = threading.Lock(); got.acquire()
-        got.release()
         def go_(ts=0):                                                          # 看動作時每 2 秒問一次：True＝取消、'pz'＝停在原地（V1.5.67 🚦）、False＝繼續
             self._hlp_jh_prog(x, ts)
             if x.get('cancel'): return True
             if _side_module('sched').job_hold(self, x): return True if x.get('cancel') else 'pz'
             self._hlp_cap_wait(); return bool(x.get('cancel'))
         try:
-            with got:
+            with Q_.keep(x, got):                                               # V1.5.68 停在原地的時候位子讓出來，別的功能可以先看
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
                 x['st'] = 'run'; x['t1'] = time.time(); x['step'] = '開始看動作'; x['tsp'] = {'q': round(time.time() - float(x.get('t') or time.time())), 'dur': round(float(x.get('dur') or 0))}
                 if os.name == 'nt':
@@ -2326,7 +2327,9 @@ class MainWindow:
                 x['tsp']['s'] = round(time.time() - x['t1'])
                 x['res'] = [list(r[:-1]) + [base64.b64encode(bytes(r[-1])).decode('ascii') if isinstance(r[-1], (bytes, bytearray)) else None] for r in R]
                 if y:                                                           # V1.4.35 🤖 同一支影片給 AI 看（找人、姿勢、CLIP、節拍）
+                    x['kind2'] = 'ai'                                           # 動作看完了、只剩 AI 那一半：它被叫停時位子也讓出來（這支的動作結果留著，不放掉）
                     while yt.is_alive():
+                        _side_module('sched').job_hold(self, x, drop=False)
                         x['pct'] = y.get('pct', 0); x['step'] = y.get('step') or '🤖 AI'; y['cancel'] = bool(y.get('cancel') or x.get('cancel')); yt.join(1)
                     x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
                     if y.get('ai_err'): x['ai_err'] = y['ai_err']; x['tsp']['ae'] = str(y['ai_err'])[:120]
@@ -2500,7 +2503,8 @@ class MainWindow:
         t0 = time.time(); tq = 0.0; pz = False; hd = ''
         try:
             while p.poll() is None:
-                time.sleep(1); self.__dict__['_hlp_ai_on'] = time.time()        # V1.5.42 告訴唱歌的工人：現在在看跳舞
+                time.sleep(1)
+                if not hd: self.__dict__['_hlp_ai_on'] = time.time()            # V1.5.42 告訴唱歌的工人：現在在看跳舞；V1.5.68 被調度叫停的時候不算（不然唱歌也在等它，兩邊都不動）
                 if time.time() - tq > 5:                                        # 5 秒看一次要不要讓路
                     tq = time.time()
                     try: cq = self._hlp_comfy_q() or 0

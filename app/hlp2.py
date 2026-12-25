@@ -389,6 +389,51 @@ def yt_ok(S, sid):
     return time.time() >= float(S.get('yt_off') or 0) and time.time() - (S.get('yt_fl') or {}).get(sid, 0) > 86400
 
 
+def extra(win):
+    """V1.5.68 🚦 使用者在效能調度按「⚡ 先做」第一台幫手的 AI 看跳舞／YouTube 舊場次／AI 看片段，可是 AI 那條線手上還有一場別的（可能要一小時）→ 另外開一條，馬上做他要的；
+    手上那一場在幫手那邊會停在原地、位子讓出來，先做的時間到（或取消）再接著做. 一次一件；要的那種就是主線正在做的 → 不用另外開."""
+    d = win.__dict__; sc = G(win)['_side_module']('sched'); S = d.setdefault('_hlp_s', {}); st_ = state(win); CL = st_['_claim']; seen = set(); n = 0
+    want = lambda: next((a for a in ('ai_dance', 'yt_old', 'clip_ai') if sc.boosted(win, a)), '')
+    def busy():                                                                 # 主線現在手上是哪一種
+        z = S.get('ai_now') or {}; return 'clip_ai' if z.get('brain') else 'yt_old' if z.get('src') == 'YouTube' else 'ai_dance' if z else ''
+    try:
+        while n < 60 and not G(win)['_app_closing']():
+            a = want(); c = win._jh_cfg()
+            if not a or not d.get('_hlp_al_run') or busy() == a or c.get('ai', True) is False or not c.get('on', True) or win._jh_sing_hold(): return
+            i = win._hlp_ping()
+            if not i or not (i.get('ai') or {}).get('ok'): return
+            n += 1
+            if a == 'clip_ai':
+                L = [x for x in win._jh_brain_todo() if x['id'] not in seen]
+                if not L: return
+                seen.add(L[0]['id'])
+                if win._jh_brain_one(L[0]) is None: return
+                continue
+            if a == 'yt_old' and time.time() < float(S.get('yt_off') or 0): return
+            if a == 'ai_dance': C = win._hlp_ai_cands(True)
+            else:
+                yc = S.get('ai_ytc')
+                if not yc or time.time() - yc[0] > 86400: yc = S['ai_ytc'] = (time.time(), win._hlp_ai_cands(False))
+                C = yc[1]
+            NA = set(win._noai() | win._jh_pz()); p = None
+            for _t, sid, u, fs in C:
+                if sid in seen or u in NA or win._jh_ai_p(sid).exists() or int((S.get('ai_now') or {}).get('sid') or 0) == int(sid) or (a == 'yt_old' and not yt_ok(S, sid)): continue
+                with st_['_ck']:
+                    if sid in CL: continue
+                    CL[sid] = time.time()                                       # 登記：主線（took）和第二台都會跳過這一場
+                p = (sid, u, fs); break
+            if not p: return
+            sid, u, fs = p; seen.add(sid)
+            try:
+                win._jh_log(f"⚡ @{u} #{sid} 先做：{'AI 看跳舞' if a == 'ai_dance' else 'YouTube 舊場次'}（你在效能調度按的）")
+                ok = win._hlp_remote_ai(fs, sid, u) if a == 'ai_dance' else win._hlp_ai_yt(sid, u)
+                if ok: win._jh_ai_apply(sid, rescore=True)
+                elif ok is None: return
+            finally: CL.pop(sid, None)
+    except Exception as ex: win._jh_log(f'⚡ 先做的那條線出錯：{type(ex).__name__} {ex}')
+    finally: d['_hlp_xl'] = False
+
+
 def on(win):
     c = win._hlp_cfg().get('h2')
     return bool(isinstance(c, dict) and c.get('on', True) and c.get('url'))
