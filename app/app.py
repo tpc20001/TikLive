@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.5.71"
+APP_VERSION = "1.5.72"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -4189,7 +4189,7 @@ class MainWindow(QMainWindow):
     RV_GDEF0 = [('S', '無條件保存', '#ffc94d'), ('A', '保存', '#45d483'), ('AD', 'A-Dance', '#56e39f'), ('AS', 'A-Sing', '#f78fb3'), ('B', '普通', '#2ec4b6'),
                 ('E', '觀察', '#4dc9ff'), ('G', '只錄聲音', '#b48cff'), ('F', '刪除', '#ff4d6d')]
     RV_GRULE0 = {'S': (1, 1), 'A': (1, 0), 'AD': (1, 1), 'AS': (1, 0), 'G': (1, 0)}   # TK_V1.0.97 (自動傳 YouTube, 傳好原檔留著)；沒列的＝(0, 1)       # TK_V1.0.93 預設等級（之後可以自己在審核頁「🏷 等級設定」新增／改名／改色／排序）
-    RV_GSYS = {'S': '不會被自動刪', 'F': '「處置 F」會整位刪掉', 'G': '只錄聲音、截 60 張＋字幕後自動傳 YouTube'}   # 有特別作用的三個：可以改名、改色，不能刪
+    RV_GSYS = {'S': '永遠最優先傳 YouTube', 'F': '「處置 F」會整位刪掉', 'G': '只錄聲音、截 60 張＋字幕後自動傳 YouTube'}   # 有特別作用的三個：可以改名、改色，不能刪
 
     def _rv_gdefs(self): return _lz('mw_phr', '_rv_gdefs')(self)
 
@@ -8218,8 +8218,12 @@ class MainWindow(QMainWindow):
     def _capsim_apply(self, d): return _lz('mw_lab', '_capsim_apply')(self, d)
 
     def _ret_tick(self, dry=False, limit=10):
+        KL = _side_module('keeplist')
+        if not dry: KL.enable(self)                                             # V1.5.72 傳好就刪（只做一次）
         now = time.time(); vi = self._vb_index() or {}; sids = sorted(int(s) for s in vi if vi.get(s))
         if not sids: return {'be': 0, 'yt7': 0, 'ytnow': 0}
+        try: DN = self._jh_load('done', {}) or {}
+        except Exception: DN = {}
         R = self._grade_rule_of(); U = self._sid_users(sids); busy = set(self._busy_session_ids() or ())
         try: fav = self._hlf_sids() or {}
         except Exception: fav = {}
@@ -8253,7 +8257,7 @@ class MainWindow(QMainWindow):
                     elif now - rdy_t.get(s, now) >= float(EFF.get(g) if EFF.get(g) is not None else yk_d) * 86400: yt7.append(s)
                 continue                                                        # 排隊中、上傳中、處理中、還沒排：不受時間限制
             dd_ = EFF.get(g)
-            if dd_ is not None and g != 'F' and s in endt and now - endt[s] >= max(1.0, float(dd_)) * 86400 and not (qst.get(s, set()) & {'wait', 'up', 'proc'}): be.append(s)
+            if dd_ is not None and g != 'F' and s in endt and (KL.e_left(self, s, endt[s], dd_, now, DN) <= 0 if g == 'E' else now - endt[s] >= max(1.0, float(dd_)) * 86400) and not (qst.get(s, set()) & {'wait', 'up', 'proc'}): be.append(s)
         out = {'be': len(be), 'yt7': len(yt7), 'ytnow': len(ytnow), 't': now}
         if dry: return dict(out, be_l=be[:50], yt7_l=yt7[:50], ytnow_l=ytnow[:50])
         mv = (ytnow + yt7)[:60]
@@ -8264,6 +8268,7 @@ class MainWindow(QMainWindow):
         be = [x for x in be if SK.get(x, 0) < now]                              # V1.2.16 上次一個檔都搬不了（例如 MP4 還在 C 槽）→ 3 小時內不再試（LOG：同一場一天試 17 次）
         for s in be[:limit]:
             if _app_closing() or not self.cfg('ret.on'): break
+            if not KL.wait(self, (vi.get(s) or [''])[0]): break                 # V1.5.72 電腦、硬碟忙就等；太久就下一輪
             for _ in range(3600):
                 if not self._purge_state().get('running'): break
                 time.sleep(1)
@@ -8274,6 +8279,7 @@ class MainWindow(QMainWindow):
                 if rr.get('ok'): n += 1
                 if not int(rr.get('files') or 0): SK[s] = time.time() + 3 * 3600
             except Exception: pass
+            KL.rest(self, KL.AUTO_REST)
         if n or mv: self._wd_log(f"🗓 原檔保留期限：不傳 YouTube 的等級（B／E…）下播超過保留天數刪 MP4 {n} 場（還有 {max(0, len(be) - n)} 場下一輪）；YouTube 傳好的移到隔離區 {len(mv)} 場（其中留原檔的等級滿 {yk_d} 天 {len(yt7)} 場）")
         try: self.__dict__.get('_vb_idx', {}).update(t=0)
         except Exception: pass

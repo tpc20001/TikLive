@@ -1257,6 +1257,8 @@ class MainWindow:
         with ys_['lock']:
             if ys_.get('del_busy'): return {'ok': False, 'message': '上一批還在刪，請稍等'}
             ys_['del_busy'] = True
+        KL = _side_module('keeplist')
+        if not _user: want = want[:KL.AUTO_N]                                   # V1.5.72 自動的：一輪最多 6 場、一場一場來、中間休息、電腦忙就停
         if len(want) >= 30:                                                     # V1.2.55 一次很多（修好之後補做）：這批先在隔離區留 12 小時才自動刪原檔
             try:
                 if not float(ys_.get('hold_grace') or 0) > time.time():
@@ -1267,6 +1269,7 @@ class MainWindow:
             for sid in want:
                 r = self._web_db('SELECT username FROM sessions WHERE id=?', (sid,))
                 if not r: continue
+                if not _user and not KL.wait(self, ((self._vb_index() or {}).get(int(sid)) or [''])[0]): break
                 for _ in range(3600):
                     if not self._purge_state().get('running'): break
                     time.sleep(1)
@@ -1280,6 +1283,7 @@ class MainWindow:
                     else: n0 += 1
                     if int(res_.get('files') or 0): self._ytd_skip(sid, ok=True)
                     else: self._ytd_skip(sid, ok=False)                        # V1.5.41 截不夠、或沒有可以移的 MP4（#08408 每 5 分鐘白做一次）→ 都隔天再試
+                if not _user: KL.rest(self, KL.AUTO_REST)
             self._wd_log(f'YouTube：{n} 場已上傳好的 MP4 移到暫放資料夾（{nf} 個、{nb / 1e9:.1f} GB；先截 60 張、網址留在場次裡）' + (f'；{n0} 場沒有可以移的 MP4' if n0 else '') + (f'；{nC} 場還在 C 槽先不移' if nC else ''))
             try: self.__dict__.get('_vb_idx', {}).update(t=0)
             except Exception: pass
@@ -1444,23 +1448,34 @@ class MainWindow:
             except Exception: continue
         go = [x for x, v in pick if v in ok_v]
         if not go: return 0
-        n = 0; bb = 0; dirs = set()
-        with _YTH_LOCK:
-            Lk = self._yt_hold_load(); keep = []; ds = {x['dst'] for x in go}
-            for x in Lk['items']:
-                p = Path(x['dst'])
-                if x['dst'] not in ds or p.parent.name.lstrip('_') not in (self.YT_HOLD_NAME,) + self.YT_HOLD_OLD: keep.append(x); continue
-                try:
-                    if p.exists(): sz = p.stat().st_size; p.unlink(); n += 1; bb += sz
-                    dirs.add(p.parent)
-                except Exception: keep.append(x)
-            Lk['items'] = keep; self._yt_save('yt_hold.json', Lk)
-        for d in dirs:
+        KL = _side_module('keeplist'); more = len(go) > KL.PURGE_N; go = sorted(go, key=lambda x: float(x.get('t') or 0))[:KL.PURGE_N]
+        with st['lock']:
+            if st.get('hold_busy'): return 0
+            st['hold_busy'] = True
+        def run():                                                              # V1.5.72 使用者：「慢慢的、循序的刪，不要讓系統卡死」→ 自己一條線、一次一個、中間休息、電腦忙就等；不擋上傳
+            n = 0; bb = 0; dirs = set()
             try:
-                if not bz_ and d.exists() and not any(d.iterdir()): d.rmdir()      # 正在搬檔進來就先不收空資料夾
-            except Exception: pass
-        if n: self._wd_log(f'YouTube 隔離區：{n} 個 MP4（{bb / 1e9:.1f} GB）YouTube 上再確認過還在、已處理好 → 自動刪原檔（截圖、預覽圖、字幕、留言都留著）')
-        return n
+                for x in go:
+                    p = Path(x['dst'])
+                    if p.parent.name.lstrip('_') not in (self.YT_HOLD_NAME,) + self.YT_HOLD_OLD: continue
+                    if not self.cfg('yt.hold_auto') or not KL.wait(self, p): break
+                    with _YTH_LOCK:
+                        Lk = self._yt_hold_load()
+                        if not any(y['dst'] == x['dst'] for y in Lk['items']): continue      # 剛剛被你放回原位了
+                        try:
+                            if p.exists(): sz = p.stat().st_size; p.unlink(); n += 1; bb += sz
+                        except Exception: continue                                # 正在播放之類：下一輪再試
+                        dirs.add(p.parent); Lk['items'] = [y for y in Lk['items'] if y['dst'] != x['dst']]; self._yt_save('yt_hold.json', Lk)
+                    KL.rest(self, KL.PURGE_REST)
+                for d in dirs:
+                    try:
+                        if not self._yt_state().get('del_busy') and d.exists() and not any(d.iterdir()): d.rmdir()      # 正在搬檔進來就先不收空資料夾
+                    except Exception: pass
+                if more: st['hold_auto_t'] = time.time() - 1500                 # 還有：5 分鐘後接著刪
+                if n: self._wd_log(f'YouTube 隔離區：{n} 個 MP4（{bb / 1e9:.1f} GB）YouTube 上再確認過還在、已處理好 → 自動刪原檔（截圖、預覽圖、字幕、留言都留著）')
+            finally: st['hold_busy'] = False
+        threading.Thread(target=run, name='TikLiveHoldDel', daemon=True).start()
+        return len(go)
 
     def _yt_hold_purge(self, upto):
         """確認沒問題：刪暫放清單上的 MP4——只刪你看到的那一批（放進來的時間 ≤ upto；之後才放進來的不刪）；檔案一定要在暫放資料夾裡才刪."""
@@ -1635,6 +1650,7 @@ class MainWindow:
 
     def _yt_auto_delete(self):
         if not self.cfg('yt.auto_delete'): return
+        if self.cfg('ret.on'): _side_module('keeplist').enable(self)              # V1.5.72 傳好就刪（只做一次；存不了就丟例外、這輪不刪）
         if self._yt_state().get('del_busy'): return                             # V0.7.42.035 上一批還在刪就不再開一批
         try:
             if time.time() - float(self._yt_state().get('hold_fail_t') or 0) < 6 * 3600: return     # V0.8.20 上次搬不過去：6 小時後再試

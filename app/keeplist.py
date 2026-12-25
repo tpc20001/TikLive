@@ -3,7 +3,7 @@
 使用者：「已經上傳到 YouTube 了、但是檔案還存在的，日期超過七天、還在硬碟裡面的，都列出來；因為加一加二卡著的、被我設等級而鎖住的也列出來。
 我發現這顆硬碟裡面還有十月跟十一月的檔案。」
 
-只列、不刪、不改任何設定。判斷的順序照「原檔保留期限」（app.py 的 _ret_tick）一條一條對，所以這裡寫的原因就是它真的沒刪的原因。
+清單本身只列、不刪。V1.5.72 起這裡也放「傳好就刪」的一次性設定（enable）和刪除的速度控制（gate／wait）。判斷的順序照「原檔保留期限」（app.py 的 _ret_tick）一條一條對，所以這裡寫的原因就是它真的沒刪的原因。
 在背景執行緒跑（會問資料庫、看檔案大小），不要在畫面執行緒叫。
 """
 import json, os, sys, time
@@ -14,11 +14,11 @@ VID = ('.mp4', '.flv', '.ts', '.mkv', '.mov')
 KINDS = {
     'live': ('直播／錄影中', True),
     'fav': ('⭐ 收藏的場次：不會自動刪', False),
-    'lv2': ('標了 +2 保存：不會自動刪', False),
-    'lv1': ('標了 +1 待剪輯：不會自動刪', False),
+    'lv2': ('標了 +2 保存、還沒傳上 YouTube：不會自動刪', False),
+    'lv1': ('標了 +1 待剪輯、還沒傳上 YouTube：不會自動刪', False),
     'nograde': ('這位主播沒有等級（或主播已經刪掉）：沒有規則可以照，不會自動刪', False),
     'ytkeep': ('等級設成「傳好 YouTube 還留原檔」：天數還沒到', True),
-    'ytdue': ('YouTube 傳好了：下一輪就會移到隔離區', True),
+    'ytdue': ('YouTube 傳好了：排隊慢慢刪（一次一場，電腦忙就停）', True),
     'ytup': ('正在上傳 YouTube', True),
     'ytproc': ('傳上去了，YouTube 還在處理', True),
     'ytwait': ('排隊等上傳 YouTube（還沒輪到，不受天數限制）', True),
@@ -33,6 +33,69 @@ KINDS = {
 
 
 def G(win): return sys.modules[type(win).__module__].__dict__
+
+
+# ---------- V1.5.72 使用者 12/25 18:10「確定打開」：傳上 YouTube、確認好就刪原檔（S 級、+1／+2 也一樣）；B 改成要傳；E 看完動作再留 7 天 ----------
+AUTO_N = 6                                                                      # 自動的一輪最多處理幾場（使用者：「慢慢的、循序的刪，要有速度的控制，不要讓系統卡死」）
+AUTO_REST = 30                                                                  # 每一場中間休息幾秒
+PURGE_N = 20; PURGE_REST = 5                                                    # 隔離區真的刪檔：一輪最多幾個、每個中間休息幾秒
+
+
+def enable(win):
+    """只做一次：改等級設定（存在使用者的等級設定裡，之後他自己改的不會再被蓋掉）。原本的設定留一份在 ret_rule_v72.json."""
+    if win.__dict__.get('_ret72'): return False
+    p = Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD'; f = p / 'ret_rule_v72.json'
+    if f.exists(): win.__dict__['_ret72'] = 1; return False
+    L = [{'k': x['k'], 'n': x['n'], 'c': x['c'], 'yt': int(x.get('yt') or 0), 'keep': int(x.get('keep', 1))} for x in win._rv_gdefs()]; D = dict(win._ret_gdays() or {})
+    p.mkdir(parents=True, exist_ok=True); tp = f.with_suffix('.tmp'); tp.write_text(json.dumps({'t': round(time.time()), 'gdefs': L, 'gdays': D}, ensure_ascii=False), encoding='utf-8')   # 存不了就丟例外、什麼都不改
+    N = [dict(x) for x in L]
+    for x in N:
+        if x['k'] == 'B': x['yt'] = 1
+        if x['yt']: x['keep'] = 0
+    D['E'] = 7.0; q = p / 'ret_gdays.json'; t2 = q.with_suffix('.tmp'); t2.write_text(json.dumps(D), encoding='utf-8')
+    os.replace(t2, q); win.ui_settings.setValue('rv_gdefs', json.dumps(N, ensure_ascii=False)); os.replace(tp, f)
+    win.__dict__['_ret72'] = 1; win.__dict__.pop('_retgd_c', None); win.__dict__.pop('_ytgr_c', None)
+    win._wd_log('🗓 照使用者 12/25 的決定：YouTube 傳好、確認過就刪原檔（S 級也一樣）；B 級改成要傳；E 級看完動作再留 7 天')
+    return True
+
+
+def gate(win, path=''):
+    """現在適不適合刪：''＝可以；不然是原因（電腦忙、那顆硬碟忙、正在搬檔）."""
+    try:
+        b, w = win._busy_guard(ignore_c=True)
+        if b: return w or '電腦忙'
+    except Exception: pass
+    try:
+        d = (getattr(getattr(win, 'sysmon', None), 'data', {}) or {}); fresh = d.get('t') and time.time() - float(d.get('t') or 0) <= 30
+        if fresh and float(d.get('cpu') or 0) >= 85: return f"CPU {float(d['cpu']):.0f}%"
+        dv = (Path(str(path)).drive or '').upper()[:2]
+        bz = max([float(v) for k, v in (d.get('disk_busy') or {}).items() if not dv or str(k).upper()[:2] == dv] or [0]) if fresh else 0
+        if bz >= 70: return f'{dv} 硬碟忙 {bz:.0f}%'
+    except Exception: pass
+    return ''
+
+
+def wait(win, path='', limit=900):
+    """等到不忙；等超過 limit 秒還在忙就回 False（這輪先收工，下一輪再來）."""
+    t0 = time.time()
+    while True:
+        if G(win)['_app_closing'](): return False
+        if not gate(win, path): return True
+        if time.time() - t0 >= limit: return False
+        time.sleep(5)
+
+
+def rest(win, sec):
+    for _ in range(int(sec)):
+        if G(win)['_app_closing'](): return
+        time.sleep(1)
+
+
+def e_left(win, sid, end, dd, now, done):
+    """E 級還剩幾天：看完動作那天起算 dd 天；還沒看的照舊，下播 14 天（或 dd，取大的）."""
+    try: t = float((done.get(str(sid)) or {}).get('t') or 0)
+    except Exception: t = 0
+    return max(1.0, float(dd)) - (now - max(t, end)) / 86400 if t else max(14.0, float(dd)) - (now - end) / 86400
 
 
 def _size(vi, SZ, s):
@@ -83,6 +146,8 @@ def scan(win, limit=8000):
     try: GN = dict(win.RV_GN)
     except Exception: GN = {}
     names = getattr(win, 'streamer_names', None) or {}
+    try: DN = win._jh_load('done', {}) or {}
+    except Exception: DN = {}
     rows = []; S = {}; M = {}; D = {}; tot = [0, 0]
     for s in sids:
         b, n, dr = _size(vi, SZ, s)
@@ -95,6 +160,7 @@ def scan(win, limit=8000):
         g = r[0] if r else ''; left = None; ex = ''
         if s in busy: k = 'live'
         elif fav.get(s): k = 'fav'
+        elif s in ready and not (r and r[1] and r[2]): k = 'ytdue'                    # V1.5.72 傳好的：+1／+2、沒有等級的也一樣刪
         elif lv is not None and lv >= 1: k = 'lv2' if lv >= 2 else 'lv1'
         elif not r: k = 'nograde'
         elif r[1]:                                                              # 這個等級要傳 YouTube
@@ -114,7 +180,7 @@ def scan(win, limit=8000):
             elif dd is None: k = 'forever'
             elif s not in endt: k = 'noend'
             else:
-                left = max(1.0, float(dd)) - (now - endt[s]) / 86400
+                left = e_left(win, s, endt[s], dd, now, DN) if g == 'E' else max(1.0, float(dd)) - (now - endt[s]) / 86400
                 k = 'bewait' if left > 0 else ('ytwait' if st & {'wait', 'up', 'proc'} else 'bedue')
         if s in blk: ex = '版權被擋（原檔故意留著）'
         mo = time.strftime('%Y-%m', time.localtime(e)) if e else '不知道'
