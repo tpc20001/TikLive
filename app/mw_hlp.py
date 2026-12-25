@@ -212,7 +212,7 @@ class MainWindow:
                         try:
                             if any(r[2] not in Csid for r in self._hlp_ai_sing_cands()): self.__dict__.pop('_jh_shc', None); return
                         except Exception: pass
-                    _q(i_ + 1); S['ai_now'] = {'sid': sid, 'u': u, 'sing': u in SGU, 'src': '這台' if local else 'YouTube'}
+                    tg_ = _side_module('oldrun').tag(sid); _q(i_ + 1); S['ai_now'] = {'sid': sid, 'u': u, 'sing': u in SGU, 'src': '這台' if local else 'YouTube'}
                     if u not in SGU:                # V1.4.81 🧠 大腦不插隊：每做 2 場才做 1 支片段（唱歌主播照樣插隊、不穿插）
                         nb += 1
                         if nb % 3 == 0:
@@ -233,7 +233,7 @@ class MainWindow:
                     if Q_.sig(self) != sg0: S['ai_why'] = '🚦 效能調度改了順序，一分鐘內重新排'; return   # V1.5.67
                     if u not in SGU and not sg0[3 if local else 4] and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
                     if _side_module('hlp2').took(self, sid) or (not local and self._jh_ai_p(sid).exists()): continue   # V1.5.46 第二台幫手正在做／做完了
-                    S['ai_cur'] = f"#{sid} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
+                    S['ai_cur'] = f"{tg_} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: S['ai_why'] = '⏸ 3060 沒回應或 AI 元件不能用'; return
                     if local: ok = self._hlp_remote_ai(fs, sid, u)
@@ -282,7 +282,7 @@ class MainWindow:
 
     def _hlp_remote_ai(self, paths, sid, u):
         """把這場的 MP4 一支一支傳給 3060 只跑 AI；回 True（全部有結果）／False（這場不行，跳過）／None（幫手出事，整條線先停）."""
-        S = self.__dict__.setdefault('_hlp_s', {}); CH = 16 << 20
+        S = self.__dict__.setdefault('_hlp_s', {}); CH = 16 << 20; tg_ = _side_module('oldrun').tag(sid); S['ai_sid'] = int(sid)
         try: rng = {nm: (float(ra), float(rb), float(off)) for ra, rb, nm, off in (self._hist_ranges(sid) or [])}
         except Exception: rng = {}
         got = 0
@@ -292,7 +292,7 @@ class MainWindow:
             if _side_module('sched').off(self, 'ai_dance'): return None         # V1.5.67 🚦 做到一半按了先停：這一支不傳
             try:
                 size = pth.stat().st_size; jid = self._hlp_fjid('ai', pth, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
-                S['ai_cur'] = f'#{sid} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
+                S['ai_cur'] = f'{tg_} @{u} 🤖 傳給 3060 給 AI 看 {i + 1}/{len(paths)}（{size / 1e9:.1f} GB）'
                 if _side_module('oldrun').lend(self, sid, size, jid): off = size      # V1.6.01 舊帳號的：3060 手上就有
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:
                     while off < size:
@@ -307,10 +307,10 @@ class MainWindow:
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
                 ra, rb, of = rng[nm]
-                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 #{sid} @{u} {i + 1}/{len(paths)}'[:80],
+                r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 {tg_} @{u} {i + 1}/{len(paths)}'[:80],
                                                          'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of), 'sing': self._jh_sing_on(u)}, timeout=60)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
-                S['ai_cur'] = f'#{sid} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'; tS_ = time.time()
+                S['ai_p'] = None; S['ai_cur'] = f'{tg_} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'; tS_ = time.time()
                 res = self._hlp_ai_wait(jid)
                 if res is None: return None
                 if res:
@@ -334,6 +334,7 @@ class MainWindow:
                 continue
             st = r.get('st')
             if st in ('run', 'wait'):
+                H_ = self.__dict__.setdefault('_hlp_s', {}); H_['ai_p'] = (H_.get('ai_sid'), float(r.get('pct') or 0), time.time(), '停著等' if r.get('pz') else '') if st == 'run' else None      # V1.6.02 進度條
                 if r.get('pz'): t1 += 5                                         # V1.5.67 🚦 停在原地等（調度叫它讓）：這段時間不算「看太久」
                 if time.time() - t1 > limit:
                     try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
@@ -1202,7 +1203,7 @@ class MainWindow:
         if c.get('jh', True) is False or not self._hlp_base(): return {}
         info = self._hlp_ping()
         if not info or not info.get('jh'): return {}
-        S = self.__dict__.setdefault('_hlp_s', {}); out = {}; jobs = []; CH = 16 << 20; t0 = time.time(); tot = 0
+        tg_ = _side_module('oldrun').tag(sid); S = self.__dict__.setdefault('_hlp_s', {}); out = {}; jobs = []; CH = 16 << 20; t0 = time.time(); tot = 0
         def wait_free(drv):
             t_ = time.time()
             while True:
@@ -1217,7 +1218,7 @@ class MainWindow:
                 w_ = _side_module('sched').off(self, 'motion')                  # V1.5.67 🚦 按了先停：後面的不傳，這場留著之後做
                 if w_: raise RuntimeError(w_)
                 onm = Path(str(pth)).name; pth = Path(str(stg.get(str(pth)) or pth)); size = pth.stat().st_size; jid = self._hlp_fjid('jh', onm, size); drv = self._jh_hdd_drv(pth); off = 0; tb = time.time(); sent = 0
-                self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'#{sid} 精華影片傳過去 {i + 1}/{len(paths)}'
+                self._jh_S()['cur'] = f'@{u} 🤝 傳給幫手看動作 {onm}（{size / 1e9:.1f} GB' + ('，從 C 槽中繼' if str(pth) != str(paths[i]) else '') + '）'; S['cur'] = f'{tg_} 精華影片傳過去 {i + 1}/{len(paths)}'
                 if _side_module('oldrun').lend(self, sid, size, jid): off = size      # V1.6.01 舊帳號的：3060 手上就有，不用再傳一趟
                 with self.__dict__.setdefault('_hlp_uplk', threading.Lock()), open(pth, 'rb') as fh:   # 一次只傳一個（另一個在幫手那邊看／轉）
                     while off < size:
@@ -1231,10 +1232,10 @@ class MainWindow:
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
                 t_up += time.time() - tb; ia_ = info.get('ai') or {}
                 ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False and not _side_module('sched').off(self, 'ai_dance')) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI；V1.5.67 🚦 只停「AI 看跳舞」→ 動作照看，AI 之後補
-                r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'#{sid} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
+                r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'{tg_} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
-            self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'#{sid} 幫手在看精華動作'
+            self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'{tg_} 幫手在看精華動作'
             left = dict(jobs); miss = 0; t1 = time.time()
             while left:
                 if _app_closing(): break
@@ -1247,6 +1248,7 @@ class MainWindow:
                         continue
                     st = r.get('st')
                     if st in ('run', 'wait'):
+                        S['jh_p'] = (int(sid), float(r.get('pct') or 0), time.time(), '停著等' if r.get('pz') else '') if st == 'run' else S.get('jh_p')      # V1.6.02 舊帳號那頁的進度條
                         if r.get('pz'): t1 += 5.0 / max(1, len(left))             # V1.5.67 🚦 停在原地等的時間不算
                         if time.time() - t1 > 3 * 3600: raise RuntimeError('幫手看太久（3 小時）')
                         continue
@@ -1276,7 +1278,7 @@ class MainWindow:
     def _hlp_stage(self, paths, sid, u):
         """V1.4.17 使用者：「HDD → 1060 的 C 槽 → 3060 的 SSD」。HDD 上的檔先照共用限速複製到 C 槽中繼，再從 C 槽全速傳給 3060；
         C 槽剩不到 100 GB、或中繼已經放了 40 GB 就不搬（直接從 HDD 傳）。回 {原路徑: C 槽那份}."""
-        out = {}
+        out = {}; tg_ = _side_module('oldrun').tag(sid)
         D = self._hlp_stage_dir()
         try:
             D.mkdir(parents=True, exist_ok=True)
@@ -1296,7 +1298,7 @@ class MainWindow:
                         if _app_closing(): return out
                         time.sleep(5)
                     dst = D / f'{sid}_{os.urandom(4).hex()}{p.suffix}'
-                    self.__dict__.setdefault('_hlp_s', {})['cur'] = f'#{sid} 從 HDD 搬到 C 槽中繼：{p.name}（{sz / 1e9:.1f} GB）'
+                    self.__dict__.setdefault('_hlp_s', {})['cur'] = f'{tg_} 從 HDD 搬到 C 槽中繼：{p.name}（{sz / 1e9:.1f} GB）'
                     _thr_copy(p, dst); out[str(pth)] = str(dst)
                 except Exception as ex:
                     try: self._jh_log(f'@{u} #{sid} 搬到 C 槽中繼沒成功（{ex}），直接從 HDD 傳')

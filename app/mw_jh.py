@@ -2411,7 +2411,7 @@ class MainWindow:
                 I = self._hlp_ping(fresh=True) or {}
                 for j in I.get('jobs') or []:
                     m_ = re.search(r'#(\d+)', str(j.get('label') or ''))
-                    if j.get('k') in ('ai', 'aiurl', 'jh', 'emb') and j.get('st') in ('wait', 'run') and not (m_ and int(m_.group(1)) == sid):
+                    if j.get('k') in ('ai', 'aiurl', 'jh', 'emb') and j.get('st') in ('wait', 'run') and not ((m_ and int(m_.group(1)) == sid) or _side_module('oldrun').tag(sid) + ' ' in str(j.get('label') or '')):
                         try: self._hlp_http('helper/cancel', data={'id': j.get('jid')}, timeout=15); n += 1
                         except Exception: pass
             except Exception: pass

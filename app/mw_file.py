@@ -937,14 +937,15 @@ class MainWindow:
 
     def _vb_kind_rows(self, rows, kind):
         """TK_V0.9.80 檔案總管分四種看：live 直播錄影／phone 手機場次（P 編號）／nv 只錄聲音暫存 5 天（冗餘另外一個畫面）."""
-        if kind not in ('live', 'phone', 'nv'): return rows
+        if kind not in ('live', 'phone', 'nv', 'old'): return rows
         base = getattr(self, 'PHONE_SID_BASE', 9000000); nv = self._nvt_live_sids(); D = self._nvt_load(); out = []
         gs = self._g_sids() if kind in ('live', 'nv') else set()                # TK_V1.0.92 G 級自動傳 YouTube，不用在檔案總管分類
         for r in rows or []:
             try: sid = int(r.get('sid') or 0)
             except Exception: continue
             if sid in gs: continue
-            if kind == 'phone' and sid >= base: out.append(r)
+            if kind == 'phone' and base <= sid < 9500000: out.append(r)
+            elif kind == 'old' and sid >= 9500000: out.append(r)                # V1.6.02 使用者 12/26：舊 YouTube 帳號（TPC20001）自己一類
             elif kind == 'nv' and sid in nv:
                 e = D.get(sid) or {}; r['nvl'] = round((e.get('t', 0) + self.NV_KEEP_DAYS * 86400 - time.time()) / 86400, 1); out.append(r)
             elif kind == 'live' and sid < base and sid not in nv: out.append(r)
@@ -961,14 +962,14 @@ class MainWindow:
 
     def _vb_kinds(self):
         """四種的數量／大小（選單上顯示用）."""
-        out = {'phone': {'n': 0, 'b': 0}, 'nv': {'n': 0, 'b': 0, 'days': self.NV_KEEP_DAYS}, 'orph': {'b': None}}
+        out = {'phone': {'n': 0, 'b': 0}, 'old': {'n': 0, 'b': 0}, 'nv': {'n': 0, 'b': 0, 'days': self.NV_KEEP_DAYS}, 'orph': {'b': None}}
         try:
             base = getattr(self, 'PHONE_SID_BASE', 9000000); vb = self._vb_index() or {}
             for sid, fl in vb.items():
                 if int(sid) >= base:
-                    out['phone']['n'] += 1
+                    k_ = 'old' if int(sid) >= 9500000 else 'phone'; out[k_]['n'] += 1
                     for f in fl or []:
-                        try: out['phone']['b'] += Path(f).stat().st_size
+                        try: out[k_]['b'] += Path(f).stat().st_size
                         except Exception: pass
             gs = self._g_sids(); nv = self._nvt_live_sids() - gs; out['nv']['n'] = sum(1 for x in nv if vb.get(x)); out['nv']['b'] = sum(v for k, v in (self._nvt_bytes() or {}).items() if int(k) not in gs)
             ob = self._orph_bytes()

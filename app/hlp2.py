@@ -193,7 +193,7 @@ class P:
                 if not loc: S['yt_why'] = ''
                 sid, u, fs = n; seen.add(sid)
                 try:
-                    cur[flag] = ('🤖 看跳舞' if loc else '▶ YouTube') + f' #{sid} @{u}'
+                    cur[flag] = ('🤖 看跳舞' if loc else '▶ YouTube') + f" {G(w)['_side_module']('oldrun').tag(sid)} @{u}"
                     ok = self._hlp_remote_ai(fs, sid, u) if loc else self._hlp_ai_yt(sid, u)
                     if ok:
                         w._jh_ai_apply(sid, rescore=True); S['ai_done'] = int(S.get('ai_done') or 0) + 1

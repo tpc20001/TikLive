@@ -377,6 +377,24 @@ def _multi(win, x):
     g['session_meta_path'](vd).write_text(json.dumps({'session_id': sid, 'username': x['u'], 'live_start': S0, 'phone_rec': True, 'orig': it['orig'], 'parts': P}, ensure_ascii=False), encoding='utf-8'); it['pstep'] = 1; save(win)
 
 
+def tag(sid):
+    """幫手頁、紀錄裡寫的場次號碼：Y0001（舊帳號）、P0001（手機）、#123."""
+    s = int(sid); return f'Y{s - SID0:04d}' if s >= SID0 else f'P{s - 9000000:04d}' if s >= 9000000 else f'#{s}'
+
+
+def seen(win, sid):
+    """第 5 步現在怎樣：(一句話, 幾 %). 正在看＝幾 %；還沒輪到＝前面還有幾場."""
+    H = win.__dict__.get('_hlp_s') or {}; now = time.time()
+    for k, t in (('jh_p', '3060 正在看動作'), ('ai_p', '3060 的 AI 正在看')):
+        p = H.get(k)
+        if p and p[0] == sid and now - p[2] < 90: return f"{t} {p[1]:.0f}%" + (f'（{p[3]}）' if p[3] else ''), p[1]
+    if tag(sid) in str(H.get('cur') or ''): return '3060 剛接到，準備開始', None
+    c = win.__dict__.get('_oldrun_q')
+    if not c or now - c[0] > 100: c = win.__dict__['_oldrun_q'] = (now, [int(x[0]) for x in win._jh_cands() or []])
+    if sid in c[1]: n = c[1].index(sid); return (f'排隊中，前面還有 {n} 場' if n else '下一個就輪到它'), None
+    return '等 3060', None
+
+
 def names(win):
     """H 級的名字（不在主播清單，程式重開要再放回去）."""
     H = load(win).get('hs') or {}; NM = win.__dict__.get('streamer_names')
@@ -438,9 +456,9 @@ def parts(win, x):
 
 
 def _s4(win, x):
-    p = x['parts'] = parts(win, x); x['msg'] = '、'.join(t + (' ✔' if p[k] else ' 等 3060') for k, t in (('motion', '看動作'), ('ai', 'AI 看跳舞'))); x['pct'] = None
+    p = x['parts'] = parts(win, x); m_, x['pct'] = ('', None) if p['motion'] and p['ai'] else seen(win, int(x['sid'])); x['msg'] = '、'.join(t for t in ('看動作 ✔' if p['motion'] else '', 'AI 看跳舞 ✔' if p['ai'] else '', m_) if t)
     nohlp = str(x['sid']) in (win._jh_S().get('nohlp') or set()) or x['u'] in win._noai()
-    if not (p['motion'] and (p['ai'] or nohlp)): return 45
+    if not (p['motion'] and (p['ai'] or nohlp)): return 10 if x['pct'] is not None else 30
     _free(win, x); return None                                                  # 看完了 → 3060 那份清掉
 
 
