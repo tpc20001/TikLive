@@ -212,6 +212,7 @@ def ingest(win, d):
                                 'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0))}
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
         peers = sorted({k[1] for k, v in S['rep'].items() if k[0] == frm and k[1] != app and now - v['t'] < DEAD})
+        here = sorted({k[1] for k, v in S['rep'].items() if now - v['t'] < DEAD and any(a['machine'] == frm for a in v['acts'])})      # V1.5.70 有功能在這台上的（含別台派來的：3060 的 ComfyRemote 派給 4080）
     _cat_note(win, frm, app, ver, acts)
     A = calc(win, 3.0 if _busy(win) else 0.0)
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
@@ -221,7 +222,7 @@ def ingest(win, d):
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) for a in acts}, 'boost': A['boost'], 'peers': peers}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -804,6 +805,11 @@ def peer(win, app):
     """同一台的另一套軟體（例如 SortCut）也接上中央了嗎：接上了就由中央分，不要再用舊的「一人一半」."""
     r = resp(win)
     return bool(r and app in (r.get('peers') or []))
+
+
+def ruled(win, app=''):
+    """幫手：現在是中央在管嗎（app＝而且那一套在這台的工作也歸中央管）→ 是就不可以再拿舊的握手、讓路規則去改份量（使用者 12/25：「控制權都是交給效能調度」）."""
+    r = resp(win); return bool(r and not central_on(win) and (not app or app in (r.get('here') or []) or app in (r.get('peers') or [])))
 
 
 def paused(win):

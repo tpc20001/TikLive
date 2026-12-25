@@ -2139,7 +2139,7 @@ class MainWindow:
         except Exception: cs_ = None; sp_ = False
         if cs_: cap, why = cs_                                                  # V1.5.56 調度開著＝聽中央的（舊的拉桿已經拿掉，不再拿它來比）；遊戲、太熱一樣會再往下降
         sc = (self.__dict__.get('_sb') or {}).get('sc')
-        if not sp_ and sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
+        if not cs_ and not sp_ and sc and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and self._sb_want():
             cap = max(10, int(cap / 2)); why = f'SortCut 也在跑，總上限分一半 → TikLive {cap}%'
         try: d = json.loads((Path(PACKAGE_ROOT) / '_DB_SSD' / 'helper_cap.json').read_text(encoding='utf-8'))
         except Exception: d = {}
@@ -2507,7 +2507,7 @@ class MainWindow:
                 if not hd: self.__dict__['_hlp_ai_on'] = time.time()            # V1.5.42 告訴唱歌的工人：現在在看跳舞；V1.5.68 被調度叫停的時候不算（不然唱歌也在等它，兩邊都不動）
                 if time.time() - tq > 5:                                        # 5 秒看一次要不要讓路
                     tq = time.time()
-                    try: cq = self._hlp_comfy_q() or 0
+                    try: cq = 0 if _side_module('sched').ruled(self, 'ComfyRemote') else self._hlp_comfy_q() or 0      # V1.5.70 中央在管：ComfyUI 要不要讓由中央決定
                     except Exception: cq = 0
                     hd = _side_module('sched').job_hold(self, x)                # V1.5.67 🚦 這個功能被叫停
                     pz = bool(hd or self._hlp_over() > 0 or cq > 0)

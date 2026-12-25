@@ -1117,7 +1117,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/labhold': s_ = d.get('sec'); _bg(win, sock, lambda: G['_side_module']('singlab').a_hold(win, s_)); return True   # V1.5.28 🎤 讓出顯示卡（要密碼）
     if name == 'helper/labrun': _bg(win, sock, lambda: G['_side_module']('singlab').a_run(win, d)); return True                       # V1.5.28 🎤 安裝／啟動工人（要密碼）
     if name == 'helper/capset':                                          # V1.4.13 TikLive 在幫手這台最多用到幾 %
-        J(win._hlp_cap_set(d.get('cap'))); return True
+        J({'ok': False, 'message': '上限改到「🚦 效能調度」調，這裡不能改了'}); return True   # V1.5.70
     if name == 'jh/aitest':                                              # V1.4.38 🧪 最近幾場 YouTube 給 3060 的 AI 試跑（要密碼）
         n_ = d.get('n') or 3; _bg(win, sock, lambda: win._jh_ai_test_dl(n_) if d.get('dl') else win._jh_ai_test(n_)); return True
     if name == 'helper/rcuset':                                          # V1.4.37 叫 3060 檢查／更新（要密碼）
@@ -1125,7 +1125,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'helper/veclist': _bg(win, sock, lambda: G['_side_module']('vecs').h_list(win)); return True       # V1.5.69 🔍（要密碼）
     if name == 'helper/vecq': q_ = str(d.get('q') or '')[:100]; tp_ = max(1, min(300, int(d.get('top') or 80))); _bg(win, sock, lambda: G['_side_module']('vecs').h_query(win, q_, tp_)); return True
     if name == 'helper/aitext': q_ = str(d.get('q') or ''); _bg(win, sock, lambda: win._hlp_aitext(q_)); return True                 # V1.4.81 🧠（要密碼）
-    if name == 'kit/cap': _bg(win, sock, lambda: win._kit_cap(d.get('pc'), d.get('cap'))); return True                     # V1.4.66 調 3060 上限（要密碼）
+    if name == 'kit/cap': J({'ok': False, 'message': '上限改到「🚦 效能調度」調，這裡不能改了'}); return True   # V1.5.70                     # V1.4.66 調 3060 上限（要密碼）
     if name == 'yt/songs': J(win._yt_songs_set(d)); return True                                       # V1.5.27 台灣不能用的歌單：新增／刪除／改（要密碼）
     if name == 'yt/blkset': J(win._yt_blk_set(d.get('vid'), str(d.get('st') or ''))); return True   # V1.5.10 版權工作流按鈕（要密碼）
     if name == 'yt/blkcheck': threading.Thread(target=win._yt_blk_check, kwargs={'force': True}, daemon=True).start(); J({'ok': True, 'message': '開始問 YouTube（幾十秒），等一下按重新整理'}); return True   # V1.5.05
