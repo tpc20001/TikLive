@@ -792,7 +792,7 @@ def h_do(win, d):
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
     if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
-    if op in ('scfind', 'scset', 'sclist', 'scopen', 'scres', 'scdel'): return G(win)['_side_module']('oldsc').h_do(win, d)      # V1.6.11 ✂
+    if op in ('scfind', 'scset', 'sclist', 'scopen', 'scres', 'scdel', 'scth'): return G(win)['_side_module']('oldsc').h_do(win, d)      # V1.6.11 ✂
     if op == 'linfo': return h_info(win)
     if op == 'lbuf': return h_buf(win, str(d.get('p') or '')[:240])
     if op == 'start':

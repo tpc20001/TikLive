@@ -949,6 +949,8 @@ def route(win, sock, method, rest, q, body):
     if name == 'host' and method == 'GET':                               # TK_V1.0.42 主播總覽（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_info(u_)); return True
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
+    if name == 'oldyt/th' and method == 'GET':                                 # V1.6.17 🖼 D15 的小圖（只讀）
+        v_ = str(q.get('v', '') or ''); _img_bg(win, sock, lambda: G['_side_module']('oldth').get(win, v_) if re.fullmatch(r'[\w~-]{11}', v_) else None, 86400 * 7); return True
     if name in ('oldyt/info', 'oldyt/rows', 'oldyt/pick', 'oldyt/life', 'oldyt/del') and method == 'GET':        # V1.5.77 📦 舊 YouTube 帳號整理（只讀）
         oy_ = G['_side_module']('oldyt'); u_, g_ = str(q.get('u', '') or ''), str(q.get('g', '') or ''); _bg(win, sock, (lambda: oy_.info(win)) if name == 'oldyt/info' else (lambda: G['_side_module']('oldlife').table(win, int(re.sub(r'\D', '', str(q.get('p', '')))[:4] or 0))) if name == 'oldyt/life' else (lambda: G['_side_module']('olddel').table(win, str(q.get('k', '') or ''), int(re.sub(r'\D', '', str(q.get('p', '')))[:4] or 0))) if name == 'oldyt/del' else (lambda: oy_.pick(win, str(q.get('k', '') or ''))) if name == 'oldyt/pick' else (lambda: oy_.some(win, u_, g_, str(q.get('k', '') or ''), 1 if str(q.get('all', '')) == '1' else 0))); return True
     if name == 'keeplist' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('keeplist').scan(win)); return True   # V1.5.64 🧾 還留在硬碟的原檔：每一場為什麼還沒刪（只讀）

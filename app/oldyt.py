@@ -521,7 +521,24 @@ def pick(win, k):
     for u in win._roster_ids():
         f = F.get(str(u).casefold()) or (0, 0, 0); n = HM._name(win, u)
         L.append({'u': u, 'name': n, 'g': str((GR.get(u) or {}).get('g') or ''), 's': 9 if u == z['u'] else round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '封存' if u in PZ else C.get(u, ''), 'live': int(ES.get(u) == 'LIVE')})
-    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in R[::st][:6]], 'L': L, 'sim': like(win, k) if not z['st'] else []}
+    RO = {x['u'] for x in L}
+    for u, (n, np, nv) in hlist(win).items():                                   # V1.6.17 使用者 12/26 20:59：「我按新增之後，他還有其他筆也要並進來，可是找不到，沒有看到 H 級」
+        f = F.get(u.casefold()) or (0, 0, 0)
+        if u not in RO: L.append({'u': u, 'name': n, 'g': 'H', 's': round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '', 'live': 0, 'nt': f'你新增的 · 已經有 {np} 堆 {nv} 部' if np else '你新增的'})
+    see = lambda A: A[::max(1, len(A) // 6)][:6]; VS = see([r for r in R if r.get('src') == 'sc' or r['p'] != 'private']); VS += see([r for r in R if r not in VS])[:6 - len(VS)]      # 小圖：看得到圖的先挑
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in VS], 'L': L, 'sim': like(win, k) if not z['st'] else []}
+
+
+def hlist(win):
+    """「新增」過的主播（H 級，不在監控的名單）→ {帳號: [名字, 併了幾堆, 幾部]}."""
+    H = {}
+    for z in plan(win)['P']:
+        if z['st'] == 'new' and z['to'].startswith('h_') and z['tn']: x = H.setdefault(z['to'], [z['tn'], 0, 0]); x[1] += 1; x[2] += z['all']
+    try: D = dict(G(win)['_side_module']('oldrun').load(win).get('hs') or {})
+    except Exception: D = {}
+    for u, n in D.items():
+        if u not in H and n and hid(win, n) == u: H[u] = [str(n), 0, 0]
+    return H
 
 
 def like(win, k):
@@ -543,6 +560,11 @@ def who_set(win, d):
     """把一堆標成：join＝並入某一位、new＝新增、out＝排除、''＝還沒決定. 只記下來，隨時可以改；不動 YouTube 上的影片、不動主播清單."""
     HM = G(win)['_side_module']('hostmerge'); k = str(d.get('k') or '')[:200]; to = str(d.get('to') or ''); s = S(win); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
     if not z or to not in ('join', 'new', 'life', 'out', ''): return {'ok': False, 'message': '清單裡沒有這一堆，重新整理一次'}
+    hn = ''
+    if to == 'join' and str(d.get('u') or '').startswith('h_'):                 # V1.6.17 並入你新增過的那一位（H 級）＝用同一個名字新增
+        hn = (hlist(win).get(str(d['u'])) or [''])[0]
+        if not hn: return {'ok': False, 'message': 'H 級沒有這位了，重新整理一次'}
+        to = 'new'; d = dict(d, name=hn)
     x = {'to': to, 't': round(time.time())}
     if to == 'join':
         u = str(d.get('u') or ''); x['u'] = HM._who(win, u) or (u if u and u == z['u'] else '')
@@ -557,7 +579,7 @@ def who_set(win, d):
             if to: W[k_] = dict(x)
             else: W.pop(k_, None)
         _js(win, WHO, W); s.pop('plan', None)
-    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"新增「{x.get('name')}」", 'life': f"歸到生活「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
+    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"並入 H 級的「{hn}」" if hn else f"新增「{x.get('name')}」", 'life': f"歸到生活「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
 
 
 def who_all(win):

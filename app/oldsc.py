@@ -327,6 +327,7 @@ def h_do(win, d):
     if not is_sc(v) or not x: return {'ok': False, 'message': '3060 上沒有這一部了'}
     if op == 'scopen':
         f = h_path(win, jid(v)); return {'ok': True, 'id': jid(v), 'size': x['z']} if f else {'ok': False, 'message': '3060 上沒有這一部了'}
+    if op == 'scth': f = h_path(win, jid(v)); return M(win, 'oldth').frame(win, f, float(x.get('d') or 0)) if f else {'ok': False, 'message': '3060 上沒有這一部了'}      # V1.6.17 🖼 小圖
     if op == 'scres':
         try: R = json.loads((Path(_idx(win)['root']) / 'Data' / 'dance' / f"{x['k']}.json").read_text(encoding='utf-8'))
         except Exception: return {'ok': False, 'message': 'SortCut 的結果讀不到'}
