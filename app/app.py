@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.10"
+APP_VERSION = "1.6.11"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -9935,7 +9935,7 @@ class MainWindow(QMainWindow):
     @classmethod
     def _sid_label(cls, sid):
         sid = int(sid or 0)
-        return f'Y{sid - 9500000:04d}' if sid >= 9500000 else f'P{sid - cls.PHONE_SID_BASE:04d}' if sid >= cls.PHONE_SID_BASE else f'#{sid:05d}'      # V1.5.87 Y＝舊 YouTube 帳號收進來的
+        return f'S{sid - 9700000:05d}' if sid >= 9700000 else f'Y{sid - 9500000:05d}' if sid >= 9500000 else f'P{sid - cls.PHONE_SID_BASE:04d}' if sid >= cls.PHONE_SID_BASE else f'#{sid:05d}'      # V1.5.87 Y＝舊 YouTube 帳號收進來的
 
     def _phr_users(self): return _lz('mw_phr', '_phr_users')(self)
 
@@ -17047,6 +17047,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
         if m_: ids.append(self.PHONE_SID_BASE + int(m_.group(1)))
         m_ = re.fullmatch(r'[Yy](\d{1,5})', q)
         if m_: ids.append(9500000 + int(m_.group(1)))
+        m_ = re.fullmatch(r'[Ss](\d{1,5})', q)
+        if m_: ids.append(9700000 + int(m_.group(1)))
         try: act = set(self._web_active_sids())
         except Exception: act = set()
         live = set()

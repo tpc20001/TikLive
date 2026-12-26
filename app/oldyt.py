@@ -174,8 +174,10 @@ def _dates(win, L):
 def rows(win):
     s = S(win)
     if s.get('rows') is None: s['rows'] = _jl(win, LIST, {}).get('rows') or []
-    if s.get('dtd') is not s['rows']: s['dtd'] = _dates(win, s['rows'])
-    return s['rows']
+    C = G(win)['_side_module']('oldsc').load(win)['rows']; z = s.get('all')         # V1.6.11 ✂ SortCut 那批放前面（同一個檔兩邊都有的：留 3060 本機那份）
+    if not z or z[0] is not s['rows'] or z[1] is not C: s['all'] = z = (s['rows'], C, C + s['rows'] if C else s['rows']); s['dtd'] = None
+    if s.get('dtd') is not z[2]: s['dtd'] = _dates(win, z[2])
+    return z[2]
 
 
 def date_set(win, v, t):
@@ -285,7 +287,10 @@ def match(win, L):
 def rematch(win):
     L = [dict(x) for x in rows(win)]
     if not L: raise RuntimeError('還沒有清單')
-    match(win, L); d = _jl(win, LIST, {}); d['rows'] = L; _js(win, LIST, d); S(win)['rows'] = L; S(win).pop('sum', None); S(win).pop('plan', None); return '✔ 重新對過了'
+    match(win, L); C = [r for r in L if r.get('src') == 'sc']; L = [r for r in L if r.get('src') != 'sc']; SC = G(win)['_side_module']('oldsc')
+    if C: SC.put(win, dict(SC.load(win), rows=C))
+    if L: d = _jl(win, LIST, {}); d['rows'] = L; _js(win, LIST, d); S(win)['rows'] = L
+    [S(win).pop(k, None) for k in ('all', 'sum', 'plan')]; return '✔ 重新對過了'
 
 
 # ---------- 先試 3 部 ----------
@@ -380,10 +385,11 @@ def _dup(win, L):
     """同一個檔傳了兩次（檔名、長度、大小都一樣）→ {多的那部的編號}. 清單沒變就不重算."""
     s = S(win)
     if s.get('dupv') and s['dupv'][0] is L: return s['dupv'][1]
-    seen = set(); D = set()
+    seen = set(); D = set(); st = lambda r: norm(re.sub(r'(\.(mp4|mov|m4v|mkv|webm|avi|ts))+$', '', (r['f'] or r['t']).strip(), flags=re.I)); SC = {(st(r), r['d'] + i) for r in L if r.get('src') == 'sc' for i in (-2, -1, 0, 1, 2)}
     for r in L:
+        if SC and r.get('src') != 'sc' and r['d'] and (st(r), r['d']) in SC: D.add(r['v']); continue      # V1.6.11 SortCut 那批裡有同一個檔（名字一樣、長度差 2 秒內）→ 做本機那份
         if not r['z'] or r['s'] not in ('processed', 'uploaded') or not r['d']: continue
-        k = (norm(r['f'] or r['t']), r['d'], r['z'])
+        k = (norm(r['f'] or r['t']), r['z'])
         if not k[0]: continue
         if k in seen: D.add(r['v'])
         else: seen.add(k)
@@ -450,7 +456,10 @@ def _plan(win):
         z['all'] += 1
         if r['w']: z['a'] = min(z['a'] or r['w'], r['w']); z['z'] = max(z['z'], r['w'])
         if r['s'] not in ('processed', 'uploaded') or not r['d']: no['bad'] += 1; continue
-        if z['st'] == 'life': z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; LF.append(dict(r, cat=z['tn'])); continue      # V1.6.05 🏠 生活：只下載，不比重複、不算場次
+        if z['st'] == 'life': z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']
+        if z['st'] == 'life':
+            if r.get('src') != 'sc': LF.append(dict(r, cat=z['tn']))            # 本機的本來就在 3060，不用下載
+            continue      # V1.6.05 🏠 生活：只下載，不比重複、不算場次
         if r['v'] in DP: no['twice'] += 1; continue
         u = z['to'] or ('' if sp else r['u'])
         d0_ = datetime.fromtimestamp(r['w']).replace(hour=0, minute=0, second=0).timestamp() if r.get('dd') and u else 0
@@ -474,7 +483,7 @@ def queue(win):
     for z in P:
         if z['st'] in ('join', 'new'): R.setdefault(z['to'], []).append(z['k']); NN[z['to']] = z['tn'] or z['name']
     for t, ks in R.items(): out += [dict(r, to=t, tn=NN[t]) for r in sorted((r for k in ks for r in Q.get(k, ())), key=lambda r: (-(r['w'] or 0), r['v']))]
-    out.sort(key=lambda r: not G(win)['_side_module']('oldrun').is_all(r)); return out                            # V1.6.01 使用者 12/26：「_ALL 的先做」（檔名就是完整的一場）；其他照原本的順序
+    out.sort(key=lambda r: (r.get('src') != 'sc', not G(win)['_side_module']('oldrun').is_all(r))); return out                            # V1.6.01 使用者 12/26：「_ALL 的先做」（檔名就是完整的一場）；其他照原本的順序
 
 
 def order(win, op, k):
@@ -579,7 +588,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'sc': G(win)['_side_module']('oldsc').info(win), 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):
@@ -601,6 +610,7 @@ def do(win, op, d=None):
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
+    if op in ('scfind', 'scset', 'scget'): return G(win)['_side_module']('oldsc').do(win, op, d or {})
     if op == 'date': return date_set(win, str((d or {}).get('v') or ''), (d or {}).get('t'))
     if op in ('delgo', 'delstop', 'delretry'): return G(win)['_side_module']('olddel').do(win, op, d or {})
     if op.startswith('life'): return G(win)['_side_module']('oldlife').do(win, op, d or {})

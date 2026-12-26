@@ -421,7 +421,7 @@ class MainWindow:
             desc = clean(f"TikLive Monitor 手機錄特效（手機畫面，含禮物動畫）\n主播：{nm} (@{u})\n開播：{dt}\n場次：#{sid:05d}\n檔案：{it['name']}")[:4900]
             return {'snippet': {'title': title, 'description': desc, 'categoryId': '22'}, 'status': {'privacyStatus': self._yt_priv_want(), 'selfDeclaredMadeForKids': False, 'embeddable': True}}
         title = clean(f"{nm} @{u} {dt} #{sid:05d}" + (f" ({it['k']}/{it['n']})" if int(it.get('n') or 1) > 1 else ''))[:100]
-        desc = clean(f"TikLive Monitor 錄影備份\n主播：{nm} (@{u})\n開播：{dt}\n場次：#{sid:05d}\n檔案：{it['name']}" + ("\n來源：舊 YouTube 帳號整理" if sid >= 9500000 else ''))[:4900]
+        desc = clean(f"TikLive Monitor 錄影備份\n主播：{nm} (@{u})\n開播：{dt}\n場次：#{sid:05d}\n檔案：{it['name']}" + ("\n來源：SortCut 整理的舊錄影" if sid >= 9700000 else "\n來源：舊 YouTube 帳號整理" if sid >= 9500000 else ''))[:4900]
         return {'snippet': {'title': title, 'description': desc, 'categoryId': '22'}, 'status': {'privacyStatus': self._yt_priv_want(), 'selfDeclaredMadeForKids': False, 'embeddable': True}}
 
     def _yt_hdd_gate(self, path):

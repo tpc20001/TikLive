@@ -8,7 +8,7 @@ import json, sys, threading, time
 
 FN = 'yt_old_del.json'
 GAP, DAY = 90, 40
-KIND = {'done': '收進來、傳好新的', 'dup': 'TikLive 本來就有', 'out': '排除的主播'}
+KIND = {'done': '收進來、傳好新的', 'sc': 'SortCut 那批，傳好新的（刪 3060 上的原檔）', 'dup': 'TikLive 本來就有', 'out': '排除的主播'}
 _LK = threading.RLock()
 
 
@@ -31,17 +31,18 @@ def save(win):
 def cand(win, kind, fresh=False):
     """{編號: 那一筆}：現在可以刪的（已經排了、刪了、上次檢查不過的不算）."""
     o = O(win); d = load(win); R = {r['v']: r for r in o.rows(win)}; P = {}
-    if kind == 'done': P = {x['v']: x['sid'] for x in M(win, 'oldrun').ready_del(win)['ok']}
+    if kind in ('done', 'sc'): P = {x['v']: x['sid'] for x in M(win, 'oldrun').ready_del(win)['ok']}
     elif kind == 'dup':
         if fresh: win.__dict__.pop('_oldrun_dp', None)
         ok = set(M(win, 'oldrun').dups(win)['ok']); P = {v: sid for v, sid, *_ in o.S(win).get('hv') or [] if v in ok}
     elif kind == 'out':
         o.plan(win); K = {z['k'] for z in o.plan(win)['P'] if z['st'] == 'out'}; SP = o._sp(win); P = {v: 0 for v, r in R.items() if o._k(r, SP) in K}
-    if kind != 'out' and P:                                                     # 同一個檔傳了兩次的：多的那部一起
-        T = {(o.norm(r['f'] or r['t']), r['d'], r['z']): P[r['v']] for r in (R[v] for v in P if v in R) if r['z']}; DP = o._dup(win, o.rows(win))
+    if kind != 'out' and P and kind != 'sc':                                                     # 同一個檔傳了兩次的：多的那部一起
+        T = {(o.norm(r['f'] or r['t']), r['z']): P[r['v']] for r in (R[v] for v in P if v in R) if r['z']}; DP = o._dup(win, o.rows(win))
         for v in DP:
-            r = R.get(v); s = T.get((o.norm(r['f'] or r['t']), r['d'], r['z'])) if r else None
+            r = R.get(v); s = T.get((o.norm(r['f'] or r['t']), r['z'])) if r else None
             if s is not None: P[v] = s
+    P = {v: s for v, s in P.items() if v in R and (R[v].get('src') == 'sc') == (kind == 'sc')}      # V1.6.11 3060 本機的檔和 YouTube 上的分開：絕對不會拿本機的編號去叫 YouTube 刪
     Q = {x['v'] for x in d['q']}; return {v: dict(R[v], sid=s) for v, s in P.items() if v in R and v not in Q and v not in d['gone'] and v not in d['no']}
 
 
@@ -104,6 +105,10 @@ def _mine(win, vs):
     return {x['id']: O(win)._dur((x.get('contentDetails') or {}).get('duration')) for x in json.loads(b.decode('utf-8')).get('items') or [] if (x.get('status') or {}).get('uploadStatus') == 'processed'}
 
 
+def _segs(win, x):
+    y = next((y for y in M(win, 'oldrun').load(win)['items'] if int(y.get('sid') or 0) == int(x['sid'])), None); return M(win, 'oldrun').vids(y) if y else [x['v']]
+
+
 def check(win, x):
     """刪之前最後一次比：新的加起來至少要跟舊的一樣長（差 2% 或 1 分鐘以內）. 回不能刪的原因，''＝可以."""
     if x['k'] == 'out': return ''
@@ -114,11 +119,12 @@ def check(win, x):
     R = {r['v']: r for r in O(win).rows(win)}; r = R.get(x['v']) or {}; seg = {x['v']} if x['k'] == 'dup' else set()
     if x['k'] == 'done': y = next((y for y in M(win, 'oldrun').load(win)['items'] if int(y.get('sid') or 0) == int(x['sid'])), None); seg = set(M(win, 'oldrun').vids(y)) if y else {x['v']}
     if x['k'] == 'dup': seg |= {v for v, sid, *_ in O(win).S(win).get('hv') or [] if int(sid) == int(x['sid'])}
-    A = [v for v in seg if v not in load(win)['gone']][:50] or [x['v']]; j = O(win).api(win, 'GET', 'videos', {'part': 'contentDetails', 'id': ','.join(A)}); old = sum(O(win)._dur((z.get('contentDetails') or {}).get('duration')) for z in j.get('items') or [])
+    if x['k'] == 'sc': s = sum(new.values()); old = sum(R[v]['d'] for v in _segs(win, x) if v in R); return '' if old and s + max(60, old * .02) >= old else f'新的比較短（{s / 3600:.2f}／{old / 3600:.2f} 小時），留著'
+    seg = {v for v in seg if not M(win, 'oldsc').is_sc(v)}; A = [v for v in seg if v not in load(win)['gone']][:50] or [x['v']]; j = O(win).api(win, 'GET', 'videos', {'part': 'contentDetails', 'id': ','.join(A)}); old = sum(O(win)._dur((z.get('contentDetails') or {}).get('duration')) for z in j.get('items') or [])
     s = sum(new.values()); return '' if s + max(60, old * .02) >= old else f'新的比較短（{s / 3600:.2f}／{old / 3600:.2f} 小時），留著'
 
 
-def today(win): return sum(1 for x in load(win)['gone'].values() if time.time() - float(x.get('t') or 0) < 86400) + M(win, 'oldlife')._day(win, 'dt')
+def today(win): return sum(1 for x in load(win)['gone'].values() if x.get('k') != 'sc' and time.time() - float(x.get('t') or 0) < 86400) + M(win, 'oldlife')._day(win, 'dt')
 
 
 def _one(win):
@@ -128,19 +134,24 @@ def _one(win):
             if x in d['q']: d['q'].remove(x)
             if why: d['no'][v] = {'f': x.get('f'), 'why': why}
             save(win)
-    if today(win) >= DAY: d['why'] = f'今天刪了 {DAY} 部，明天接著（不搶上傳的額度）'; d['nt'] = time.time() + 1800; save(win); return
+    if x['k'] != 'sc' and today(win) >= DAY: d['why'] = f'今天刪了 {DAY} 部，明天接著（不搶上傳的額度）'; d['nt'] = time.time() + 1800; save(win); return
     try:
-        if o._jl(win, o.TOK, {}).get('channel_id') != o._jl(win, o.LIST, {}).get('ch'): d['q'] = []; d['why'] = '連結的帳號跟清單不一樣，都沒刪'; save(win); return
-        d['q'].remove(x); still = v in cand(win, x['k']) or (x['k'] == 'done' and any(int(z['sid']) == int(x['sid']) for z in M(win, 'oldrun').ready_del(win)['ok'])); d['q'].insert(0, x)      # 分類、上傳的狀況有沒有變
+        if x['k'] != 'sc' and o._jl(win, o.TOK, {}).get('channel_id') != o._jl(win, o.LIST, {}).get('ch'): d['q'] = []; d['why'] = '連結的帳號跟清單不一樣，都沒刪'; save(win); return
+        d['q'].remove(x); still = v in cand(win, x['k']) or (x['k'] == 'done' and not M(win, 'oldsc').is_sc(v) and any(int(z['sid']) == int(x['sid']) for z in M(win, 'oldrun').ready_del(win)['ok'])); d['q'].insert(0, x)      # 分類、上傳的狀況有沒有變
         if not still: return out('狀況變了（分類改過，或新的那部不見、被擋）')
         w = check(win, x)
         if w: return out(w)
         if x not in d['q']: return                                              # 剛剛按了停
-        if o._state(win, v): o.api(win, 'DELETE', 'videos', {'id': v})
+        if x['k'] == 'sc':                                                      # 3060 上的原檔（使用者按過；新的 YouTube 剛確認過一樣長）
+            r = win._hlp_http('helper/oldget', data={'op': 'scdel', 'vid': v, 'size': int(next(z['z'] for z in o.rows(win) if z['v'] == v))}, timeout=30)
+            if not r.get('ok'): return out(str(r.get('message') or '3060 沒刪成'))
+        elif M(win, 'oldsc').is_sc(v): return out('編號不對')
+        elif o._state(win, v): o.api(win, 'DELETE', 'videos', {'id': v})
     except Exception as ex:
         m = str(ex)[:120] if isinstance(ex, RuntimeError) else '網路不穩'; d['why'] = m + '（等一下再試）'; d['nt'] = time.time() + (6 * 3600 if '額度' in m else 600); save(win); return
-    d['gone'][v] = {'t': round(time.time()), 'd': x['d'], 'sid': x['sid'], 'k': x['k']}; d['why'] = ''; d['nt'] = time.time() + GAP; out()
-    s = o.S(win); L = [r for r in o.rows(win) if r['v'] != v]; z = o._jl(win, o.LIST, {}); z['rows'] = L; mt = o._p(win, o.LIST).stat().st_mtime; o._js(win, o.LIST, z)
+    d['gone'][v] = {'t': round(time.time()), 'd': x['d'], 'sid': x['sid'], 'k': x['k']}; d['why'] = ''; d['nt'] = time.time() + (10 if x['k'] == 'sc' else GAP); out()
+    if x['k'] == 'sc': SC = M(win, 'oldsc'); c = SC.load(win); SC.put(win, dict(c, rows=[r for r in c['rows'] if r['v'] != v])); return
+    s = o.S(win); L = [r for r in o.rows(win) if r['v'] != v and r.get('src') != 'sc']; z = o._jl(win, o.LIST, {}); z['rows'] = L; mt = o._p(win, o.LIST).stat().st_mtime; o._js(win, o.LIST, z)
     try: import os; os.utime(o._p(win, o.LIST), (mt, mt))                       # 「上次讀清單」的時間不要變
     except OSError: pass
-    s['rows'] = L; [s.pop(k, None) for k in ('sum', 'plan')]
+    s['rows'] = L; [s.pop(k, None) for k in ('all', 'sum', 'plan')]

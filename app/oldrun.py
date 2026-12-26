@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 RUN = 'yt_old_run.json'
+SIDS = 9700000                                                                  # V1.6.11 ✂ SortCut 那批（畫面寫 S00001）
 SID0 = 9500000                                                                  # 舊帳號的場次編號從這裡開始（畫面寫 Y0001；手機錄屏是 9000000 起、寫 P0001）
 STEP = ['改成不公開', '3060 從 YouTube 下載', '傳到 1060', '建場次、收進影片庫、截 60 張', '3060 看動作、AI 看跳舞', '排進 YouTube 上傳']
 _LK = threading.Lock()
@@ -99,6 +100,9 @@ def fill(win):
         if not z.get('dir'): return '3060 的暫存硬碟不見了（拔掉了？），插回來會自己接著做' if z.get('ok') else '3060 要更新到 V1.6.07 以上'
         if float(z.get('free') or 0) < KEEP3 + 30e9: return f"3060 的暫存硬碟快滿了（剩 {float(z['free']) / 1e9:.0f} GB），等做掉再抓"
         r, why = pick(win, first=True)
+        if r and all(z.get('src') == 'sc' for z in r) and sum(1 for x in runs(win) if x.get('sc') and int(x['k']) <= 2) >= 3:      # 本機的不用先抓：手上留三場就好，位子給要下載的
+            r = pick_yt(win)
+            if not r: return ''.join(['SortCut 的先排了三場，做完再排'])
         if not r: return why
         _add(win, r); return ''
     n = sum(1 for x in runs(win) if int(x['k']) == 4)
@@ -137,6 +141,12 @@ def is_all(r):
 
 
 def vids(x): return [p['v'] for p in x.get('src') or x['ps']]                      # 這一場用到舊帳號上的哪幾部（合成一支以後也查得到）
+
+
+def pick_yt(win):
+    """照順序的下一場，只要舊 YouTube 的."""
+    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = set(win._roster_ids())
+    return next((g for g in groups([r for r in Q if r['to'] in RO or r['to'].startswith('h_')]) if not any(r['v'] in done for r in g)), None)
 
 
 def groups(L):
@@ -184,6 +194,8 @@ def pick(win, vid='', first=False):
         g = next((g for g in groups([x for x in Q if x['to'] == r['to']]) if any(x['v'] == vid for x in g)), None)
         return (g, '') if g else (None, '這一部跟同一位的另一部時間重疊，先換一部')
     A = [g for g in groups([r for r in Q if isn(r['to'])]) if not any(r['v'] in done for r in g) and all(r['s'] == 'processed' for r in g)]
+    if first and A:                                                             # V1.6.11 SortCut 三場、舊 YouTube 一場
+        w = G(win)['_side_module']('oldsc').want(win); return next((g for g in A if all(r.get('src') == 'sc' for r in g) == w), A[0]), ''
     if first: return (A[0], '') if A else (None, '核對過的主播都做完了（檔名看不出時間的先沒做）')
     n = lambda g: sum(r['d'] for r in g); B = [g for g in A if n(g) >= 600] or A
     return (min(B, key=n), '') if B else (None, '核對過的主播裡沒有可以跑的（都做過了，或檔名沒有時間）')
@@ -200,7 +212,7 @@ def start(win, vid=''):
 
 def _add(win, g):
     d = load(win); vs = {r['v'] for r in g}; r = g[0]; d['items'] = [x for x in d['items'] if not vs & set(vids(x))]
-    d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to']) or r.get('tn') or r['to'], 'w': r['w'], 'd': sum(x['d'] for x in g), 'f': (r['f'] or r['t'])[:120], 'ps': [{k: x[k] for k in ('v', 'w', 'd', 'z')} for x in g],
+    d['items'].append({'v': r['v'], 'u': r['to'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(r['to']) or r.get('tn') or r['to'], 'w': r['w'], 'd': sum(x['d'] for x in g), 'f': (r['f'] or r['t'])[:120], 'ps': [dict({k: x[k] for k in ('v', 'w', 'd', 'z')}, **({'sc': 1, 'un': 1} if x.get('src') == 'sc' else {})) for x in g], **({'sc': 1} if all(x.get('src') == 'sc' for x in g) else {}),
                        'st': 'run', 'k': 0, 'msg': '開始', 't': round(time.time()), 'tk': {}})
     save(win)
 
@@ -234,7 +246,7 @@ def kick(win):
     except Exception: pass
     try: G(win)['_side_module']('oldlife').kick(win); lens_kick(win)             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
     except Exception: pass
-    try: G(win)['_side_module']('olddel').kick(win); weekly(win)                 # V1.6.08
+    try: G(win)['_side_module']('olddel').kick(win); G(win)['_side_module']('oldsc').tick(win); weekly(win)                 # V1.6.08
     except Exception: pass
     _kick(win)
 
@@ -293,7 +305,7 @@ def _work(win):
             if d.get('auto') and now > float(d.get('nt') or 0):
                 w = fill(win); d['nt'] = now + 60 if w else 0
                 if w != d.get('why'): d['why'] = w; save(win)
-            L = [x for x in runs(win) if now >= float(x.get('nt') or 0)]; x = next((x for x in L if int(x['k']) > 3), None) or next(iter(L), None)      # 等著看的先問一下（很快），再做抓檔那一部
+            L = [x for x in runs(win) if now >= float(x.get('nt') or 0)]; x = next((x for x in L if int(x['k']) > 3), None) or next(iter(sorted(L, key=lambda x: 0 if x.get('sc') and G(win)['_side_module']('oldsc').turn(win) else 1)), None)      # 等著看的先問一下（很快），再做抓檔那一部
             if x is None:
                 if not runs(win) and not d.get('auto'): return
                 time.sleep(3); continue
@@ -356,6 +368,10 @@ def _s1(win, x):
     if w: x['msg'] = w + '，放行以後自己接著做'; return 20
     for i, p in enumerate(x['ps']):
         while not p.get('size'):
+            if p.get('sc'):                                                     # V1.6.11 本來就在 3060：不用下載，也不複製
+                r = win._hlp_http('helper/oldget', data={'op': 'scopen', 'vid': p['v']}, timeout=30)
+                if not r.get('ok'): raise Fatal(r.get('message') or '3060 上沒有這一部了') if '沒有這一部' in str(r.get('message')) else RuntimeError(r.get('message') or '3060 沒有回應')
+                p['jid'] = r['id']; p['size'] = int(r['size']); save(win); break
             if not p.get('jid'):
                 r = win._hlp_http('helper/oldget', data={'op': 'start', 'vid': p['v'], 'label': f"📦 @{x['u']}"[:80], 'who': x['nm']}, timeout=30)
                 if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '3060 沒有開始（幫手要更新到 V1.5.87 以上）')
@@ -396,7 +412,7 @@ def _join(win, x):
             if s == 'done': break
             if s in ('err', 'gone'): raise ValueError(str(r.get('msg') or '3060 重開過'))
             x['msg'] = f'{n} 段接成一支 ' + str(r.get('step') or '')[:60]; x['pct'] = r.get('pct')
-        S0 = x['ps']; x['src'] = S0; x['ps'] = [{'v': S0[0]['v'], 'w': S0[0]['w'], 'd': sum(float(p['d']) for p in S0), 'z': int(r['size']), 'jid': x.pop('jj'), 'size': int(r['size']), 'un': 1}]; save(win)
+        S0 = x['ps']; x['src'] = S0; x['ps'] = [{'v': S0[0]['v'], 'w': S0[0]['w'], 'd': sum(float(p['d']) for p in S0), 'z': int(r['size']), 'jid': x.pop('jj'), 'size': int(r['size']), 'un': 1, **({'sc': 1} if x.get('sc') else {})}]; save(win)
         for p in S0:
             try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
             except Exception: pass
@@ -484,7 +500,7 @@ def _multi(win, x):
 
 def tag(sid):
     """幫手頁、紀錄裡寫的場次號碼：Y0001（舊帳號）、P0001（手機）、#123."""
-    s = int(sid); return f'Y{s - SID0:04d}' if s >= SID0 else f'P{s - 9000000:04d}' if s >= 9000000 else f'#{s}'
+    s = int(sid); return f'S{s - SIDS:05d}' if s >= SIDS else f'Y{s - SID0:05d}' if s >= SID0 else f'P{s - 9000000:04d}' if s >= 9000000 else f'#{s}'
 
 
 def seen(win, sid):
@@ -519,11 +535,11 @@ def _mk_h(win, x):
 
 
 def _new_sid(win, x):
-    _mk_h(win, x)
+    _mk_h(win, x); b0 = SIDS if x.get('sc') else SID0
     DB = G(win)['DB_PATH']; con = sqlite3.connect(DB, timeout=60); iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat(timespec='seconds')
     try:
         con.execute('PRAGMA busy_timeout=60000'); con.execute('BEGIN IMMEDIATE')
-        sid = int(con.execute('SELECT COALESCE(MAX(id),?) FROM sessions WHERE id>=?', (SID0, SID0)).fetchone()[0]) + 1
+        sid = int(con.execute('SELECT COALESCE(MAX(id),?) FROM sessions WHERE id>=? AND id<?', (b0, b0, b0 + 200000)).fetchone()[0]) + 1
         con.execute('INSERT INTO sessions(id,username,streamer_name,room_id,started_at,ended_at,live_start_epoch,time_source,status) VALUES(?,?,?,?,?,?,?,?,?)', (sid, x['u'], x['nm'], 'old_yt', iso(x['w']), iso(x['w'] + x['dur']), float(x['w']), 'OLD_YT', 'ENDED'))
         con.commit(); return sid
     except Exception:
@@ -547,7 +563,7 @@ def _s3(win, x):
     if not x.get('sid'):
         for i, p in enumerate(x['ps']):
             f = _tmp(win, p); d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), f)[3] or 0)
-            if d < 5 or abs(d - p['d']) > max(60, p['d'] * .03): f.unlink(missing_ok=True); no_ = _no(x, i); _undo(x); raise RuntimeError(f"{no_}長度不對（拿到 {d / 60:.0f} 分鐘，YouTube 是 {p['d'] / 60:.0f} 分鐘），重新下載")
+            if d < 5 or abs(d - p['d']) > max(60, p['d'] * .03): f.unlink(missing_ok=True); no_ = _no(x, i); _undo(x); raise RuntimeError(f"{no_}長度不對（拿到 {d / 60:.0f} 分鐘，原本是 {p['d'] / 60:.0f} 分鐘），重新下載")
             p['dur'] = d
         x['dur'] = max(p['w'] + p['dur'] for p in x['ps']) - x['w']; x['sid'] = _new_sid(win, x)
         x['it'] = {'id': 'old_' + x['v'], 'psid': x['sid'], 'u': x['u'], 'start': float(x['w']), 'dur': x['dur'], 'path': str(_tmp(win, x['ps'][0])), 'orig': x['f'], 'yt': False, 'pstep': 0}; save(win); _face(win, x)
@@ -560,6 +576,11 @@ def _s3(win, x):
     finally: tm.set()
     if int(it.get('pstep') or 0) < 5: raise RuntimeError(it.get('msg') or '還沒整理好')
     x['shot'] = it.get('perr') or ''
+    if x.get('sc') and not x.get('aip'):                                        # V1.6.11 SortCut 看好的跳舞直接用；拿不到就這邊自己看
+        x['msg'] = '放進 SortCut 看好的 AI'
+        try: ok_ = G(win)['_side_module']('oldsc').ai(win, x)
+        except Exception as ex: ok_ = False; x['aie'] = str(ex)[:80]
+        if not ok_: win._wd_log(f"✂ {tag(x['sid'])} SortCut 的 AI 結果用不上，這邊自己看")
     for k in ('_vb_idx',): win.__dict__.get(k, {}).update(t=0)
                                                                                 # V1.6.01 3060 那份先留著給它自己看動作、AI（不用再傳回去），看完才清（_s4）
 
@@ -706,7 +727,7 @@ def info(win):
     for i in win._yt_q().get('items') or []: q[int(i.get('sid') or 0)] = i
     out = []
     for x in L:
-        y = {k: x.get(k) for k in ('v', 'u', 'nm', 'w', 'd', 'f', 'st', 'k', 'msg', 'pct', 'size', 'sid', 't', 'shot', 'tk')}; y['np'] = len(vids(x)); y['one'] = int(bool(x.get('src')))
+        y = {k: x.get(k) for k in ('v', 'u', 'nm', 'w', 'd', 'f', 'st', 'k', 'msg', 'pct', 'size', 'sid', 't', 'shot', 'tk', 'sc', 'aip')}; y['np'] = len(vids(x)); y['one'] = int(bool(x.get('src')))
         if x.get('sid'):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
@@ -759,6 +780,7 @@ def h_do(win, d):
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
     op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
     if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
+    if op in ('scfind', 'scset', 'sclist', 'scopen', 'scres', 'scdel'): return G(win)['_side_module']('oldsc').h_do(win, d)      # V1.6.11 ✂
     if op == 'linfo': return h_info(win)
     if op == 'lbuf': return h_buf(win, str(d.get('p') or '')[:240])
     if op == 'start':
@@ -785,6 +807,7 @@ def h_do(win, d):
     x = J.get(jid); f = h_file(win, jid)
     if op == 'free':
         if x: x['cancel'] = True
+        if G(win)['_side_module']('oldsc').is_jid(win, jid): return {'ok': True}      # SortCut 那批的原檔：用完也不刪
         try: f and f.unlink()
         except OSError: pass
         return {'ok': True}
@@ -912,4 +935,4 @@ def h_sweep(win):
 
 def h_file(win, jid):
     if not re.fullmatch(r'[0-9a-f]{16}', str(jid or '')) or not win._hlp_role(): return None
-    return next((f for f in (d / f'{jid}.mp4' for d in h_dirs(win)) if f.exists()), None)
+    return G(win)['_side_module']('oldsc').h_path(win, jid) or next((f for f in (d / f'{jid}.mp4' for d in h_dirs(win)) if f.exists()), None)

@@ -1,0 +1,263 @@
+"""✂ SortCut 那批（V1.6.11，使用者 12/26 15:30～15:38）.
+
+3060 上還沒傳 YouTube 的舊錄影（5,000 多部），SortCut 已經用同一套 AI 看過跳舞 →「以你這邊為主，他那邊剛好幫你算好 AI」「編號用 S」「先把算過的開始排上傳，YouTube 那邊同時慢慢做」.
+SortCut 存的結果（Data\\dance\\<雜湊>.json）跟這邊的 AI 結果是同一個程式算的，連搜尋用的畫面特徵都有 → 直接拿來用，不用再看一次；看動作、60 張截圖、預覽圖、字幕、上傳照這邊原本的做.
+3060：只讀 SortCut 的設定和結果，不改它任何東西；原檔只給 1060 拿，不搬不刪（要刪是使用者在 D15 看過、按下去，新的 YouTube 確定有了才刪）.
+1060：清單跟舊 YouTube 帳號的放在一起核對，核對過的主播直接套用.
+"""
+import base64, hashlib, json, os, re, struct, sys, threading, time
+from pathlib import Path
+
+LST, IDX = 'yt_old_sc.json', 'yt_old_sc_idx.json'                                # 1060 的清單；3060 的索引（路徑只留在 3060）
+VID = {'.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.ts'}
+_LK = threading.RLock()
+
+
+def G(win): return sys.modules[type(win).__module__].__dict__
+def M(win, n): return G(win)['_side_module'](n)
+def O(win): return M(win, 'oldyt')
+def is_sc(v): return len(str(v)) == 11 and str(v).startswith('S~')
+
+
+# ---------- 1060 ----------
+def load(win):
+    s = O(win).S(win); c = s.get('scd')
+    if c is None: c = s['scd'] = O(win)._jl(win, LST, {}) or {}
+    c.setdefault('rows', []); return c
+
+
+def _call(win, d, timeout=30):
+    r = win._hlp_http('helper/oldget', data=d, timeout=timeout)
+    if '編號不對' in str(r.get('message') or '') or '不認得' in str(r.get('message') or ''): raise RuntimeError('3060 要先更新到 V1.6.11 以上')
+    return r
+
+
+def refresh(win):
+    """跟 3060 拿一次清單（一千部一頁），對主播和開播時間."""
+    o = O(win); t0 = time.time()
+    while True:
+        r = _call(win, {'op': 'sclist', 'off': 0}, 60)
+        if not r.get('ok'): raise RuntimeError(r.get('message') or '3060 沒有回清單')
+        if not r.get('run'): break
+        o.S(win)['n'] = int(r.get('n') or 0)
+        if time.time() - t0 > 3 * 3600 or G(win)['_app_closing'](): raise RuntimeError('3060 找太久，等一下再試')
+        time.sleep(5)
+    L = list(r['rows'])
+    while len(L) < int(r['tot']):
+        q = _call(win, {'op': 'sclist', 'off': len(L)}, 60)
+        if q.get('run') or not q.get('rows'): raise RuntimeError('清單剛好換新的，等一下再試')
+        L += q['rows']
+    rows = [{'v': str(x['v']), 't': '', 'f': str(x['f'])[:200], 'z': int(x['z']), 'd': int(x['d']), 'p': 'local', 's': 'processed', 'a': '', 'src': 'sc'} for x in L if is_sc(x.get('v'))]
+    o.match(win, rows); put(win, {'t': round(time.time()), 'root': r.get('root') or '', 'left': int(r.get('left') or 0), 'bad': int(r.get('bad') or 0), 'rows': rows}); return f'✔ SortCut 算好的有 {len(rows)} 部'
+
+
+def put(win, c):
+    o = O(win); s = o.S(win); o._js(win, LST, c); s['scd'] = c; [s.pop(k, None) for k in ('all', 'sum', 'plan')]
+
+
+def tick(win):
+    """一小時跟 3060 對一次（SortCut 還在算，會一直多出來）."""
+    c = load(win); w = win.__dict__
+    if not c.get('root') or time.time() - float(c.get('t') or 0) < 3600 or time.time() - float(w.get('_oldsc_t') or 0) < 1800 or O(win).S(win)['run']: return
+    w['_oldsc_t'] = time.time(); O(win)._start(win, '看 SortCut 又算好幾部', lambda: refresh(win))
+
+
+def _todo(win, R):
+    """還沒核對主播的有幾部."""
+    if not R: return 0
+    o = O(win); T = {z['k'] for z in o.plan(win)['P'] if not z['st']}; SP = o._sp(win); return sum(1 for r in R if o._k(r, SP) in T)
+
+
+def info(win):
+    c = load(win); R = c['rows']; d = M(win, 'oldrun').load(win); I = [x for x in d['items'] if x.get('sc')]
+    n = lambda s: sum(len(M(win, 'oldrun').vids(x)) for x in I if x.get('st') == s)
+    return {'root': c.get('root') or '', 't': c.get('t') or 0, 'n': len(R), 'b': sum(r['z'] for r in R), 'h': round(sum(r['d'] for r in R) / 3600), 'left': c.get('left') or 0, 'bad': c.get('bad') or 0, 'run': n('run'), 'done': n('done'), 'err': n('err'), 'who': _todo(win, R)}
+
+
+def do(win, op, d):
+    try:
+        if op == 'scfind': return _call(win, {'op': 'scfind'}, 60)
+        if op == 'scset':
+            r = _call(win, {'op': 'scset', 'p': str(d.get('p') or '')[:240]})
+            if not r.get('ok'): return r
+            c = load(win); c['root'] = r['root']; c['t'] = 0; put(win, c)
+        elif not load(win).get('root'): return {'ok': False, 'message': '先選 SortCut 放在哪'}
+        return O(win)._start(win, '找 SortCut 算好的', lambda: refresh(win))
+    except RuntimeError as ex: return {'ok': False, 'message': str(ex)[:120]}
+    except Exception: return {'ok': False, 'message': '連不到 3060'}
+
+
+def want(win):
+    """下一場先做哪一種：SortCut 的三場、舊 YouTube 的一場（使用者：先把 SortCut 算過的排上去，YouTube 那邊不用停）. 回 True＝這次輪到 SortCut."""
+    n = 0
+    for x in reversed(M(win, 'oldrun').load(win)['items']):
+        if not x.get('sc'): break
+        n += 1
+        if n >= 3: return False
+    return True
+
+
+def turn(win):
+    """抓好等著傳到 1060 的裡面，這次先傳誰：一樣三比一（看最近開始傳的）."""
+    L = sorted((x for x in M(win, 'oldrun').load(win)['items'] if (x.get('tk') or {}).get('2')), key=lambda x: -x['tk']['2'])[:3]
+    return not (len(L) == 3 and all(x.get('sc') for x in L))
+
+
+def ai(win, x):
+    """把 SortCut 看好的 AI 結果放進這一場（接成一支的照接的順序把時間往後推）. 回 True＝放好了；拿不到就讓這邊自己看."""
+    sid = int(x['sid']); S0 = x.get('src') or x['ps']
+    if x.get('aip') or not all(p.get('sc') for p in S0): return bool(x.get('aip'))
+    if win._jh_ai_p(sid).exists(): x['aip'] = 1; return True
+    R = []
+    for p in S0:
+        r = _call(win, {'op': 'scres', 'vid': p['v']}, 90).get('r')
+        if not isinstance(r, dict) or not (r.get('kf') or {}).get('t') or abs(float(r.get('dur') or 0) - p['d']) > max(5, p['d'] * .02): return False
+        R.append(r)
+    fs = [Path(str(f)) for f in (win._vb_index(True).get(sid) or []) if str(f).lower().endswith('.mp4')]
+    if len(fs) != 1: return False
+    win._jh_ai_put(sid, fs[0].name, merge(R)); x['aip'] = 1; return True
+
+
+def merge(R):
+    """好幾段的結果 → 一支的（同一套格式）."""
+    if len(R) == 1: return R[0]
+    o = {k: R[0].get(k) for k in ('v', 'ver', 'dev', 'fast') if k in R[0]}; kf = {'t': [], 'np': [], 'st': [], 'h': []}; C = {}; E = {}; dn = []; aw = []; au = {k: [] for k in ('rms', 'bt', 'mu')}; off = 0.0; hau = all((r.get('au') or {}).get('rms') for r in R)
+    for r in R:
+        k = r.get('kf') or {}; n = len(k.get('t') or [])
+        for z in ('np', 'st', 'h'): kf[z] += list(k.get(z) or [0] * n)
+        for z in set(C) | set(k.get('clip') or {}): C.setdefault(z, [0.0] * len(kf['t'])); C[z] += list((k.get('clip') or {}).get(z) or [0.0] * n)
+        kf['t'] += [round(t + off, 2) for t in k.get('t') or []]
+        e = k.get('e10') or {}
+        try: raw = base64.b64decode(e.get('d') or '')
+        except Exception: raw = b''
+        for j, q in enumerate((e.get('k') or [])[:len(raw) // 1024]): E.setdefault(int((q * 10 + 5 + off) // 10), raw[j * 1024:(j + 1) * 1024])
+        dn += [dict(w, a=round(w['a'] + off, 2), b=round(w['b'] + off, 2), t=[round(t + off, 2) for t in w.get('t') or []]) for w in r.get('dn') or []]
+        aw += [[round(w[0] + off, 2), round(w[1] + off, 2), *w[2:]] for w in r.get('aw') or []]
+        if hau:
+            for z in au: au[z] += [0] * max(0, int(off) - len(au[z])); au[z] = au[z][:int(off)] + list((r.get('au') or {}).get(z) or [])
+        off += float(r.get('dur') or 0)
+    if C: kf['clip'] = C
+    if E: ks = sorted(E); kf['e10'] = {'k': ks, 'd': base64.b64encode(b''.join(E[k] for k in ks)).decode()}
+    o.update(dur=round(off, 1), src='', kf=kf, dn=dn, aw=aw, secs=0)
+    if hau: o['au'] = au
+    return o
+
+
+# ---------- 3060 ----------
+def _root(win): return Path(str((O(win)._jl(win, IDX, {}) or {}).get('root') or '\0'))
+def _good(p):
+    try: return (Path(p) / 'Data' / 'dance').is_dir() and (Path(p) / 'Data' / 'settings.json').is_file()
+    except OSError: return False
+
+
+def _drives(): return [f'{c}:\\' for c in 'CDEFGHIJKLMNOPQRSTUVWXYZ' if os.path.exists(f'{c}:\\')] if os.name == 'nt' else []
+
+
+def h_find(win):
+    """SortCut 裝在哪：每顆硬碟往下找三層（最多 12 秒）."""
+    t0 = time.time(); Q = [(d, 0) for d in _drives()] + [(str(Path.home() / n), 1) for n in ('Desktop', 'Downloads', 'Documents')]; out = []
+    while Q and time.time() - t0 < 12 and len(out) < 8:
+        p, k = Q.pop(0)
+        if _good(p): out.append(str(p)); continue
+        if k >= 3: continue
+        try: Q += [(e.path, k + 1) for e in os.scandir(p) if e.is_dir(follow_symlinks=False) and not e.name.startswith(('$', '.', '_')) and e.name.lower() not in ('windows', 'programdata', 'node_modules', 'system volume information')]
+        except OSError: pass
+    return {'ok': True, 'L': list(dict.fromkeys(out))}
+
+
+def _key(p, st): return hashlib.sha1(f'{os.path.abspath(p).lower()}|{st.st_size}|{int(st.st_mtime)}'.encode('utf-8', 'replace')).hexdigest()[:20]      # 跟 SortCut 的 vs_dance._key 一樣
+
+
+def _scan(win, S):
+    """一部一部對：SortCut 有沒有算好（只看檔名、大小、日期；長度看它寫的歷程，沒有才讀結果檔）."""
+    o = O(win); C = o._jl(win, IDX, {}) or {}; root = Path(C['root']); J = root / 'Data' / 'dance'; old = C.get('m') or {}
+    cf = (json.loads((root / 'Data' / 'settings.json').read_text(encoding='utf-8-sig')) or {}).get('dance') or {}; src = str(cf.get('src') or ''); out = os.path.normcase(os.path.abspath(cf['out'])) if cf.get('out') else '\0'
+    if not src or not os.path.isdir(src): raise RuntimeError('SortCut 選的影片資料夾不在（硬碟沒接？）')
+    H = {}
+    for f in sorted((J / '歷程').glob('*.jsonl')):
+        for ln in f.read_text(encoding='utf-8', errors='replace').splitlines():
+            try: x = json.loads(ln); H[os.path.normcase(str(x['p']))] = x
+            except Exception: pass
+    m = {}; left = bad = 0
+    for r, ds, fs in os.walk(src):
+        ds[:] = [d for d in ds if os.path.normcase(os.path.abspath(os.path.join(r, d))) != out and not d.startswith(('_', '.')) and d != M(win, 'oldrun').BUFN]
+        for f in fs:
+            if G(win)['_app_closing'](): raise RuntimeError('程式要關了')
+            if os.path.splitext(f)[1].lower() not in VID or f.endswith('_跳舞精華.mp4'): continue
+            p = os.path.join(r, f)
+            try: st = os.stat(p)
+            except OSError: continue
+            k = _key(p, st); v = 'S~' + hashlib.sha1(f'{f.lower()}|{st.st_size}'.encode('utf-8', 'replace')).hexdigest()[:9]; S['n'] += 1
+            if S['n'] % 50 == 0: time.sleep(0.05)
+            if v in m: continue
+            if not (J / f'{k}.json').exists(): left += 1; continue
+            z = old.get(v)
+            if z and z.get('k') == k: m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
+            h = H.get(os.path.normcase(p)) or {}; d = float(h.get('dur') or 0); e = bool(h.get('err') or h.get('part'))
+            if not h or int(h.get('z') or 0) != st.st_size or (not d and not e):
+                try: R = json.loads((J / f'{k}.json').read_text(encoding='utf-8')); d = float(R.get('dur') or 0); e = bool(R.get('_err') or R.get('_bad') or R.get('_part')); time.sleep(0.02)
+                except Exception: e = True
+            e = e or d < 5; bad += int(e); m[v] = {'p': p, 'z': st.st_size, 'd': int(d), 'k': k, **({'e': 1} if e else {})}
+    C.update(m=m, t=round(time.time()), left=left, bad=bad, src=src)
+    with _LK: o._js(win, IDX, C); win.__dict__['_oldsc_ix'] = C
+
+
+def _idx(win):
+    c = win.__dict__.get('_oldsc_ix')
+    if c is None: c = win.__dict__['_oldsc_ix'] = O(win)._jl(win, IDX, {}) or {}
+    return c
+
+
+def jid(v): return hashlib.sha1(('sc:' + v).encode()).hexdigest()[:16]
+
+
+def h_path(win, j):
+    """這個工作編號是不是 SortCut 那批的原檔 → 路徑（檔還在、大小一樣）；不是就 None."""
+    c = _idx(win); T = win.__dict__.get('_oldsc_jt')
+    if not T or T[0] is not c: T = win.__dict__['_oldsc_jt'] = (c, {jid(v): v for v in c.get('m') or {}})
+    v = T[1].get(str(j)); x = (c.get('m') or {}).get(v) if v else None
+    try: return Path(x['p']) if x and os.stat(x['p']).st_size == x['z'] else None
+    except OSError: return None
+
+
+def is_jid(win, j): h_path(win, j); return str(j) in win.__dict__['_oldsc_jt'][1]
+
+
+def h_do(win, d):
+    op = d.get('op'); S = win.__dict__.setdefault('_oldsc_s', {'run': False, 'n': 0, 'err': ''}); o = O(win)
+    if op == 'scfind': return h_find(win)
+    if op == 'scset':
+        p = str(d.get('p') or '')
+        if not _good(p): return {'ok': False, 'message': '這裡不是 SortCut 的資料夾（要選裡面有 Data、app 的那一個）'}
+        with _LK: c = _idx(win); c = dict(c if c.get('root') == p else {}, root=p, t=0); o._js(win, IDX, c); win.__dict__['_oldsc_ix'] = c
+        return {'ok': True, 'root': p}
+    if op == 'sclist':
+        off = max(0, int(d.get('off') or 0)); c = _idx(win)
+        if not c.get('root'): return {'ok': False, 'message': '還沒選 SortCut 放在哪'}
+        if S['run']: return {'ok': True, 'run': 1, 'n': S['n']}
+        if not off and time.time() - float(c.get('t') or 0) > 600:
+            if S['err']: e = S['err']; S['err'] = ''; return {'ok': False, 'message': e}
+            S.update(run=True, n=0, err='')
+            def go():
+                try: _scan(win, S)
+                except Exception as ex: S['err'] = str(ex)[:120] if isinstance(ex, RuntimeError) else f'SortCut 的資料讀不到（{type(ex).__name__}）'
+                finally: S['run'] = False
+            threading.Thread(target=go, name='TikLiveHelperSC', daemon=True).start(); return {'ok': True, 'run': 1, 'n': 0}
+        L = sorted((v, x) for v, x in (c.get('m') or {}).items() if not x.get('e'))
+        return {'ok': True, 'root': c['root'], 'tot': len(L), 'left': c.get('left'), 'bad': c.get('bad'), 'rows': [{'v': v, 'f': os.path.basename(x['p']), 'z': x['z'], 'd': x['d']} for v, x in L[off:off + 1000]]}
+    v = str(d.get('vid') or ''); x = (_idx(win).get('m') or {}).get(v)
+    if not is_sc(v) or not x: return {'ok': False, 'message': '3060 上沒有這一部了'}
+    if op == 'scopen':
+        f = h_path(win, jid(v)); return {'ok': True, 'id': jid(v), 'size': x['z']} if f else {'ok': False, 'message': '3060 上沒有這一部了'}
+    if op == 'scres':
+        try: R = json.loads((Path(_idx(win)['root']) / 'Data' / 'dance' / f"{x['k']}.json").read_text(encoding='utf-8'))
+        except Exception: return {'ok': False, 'message': 'SortCut 的結果讀不到'}
+        return {'ok': True, 'r': {k: z for k, z in R.items() if not k.startswith('_')}}
+    if op == 'scdel':                                                           # 使用者看過、按下去；1060 確定新的 YouTube 有一樣長的才會叫
+        f = h_path(win, jid(v)); s_ = os.path.normcase(os.path.abspath(str(_idx(win).get('src') or '\0')))
+        if not f: return {'ok': True, 'gone': 1}
+        if not os.path.normcase(os.path.abspath(str(f))).startswith(s_.rstrip('\\/') + os.sep) or int(d.get('size') or 0) != x['z']: return {'ok': False, 'message': '檔案跟清單對不上，不刪'}
+        try: f.unlink()
+        except OSError: return {'ok': False, 'message': '檔案正在用，刪不掉'}
+        return {'ok': True}
+    return {'ok': False, 'message': '不認得'}
