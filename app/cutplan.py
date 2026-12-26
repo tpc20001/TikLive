@@ -1,0 +1,228 @@
+"""✂ 剪輯怎麼切、每一格怎麼擺（V1.6.27，唱歌剪輯和跳舞實驗室共用）. 只有數學：吃工人看好的「臉在哪、關節在哪」，算出切的時間和放大移動多少. 不碰檔案、不碰網路.
+
+使用者 12/26：「過五秒切換，像突然換裝…不要以前威力導演那種」→ 直接切，切的那一下：臉在同一個位置、姿勢最像、落在拍子上，只有衣服和背景換掉.
+座標：輸出畫面寬高都當 1；look＝工人回的（fps、w、h、P＝每一格 17 個關節 [x,y,信心]×17，0～1000／0～100）；crop＝原片的 [左, 上, 寬, 高]（0～1）.
+"""
+import math, random
+
+NOSE, EL, ER, SL, SR, HL, HR = 0, 1, 2, 5, 6, 11, 12
+JW = {0: .8, 1: .4, 2: .4, 5: 1., 6: 1., 7: 1., 8: 1., 9: .8, 10: .8, 11: .7, 12: .7, 13: .5, 14: .5, 15: .3, 16: .3}      # 比姿勢的時候哪個關節比較重要
+ZMAX, ZTOP = 1.6, 1.9                                                            # 兩段的人差到要放大 1.6 倍以上：不互相切；留移動空間以後最多放大到 1.9
+
+
+def geo(lk, tw, th):
+    """原片補滿輸出框以後，左右、上下各多出多少 → (Ex, Ey)：半寬、半高（輸出框＝0.5）."""
+    s = max(tw / lk['w'], th / lk['h']); return lk['w'] * s / tw / 2, lk['h'] * s / th / 2
+
+
+FLIP = (0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15)
+
+
+def mirror(lk):
+    """左右翻過來（鏡像的影片、或你按了「左右翻」）：位置翻、左右手也對調."""
+    return dict(lk, P=[r and [v for i in FLIP for v in (1000 - r[3 * i], r[3 * i + 1], r[3 * i + 2])] for r in lk.get('P') or []])
+
+
+def body(lk, tw=1080, th=1920):
+    """每一格 → {f 臉, s 這個人大概多高（輸出框的高＝1）, j 關節（以肩膀中間為 0、除以身高）} 或 None."""
+    Ex, Ey = geo(lk, tw, th); ar = tw / th; O = []
+    for r in lk.get('P') or []:
+        if not r: O.append(None); continue
+        P = {i: ((r[3 * i] / 1000 - .5) * 2 * Ex + .5, (r[3 * i + 1] / 1000 - .5) * 2 * Ey + .5) for i in range(17) if r[3 * i + 2] >= 30}; d = lambda a, b: math.hypot((a[0] - b[0]) * ar, a[1] - b[1])
+        F = [P[i] for i in (NOSE, EL, ER) if i in P]
+        if not F or SL not in P or SR not in P: O.append(None); continue
+        f = (sum(p[0] for p in F) / len(F), sum(p[1] for p in F) / len(F)); m = ((P[SL][0] + P[SR][0]) / 2, (P[SL][1] + P[SR][1]) / 2); E = [d(P[SL], P[SR]) / .26]
+        if NOSE in P: E.append(d(P[NOSE], m) / .16)
+        if HL in P and HR in P: E.append(d(m, ((P[HL][0] + P[HR][0]) / 2, (P[HL][1] + P[HR][1]) / 2)) / .30)
+        E.sort(); s = E[len(E) // 2] if len(E) % 2 else (E[len(E) // 2 - 1] + E[len(E) // 2]) / 2
+        if s < .05: O.append(None); continue
+        O.append({'f': f, 's': s, 'j': {i: ((p[0] - m[0]) * ar / s, (p[1] - m[1]) / s) for i, p in P.items()}})
+    return O
+
+
+def med(L): L = sorted(L); return L[len(L) // 2] if L else 0.0
+
+
+class Clip:
+    """一段：在歌的第幾秒到第幾秒有畫面、那時候臉在哪、姿勢是什麼."""
+    def __init__(s, k, o, d, lk, tw=1080, th=1920):
+        s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') and lk.get('P') else None; s.B = body(s.lk, tw, th) if s.lk else []; g = [b for b in s.B if b]
+        s.ok = len(g) >= max(4, .25 * len(s.B)); s.fps = float((lk or {}).get('fps') or 1); s.E = geo(lk, tw, th) if lk and lk.get('w') else (.5, .5); s.S = med([b['s'] for b in g]) if s.ok else 0; s.F = (med([b['f'][0] for b in g]), med([b['f'][1] for b in g])) if s.ok else (.5, .35); s.z = 1.0; s.near = 0; s.far = 0; s.c = {}
+        s.m = tuple(min(.09, med([abs(b['f'][i] - s.F[i]) for b in g]) * 1.8) for i in (0, 1)) if s.ok else (0, 0)      # 臉平常左右、上下晃多少
+
+    def at(s, t, w=.45):
+        """歌的第 t 秒：那一刻的人（前後各找一格，中間照比例）. 沒看到人 → None."""
+        i = round(t, 2)
+        if i in s.c: return s.c[i]
+        x = (t - s.o) * s.fps; n = len(s.B); lo = next((q for q in range(int(math.floor(x)), int(math.floor(x - w * s.fps)) - 1, -1) if 0 <= q < n and s.B[q]), None); hi = next((q for q in range(int(math.floor(x)) + 1, int(math.ceil(x + w * s.fps)) + 1) if 0 <= q < n and s.B[q]), None); r = None
+        if lo is not None and hi is not None:
+            a, b, u = s.B[lo], s.B[hi], (x - lo) / (hi - lo); m = lambda p, q: (p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u); r = {'f': m(a['f'], b['f']), 's': a['s'] + (b['s'] - a['s']) * u, 'j': {i_: m(a['j'][i_], b['j'][i_]) for i_ in a['j'] if i_ in b['j']}}
+        elif lo is not None or hi is not None: r = s.B[lo if lo is not None else hi]
+        s.c[i] = r; return r
+
+
+def zneed(F, T, E):
+    """臉在 F、想放到 T，不露出黑邊至少要放大多少."""
+    z = 1.0
+    for i in (0, 1): z = max(z, T[i] / max(.02, F[i] - .5 + E[i]), (1 - T[i]) / max(.02, .5 + E[i] - F[i]))
+    return z
+
+
+def frame(C, main, zmax=ZMAX, cy=.33, room=0, use=()):
+    """這幾段要放大多少，人才會一樣大；臉放在畫面的哪裡大家都做得到. 直接寫在 Clip 上，回 (臉的位置, 能互相切的那幾段)."""
+    L = [c for c in C if c.ok]
+    if not L: return (.5, cy), [c.k for c in C]
+    best = None
+    for g in {c.S for c in L}:
+        inn = [c for c in L if g / c.S <= zmax and c.S / g <= 1.15 or c.k in use]; v = (len(inn), int(any(c.k == main for c in inn)), -g)
+        if best is None or v > best[0]: best = (v, g, inn)
+    _v, G, inn = best
+    for c in L: c.z = max(1.0, min(zmax, G / c.S)); c.near = int(c.S / G > 1.15); c.far = int(G / c.S > zmax)
+    P = [(.5 + .02 * i, .20 + .02 * j) for i in range(-8, 9) for j in range(0, 16)]
+    def cost(T): return sum(max(0.0, zneed(c.F, T, c.E) / c.z - 1) for c in inn) * 4 + abs(T[0] - .5) * .8 + abs(T[1] - cy) * .8
+    T = min(P, key=cost); mv = [max(x) for x in zip(*[tuple(q * c.z for q in c.m) for c in inn])] if room else (0, 0); R = [(T[0] + i * mv[0], T[1] + j * mv[1]) for i in (-1, 1) for j in (-1, 1)]      # room＝留一點空間：她左右晃的時候，下一段的臉也移得到那裡
+    m = min(1.3, max([1.0] + [zneed(c.F, t, c.E) / c.z for c in inn for t in R]))  # 有一段移過去會露黑邊 → 大家一起再放大一點點
+    for c in L: c.z = max(1.0, min(ZTOP if room else zmax, c.z * m))
+    return T, [c.k for c in inn] + [c.k for c in C if not c.ok]
+
+
+def crop(c, F, T, z):
+    """臉在 F、要放到 T、放大 z → 原片要切的那一塊 [x, y, w, h]（0～1），和臉實際會在哪."""
+    q = [];
+    for i in (0, 1): lo, hi = .5 - c.E[i] + .5 / z, .5 + c.E[i] - .5 / z; q.append(max(lo, min(hi, F[i] - (T[i] - .5) / z)))
+    return [round((q[0] - .5 / z - .5 + c.E[0]) / (2 * c.E[0]), 4), round((q[1] - .5 / z - .5 + c.E[1]) / (2 * c.E[1]), 4), round(1 / z / (2 * c.E[0]), 4), round(1 / z / (2 * c.E[1]), 4)], ((F[0] - q[0]) * z + .5, (F[1] - q[1]) * z + .5)
+
+
+def pos(c, F, r):
+    """用切好的那一塊看：臉在輸出畫面的哪裡."""
+    x = (F[0] - .5 + c.E[0]) / (2 * c.E[0]); y = (F[1] - .5 + c.E[1]) / (2 * c.E[1]); return (x - r[0]) / r[2], (y - r[1]) / r[3]
+
+
+def unlike(a, b, za=1.0, zb=1.0):
+    """兩個人的姿勢差多少：0 一模一樣、1 完全不像. 看不到人的當成不像."""
+    if not a or not b: return 1.0
+    n = w = 0.0
+    for i, q in JW.items():
+        if i in a['j'] and i in b['j']: n += q * math.hypot(a['j'][i][0] - b['j'][i][0], a['j'][i][1] - b['j'][i][1]); w += q
+    if w < 2.0: return .8
+    return min(1.0, .8 * min(1.0, n / w / .16) + .2 * min(1.0, abs(math.log(max(1e-3, a['s'] * za / (b['s'] * zb)))) / .3))
+
+
+def lean(c, d, t):
+    """這一刻兩個人是不是晃到同一邊：各自離自己平常的位置多遠，差多少（0～1）. 搖到同一邊的時候切最順."""
+    p, q = c.at(t), d.at(t + .08)
+    if not p or not q: return .5
+    return min(1.0, math.hypot((p['f'][0] - c.F[0]) * c.z - (q['f'][0] - d.F[0]) * d.z, (p['f'][1] - c.F[1]) * c.z - (q['f'][1] - d.F[1]) * d.z) / .15)
+
+
+def points(a, b, bt, cut, ly=()):
+    """可以切的時間，和兩刀之間可以隔多久：[(時間們, 最短, 最長, 想要多長)]（一組＝一種拍子的起點，都試試看）."""
+    B = [t for t in bt if a + 1.0 < t < b - 1.2]
+    if cut == 'line' and len(ly) >= 3: T = [t for t in ly if a + 1.5 < t < b - 1.5]; return [(T, 1.6, 14.0, 4.0)]
+    if len(B) < 8: T = [a + .5 * i for i in range(2, int((b - a - 1.2) / .5) + 1)]; return [(T, 3.4, 7.6, 5.0)] if cut not in ('beat4', 'beat16') else [(T, 1.6, 3.4, 2.4)] if cut == 'beat4' else [(T, 6.0, 12.0, 8.0)]
+    iv = med([q - p for p, q in zip(B, B[1:])])
+    if cut in ('beat4', 'beat8', 'beat16'): n = int(cut[4:]); return [(B[p::n], n * iv * .8, n * iv * 2.3, n * iv) for p in range(n)] if len(B) > n * 2 else [(B, n * iv * .6, n * iv * 2.3, n * iv)]
+    return [(B, 3.4, 7.6, 5.0)]
+
+
+def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=()):
+    """→ {S:[[開始秒, 哪一段, 切的那一塊, 這一刀多像 0～100]], T 臉的位置, use 能切的}. lock＝[(開始, 結束, 哪一段)]：你鎖住的，照你的."""
+    T0, pool = frame(C, main, room=1, use=use); M = {c.k: c for c in C}; K = [k for k in pool if k in M]; K = K if len(K) >= 2 else [c.k for c in C]; K = [main] + [k for k in K if k != main] if main in M else K; bg = {}
+    un = lambda t, i, j: bg[(t, i, j)] if (t, i, j) in bg else bg.setdefault((t, i, j), .7 * unlike(M[i].at(t), M[j].at(t), M[i].z, M[j].z) + .3 * lean(M[i], M[j], t) if M[i].ok and M[j].ok else .55); best = None; rn = random.Random(seed); nz = {}
+    def noise(t, k): return 0.0 if not seed else nz.setdefault((t, k), rn.random() * .55)
+    cov = lambda k, p, q: M[k].a <= p + .03 and M[k].b >= q - .03
+    def forced(k, p, q): return any(l[2] != k and min(q, l[1]) - max(p, l[0]) > .25 for l in lock)      # 這段時間你鎖成別段了
+    edge = [t for l in lock for t in l[:2] if a + .3 < t < b - .3]; brk = lambda p, q: any(p + .05 < t < q - .05 for t in edge)      # 鎖住的那一格，頭尾一定是一刀
+    for T, mn, mx, want in points(a, b, bt, cut, ly):
+        for l in lock: T = sorted(set([t for t in T if not l[0] + .25 < t < l[1] - .25] + [t for t in (l[0], l[1]) if a + .3 < t < b - .3]))      # 鎖住的那一格中間不切、頭尾一定切
+        bias = {k: 0.0 for k in K}; keep = None; pn = .35 if cut.startswith('beat') else .5; rw = .35      # rw：每切一刀先加分，不然算出來會越切越少
+        for it in range(7):                                                      # 跑幾次：出現太多次的扣一點，大家輪得到
+            D = [{} for _ in T]; end = (1e9, None)
+            for n, t in enumerate(T):
+                L = t - a; lk0 = any(abs(l[0] - a) < .3 or l[0] < t < l[1] + .1 for l in lock)
+                for k in K:                                                       # 第一刀
+                    if k == main or not cov(main, a, t) or forced(main, a, t) or brk(a, t): continue
+                    if (first * .75 <= L <= first * 1.7 or lk0) and L >= .3: v = .25 * abs(L - first) / first + un(t, main, k) - rw + bias[k] + noise(t, k); (D[n].get(k) or (1e9,))[0] > v and D[n].__setitem__(k, (v, None, main))
+                for m in range(n - 1, -1, -1):
+                    L = t - T[m]
+                    if L > mx + .05: break
+                    if L < mn - .05 and not any(abs(l[0] - T[m]) < .05 or abs(l[1] - t) < .05 or abs(l[0] - t) < .05 or abs(l[1] - T[m]) < .05 for l in lock): continue
+                    if brk(T[m], t): break
+                    pl = pn * abs(L - want) / want - rw
+                    for i, (vi, _p, _q) in D[m].items():
+                        if not cov(i, T[m], t) or forced(i, T[m], t): continue
+                        q2 = q3 = None
+                        if len(K) >= 3:                                           # 剛剛才出現過的先不要（不然兩段一直換來換去，別的都沒上場）
+                            q2 = _q
+                            if len(K) >= 4 and _p is not None and _q in D[_p]: q3 = D[_p][_q][2]
+                        for k in K:
+                            if k == i: continue
+                            v = vi + pl + un(t, i, k) + bias[k] + noise(t, k) + (.34 if k == q2 else .17 if k == q3 else 0.0)
+                            if (D[n].get(k) or (1e9,))[0] > v: D[n][k] = (v, m, i)
+            for n, t in enumerate(T):
+                L = b - t
+                if L > mx * 1.35 or L < min(1.2, mn * .6) or brk(t, b): continue
+                for k, (v, _m, _i) in D[n].items():
+                    if cov(k, t, b) and not forced(k, t, b) and v + pn * abs(L - want) / want < end[0]: end = (v + pn * abs(L - want) / want, (n, k))
+            if end[1] is None: break
+            S = []; n, k = end[1]
+            while n is not None: v, m, i = D[n][k]; S.append((T[n], k)); n, k = m, i
+            S.append((a, main)); S.reverse(); U = {k: 0.0 for k in K}
+            for n, (t, k) in enumerate(S): U[k] += (S[n + 1][0] if n + 1 < len(S) else b) - t
+            raw = sum(un(S[n][0], S[n - 1][1], S[n][1]) for n in range(1, len(S))) / max(1, len(S) - 1); av = [max(.1, sum(max(0.0, min(M[k].b, b) - max(M[k].a, a)) for _ in (0,))) for k in K]; tg = {k: (b - a) * q / sum(av) for k, q in zip(K, av)}; miss = sum(1 for k in K if U[k] <= 0 and tg[k] > want * .5); sp = sum(abs(U[k] - tg[k]) for k in K) / max(1.0, b - a)
+            sc = raw + .6 * miss + .5 * sp
+            if keep is None or sc < keep[0]: keep = (sc, S)
+            for k in K: bias[k] += .28 * (U[k] - tg[k]) / max(want, tg[k])
+        if keep and (best is None or keep[0] < best[0]): best = keep
+    if not best: best = (9, simple(C, main, a, b, bt, cut))
+    return {'S': place(M, best[1], T0, b, un), 'T': [round(v, 3) for v in T0], 'use': K, 'sc': round(best[0], 3)}
+
+
+def place(M, S, T0, b, un=None):
+    """排好的每一段：算切哪一塊. 每一刀都讓新的臉落在舊的臉那裡（往正中間慢慢拉回來，才不會越切越偏）."""
+    O = []; pv = None
+    for n, (t, k) in enumerate(S):
+        c = M[k]; e = S[n + 1][0] if n + 1 < len(S) else b; F = (c.at(min(t + .08, e)) or {}).get('f') or c.F if c.ok else c.F; T = T0; z = c.z
+        if pv is not None and c.ok:
+            q, r = pv; G = q.at(t)
+            if G and q.ok:
+                T = pos(q, G['f'], r); w = .12 + .6 * max(0.0, max(abs(T[0] - T0[0]), abs(T[1] - T0[1])) - .12); w = min(.6, w); T = (T[0] + w * (T0[0] - T[0]), T[1] + w * (T0[1] - T[1])); T = (max(.18, min(.82, T[0])), max(.12, min(.6, T[1]))); H = c.at(t + .08)
+                if H: zq = 1 / r[2] / (2 * q.E[0]); z = max(1.0, min(ZTOP, z * max(.88, min(1.14, math.sqrt(G['s'] * zq / max(1e-3, H['s'] * z))))))
+        elif c.ok and n == 0: m = [x['f'] for x in (c.at(t + .5 * i) for i in range(int(max(1, (e - t) / .5)))) if x]; F = (med([p[0] for p in m]), med([p[1] for p in m])) if m else c.F
+        r, _t = crop(c, F, T, z) if c.ok else ([round(.5 - .25 / c.E[0], 4), round(.5 - .25 / c.E[1], 4), round(.5 / c.E[0], 4), round(.5 / c.E[1], 4)], None); O.append([round(t, 3), k, r, 100 if not n else int(round(100 * (1 - (un(t, S[n - 1][1], k) if un else .5))))]); pv = (c, r)
+    return O
+
+
+def simple(C, main, a, b, bt, cut):
+    """排不出來（重疊太少）的時候：照時間一段換一段，有畫面就好."""
+    M = {c.k: c for c in C}; K = list(M); w = {'beat4': 2.4, 'beat16': 8.0}.get(cut, 5.0); T = [a + w * i for i in range(1, int((b - a) / w) + 1) if a + w * i < b - 1.0]; T = sorted({min(bt, key=lambda t: abs(t - x)) for x in T} if len(bt) >= 8 else T); T = [t for t in T if a + 1 < t < b - 1]; m = main if main in M and M[main].a <= a + .03 else next((k for k in K if M[k].a <= a + .03), K[0]); O = [(a, m)]; use = {k: 0 for k in K}; use[m] = 1
+    for i, t in enumerate(T):
+        e = T[i + 1] if i + 1 < len(T) else b; c = [k for k in K if k != O[-1][1] and M[k].a <= t + .03 and M[k].b >= e - .03]
+        if c: k = min(c, key=lambda k: (use[k], K.index(k))); use[k] += 1; O.append((t, k))
+    return O
+
+
+def cells(n):
+    """一起看怎麼排：每一列放幾格 → [(x, y, 寬, 高)]（1080×1920）. 第一格是主唱（主角）."""
+    R = {1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [1, 2, 2], 6: [2, 2, 2], 7: [1, 3, 3], 8: [2, 3, 3]}.get(n, [3, 3, 3]); h = 1920 // len(R); return [(1080 // m * i, h * j, 1080 // m, h) for j, m in enumerate(R) for i in range(m)][:n]
+
+
+def grid(C, main):
+    """幾格一起：每一格把人放中間、大小差不多. → {哪一段: [x, y, w, h]}."""
+    L = sorted(C, key=lambda c: c.k != main); Z = cells(len(L)); O = {}
+    for g in {(z[2], z[3]) for z in Z}:
+        A = [Clip(c.k, c.o, c.b - c.o, c.lk, *g) for c, z in zip(L, Z) if (z[2], z[3]) == g]; wide = g[0] / g[1] > .8; T, _u = frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34)
+        for c in A: O[c.k] = crop(c, c.F, T, c.z)[0] if c.ok else [round(.5 - .25 / c.E[0], 4), round(max(0.0, .5 - .25 / c.E[1] - (.12 if c.E[1] > .8 else 0)), 4), round(.5 / c.E[0], 4), round(.5 / c.E[1], 4)]
+    return O
+
+
+def tone(L, main, amt=.85):
+    """膚色調到跟主唱差不多：{哪一段: [紅, 綠, 藍 各乘多少]}. L＝{k: {'sk':[r,g,b],'lu':}}；差太多的只調一部分，不會調到怪."""
+    m = (L.get(main) or {}).get('sk'); O = {}
+    if not m: return O
+    for k, v in L.items():
+        s = (v or {}).get('sk')
+        if k == main or not s: continue
+        g = [1 + (max(.72, min(1.38, m[i] / max(20.0, s[i]))) - 1) * amt for i in (0, 1, 2)]
+        if max(abs(x - 1) for x in g) > .025: O[k] = [round(x, 3) for x in g]
+    return O

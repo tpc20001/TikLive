@@ -1448,10 +1448,10 @@ def sg_key(A, B, off):
 def sg_prep(x): return {'x': x, 'f': dal_feat(x), 'c': sg_chroma(x), 'h': dfp_make(x)}
 
 
-def sg_pair(a, b):
+def sg_pair(a, b, hint=None):
     """兩段唱同一首（sg_prep 的結果）→ {o 差幾秒, q 把握 0～100, dr 每 10 秒多差幾毫秒, key 差幾個半音, ov 疊幾秒, how}.
     how：same＝同一份伴奏（波形對得上，準到 1 毫秒）／like＝伴奏不同份、升降 key，只能靠節拍和和弦對（把握不會給高，請人聽一下）／''＝對不起來（q=0）."""
-    x, y = a['x'], b['x']; C = sg_lag(a['f'], b['f']); D = [z[0] for z in C]
+    x, y = a['x'], b['x']; C = sg_lag(a['f'], b['f']); D = ([float(hint)] if hint is not None else []) + [z[0] for z in C]
     try: D += [r[0] for r in dfp_pair(a['h'], b['h'], 3)[:4]]
     except Exception: pass
     mx = max(1.0, min(len(x), len(y)) / DFP_SR); ovl = lambda o: max(0.0, min(len(x) / DFP_SR, o + len(y) / DFP_SR) - max(0.0, o)); best = None
@@ -1477,9 +1477,9 @@ def sg_pair(a, b):
 def sg_dir(data, k): d = os.path.join(data, 'songcut', re.sub(r'[^0-9a-f]', '', str(k))[:12] or 'x'); os.makedirs(d, exist_ok=True); return d
 
 
-def sg_ff(ff, a, cb, dur, stop, tmo=1800):
+def sg_ff(ff, a, cb, dur, stop, tmo=1800, cwd=None):
     """跑 FFmpeg、報進度、可以停. 回 (成不成功, 最後一行錯誤)."""
-    p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostats', '-nostdin', '-y', '-progress', 'pipe:1'] + a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN); er = []; t0 = time.time()
+    p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostats', '-nostdin', '-y', '-progress', 'pipe:1'] + a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN, cwd=cwd); er = []; t0 = time.time()
     th = threading.Thread(target=lambda: er.extend(p.stderr.read().decode('utf-8', 'replace').strip().splitlines()[-3:]), daemon=True); th.start()
     try:
         for ln in p.stdout:
@@ -1531,7 +1531,7 @@ def sg_full(hub, ff, data, k, cb, stop):
         if tot > 30e9 and q != d: shutil.rmtree(q, ignore_errors=True)
     t0 = time.time()
     while True:
-        r = hub.req('sg/src?k=' + k, tmo=30)
+        r = hub.req('sg/src?k=' + k + '&p=' + str(PID[0]), tmo=30)
         if r.get('ok') or r.get('err'): break
         if stop(): raise Cancel()
         cb(0.01, str(r.get('msg') or '等 1060')); time.sleep(1)
@@ -1539,7 +1539,7 @@ def sg_full(hub, ff, data, k, cb, stop):
     if r.get('err'): raise RuntimeError(str(r['err'])[:100])
     t = f + '.part'
     if r.get('file'):
-        with hub.req('sg/vid?k=' + k, tmo=60, raw=True) as h, open(t, 'wb') as o:
+        with hub.req('sg/vid?k=' + k + '&p=' + str(PID[0]), tmo=60, raw=True) as h, open(t, 'wb') as o:
             n = int(h.headers.get('Content-Length') or 0); g = 0
             while True:
                 b = h.read(1 << 19)
@@ -1552,18 +1552,29 @@ def sg_full(hub, ff, data, k, cb, stop):
         for u in U: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
         ok, er = sg_ff(ff, a + ['-map', '0:v:0', '-map', f'{len(U) - 1}:a:0', '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"] + sg_enc(ff, cq=19) + ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', t], lambda x: cb(x, f'從 YouTube 拿那一段 {100 * x:.0f}%'), du, stop)
         if not ok or not os.path.exists(t) or os.path.getsize(t) < 50000: raise RuntimeError('YouTube 的影片拿不到')
-    os.replace(t, f); return f
+    pre = float(r.get('pre') or 0.0)
+    if r.get('at') is not None: pre = max(0.0, float(r['at']) - sg_info4(ff, t)[4])      # 從整場照抄切出來的：會從前面的關鍵格開始，算出多拿了幾秒
+    jdump(os.path.join(d, 'pre.json'), {'pre': round(pre, 3)}); os.replace(t, f); return f
+
+
+PID = ['']                                                                      # 現在做的是哪個專案（跳舞的片段要從專案裡才知道是整場的哪裡）
 
 
 def sg_info(ff, f):
-    p = subprocess.run([ff, '-hide_banner', '-i', f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, creationflags=NOWIN); s = p.stderr.decode('utf-8', 'replace'); m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', s); w = re.search(r'Video:.*?\b(\d{2,5})x(\d{2,5})\b', s); rt = re.search(r'rotation of (-?\d+)', s); W, H = (int(w.group(1)), int(w.group(2))) if w else (0, 0)
+    """→ (長度, 寬, 高, 有沒有聲音)."""
+    return sg_info4(ff, f)[:4]
+
+
+def sg_info4(ff, f):
+    """多回一個：這個檔的第 0 秒，本來是第幾秒（從整場切出來的才有）."""
+    p = subprocess.run([ff, '-hide_banner', '-i', f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, creationflags=NOWIN); s = p.stderr.decode('utf-8', 'replace'); m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', s); w = re.search(r'Video:.*?\b(\d{2,5})x(\d{2,5})\b', s); rt = re.search(r'rotation of (-?[\d.]+)', s); W, H = (int(w.group(1)), int(w.group(2))) if w else (0, 0); st = re.search(r'start: (-?[\d.]+)', s); st = float(st.group(1)) if st else 0.0
     if rt and abs(int(float(rt.group(1)))) in (90, 270): W, H = H, W
-    return (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0), W, H, ' Audio:' in s
+    du = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0; return du - st if 'matroska' in s[:600] and du > st else du, W, H, ' Audio:' in s, st
 
 
 def sg_make(job, hub, ff, cb, stop, log, data):
     """準備一段：拿影片 → 做小檔（手機預覽用）→ 抽比對用的聲音 → 傳回 1060."""
-    k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why()
+    k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why(); PID[0] = str(job.get('pid') or '')
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     f = sg_full(hub, ff, data, k, lambda x, m: cb(0, 0.5 * x, m), stop); du, W, H, au = sg_info(ff, f)
     if not au: raise RuntimeError('這一段沒有聲音')
@@ -1573,13 +1584,24 @@ def sg_make(job, hub, ff, cb, stop, log, data):
     if not ok: raise RuntimeError('做小檔沒成功：' + er)
     ok, er = sg_ff(ff, ['-i', f, '-vn', '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', str(DFP_SR), '-f', 's16le', a], lambda x: None, du, stop)      # 跟小檔用同一種算法：第 0 秒是同一個地方
     if not ok or os.path.getsize(a) < 4000: raise RuntimeError('聲音解不出來')
-    sg_send(hub, 'px', k, p, lambda x: cb(0, 0.8 + 0.15 * x, '傳回 1060'), stop); sg_send(hub, 'pcm', k, a, lambda x: cb(0, 0.97, '傳回 1060'), stop)
-    log('✂ 準備好一段', round(time.time() - t0, 1), '秒'); return {'k': k, 'dur': round(du, 2), 'w': W, 'h': H, 'sec': round(time.time() - t0, 1)}
+    m = os.path.join(d, 'mix.m4a')
+    ok, er = sg_ff(ff, ['-i', f, '-vn', '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart', '-f', 'mp4', m], lambda x: None, du, stop)      # 預覽聽的：小小的
+    if not ok: raise RuntimeError('聲音解不出來')
+    x = np.fromfile(a, '<i2').astype(np.float32) / 32768; lv = sg_loud(x, DFP_SR)
+    sg_send(hub, 'px', k, p, lambda x: cb(0, 0.8 + 0.13 * x, '傳回 1060'), stop); sg_send(hub, 'mix', k, m, lambda x: cb(0, 0.94, '傳回 1060'), stop); sg_send(hub, 'pcm', k, a, lambda x: cb(0, 0.97, '傳回 1060'), stop)
+    log('✂ 準備好一段', round(time.time() - t0, 1), '秒'); return {'k': k, 'dur': round(du, 2), 'w': W, 'h': H, 'pre': float((jload(os.path.join(d, 'pre.json'), {}) or {}).get('pre') or 0), 'lv': lv, 'sec': round(time.time() - t0, 1)}
+
+
+def sg_loud(x, sr):
+    """有聲音的地方平均多大聲（dB）：好幾段要調到差不多大."""
+    x = x if x.ndim == 1 else x.mean(0); n = sr // 2; m = len(x) // n
+    if not m: return -60.0
+    e = np.sqrt((x[:m * n].reshape(m, n) ** 2).mean(1)) + 1e-9; q = e[e >= np.percentile(e, 50)]; return round(20 * math.log10(float(np.sqrt((q ** 2).mean()))), 1)
 
 
 def sg_align(job, hub, ff, cb, stop, log, data):
     """幾段對到同一個時間：先都跟主唱那段比；對不起來的，再跟已經對好的比一次."""
-    K = [str(k) for k in job['K']]; ref = str(job.get('ref') or K[0]); D = {}; t0 = time.time(); w = dl_why()
+    K = [str(k) for k in job['K']]; ref = str(job.get('ref') or K[0]); HT = {str(k): float(v) for k, v in (job.get('hint') or {}).items()}; D = {}; t0 = time.time(); w = dl_why()
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     for n, k in enumerate(K):
         if stop(): raise Cancel()
@@ -1589,7 +1611,7 @@ def sg_align(job, hub, ff, cb, stop, log, data):
             os.replace(p + '.t', p)
         x = np.fromfile(p, '<i2'); D[k] = sg_prep(x.astype(np.float32) / 32768.0); limit()
     R = {ref: {'o': 0.0, 'q': 100, 'dr': 0.0, 'key': 0, 'how': 'ref'}}; T = [k for k in K if k != ref]; n = 0
-    for k in T: cb(0, 0.4 + 0.45 * n / len(T), f'比對第 {n + 1}／{len(T)} 段'); n += 1; R[k] = sg_pair(D[ref], D[k]); limit()
+    for k in T: cb(0, 0.4 + 0.45 * n / len(T), f'比對第 {n + 1}／{len(T)} 段'); n += 1; R[k] = sg_pair(D[ref], D[k], HT[k] - HT[ref] if k in HT and ref in HT else None); limit()
     for _ in range(2):
         for k in T:
             if R[k]['q'] >= 60: continue
@@ -1602,43 +1624,281 @@ def sg_align(job, hub, ff, cb, stop, log, data):
     return {'ref': ref, 'M': {k: {q: R[k].get(q) for q in ('o', 'q', 'dr', 'key', 'how')} for k in K}, 'bpm': bpm if cf >= 20 else 0, 'bt': bt, 'sec': round(time.time() - t0, 1)}
 
 
-def sg_grid(n):
-    """四格版怎麼排（1080×1920）：[(x, y, 寬, 高)]，第一個是主唱."""
-    return [(0, 0, 1080, 1920)] if n == 1 else [(0, 0, 1080, 960), (0, 960, 1080, 960)] if n == 2 else [(0, 0, 1080, 960), (0, 960, 540, 960), (540, 960, 540, 960)] if n == 3 else [(540 * (i % 2), 960 * (i // 2), 540, 960) for i in range(4)]
+# ---- 找人、找臉、找姿勢（V1.6.27）：切的那一下臉要在同一個位置、挑兩段姿勢最像的那一拍 ----
+SGL_VER = 1
+
+
+def sg_ctl():
+    try: return json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
+    except Exception: return {}
+
+
+class Look:
+    """找人（YOLOX）＋關節（RTMPose）：用幫手已經裝好的 AI 判斷元件的模型，只用 CPU."""
+    def __init__(s, d):
+        th = max(2, min(6, (os.cpu_count() or 4) // 3)); s.det = Net(os.path.join(d, 'person.onnx'), cpu=True, th=th); s.pose = Net(os.path.join(d, 'pose.onnx'), cpu=True, th=th); f = lambda n: n.s.get_inputs()[0]
+        a, b = f(s.det), f(s.pose); g = lambda i, h, w: (int(i.shape[2]) if isinstance(i.shape[2], int) else h, int(i.shape[3]) if isinstance(i.shape[3], int) else w); s.dh, s.dw = g(a, 640, 640); s.ph, s.pw = g(b, 256, 192); s.df = np.float16 if 'float16' in a.type else np.float32; s.pf = np.float16 if 'float16' in b.type else np.float32
+    def persons(s, img):
+        h, w = img.shape[:2]; r = min(s.dh / h, s.dw / w); nh, nw = int(round(h * r)), int(round(w * r)); yi = np.clip(((np.arange(nh) + .5) / r).astype(int), 0, h - 1); xi = np.clip(((np.arange(nw) + .5) / r).astype(int), 0, w - 1); x = np.full((s.dh, s.dw, 3), 114, np.uint8); x[:nh, :nw] = img[yi][:, xi]
+        o = s.det.s.run(None, {s.det.ins[0]: x[:, :, ::-1].transpose(2, 0, 1)[None].astype(s.df)}); D = np.asarray(o[0])[0]; L = np.asarray(o[1])[0] if len(o) > 1 else np.zeros(len(D)); R = []
+        for d, l in zip(D, L):
+            if int(l) != 0 or float(d[4]) < 0.35: continue
+            a, b, c, e = [float(v) / r for v in d[:4]]; a, b, c, e = max(0., a), max(0., b), min(float(w), c), min(float(h), e)
+            if (c - a) * (e - b) >= 0.01 * w * h: R.append((a, b, c, e, float(d[4])))
+        return R
+    def points(s, img, box):
+        H, W = s.ph, s.pw; x1, y1, x2, y2 = box[:4]; cx, cy = (x1 + x2) / 2, (y1 + y2) / 2; bw, bh = (x2 - x1) * 1.25, (y2 - y1) * 1.25
+        if bw / max(1e-6, bh) > W / H: bh = bw * H / W
+        else: bw = bh * W / H
+        sx, sy = bw / W, bh / H; xs = (np.arange(W) + .5) * sx + cx - bw / 2; ys = (np.arange(H) + .5) * sy + cy - bh / 2; xi = np.clip(xs.astype(int), 0, img.shape[1] - 1); yi = np.clip(ys.astype(int), 0, img.shape[0] - 1); c = img[yi][:, xi].astype(np.float32)
+        c[((xs < 0) | (xs >= img.shape[1]))[None, :] | ((ys < 0) | (ys >= img.shape[0]))[:, None]] = 0; c = (c - np.array([123.675, 116.28, 103.53], np.float32)) / np.array([58.395, 57.12, 57.375], np.float32)
+        o = s.pose.s.run(None, {s.pose.ins[0]: c.transpose(2, 0, 1)[None].astype(s.pf)}); a, b = np.asarray(o[0], np.float32)[0], np.asarray(o[1], np.float32)[0]
+        return np.stack([a.argmax(1) / (a.shape[1] / W) * sx + cx - bw / 2, b.argmax(1) / (b.shape[1] / H) * sy + cy - bh / 2, np.minimum(a.max(1), b.max(1))], 1)
+
+
+def sg_skin(img, P):
+    """臉中間那一塊的膚色（中間值）和整張多亮. 看不到臉 → None."""
+    E = P[:3][P[:3, 2] > 0.35]; S = P[5:7]
+    if len(E) < 2: return None
+    c = E[:, :2].mean(0); r = max(4.0, 0.16 * float(np.hypot(*(S[0, :2] - S[1, :2]))) if (S[:, 2] > 0.3).all() else 1.2 * float(np.abs(E[:, 0] - c[0]).max())); h, w = img.shape[:2]; y0, y1, x0, x1 = int(max(0, c[1] - r)), int(min(h, c[1] + r)), int(max(0, c[0] - r)), int(min(w, c[0] + r)); z = img[y0:y1, x0:x1].reshape(-1, 3).astype(np.float32)
+    if len(z) < 30: return None
+    ok = (z[:, 0] > z[:, 2]) & (z.max(1) > 40) & (z.min(1) < 250) & (z[:, 0] >= z[:, 1] * 0.95); z = z[ok]; return np.median(z, 0) if len(z) >= 30 else None
+
+
+def sg_look(job, hub, ff, cb, stop, log, data):
+    """一段影片：每秒看幾格，記下人在哪、臉在哪、關節在哪、膚色. 結果只有數字（0～1000＝畫面的幾分之幾）."""
+    k = str(job['k']); t0 = time.time(); w = dl_why()
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    md = str(sg_ctl().get('ai') or '')
+    if not md or not all(os.path.exists(os.path.join(md, x)) for x in ('person.onnx', 'pose.onnx')): return {'k': k, 'noai': 1}
+    p = sg_px(hub, data, k); du, W, H, _a = sg_info(ff, p); fps = 4.0 if du <= 50 else 2.0 if du <= 130 else 1.0; N = int(du * fps); h = 640 if H >= W else 480; wd = int(round(W * h / max(1, H) / 2)) * 2
+    if N < 2 or not W: raise RuntimeError('小檔讀不出來')
+    M = Look(md); pr = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', p, '-an', '-vf', f'fps={fps}:start_time=0,scale={wd}:{h}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN); R = []; SK = []; LU = []; last = None; age = 9; n = 0
+    try:
+        while True:
+            b = pr.stdout.read(wd * h * 3)
+            if len(b) < wd * h * 3: break
+            if stop(): raise Cancel()
+            img = np.frombuffer(b, np.uint8).reshape(h, wd, 3); LU.append(float(img[::8, ::8].mean())); box = None
+            if last is not None and age < 4: box = last; age += 1                 # 找人比較慢：四格找一次，中間用上一格的關節框起來的範圍
+            else:
+                B = M.persons(img); age = 0
+                if B:
+                    cx = (last[0] + last[2]) / 2 if last is not None else wd / 2; box = max(B, key=lambda z: (z[2] - z[0]) * (z[3] - z[1]) * z[4] * (1.0 - 0.8 * min(1.0, abs((z[0] + z[2]) / 2 - cx) / wd)))      # 兩個人：挑大的、中間的（或上一格那一位）
+            if box is None: R.append(None); last = None
+            else:
+                q = M.points(img, box); ok = q[:, 2] > 0.3
+                if ok.sum() < 5:
+                    if age: last = None
+                    R.append(None)
+                else:
+                    z = q[ok]; x0, y0, x1, y1 = z[:, 0].min(), z[:, 1].min(), z[:, 0].max(), z[:, 1].max(); gx, gy = 0.12 * (x1 - x0) + 6, 0.10 * (y1 - y0) + 6; last = (max(0, x0 - gx), max(0, y0 - gy * 2), min(wd, x1 + gx), min(h, y1 + gy)); R.append([int(round(v)) for r in q for v in (1000 * r[0] / wd, 1000 * r[1] / h, 100 * min(1.0, float(r[2])))])
+                    c = sg_skin(img, q)
+                    if c is not None: SK.append(c)
+            n += 1
+            if n % 8 == 0: cb(0, n / N, f'看第 {n / fps:.0f}／{du:.0f} 秒'); limit()
+    finally:
+        pr.kill()
+        try: pr.wait(5)
+        except Exception: pass
+    ok = sum(1 for r in R if r); log('✂ 看姿勢', len(R), '格，看得到人', ok, '格', round(time.time() - t0, 1), '秒'); return {'k': k, 'v': SGL_VER, 'fps': fps, 'w': W, 'h': H, 'P': R, 'sk': [int(v) for v in np.median(np.array(SK), 0)] if len(SK) >= 3 else None, 'lu': round(float(np.median(LU)), 1) if LU else 0, 'n': ok, 'sec': round(time.time() - t0, 1)}
+
+
+def sg_px(hub, data, k):
+    p = os.path.join(sg_dir(data, k), 'px.mp4')
+    if not os.path.exists(p):
+        with hub.req('sg/pxf?k=' + k, tmo=60, raw=True) as h, open(p + '.t', 'wb') as o: shutil.copyfileobj(h, o, 1 << 18)
+        os.replace(p + '.t', p)
+    return p
+
+
+# ---- 拆人聲（V1.6.27）：伴奏只留一份、每個人的聲音各自調大小，疊起來才不會吵 ----
+def sg_model(data, mid, say):
+    """模型：3060 聽唱歌本來就有的那幾個；沒有就下載一次."""
+    s = type('Q', (), {})(); s.M = MODELS; s.data = data; s.prog = lambda f, m='': say(m); s.t_dl = 0.0; return Runner.model(s, mid)
+
+
+def sg_split(net, M, x, prog=lambda f: None, stop=lambda: False):
+    """x：2×N、44.1 kHz → 人聲（2×N，全頻）. 伴奏＝x − 人聲. 一塊一塊做、中間重疊著接起來."""
+    m = net.meta; nf = int(M.get('nfft') or m.get('n_fft') or 6144); df = int(M.get('dimf') or m.get('dim_f') or 3072); T = int(m.get('dim_t') or M.get('dimt') or 256); hop = 1024; ck = hop * (T - 1); tr = nf // 2; gen = ck - 2 * tr; w = np.hanning(nf + 1)[:-1].astype(np.float32); ix = np.arange(T)[:, None] * hop + np.arange(nf)[None]
+    N = x.shape[1]; Y = np.zeros((2, N + ck), np.float32); G = np.zeros(N + ck, np.float32); st = int(gen * 0.75); X = np.pad(x, ((0, 0), (tr, ck + tr))); env = np.zeros(ck + nf, np.float32); fd = np.ones(gen, np.float32); q = gen - st; fd[:q] = np.linspace(0.02, 1, q); fd[-q:] = np.linspace(1, 0.02, q)
+    for i in range(T): env[i * hop:i * hop + nf] += w ** 2
+    env = np.maximum(env, 1e-6); n = 0; tot = max(1, -(-N // st))
+    for a in range(0, N, st):
+        if stop(): raise Cancel()
+        c = np.pad(X[:, a:a + ck], ((0, 0), (tr, tr)), mode='reflect'); F = np.fft.rfft(c[:, ix] * w, axis=-1); I = np.stack([F[0].real, F[0].imag, F[1].real, F[1].imag]).transpose(0, 2, 1)[:, :df].astype(np.float32); I[:, :3] = 0
+        O = net({net.ins[0]: I[None]})[0].transpose(0, 2, 1); V = np.stack([O[0] + 1j * O[1], O[2] + 1j * O[3]]) * float(M.get('comp') or 1.0); Z = np.zeros_like(F); Z[:, :, :df] = (F[:, :, :df] - V) if M.get('out') == 'inst' else V; fr = np.fft.irfft(Z, nf, axis=-1).astype(np.float32) * w; y = np.zeros((2, ck + nf), np.float32)
+        for i in range(T): y[:, i * hop:i * hop + nf] += fr[:, i]
+        y = (y / env)[:, tr:tr + ck][:, tr:tr + gen]; Y[:, a:a + gen] += y * fd; G[a:a + gen] += fd; n += 1; prog(n / tot); limit()
+    return Y[:, :N] / np.maximum(G[:N], 1e-6)
+
+
+def sg_wav(ff, src, sr=44100, ch=2):
+    p = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', src, '-vn', '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', str(ch), '-ar', str(sr), '-f', 'f32le', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600, creationflags=NOWIN); return np.frombuffer(p.stdout[:len(p.stdout) // (4 * ch) * 4 * ch], np.float32).reshape(-1, ch).T
+
+
+def sg_put_wav(ff, x, sr, out, a):
+    p = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'f32le', '-ar', str(sr), '-ac', str(x.shape[0]), '-i', '-'] + a + [out], input=np.ascontiguousarray(x.T).astype(np.float32).tobytes(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, creationflags=NOWIN)
+    if p.returncode or not os.path.exists(out): raise RuntimeError('存聲音沒成功')
+
+
+def sg_stems(job, hub, ff, cb, stop, log, data):
+    """一段：拆成人聲、伴奏. 好的留在這台（輸出用）；小的傳回 1060（預覽用）."""
+    k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why(); PID[0] = str(job.get('pid') or '')
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    v, i = os.path.join(d, 'voc.flac'), os.path.join(d, 'ins.flac'); F = lambda n: os.path.join(d, n)
+    if not (os.path.exists(v) and os.path.exists(i)):
+        mp = sg_model(data, 'mdx_fast', lambda m: cb(0, 0.01, m)); x = sg_wav(ff, sg_full(hub, ff, data, k, lambda f, m: cb(0, 0.3 * f, m), stop))
+        if x.shape[1] < 44100: raise RuntimeError('聲音解不出來')
+        N = Net(mp, cpu=True, th=max(2, min(8, (os.cpu_count() or 4) // 2))); y = sg_split(N, MODELS['mdx_fast'], x, lambda f: cb(0, 0.3 + 0.55 * f, '拆人聲和伴奏'), stop); sg_put_wav(ff, y, 44100, v + '.t.flac', ['-c:a', 'flac']); sg_put_wav(ff, x - y, 44100, i + '.t.flac', ['-c:a', 'flac']); os.replace(v + '.t.flac', v); os.replace(i + '.t.flac', i); jdump(F('lv.json'), {'lv': sg_loud(y, 44100)})
+    for n, s_, g in (('voc', v, .9), ('ins', i, .95)):
+        ok, er = sg_ff(ff, ['-i', s_, '-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '56k', '-movflags', '+faststart', '-f', 'mp4', F(n + '.m4a')], lambda x: None, 1, stop)
+        if not ok: raise RuntimeError('存聲音沒成功')
+        sg_send(hub, n, k, F(n + '.m4a'), lambda x: cb(0, g, '傳回 1060'), stop)
+    log('✂ 拆人聲', round(time.time() - t0, 1), '秒'); return {'k': k, 'lv': (jload(F('lv.json'), {}) or {}).get('lv'), 'sec': round(time.time() - t0, 1)}
+
+
+# ---- 歌詞（V1.6.27）：每個字唱在第幾秒（卡拉 OK 字幕用）----
+def sg_words(job, hub, ff, cb, stop, log, data):
+    """聽這一段唱了什麼 → 對上歌詞庫的歌詞 → 每一句、每個字的時間. 找不到歌詞就用聽到的字."""
+    k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why()
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    mp = sg_model(data, 'sv_yue', lambda m: cb(0, 0.01, m)); src = os.path.join(d, 'voc.flac'); src = src if os.path.exists(src) else sg_px(hub, data, k); cb(0, 0.1, '聽歌詞'); x = sg_wav(ff, src, 16000, 1)[0]; mm = np.clip(x * 32768, -32768, 32767).astype(np.int16)
+    A = SenseVoice(mp, MODELS['sv_yue'], th=max(2, min(8, (os.cpu_count() or 4) // 2))); W = []; C = list(chunks(mm, 0.0, len(mm) / 16000, 25))
+    for n, (a, b) in enumerate(C):
+        if stop(): raise Cancel()
+        z = f32(mm, int(a * 16000), int(b * 16000))
+        if len(z) > 4800 and float(np.sqrt((z ** 2).mean())) > 0.0015: W += [(round(a + t, 2), c, p) for t, c, p in fix_words(A.run(z))]
+        cb(0, 0.1 + 0.6 * (n + 1) / len(C), '聽歌詞'); limit()
+    tab = hub.req('tab', tmo=60); L = Lyr(tab, os.path.join(data, 'lyrics.json'), log); cb(0, 0.75, '對歌詞'); U = [(t, L.u(c)) for t, c, _p in W if split_units(c)]; best = None; want = L.simp(str(job.get('nm') or '')).lower().replace(' ', '')
+    def scan_():
+        nonlocal best
+        for c in list(L.db.values()):
+            LY = L.lines(c.get('ly')); r = L.align(U, LY); z = L.score(r) * (1.5 if want and want in L.simp(str(c.get('nm') or '')).lower().replace(' ', '') else 1.0)
+            if r and L.good(r) and r.get('off') is not None and (best is None or z > best[0]): best = (z, c, LY, r)
+    scan_()
+    if best is None and len(U) >= 8:
+        try: L.find(W, 25); scan_()
+        except Exception as e: log('✂ 查歌詞', type(e).__name__)
+    if best is None and job.get('nm'):                                            # 字聽得不清楚：直接用歌名查
+        for src_ in L.SRC:
+            for c in L.search(src_, (str(job.get('nm') or '') + ' ' + str(job.get('art') or '')).strip())[:3]:
+                ly = L.fetch(c)
+                if not ly: continue
+                LY = L.lines(ly); r = L.align(U, LY)
+                if r and r.get('off') is not None and r['n'] >= 3 and (best is None or L.score(r) > best[0]): best = (L.score(r), dict(c, ly=ly), LY, r)
+            if best: break
+    O = sg_karaoke(W, L, best, len(mm) / 16000) if W or best else []; log('✂ 歌詞', len(O), '句', '對到歌詞庫' if best else '用聽到的', round(time.time() - t0, 1), '秒'); return {'k': k, 'L': O, 'lib': int(best is not None), 'sec': round(time.time() - t0, 1)}
+
+
+def sg_karaoke(W, L, best, dur):
+    """→ [[開始, 結束, [字…], [每個字開始的時間…]]]（繁體）."""
+    H = [(t, L.u(c), c) for t, c, _p in W if split_units(c)]; O = []
+    def fill(T, a, b):
+        """中間沒聽到的字：前後聽到的平均分."""
+        n = len(T); K = [i for i in range(n) if T[i] is not None]
+        if not K: return [a + (b - a) * i / n for i in range(n)]
+        av = max(0.12, min(0.6, (T[K[-1]] - T[K[0]]) / max(1, K[-1] - K[0]))) if len(K) > 1 else 0.3
+        for i in range(K[0] - 1, -1, -1): T[i] = max(a, T[i + 1] - av)
+        for i in range(K[-1] + 1, n): T[i] = min(b, T[i - 1] + av)
+        for p, q in zip(K, K[1:]):
+            for i in range(p + 1, q): T[i] = T[p] + (T[q] - T[p]) * (i - p) / (q - p)
+        return T
+    if best:
+        _z, _c, LY, r = best; off = float(r['off']); Y = [z for z in LY if z[0] is not None and -2 < z[0] + off < dur]
+        for n, (t, tx, _u) in enumerate(Y):
+            a = t + off; nx = Y[n + 1][0] + off if n + 1 < len(Y) else min(dur, a + 8); nx = min(nx, a + 12); un = split_units(tx); V = [L.u(c) for c in un]; Q = [(q, u) for q, u, _c2 in H if a - 1.6 <= q <= nx + 1.2]
+            m = len(V); h = len(Q); D = np.zeros((m + 1, h + 1), int)             # 最長共同字：這一句的字跟這段時間聽到的字，照順序對
+            for i in range(m - 1, -1, -1):
+                for j in range(h - 1, -1, -1): D[i, j] = max(D[i + 1, j], D[i, j + 1], D[i + 1, j + 1] + 1 if V[i] == Q[j][1] else 0)
+            T = [None] * m; i = j = 0
+            while i < m and j < h:
+                if V[i] == Q[j][1] and D[i, j] == D[i + 1, j + 1] + 1: T[i] = Q[j][0]; i += 1; j += 1
+                elif D[i + 1, j] >= D[i, j + 1]: i += 1
+                else: j += 1
+            K = [q for q in T if q is not None]
+            if len(K) >= 2:                                                       # 離太遠的一兩個字是別句的，拿掉
+                md = float(np.median(K)); T = [q if q is not None and abs(q - md) < 6 else None for q in T]
+            if sum(q is not None for q in T) < max(1, 0.25 * m): T = [None] * m
+            e = max(a + 0.5, min(nx - 0.05, a + max(1.5, 0.42 * m))); T = fill(T, max(0.0, a - 0.8), nx - 0.1 if any(q is not None for q in T) else e)
+            for i in range(1, m): T[i] = max(T[i], T[i - 1] + 0.04)
+            en = min(nx - 0.02 if nx - T[-1] < 1.2 else T[-1] + 1.0, T[-1] + 2.5, dur); O.append([round(max(0.0, T[0]), 2), round(max(en, T[-1] + 0.2), 2), [L.tw(c) for c in un], [round(max(0.0, q), 2) for q in T]])
+    else:
+        c = []
+        for z in H + [(1e9, '', '')]:
+            if c and (z[0] - c[-1][0] > 1.2 or len(c) >= 14):
+                if len(c) >= 2: O.append([c[0][0], round(min(dur, c[-1][0] + 0.6), 2), [L.tw(q[2]) for q in c], [q[0] for q in c]])
+                c = []
+            if z[1]: c.append(z)
+    for p, q in zip(O, O[1:]):
+        if p[1] > q[0]: p[1] = round(max(p[3][-1] + 0.05, q[0] - 0.02), 2)
+    return O
 
 
 def sg_render(job, hub, ff, cb, stop, log, data):
-    """輸出成品：四格一起（grid）或瞬間換裝（cut：畫面照表直接切、聲音一直是你調好的那個混音，不會跟著斷）."""
-    s = job['spec']; K = s['K']; t0 = time.time(); a, b = float(s['t0']), float(s['t1']); D = round(b - a, 3); w = dl_why()
+    """輸出成品（V1.6.27 重寫）：畫面一小批一小批做好再接起來（不會有上百個檔同時開）、聲音另外混一條從頭到尾連續的、最後合起來.
+    grid：幾格一起（每一格切哪一塊、放在哪，1060 算好了）；cut：照表直接切，每一刀都有自己的放大和位置."""
+    s = job['spec']; K = s['K']; t0 = time.time(); a, b = float(s['t0']), float(s['t1']); D = round(b - a, 3); w = dl_why(); PID[0] = str(job.get('pid') or ''); M = {z['k']: z for z in K}; f3 = lambda v: f'{v:.3f}'
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     if D < 3: raise RuntimeError('太短了')
-    K = sorted(K, key=lambda z: z['k'] != s.get('main')); I = []; F = []; vis = K if s['lay'] == 'grid' else [z for z in K if any(q == z['k'] for _t, q in s['seq'])]; C = sg_grid(len(vis)) if s['lay'] == 'grid' else [(0, 0, 1080, 1920)] * len(vis); au = []; f3 = lambda v: f'{v:.3f}'
-    for n, z in enumerate(K):
-        f = sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.35 * (n + x) / len(K), m), stop); st = max(0.0, a - z['o']); ld = max(0.0, z['o'] - a); I += ['-ss', f3(st), '-t', f3(max(0.1, D - ld)), '-i', f]
-        if z in vis: x, y, W, H = C[vis.index(z)]; F.append(f'[{n}:v]fps=30:start_time=0,scale={W}:{H}:force_original_aspect_ratio=increase:flags=bicubic,crop={W}:{H},setsar=1,tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=duration={f3(D)},setpts=PTS-STARTPTS[v{n}]')
-        if int(z['vol']) > 0: F.append(f"[{n}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={int(z['vol']) / 100:.2f},apad,atrim=duration={f3(D)}[a{n}]"); au.append(f'[a{n}]')
-    F.append(f'color=black:s=1080x1920:r=30:d={f3(D)}[b0]'); pv = 'b0'
-    for i, z in enumerate(vis):
-        n = K.index(z); x, y, W, H = C[i]; en = ''
-        if s['lay'] != 'grid':
-            Q = s['seq']; R = [(t - a, (Q[m + 1][0] if m + 1 < len(Q) else b) - a) for m, (t, q) in enumerate(Q) if q == z['k']]; en = ":enable='" + '+'.join(f'gte(t,{f3(max(0, p - 0.001))})*lt(t,{f3(q - 0.001)})' for p, q in R) + "'"
-        F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat{en}[b{i + 1}]'); pv = f'b{i + 1}'
-    if not au: raise RuntimeError('全部都沒有聲音')
-    F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.15,afade=t=out:st={f3(max(0, D - 0.6))}:d=0.6[ao]')
-    od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); o = os.path.join(od, f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}.mp4"); sc = o + '.txt'
-    with open(sc, 'w', encoding='utf-8') as h: h.write(';\n'.join(F))
-    ok, er = sg_ff(ff, I + ['-filter_complex_script', sc, '-map', f'[{pv}]', '-map', '[ao]'] + sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-c:a', 'aac', '-b:a', '192k', '-t', f3(D), '-movflags', '+faststart', '-f', 'mp4', o], lambda x: cb(0, 0.35 + 0.5 * x, f'輸出 {100 * x:.0f}%'), D, stop, 3600)
+    FL = {z['k']: sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.25 * (n + x) / len(K), m), stop) for n, z in enumerate(K)}; od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); nm = f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}"; P = lambda e: os.path.join(od, nm + e); TMP = [P('.mp4'), P('.m4a'), P('.ass'), P('.lst')]; enc = sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-video_track_timescale', '30000']
+    def cr(c, W, H, tone=None, flip=0):
+        """切哪一塊 → 放大到這一格 → 膚色."""
+        c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic,setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
+    sub = ''
+    if s.get('ass'):
+        with open(P('.ass'), 'w', encoding='utf-8-sig') as h: h.write(str(s['ass']))
+        sub = os.path.basename(P('.ass'))
     try:
-        if not ok: raise RuntimeError('輸出沒成功：' + er)
-        sg_send(hub, 'out', job['pid'], o, lambda x: cb(0, 0.86 + 0.13 * x, f'傳回 1060 {100 * x:.0f}%'), stop, job['rv'])
+        V = []; N = int(round(D * 30))
+        if s['lay'] == 'grid':
+            I = []; F = [f'color=black:s=1080x1920:r=30:d={f3(D)}[b0]']; pv = 'b0'; ce = s['cells']
+            for n, (k, x, y, W, H) in enumerate(ce):
+                z = M[k]; ld = max(0.0, z['o'] - a); I += ['-ss', f3(max(0.0, a - z['o'])), '-t', f3(max(0.1, D - ld)), '-i', FL[k]]; F.append(f"[{n}:v]fps=30:start_time=0,{cr(z.get('c'), W, H, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=end_frame={N},setpts=PTS-STARTPTS[v{n}]"); F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat[b{n + 1}]'); pv = f'b{n + 1}'
+            F.append(f'[{pv}]' + (f'ass={sub},' if sub else '') + f'trim=end_frame={N}[vo]'); V = [(I, F, D)]
+        else:
+            Q = s['seq']; G = [(Q[i][0], Q[i + 1][0] if i + 1 < len(Q) else b, Q[i][1], Q[i][2]) for i in range(len(Q))]; fr = lambda t: int(round((t - a) * 30))
+            for c0 in range(0, len(G), 36):
+                I = []; F = []; ns = []; t_ = fr(G[c0][0]) / 30
+                for n, (p, q, k, c) in enumerate(G[c0:c0 + 36]):
+                    m = (min(N, fr(q)) - fr(p)); z = M[k]
+                    if m <= 0: continue
+                    ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss)), '-t', f3(m / 30 + 0.25), '-i', FL[k]]; F.append(f"[{len(ns)}:v]fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS[v{len(ns)}]"); ns.append(m)
+                F.append(''.join(f'[v{i}]' for i in range(len(ns))) + f'concat=n={len(ns)}:v=1:a=0' + (f',setpts=PTS+{t_:.4f}/TB,ass={sub},setpts=PTS-{t_:.4f}/TB' if sub else '') + '[vo]'); V.append((I, F, sum(ns) / 30))
+        done = 0.0; L = []
+        for n, (I, F, du) in enumerate(V):
+            sc = P(f'_{n}.txt'); o = P(f'_{n}.mp4'); TMP += [sc, o]; L.append(o)
+            with open(sc, 'w', encoding='utf-8') as h: h.write(';\n'.join(F))
+            ok, er = sg_ff(ff, I + ['-filter_complex_script', sc, '-map', '[vo]', '-an'] + enc + ['-f', 'mp4', o], lambda x, d0=done, du=du: cb(0, 0.25 + 0.55 * (d0 + x * du) / D, f'做畫面 {100 * (d0 + x * du) / D:.0f}%'), du, stop, 3600, od)
+            if not ok: raise RuntimeError('輸出沒成功：' + er)
+            done += du
+        cb(0, 0.81, '混聲音'); I = []; F = []; au = []
+        def put(f, o, vol):
+            st = max(0.0, a - o); ld = max(0.0, o - a); n = len(au); I.extend(['-ss', f3(st), '-t', f3(max(0.1, D - ld)), '-i', f]); F.append(f'[{n}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={vol:.3f},apad,atrim=duration={f3(D)}[a{n}]'); au.append(f'[a{n}]')
+        for z in K:
+            vol = float(z['vol']) / 100 * 10 ** (float(z.get('gain') or 0) / 20); bk = float(s.get('bk') if s.get('bk') is not None else 100) / 100
+            if s.get('stem'):
+                d = sg_dir(data, z['k'])
+                if (vol > 0 or z['k'] == s.get('main')) and not (os.path.exists(os.path.join(d, 'voc.flac')) and os.path.exists(os.path.join(d, 'ins.flac'))): sg_stems({'k': z['k'], 'pid': job.get('pid')}, hub, ff, lambda _k, x, m: cb(0, 0.81, m), stop, log, data)
+                if vol > 0: put(os.path.join(d, 'voc.flac'), z['o'], vol)
+                if z['k'] == s.get('main') and bk > 0: put(os.path.join(d, 'ins.flac'), z['o'], bk)
+            elif vol > 0: put(FL[z['k']], z['o'], vol)
+        if not au: raise RuntimeError('全部都沒有聲音')
+        F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.12,afade=t=out:st={f3(max(0, D - 0.7))}:d=0.7[ao]')
+        ok, er = sg_ff(ff, I + ['-filter_complex', ';'.join(F), '-map', '[ao]', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', P('.m4a')], lambda x: cb(0, 0.81 + 0.04 * x, '混聲音'), D, stop, 1200)
+        if not ok: raise RuntimeError('混聲音沒成功：' + er)
+        with open(P('.lst'), 'w', encoding='utf-8') as h: h.write(''.join(f"file '{os.path.basename(o)}'\n" for o in L))
+        ok, er = sg_ff(ff, ['-f', 'concat', '-safe', '0', '-i', os.path.basename(P('.lst')), '-i', os.path.basename(P('.m4a')), '-map', '0:v', '-map', '1:a', '-c', 'copy', '-t', f3(D), '-movflags', '+faststart', '-f', 'mp4', P('.mp4')], lambda x: None, D, stop, 900, od)
+        if not ok: raise RuntimeError('接起來沒成功：' + er)
+        sg_send(hub, 'out', job['pid'], P('.mp4'), lambda x: cb(0, 0.86 + 0.13 * x, f'傳回 1060 {100 * x:.0f}%'), stop, job['rv'])
     finally:
-        for q in (o, sc):
+        for q in TMP:
             try: os.remove(q)
             except OSError: pass
     log('✂ 輸出', round(D), '秒的成品，花', round(time.time() - t0, 1), '秒'); return {'sec': round(time.time() - t0, 1), 'dur': D}
 
 
-LAB = {'dfp': 'dfp', 'dgrp': 'dgrp', 'dal': 'dal', 'sgp': 'sgp', 'sga': 'sga', 'sgr': 'sgr'}      # 實驗室的工作種類（之後別的實驗室也加在這裡）
+LAB = {'dfp': 'dfp', 'dgrp': 'dgrp', 'dal': 'dal', 'sgp': 'sgp', 'sga': 'sga', 'sgr': 'sgr', 'sgl': 'sgl', 'sgw': 'sgw', 'sgv': 'sgv'}      # 實驗室的工作種類（之後別的實驗室也加在這裡）
 
 
 def dlab_grp(job, hub, cb, stop, log, data):
@@ -1752,7 +2012,7 @@ def agent_main(ctx):
             with lk: st.update(run=job['run'], k=k, f=round(max(0, min(1, f)), 3), msg=m, t=round(time.time(), 1), cpu=1)
         sp = lambda: stop['run'] in (job['run'], '*')
         try:
-            dl_mark(True); SG = {'sgp': sg_make, 'sga': sg_align, 'sgr': sg_render}.get(job.get('kind')); res = SG(job, hub, ff, cb, sp, log, data) if SG else dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_aln(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dal' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
+            dl_mark(True); SG = {'sgp': sg_make, 'sga': sg_align, 'sgr': sg_render, 'sgl': sg_look, 'sgw': sg_words, 'sgv': sg_stems}.get(job.get('kind')); res = SG(job, hub, ff, cb, sp, log, data) if SG else dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_aln(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dal' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
             if res.get('why'): out['stopped'] = 1
         except Cancel: out['err'] = '停掉了'; out['stopped'] = 1
         except Exception as e:                                                  # 訊息裡可能有網址：只留錯誤的種類和第幾行

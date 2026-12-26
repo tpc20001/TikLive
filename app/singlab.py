@@ -447,7 +447,7 @@ def key_ok(win, sock):
 # 04:36 改成：「即使到九十趴了也都不要等，直接插隊、直接做」→ 3060：實驗室自己一條線，跟聽唱歌同時跑（不用等、也不用把它砍掉）；4080：手上那件停在原地，實驗室做完接著做
 # 新的實驗室：寫一個模組，有 nxt(win, who, fly)、need(win)、fin(win, j, d)，加進 LABS 和 LABK 就好
 LABS = ('songcut', 'dancelab')                                                  # 先問誰
-LABK = {'sgp': 'songcut', 'sga': 'songcut', 'sgr': 'songcut', 'dfp': 'dancelab', 'dgrp': 'dancelab', 'dal': 'dancelab'}      # 工作種類 → 哪個實驗室
+LABK = {'sgp': 'songcut', 'sga': 'songcut', 'sgr': 'songcut', 'sgl': 'songcut', 'sgw': 'songcut', 'sgv': 'songcut', 'dfp': 'dancelab', 'dgrp': 'dancelab', 'dal': 'dancelab'}      # 工作種類 → 哪個實驗室
 
 
 def _lab(win, n): return G(win)['_side_module'](n)
@@ -957,7 +957,7 @@ def a_ctl(win):
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
             dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
-            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
+            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'ai': str(Path(win._ai_exe()).parent / 'models') if win._ai_exe() else '', 'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
 

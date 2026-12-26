@@ -949,7 +949,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'host' and method == 'GET':                               # TK_V1.0.42 主播總覽（只讀）
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_info(u_)); return True
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
-    if name in ('sg/px', 'sg/out') and method == 'GET': G['_side_module']('songcut').media(win, sock, name[3:], q); return True   # V1.6.25 ✂ 唱歌剪輯：預覽的小檔、成品
+    if name in ('sg/px', 'sg/out', 'sg/au') and method == 'GET': G['_side_module']('songcut').media(win, sock, name[3:], q); return True   # V1.6.25 ✂ 唱歌剪輯：預覽的小檔、成品
     if name.startswith('sg/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('songcut').get(win, n_, q)); return True   # ✂（只讀）
     if name.startswith('dl/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('dancelab').get(win, n_, q)); return True   # 💃 B03 跳舞實驗室（只讀）
     if name == 'oldyt/face' and method == 'GET': J(G['_side_module']('oldface').info(win, str(q.get('u', ''))[:20])); return True      # V1.6.24 🖼 H 級大頭照找到沒（只讀）
