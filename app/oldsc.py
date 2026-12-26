@@ -8,6 +8,7 @@ SortCut 存的結果（Data\\dance\\<雜湊>.json）跟這邊的 AI 結果是同
 import base64, hashlib, json, os, re, struct, sys, threading, time
 from pathlib import Path
 
+HAND = '_交接_TikLive.json'                                                   # V1.6.12 SortCut 出的交接單（放在它的 Data\\dance 裡）；格式寫在試算表「對接 TikLive×SortCut」
 LST, IDX = 'yt_old_sc.json', 'yt_old_sc_idx.json'                                # 1060 的清單；3060 的索引（路徑只留在 3060）
 VID = {'.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.ts'}
 _LK = threading.RLock()
@@ -47,8 +48,8 @@ def refresh(win):
         q = _call(win, {'op': 'sclist', 'off': len(L)}, 60)
         if q.get('run') or not q.get('rows'): raise RuntimeError('清單剛好換新的，等一下再試')
         L += q['rows']
-    rows = [{'v': str(x['v']), 't': '', 'f': str(x['f'])[:200], 'z': int(x['z']), 'd': int(x['d']), 'p': 'local', 's': 'processed', 'a': '', 'src': 'sc'} for x in L if is_sc(x.get('v'))]
-    o.match(win, rows); put(win, {'t': round(time.time()), 'root': r.get('root') or '', 'left': int(r.get('left') or 0), 'bad': int(r.get('bad') or 0), 'rows': rows}); return f'✔ SortCut 算好的有 {len(rows)} 部'
+    rows = [{'v': str(x['v']), 't': '', 'f': str(x['f'])[:200], 'z': int(x['z']), 'd': int(x['d']), 'p': 'local', 's': 'processed', 'a': '', 'src': 'sc', **({'na': 1} if x.get('na') else {})} for x in L if is_sc(x.get('v'))]
+    o.match(win, rows); put(win, {'t': round(time.time()), 'root': r.get('root') or '', 'left': int(r.get('left') or 0), 'bad': int(r.get('bad') or 0), 'hand': r.get('hand'), 'rows': rows}); n = sum(1 for x in rows if x.get('na')); return f'✔ SortCut 算好的 {len(rows) - n} 部，還沒算的 {n} 部這邊接手'
 
 
 def put(win, c):
@@ -71,7 +72,7 @@ def _todo(win, R):
 def info(win):
     c = load(win); R = c['rows']; d = M(win, 'oldrun').load(win); I = [x for x in d['items'] if x.get('sc')]
     n = lambda s: sum(len(M(win, 'oldrun').vids(x)) for x in I if x.get('st') == s)
-    return {'root': c.get('root') or '', 't': c.get('t') or 0, 'n': len(R), 'b': sum(r['z'] for r in R), 'h': round(sum(r['d'] for r in R) / 3600), 'left': c.get('left') or 0, 'bad': c.get('bad') or 0, 'run': n('run'), 'done': n('done'), 'err': n('err'), 'who': _todo(win, R)}
+    return {'root': c.get('root') or '', 't': c.get('t') or 0, 'n': sum(1 for r in R if not r.get('na')), 'na': sum(1 for r in R if r.get('na')), 'b': sum(r['z'] for r in R), 'h': round(sum(r['d'] for r in R) / 3600), 'left': c.get('left') or 0, 'bad': c.get('bad') or 0, 'hand': c.get('hand'), 'run': n('run'), 'done': n('done'), 'err': n('err'), 'who': _todo(win, R)}
 
 
 def do(win, op, d):
@@ -168,6 +169,19 @@ def h_find(win):
 def _key(p, st): return hashlib.sha1(f'{os.path.abspath(p).lower()}|{st.st_size}|{int(st.st_mtime)}'.encode('utf-8', 'replace')).hexdigest()[:20]      # 跟 SortCut 的 vs_dance._key 一樣
 
 
+def hand(J):
+    """交接單 → (那份單子的總數, {(檔名小寫, 大小): 那一筆})；沒有、還沒凍結、看不懂 → (None, {})."""
+    try:
+        d = json.loads((Path(J) / HAND).read_text(encoding='utf-8-sig'))
+        if not d.get('frozen') or int(d.get('v') or 0) != 1: return None, {}
+        H = {}
+        for x in d['items']:
+            k = str(x.get('k') or ''); H[(str(x['n']).lower(), int(x['z']))] = {'k': k if re.fullmatch(r'[0-9a-f]{20}', k) else '', 'st': str(x.get('st') or '')}
+        n = lambda *s: sum(1 for x in H.values() if x['st'] in s)
+        return {'t': int(d.get('t') or 0), 'n': len(H), 'ok': n('ok'), 'none': n('none', 'part'), 'bad': n('err')}, H
+    except Exception: return None, {}
+
+
 def _scan(win, S):
     """一部一部對：SortCut 有沒有算好（只看檔名、大小、日期；長度看它寫的歷程，沒有才讀結果檔）."""
     o = O(win); C = o._jl(win, IDX, {}) or {}; root = Path(C['root']); J = root / 'Data' / 'dance'; old = C.get('m') or {}
@@ -178,7 +192,7 @@ def _scan(win, S):
         for ln in f.read_text(encoding='utf-8', errors='replace').splitlines():
             try: x = json.loads(ln); H[os.path.normcase(str(x['p']))] = x
             except Exception: pass
-    m = {}; left = bad = 0
+    m = {}; left = bad = 0; HS, HT = hand(J); seen = set()
     for r, ds, fs in os.walk(src):
         ds[:] = [d for d in ds if os.path.normcase(os.path.abspath(os.path.join(r, d))) != out and not d.startswith(('_', '.')) and d != M(win, 'oldrun').BUFN]
         for f in fs:
@@ -190,15 +204,22 @@ def _scan(win, S):
             k = _key(p, st); v = 'S~' + hashlib.sha1(f'{f.lower()}|{st.st_size}'.encode('utf-8', 'replace')).hexdigest()[:9]; S['n'] += 1
             if S['n'] % 50 == 0: time.sleep(0.05)
             if v in m: continue
-            if not (J / f'{k}.json').exists(): left += 1; continue
-            z = old.get(v)
-            if z and z.get('k') == k: m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
+            z = old.get(v); hx = HT.get((f.lower(), st.st_size)) or {}; seen.add((f.lower(), st.st_size))
+            if not (J / f'{k}.json').exists():                                  # 換過資料夾或磁碟代號（結果檔的名字是用路徑算的）→ 用交接單、上次記的那一個
+                k = next((q for q in (hx.get('k'), (z or {}).get('k')) if q and (J / f'{q}.json').exists()), k)
+            if HS and hx.get('st') == 'part': k = 'part-' + k[:15]              # 交接了、SortCut 只看到一部分的 → 這邊整支自己看
+            if not (J / f'{k}.json').exists():                                  # V1.6.12 使用者 12/26 16:33：「以後全權由你接管」→ SortCut 還沒看的也收，排在看好的後面，這邊自己看
+                if time.time() - st.st_mtime < 600: left += 1; continue         # 還在寫的先不收
+                if not (z and z.get('k') == k and z.get('na')):
+                    d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), p)[3] or 0); z = {'z': st.st_size, 'd': int(d), 'k': k, 'na': 1, **({'e': 1} if d < 5 else {})}; time.sleep(0.2)      # 只讀檔頭，慢慢來
+                m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
+            if z and z.get('k') == k and not z.get('na'): m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
             h = H.get(os.path.normcase(p)) or {}; d = float(h.get('dur') or 0); e = bool(h.get('err') or h.get('part'))
             if not h or int(h.get('z') or 0) != st.st_size or (not d and not e):
                 try: R = json.loads((J / f'{k}.json').read_text(encoding='utf-8')); d = float(R.get('dur') or 0); e = bool(R.get('_err') or R.get('_bad') or R.get('_part')); time.sleep(0.02)
                 except Exception: e = True
             e = e or d < 5; bad += int(e); m[v] = {'p': p, 'z': st.st_size, 'd': int(d), 'k': k, **({'e': 1} if e else {})}
-    C.update(m=m, t=round(time.time()), left=left, bad=bad, src=src)
+    C.update(hand=dict(HS, miss=sum(1 for q in HT if q not in seen)) if HS else None, m=m, t=round(time.time()), left=left, bad=bad, src=src)
     with _LK: o._js(win, IDX, C); win.__dict__['_oldsc_ix'] = C
 
 
@@ -244,7 +265,7 @@ def h_do(win, d):
                 finally: S['run'] = False
             threading.Thread(target=go, name='TikLiveHelperSC', daemon=True).start(); return {'ok': True, 'run': 1, 'n': 0}
         L = sorted((v, x) for v, x in (c.get('m') or {}).items() if not x.get('e'))
-        return {'ok': True, 'root': c['root'], 'tot': len(L), 'left': c.get('left'), 'bad': c.get('bad'), 'rows': [{'v': v, 'f': os.path.basename(x['p']), 'z': x['z'], 'd': x['d']} for v, x in L[off:off + 1000]]}
+        return {'ok': True, 'root': c['root'], 'tot': len(L), 'left': c.get('left'), 'bad': c.get('bad'), 'hand': c.get('hand'), 'rows': [{'v': v, 'f': os.path.basename(x['p']), 'z': x['z'], 'd': x['d'], **({'na': 1} if x.get('na') else {})} for v, x in L[off:off + 1000]]}
     v = str(d.get('vid') or ''); x = (_idx(win).get('m') or {}).get(v)
     if not is_sc(v) or not x: return {'ok': False, 'message': '3060 上沒有這一部了'}
     if op == 'scopen':
@@ -252,6 +273,7 @@ def h_do(win, d):
     if op == 'scres':
         try: R = json.loads((Path(_idx(win)['root']) / 'Data' / 'dance' / f"{x['k']}.json").read_text(encoding='utf-8'))
         except Exception: return {'ok': False, 'message': 'SortCut 的結果讀不到'}
+        if R.get('_err') or R.get('_bad') or R.get('_part'): return {'ok': False, 'message': 'SortCut 沒看完這一部'}
         return {'ok': True, 'r': {k: z for k, z in R.items() if not k.startswith('_')}}
     if op == 'scdel':                                                           # 使用者看過、按下去；1060 確定新的 YouTube 有一樣長的才會叫
         f = h_path(win, jid(v)); s_ = os.path.normcase(os.path.abspath(str(_idx(win).get('src') or '\0')))
