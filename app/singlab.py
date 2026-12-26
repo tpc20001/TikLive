@@ -382,16 +382,25 @@ def stop(win, run):
     return {'ok': True, 'message': '停了' if run == '*' else '拿掉了'}
 
 
-def finish(win, d):
+def _lab_fin(win, s, j, d): s['dl_fin'] = threading.Thread(target=lambda: _lab(win, LABK[j['kind']]).fin(win, j, d), name='TikLiveDLabFin', daemon=True); s['dl_fin'].start()
+
+
+def finish(win, d, who='3060'):
     s = L(win); run = str(d.get('run') or '')
     if not re.fullmatch(r'[0-9a-f]{6,24}', run): return {'ok': True}
+    if who == '4080':                                                           # 🧪 V1.6.25 4080 幫忙做的
+        with s['lk']:
+            b = s.setdefault('b', {'cur': None, 'agt': 0.0}); c = b.get('cur')
+            if not c or c['job']['run'] != run: return {'ok': True}
+            if s.get('dl_fin') and s['dl_fin'].is_alive(): return {'ok': False}  # 另一台的結果正在存：等一下再送一次
+            wy = str((d.get('res') or {}).get('why') or ''); b['cur'] = None; b['nx'] = time.time() + 45 if wy and wy != 'stop' else 0; _lab_fin(win, s, c['job'], d); return {'ok': True}      # 它說手上還有工作：45 秒後再問
     with s['lk']:
         c = s['cur']; j = c['job'] if c and c['job']['run'] == run else None
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
         if j is None: return {'ok': True}
+        if j.get('kind') in LABK and s.get('dl_fin') and s['dl_fin'].is_alive(): return {'ok': False}      # 4080 的結果正在存：工人等一下會再送一次
         s['cur'] = None; q_save(win)
-        if j.get('kind') in ('dfp', 'dgrp', 'dal'):                                     # 💃 B03 跳舞實驗室
-            s['dl_s'] = float(s.get('dl_s') or 0) + max(0.0, time.time() - c['t']); s['dl_fin'] = threading.Thread(target=lambda: _dl(win).fin(win, j, d), name='TikLiveDLabFin', daemon=True); s['dl_fin'].start(); return {'ok': True}
+        if j.get('kind') in LABK: s['dl_s'] = float(s.get('dl_s') or 0) + max(0.0, time.time() - c['t']); _lab_fin(win, s, j, d); return {'ok': True}      # 🧪 實驗室
         if j.get('auto'): auto_finish(win, j, d); return {'ok': True}
         res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
         rg = rec_rg(j)
@@ -419,8 +428,99 @@ def finish(win, d):
 
 
 # ---------------- 3060 工人來問（標頭 X-Lab-Key）----------------
+def key4(win):
+    """4080 的工人用另一把鑰匙：1060 才分得出是哪一台來問的."""
+    c = cfg(win)
+    if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key4') or '')): c['key4'] = os.urandom(24).hex(); cfg_save(win)
+    return c['key4']
+
+
 def key_ok(win, sock):
-    k = str((getattr(sock, '_hdr', {}) or {}).get('x-lab-key', '') or ''); return len(k) == 48 and hmac.compare_digest(k, cfg(win)['key'])
+    """鑰匙對 → 是哪一台（'3060'／'4080'）；不對 → ''."""
+    k = str((getattr(sock, '_hdr', {}) or {}).get('x-lab-key', '') or '')
+    if len(k) != 48: return ''
+    return '3060' if hmac.compare_digest(k, cfg(win)['key']) else '4080' if cfg(win).get('key4') and hmac.compare_digest(k, cfg(win)['key4']) else ''
+
+
+# ---------------- 🧪 實驗室共用的規矩（使用者 12/27 03:59～04:01）----------------
+# 「只要是實驗室的，以後可能還有其他實驗室，都用一樣的方法：插隊，但是不去動現在的工作，排在它後面」「手邊的才剛開始做、不到二十趴，就直接停了，那一筆排在這個後面」「4080 有開，就 3060 加 4080 一起分」
+# 新的實驗室：寫一個模組，有 nxt(win, who, fly)、need(win)、fin(win, j, d)，加進 LABS 和 LABK 就好
+LABS = ('songcut', 'dancelab')                                                  # 先問誰
+LABK = {'sgp': 'songcut', 'sga': 'songcut', 'sgr': 'songcut', 'dfp': 'dancelab', 'dgrp': 'dancelab', 'dal': 'dancelab'}      # 工作種類 → 哪個實驗室
+YL = 0.2                                                                        # 手上做不到兩成 → 先停、排到實驗室後面
+
+
+def _lab(win, n): return G(win)['_side_module'](n)
+
+
+def lab_need(win):
+    for n in LABS:
+        try:
+            if _lab(win, n).need(win): return n
+        except Exception: pass
+    return ''
+
+
+def lab_nxt(win, s, who):
+    """下一件實驗室的工作. 另一台手上正在做的不會再派一次."""
+    if s.get('dl_fin') and s['dl_fin'].is_alive(): return None                   # 上一批的結果還在存：等一下
+    fly = [c['job'] for w, c in (('3060', s.get('cur')), ('4080', (s.get('b') or {}).get('cur'))) if c and w != who and c['job'].get('kind') in LABK]
+    for n in LABS:
+        try: j = _lab(win, n).nxt(win, who, fly)
+        except Exception as e: s['dlerr'] = type(e).__name__; continue
+        if j: j['who'] = who; return j
+    return None
+
+
+def frac(c):
+    """手上這件做到幾成（0～1），照每一步估的時間算."""
+    E = [float(x[2]) for x in c['job'].get('est') or []] or [1.0]; k = max(0, min(len(E) - 1, int(c.get('k') or 0))) if int(c.get('k') or 0) >= 0 else 0; return (sum(E[:k]) + E[k] * max(0.0, min(1.0, float(c.get('f') or 0)))) / max(1e-6, sum(E))
+
+
+def lab_wait(win):
+    """頁面上寫：現在在等什麼."""
+    s = L(win); c = s.get('cur')
+    if not c or c['job'].get('kind') in LABK: return '排在下一個'
+    if c.get('stop'): return '3060 手上的剛開始做，先停下來讓這個，馬上開始'
+    return f'排在下一個：3060 正在聽唱歌（{100 * frac(c):.0f}%），聽完這一場就輪到這裡'
+
+
+def lab_yield(win, s, c, now):
+    """聽唱歌才剛開始（不到兩成）、有實驗室的工作在等 → 先停，這一場排到實驗室後面. 20 分鐘內不會停第二次."""
+    if not c['job'].get('auto') or c['job'].get('kind') or c.get('stop') or now - float(s.get('yl_t') or 0) < 1200 or frac(c) >= YL: return
+    if float(s.get('dl_s') or 0) >= 900 or not lab_need(win): return
+    c['stop'] = 1; c['job']['yl'] = 1; s['yl_t'] = now; s['msg'] = '剛開始聽的那一場先停，讓實驗室先做'
+
+
+def poll4(win, d):
+    """4080 的工人來問：只給實驗室的工作（聽唱歌還是 3060 做）."""
+    s = L(win); C = core(); now = time.time(); b = s.setdefault('b', {'cur': None, 'agt': 0.0})
+    with s['lk']:
+        if d.get('bye'): b['agt'] = 0; return {'ok': True}
+        st = d.get('st') or {}; b['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'log')}; b['agt'] = now; c = b.get('cur')
+        o = {'ok': True, 'core': C['sha'], 'sig': hmac.new(key4(win).encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
+        if c:
+            if st.get('run') == c['job']['run']:
+                c.update(seen=now, f=st.get('f'), msg=st.get('msg'))
+                if c.get('stop'): o['stop'] = c['job']['run']
+            elif st.get('idle') and now - c['seen'] > 25: b['cur'] = None
+        elif st.get('idle') and d.get('sha') == C['sha'] and now >= float(b.get('nx') or 0):
+            j = lab_nxt(win, s, '4080')
+            if j: b['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 4080'}; o['job'] = j
+    return o
+
+
+def start4(win):
+    """有實驗室的工作、4080 有開 → 請它也開工人（沒裝會自己裝一次）."""
+    s = L(win); b = s.setdefault('b', {'cur': None, 'agt': 0.0}); now = time.time(); H = G(win)['_side_module']('hlp2')
+    if now - float(b.get('agt') or 0) < 60 or now - float(b.get('as_t') or 0) < 600 or not H.on(win): return
+    p = H.P(win)
+    if p._hlp_ping() is None: return
+    b['as_t'] = now
+    try: r = p._hlp_http('helper/labrun', data={'hubs': hubs(win), 'key': key4(win), 'two': 1, 'stuck': int(bool(b.get('agt')) and now - float(b['agt']) > 900)}, timeout=25)
+    except Exception as e: r = {'message': type(e).__name__}
+    try: win._jh_log('🧪 實驗室要用 → 也請 4080 幫忙：' + str(r.get('message') or '')[:100])
+    except Exception: pass
 
 
 def poll(win, d):
@@ -439,6 +539,7 @@ def poll(win, d):
                 if k != c.get('k'): c.setdefault('kt', {})[str(k)] = now; c['k'] = k
                 c['f'] = st.get('f'); c['msg'] = st.get('msg')
                 if c['job'].get('auto') and d.get('sha') and d['sha'] != C['sha'] and not c.get('stop'): c['stop'] = 1; s['msg'] = '有新版：自動的先停，換好再做'      # V1.5.81 工人要閒著才會換新版；一場要跑很久，修好的上限一直用不到（使用者 12/25 23:59：關了還是 73%）
+                lab_yield(win, s, c, now)                                         # 🧪 V1.6.25
                 if c.get('stop'): o['stop'] = c['job']['run']
             elif st.get('idle') and now - c['seen'] > 25:                          # 工人重開過、這個工作不見了 → 再排一次（最多 1 次）
                 s['cur'] = None
@@ -463,14 +564,10 @@ def _turn(win, s):
     dl = None; full = float(s.get('dl_s') or 0) >= 900
     if s.get('dl_fin') and s['dl_fin'].is_alive(): return None
     if not full:
-        try: dl = _dl(win).nxt(win)
-        except Exception as e: s['dlerr'] = type(e).__name__
+        dl = lab_nxt(win, s, '3060')
         if dl: return dl
     j = auto_next(win); s['dl_s'] = 0.0
-    if j or not full: return j
-    try: return _dl(win).nxt(win)
-    except Exception as e: s['dlerr'] = type(e).__name__
-    return None
+    return j if j or not full else lab_nxt(win, s, '3060')
 
 
 def state(win):
@@ -583,7 +680,7 @@ def a_run(win, d):
     data = base / 'singlab_3060'; data.mkdir(parents=True, exist_ok=True); D = a_dir(win); D.mkdir(parents=True, exist_ok=True); wh = {}
     try: ex = g['_stt_exe_cuda']() or g['_stt_exe'](); md = g['_stt_model_path'](win._stt_cfg()['model']); wh = {'exe': str(ex), 'model': str(md)} if ex and Path(md).exists() else {}
     except Exception: pass
-    js(D / 'agent.json', {'hubs': H, 'key': key, 'data': str(data), 'ff': str(ff_of(win) or 'ffmpeg'), 'wh': wh})
+    js(D / 'agent.json', {'hubs': H, 'key': key, 'data': str(data), 'ff': str(ff_of(win) or 'ffmpeg'), 'wh': wh, 'two': int(bool(d.get('two')))}); s['two'] = int(bool(d.get('two')))
     def launch():
         ex = a_exe(win)
         if a_alive():
@@ -702,6 +799,7 @@ def auto_next(win):
 
 def auto_finish(win, j, d):
     sid, u = j['sid'], j['u']; res = d.get('res') or {}; tm = res.get('tm') or d.get('tm') or []; s = L(win)
+    if j.get('yl') and d.get('stopped'): return                                  # 🧪 V1.6.25 讓給實驗室的：不記、抽好的聲音留著，實驗室做完馬上接著聽這一場
     for p in j['parts']:                                                          # 這場的聲音用完就刪（不佔 1060 的 SSD）
         for e in ('.m4a', '.json'):
             try: (root(win) / 'aud' / f"{sid}_{p['i']}{e}").unlink()
@@ -762,12 +860,14 @@ def auto_cut(win, S, t_end):
 
 def auto_start(win):
     """1060 每一輪：有要聽的、3060 的工人沒在跑 → 請小幫手把它開起來（沒裝會自己裝）."""
-    s = L(win); now = time.time()
+    s = L(win); now = time.time(); dl = lab_need(win)                            # 💃 B03、✂ 唱歌剪輯
+    if dl:
+        try: start4(win)
+        except Exception: pass
     if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600: return
-    dl = _dl(win).need(win)                                                     # 💃 B03
     if not dl and (not win._sg2_users() or (not s['cur'] and not auto_cands(win))): return
     s['as_t'] = now; r = agent_op(win, {'op': 'start', 'stuck': bool(s['agt']) and now - s['agt'] > 900})
-    try: win._jh_log(('💃 跳舞實驗室要用' if dl else '🎤 有唱歌要聽') + ' → 開 3060 的工人：' + str(r.get('message') or '')[:120])
+    try: win._jh_log(('🧪 實驗室要用' if dl else '🎤 有唱歌要聽') + ' → 開 3060 的工人：' + str(r.get('message') or '')[:120])
     except Exception: pass
 
 
@@ -791,6 +891,33 @@ def auto_status(win):
 def auto_user(win, u):
     """主播頁：最近幾場唱歌做到哪."""
     D = a_done(win); return sorted([{'sid': int(k), 'st': v.get('st'), 'n': v.get('n', 0), 'err': v.get('err', ''), 'sec': v.get('sec', 0)} for k, v in D.items() if v.get('u') == u and v.get('st') != 'wait'], key=lambda x: -x['sid'])[:8]
+
+
+def a_two(win):
+    """這台是第二台幫手（4080）嗎."""
+    s = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0})
+    if 'two' not in s: s['two'] = int((jl(a_dir(win) / 'agent.json', {}) or {}).get('two') or 0)
+    return bool(s['two'])
+
+
+HEAVY = ('ai', 'aiurl', 'pre', 'jh', 'stt', 'emb')                               # 幫手手上算得比較重的工作
+
+
+def lab_hand(win):
+    """4080：手上有做超過兩成的 → 實驗室等它做完（使用者 12/27：「先把手邊的事情做完再開始」）."""
+    for x in list((win.__dict__.get('_hlp_j') or {}).values()):
+        if x.get('kind') in HEAVY and x.get('st') == 'run' and not x.get('pz') and float(x.get('pct') or 0) >= 100 * YL: return f"先等 4080 手上這一件做完（{float(x.get('pct') or 0):.0f}%）"
+    return ''
+
+
+def lab_first(win, x):
+    """4080：實驗室的工作來了、手上這件還不到兩成（或還沒開始）→ 停在原地讓實驗室先，做完接著做."""
+    try:
+        if x.get('kind') not in HEAVY or not a_two(win) or float(x.get('pct') or 0) >= 100 * YL and x.get('st') == 'run': return ''
+        s = win.__dict__['_slab_a']; now = time.time()
+        if now - s.get('lb_t', 0) > 2: z = jl(win.SB_DIR.parent / 'TikLive' / 'dlab.json', {}) or {}; s['lb_t'] = now; s['lb'] = bool(z.get('busy') and now - float(z.get('t') or 0) < 40)
+        return '實驗室先做，做完接著做這個' if s.get('lb') else ''
+    except Exception: return ''
 
 
 def a_ctl(win):
@@ -817,6 +944,7 @@ def a_ctl(win):
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
             dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
+            if not dl and a_two(win): dl = lab_hand(win)                         # 🧪 V1.6.25 4080：手上做超過兩成的先做完
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
@@ -887,12 +1015,14 @@ def route(win, sock, method, name, q, body, A):
     """name：lab/…；A＝webpc_api（_send、_bg、_img_bg、_pw_ok、_body）."""
     J = lambda o: A._send(win, sock, o); n = name[4:]; bg = lambda f: A._bg(win, sock, f)
     if n.startswith('w/'):                                                      # 3060 工人（一定要有鑰匙）
-        if not key_ok(win, sock): win._phone_send(sock, '403 Forbidden', '{"ok":false}', 'application/json; charset=utf-8'); return True
+        who = key_ok(win, sock)
+        if not who: win._phone_send(sock, '403 Forbidden', '{"ok":false}', 'application/json; charset=utf-8'); return True
         n = n[2:]
-        if n == 'poll' and method == 'POST': d = A._body(body); bg(lambda: poll(win, d)); return True
-        if n == 'result' and method == 'POST': d = A._body(body); bg(lambda: finish(win, d)); return True
+        if n == 'poll' and method == 'POST': d = A._body(body); bg(lambda: (poll4 if who == '4080' else poll)(win, d)); return True
+        if n == 'result' and method == 'POST': d = A._body(body); bg(lambda: finish(win, d, who)); return True
         if n == 'core': win._phone_send(sock, '200 OK', core()['b'].decode('utf-8'), 'text/plain; charset=utf-8'); return True
         if n == 'tab': win._phone_send(sock, '200 OK', (HERE / 'singlab_tab.json').read_text(encoding='utf-8'), 'application/json; charset=utf-8'); return True
+        if n.startswith('sg/'): return _lab(win, 'songcut').w_route(win, sock, n, q, body, A)      # ✂ 唱歌剪輯
         if n.startswith('dl/'): return _dl(win).w_route(win, sock, n, q, A)       # 💃 B03
         sid, i = int(q.get('sid') or 0), int(q.get('i') or 0)
         if n == 'aud': bg(lambda: audio(win, sid, i)); return True

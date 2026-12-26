@@ -1383,6 +1383,264 @@ def dlab_aln(job, hub, ff, cb, stop, log, data):
     shutil.rmtree(tmp, ignore_errors=True); log('💃 對拍', sum(len(o['M']) for o in R), '段', round(time.time() - t0, 1), '秒'); return {'G': R, 'why': why, 'sec': round(time.time() - t0, 1), 'v': DAL_VER, 'ver': CORE_VER}
 
 
+# ================= ✂ 唱歌剪輯（V1.6.25）：同一首歌的幾場 → 用伴奏對到同一個時間 =================
+SGA_VER = 1
+
+
+def sg_lag(A, B, mn=18.0, top=60):
+    """A、B：dal_feat. 不知道差幾秒 → 每一種差法都比（FFT 一次算完）. 回前幾名 [(差幾秒, 有多像, 突出幾倍)]. B 的第 0 秒＝A 的第幾秒."""
+    fr = DFP_SR / DAL_H; na, nb = len(A), len(B); mo = int(min(mn * fr, 0.6 * na, 0.6 * nb))
+    if mo < 400: return []
+    n = 1
+    while n < na + nb: n *= 2
+    c = np.zeros(n)
+    for k in range(A.shape[1]): c += np.fft.irfft(np.fft.rfft(A[:, k], n) * np.conj(np.fft.rfft(B[:, k], n)), n)
+    L = np.arange(-nb + mo, na - mo); v = c[L % n]; ea = np.r_[0, np.cumsum((A.astype(np.float64) ** 2).sum(1))]; eb = np.r_[0, np.cumsum((B.astype(np.float64) ** 2).sum(1))]; a0 = np.maximum(0, L); a1 = np.minimum(na, L + nb)
+    d = np.sqrt((ea[a1] - ea[a0]) * (eb[a1 - L] - eb[a0 - L])) + 1e-9; r = v / d * np.sqrt(np.minimum(1.0, (a1 - a0) / (40 * fr))); m, sd = float(r.mean()), float(r.std()) + 1e-9; w = int(0.05 * fr); o = []; r = r.copy()      # 疊得太短的不要因為剛好很像就贏
+    for _ in range(top):
+        i = int(np.argmax(r))
+        if r[i] < m + 3 * sd: break
+        o.append((float(L[i] / fr), float(r[i]), float((r[i] - m) / sd))); r[max(0, i - w):i + w + 1] = -9
+    return o
+
+
+def sg_ver(a, b, off, K=9, N=65536, rng=0.05):
+    """是不是「同一份伴奏的錄音」：這個差法之下，切九小塊（每塊 6 秒）直接比波形. 同一份伴奏 → 每一塊都在同一個地方出現很尖的一根. 回 (幾成的塊對得上, 平均多尖, 要再修幾秒, 每 10 秒多差幾毫秒)."""
+    lo = max(0.0, off) + 0.1; hi = min(len(a) / DFP_SR, off + len(b) / DFP_SR) - 0.1; d = N / DFP_SR
+    if hi - lo < d + 1: return 0.0, 0.0, 0.0, 0.0
+    w = np.hanning(N).astype(np.float32); R = int(rng * DFP_SR); Z = []; T = np.linspace(lo, hi - d, min(K, max(2, int((hi - lo) / d * 1.5))))
+    for t in T:
+        i = int(t * DFP_SR); q = int(round((t - off) * DFP_SR)); x, y = a[i:i + N], b[q:q + N]
+        if len(x) < N or len(y) < N or q < 0 or float(np.abs(x).max()) < 1e-4 or float(np.abs(y).max()) < 1e-4: continue
+        X = np.fft.rfft(x * w) * np.conj(np.fft.rfft(y * w)); X = X / (np.abs(X) ** 0.85 + 1e-9); X[:int(90 * N / DFP_SR)] = 0; c = np.fft.irfft(X, N); c = np.r_[c[-R:], c[:R + 1]]; e = float(np.sqrt((np.abs(X) ** 2).sum() * 2) / N) + 1e-12; k = int(np.argmax(c)); f = 0.0      # e＝完全不像的時候大概多高
+        if 0 < k < 2 * R: p, m, s = c[k - 1], c[k], c[k + 1]; z = p - 2 * m + s; f = max(-.5, min(.5, 0.5 * (p - s) / z)) if abs(z) > 1e-15 else 0.0
+        Z.append((t, (k + f - R) / DFP_SR, float(c[k] / e)))
+    if len(Z) < 2: return 0.0, 0.0, 0.0, 0.0
+    Z = np.array(Z); g = Z[:, 2] >= 5.5; best = None
+    for t0, l0, z0 in Z[g]:                                                       # 找一條大家都在上面的線（允許越差越多：兩台機器的時鐘差一點點）
+        for sl in (0.0,) + tuple((l1 - l0) / (t1 - t0) for t1, l1, _ in Z[g] if t1 - t0 > 15 and abs(l1 - l0) / (t1 - t0) < 0.0008):
+            h = g & (np.abs(Z[:, 1] - l0 - sl * (Z[:, 0] - t0)) < 0.0025); k = (int(h.sum()), -abs(sl), float(Z[h, 2].mean()) if h.any() else 0)
+            if sl and k[0] < max(4, 0.5 * len(Z)): continue                    # 斜的線：隨便兩點都連得起來，要多一點才算
+            if best is None or k > best[0]: best = (k, h, sl)
+    if best is None or best[0][0] < min(3, len(Z)): return 0.0, 0.0, 0.0, 0.0
+    h = best[1]; sl = best[2]; P = np.polyfit(Z[h, 0], Z[h, 1], 1) if sl and h.sum() >= 3 else (0.0, float(np.median(Z[h, 1]))); return float(h.sum() / len(Z)), float(Z[h, 2].mean()), float(P[1] + P[0] * (lo + hi) / 2), float(P[0] * 10000)
+
+
+def sg_chroma(x, sr=DFP_SR):
+    """每 0.19 秒的 12 個音各有多大聲（看升降 key 用）."""
+    n, h = 4096, 2048; nf = 1 + (len(x) - n) // h
+    if nf < 8: return np.zeros((0, 12), np.float32)
+    f = np.fft.rfftfreq(n, 1 / sr); ok = (f > 110) & (f < 2000); pc = np.round(12 * np.log2(np.maximum(f, 1) / 440.0)).astype(int) % 12; w = np.hanning(n); C = np.zeros((nf, 12), np.float32); ar = np.arange(n)[None, :]
+    for a in range(0, nf, 256):
+        b = min(nf, a + 256); S = np.log1p(50 * np.abs(np.fft.rfft(x[np.arange(a, b)[:, None] * h + ar] * w, axis=1)))
+        for k in range(12): C[a:b, k] = S[:, ok & (pc == k)].sum(1)
+    for k in range(12): C[:, k] /= max(1, int((ok & (pc == k)).sum()))           # 每個音佔的頻率格子不一樣多
+    C -= C.mean(1, keepdims=True); C -= C.mean(0, keepdims=True); return C / (np.linalg.norm(C, axis=1, keepdims=True) + 1e-6)      # 鼓聲每一拍都一樣：把固定的那一份拿掉，只看和弦怎麼變
+
+
+def sg_key(A, B, off):
+    """對好以後比音高（A、B：sg_chroma）：b 比 a 高幾個半音（−5～6）、和弦有多像、有多確定."""
+    fr = DFP_SR / 2048; l = int(round(off * fr)); a0 = max(0, l); m = min(len(A), l + len(B)) - a0
+    if m < 10 * fr: return 0, 0.0, 0.0
+    P, Q = A[a0:a0 + m], B[a0 - l:a0 - l + m]; v = [float((P * np.roll(Q, -k, axis=1)).sum() / m) for k in range(12)]; k = int(np.argmax(v)); s = sorted(v, reverse=True); return k if k <= 6 else k - 12, s[0], s[0] - s[1]
+
+
+def sg_prep(x): return {'x': x, 'f': dal_feat(x), 'c': sg_chroma(x), 'h': dfp_make(x)}
+
+
+def sg_pair(a, b):
+    """兩段唱同一首（sg_prep 的結果）→ {o 差幾秒, q 把握 0～100, dr 每 10 秒多差幾毫秒, key 差幾個半音, ov 疊幾秒, how}.
+    how：same＝同一份伴奏（波形對得上，準到 1 毫秒）／like＝伴奏不同份、升降 key，只能靠節拍和和弦對（把握不會給高，請人聽一下）／''＝對不起來（q=0）."""
+    x, y = a['x'], b['x']; C = sg_lag(a['f'], b['f']); D = [z[0] for z in C]
+    try: D += [r[0] for r in dfp_pair(a['h'], b['h'], 3)[:4]]
+    except Exception: pass
+    mx = max(1.0, min(len(x), len(y)) / DFP_SR); ovl = lambda o: max(0.0, min(len(x) / DFP_SR, o + len(y) / DFP_SR) - max(0.0, o)); best = None
+    for o in dict.fromkeys(round(d, 3) for d in D):                              # ① 同一份伴奏：波形直接對得上
+        r, z, d, sl = sg_ver(x, y, o); s = r * min(z, 20) * (ovl(o) / mx) ** 0.5       # 副歌重複的地方也會很像：疊得越久、每一塊都對的才是真的
+        if r >= 0.34 and (best is None or s > best[0]) and sg_key(a['c'], b['c'], o + d)[1] >= 0.2: best = (s, o + d, r, z, sl)      # 只有鼓一樣、和弦不一樣＝別首歌
+        if best and best[2] >= 0.85 and best[3] >= 9 and ovl(best[1]) >= 0.8 * mx: break
+    def ky(o): k, h, e = sg_key(a['c'], b['c'], o); return int(k) if e >= 0.06 and h >= 0.15 else 0
+    if best:
+        s, o, r, z, sl = best; r2, z2, d2, sl2 = sg_ver(x, y, o, K=14)
+        if r2 >= 0.34: o, r, z, sl = o + d2, r2, z2, sl2
+        q = int(max(20, min(100, round(100 * min(1.0, r / 0.8) * min(1.0, z / 9))))); return {'o': round(o, 4), 'q': q, 'dr': round(sl, 1), 'key': ky(o), 'ov': round(ovl(o), 1), 'how': 'same'}
+    T = []
+    for o, r, z in C[:40]:                                                       # ② 不同份的（升降 key、別的伴奏、收音很差）：節拍像、和弦也像的那一個
+        k, h, e = sg_key(a['c'], b['c'], o); T.append((r / max(1e-6, C[0][1]) + 1.6 * h, o, k, h, e, z))
+    if not T: return {'o': 0.0, 'q': 0, 'dr': 0.0, 'key': 0, 'ov': 0.0, 'how': ''}
+    T.sort(reverse=True); s, o, k, h, e, z = T[0]; s2 = next((t[0] for t in T[1:] if abs(t[1] - o) > 0.2), 0.0)
+    if z < 6 or h < 0.2 or e < 0.06: return {'o': 0.0, 'q': 0, 'dr': 0.0, 'key': 0, 'ov': 0.0, 'how': ''}
+    o1, q1, dr, _v = dal_pair(a['f'], b['f'], o, 0.05); return {'o': round(o1 if q1 else o, 4), 'q': int(max(5, min(45, round(12 + 120 * (s - s2))))), 'dr': dr, 'key': int(k), 'ov': round(ovl(o), 1), 'how': 'like'}
+
+
+# ---- 影片：拿那一小段、做預覽用的小檔、輸出成品（V1.6.25）----
+def sg_dir(data, k): d = os.path.join(data, 'songcut', re.sub(r'[^0-9a-f]', '', str(k))[:12] or 'x'); os.makedirs(d, exist_ok=True); return d
+
+
+def sg_ff(ff, a, cb, dur, stop, tmo=1800):
+    """跑 FFmpeg、報進度、可以停. 回 (成不成功, 最後一行錯誤)."""
+    p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostats', '-nostdin', '-y', '-progress', 'pipe:1'] + a, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN); er = []; t0 = time.time()
+    th = threading.Thread(target=lambda: er.extend(p.stderr.read().decode('utf-8', 'replace').strip().splitlines()[-3:]), daemon=True); th.start()
+    try:
+        for ln in p.stdout:
+            m = re.match(rb'out_time_(?:us|ms)=(\d+)', ln)
+            if m: cb(min(0.99, int(m.group(1)) / 1e6 / max(1.0, dur)))
+            if stop(): raise Cancel()
+            if time.time() - t0 > tmo: return False, '做太久'
+        p.wait(30); th.join(5); return p.returncode == 0, re.sub(r'https?://\S+', '', er[-1] if er else '')[:80]
+    finally:
+        if p.poll() is None: p.kill(); p.wait(10)
+
+
+_SGE = {}
+def sg_enc(ff, br=0, cq=20):
+    """用顯示卡壓；沒有就用 CPU."""
+    if ff not in _SGE:
+        try: _SGE[ff] = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x240:d=0.2:r=30', '-c:v', 'h264_nvenc', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, creationflags=NOWIN).returncode == 0
+        except Exception: _SGE[ff] = False
+    b = ['-b:v', f'{br}k', '-maxrate', f'{int(br * 1.6)}k', '-bufsize', f'{br * 2}k'] if br else []
+    return (['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr'] + (b or ['-cq', str(cq), '-b:v', '0']) if _SGE[ff] else ['-c:v', 'libx264', '-preset', 'veryfast'] + (b or ['-crf', str(cq)])) + ['-pix_fmt', 'yuv420p']
+
+
+def sg_send(hub, w, k, path, say, stop, v=''):
+    """一塊一塊傳回 1060（一塊 16 MB）."""
+    z = os.path.getsize(path); n = max(1, -(-z // 16000000))
+    for tr in range(3):
+        ok = True
+        with open(path, 'rb') as f:
+            for i in range(n):
+                if stop(): raise Cancel()
+                say(i / n); b = f.read(16000000); r = urllib.request.Request(f"{hub.b}/api/pc/lab/w/sg/up?w={w}&k={k}&v={v}&i={i}&n={n}&z={z}", data=b, headers={'X-Lab-Key': hub.key, 'User-Agent': 'TikLive-Lab', 'Content-Type': 'application/octet-stream'}, method='POST')
+                try:
+                    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=180) as h: ok = bool(json.loads(h.read().decode('utf-8', 'replace') or '{}').get('ok'))
+                except OSError: ok = False
+                if not ok: break
+        if ok: return
+        time.sleep(3)
+    raise RuntimeError('傳回 1060 沒成功')
+
+
+def sg_full(hub, ff, data, k, cb, stop):
+    """這台有沒有這一段的原畫質 → 沒有就拿：1060 有檔的直接拿；只剩 YouTube 的自己抓那幾分鐘."""
+    d = sg_dir(data, k); f = os.path.join(d, 'full.mp4')
+    if os.path.exists(f): os.utime(f); return f
+    if shutil.disk_usage(data).free < 8e9: raise RuntimeError('這台的硬碟快滿了')
+    root_ = os.path.join(data, 'songcut'); L = sorted((os.path.getmtime(os.path.join(root_, x)), os.path.join(root_, x)) for x in os.listdir(root_)); tot = 0      # 最多留 30 GB，滿了清最舊的
+    for t, q in L[::-1]:
+        tot += sum(e.stat().st_size for e in os.scandir(q)) if os.path.isdir(q) else 0
+        if tot > 30e9 and q != d: shutil.rmtree(q, ignore_errors=True)
+    t0 = time.time()
+    while True:
+        r = hub.req('sg/src?k=' + k, tmo=30)
+        if r.get('ok') or r.get('err'): break
+        if stop(): raise Cancel()
+        cb(0.01, str(r.get('msg') or '等 1060')); time.sleep(1)
+        if time.time() - t0 > 300: raise RuntimeError('等 1060 等太久')
+    if r.get('err'): raise RuntimeError(str(r['err'])[:100])
+    t = f + '.part'
+    if r.get('file'):
+        with hub.req('sg/vid?k=' + k, tmo=60, raw=True) as h, open(t, 'wb') as o:
+            n = int(h.headers.get('Content-Length') or 0); g = 0
+            while True:
+                b = h.read(1 << 19)
+                if not b: break
+                o.write(b); g += len(b); cb(g / max(1, n), f'從 1060 拿影片 {g / 1e6:.0f}／{n / 1e6:.0f} MB')
+                if stop(): raise Cancel()
+            if n and g < n: raise RuntimeError('影片傳到一半斷了')
+    else:
+        U = [str(u) for u in r['url']][:2]; du = max(5.0, min(1500.0, float(r['dur']))); a = []
+        for u in U: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
+        ok, er = sg_ff(ff, a + ['-map', '0:v:0', '-map', f'{len(U) - 1}:a:0', '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"] + sg_enc(ff, cq=19) + ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', t], lambda x: cb(x, f'從 YouTube 拿那一段 {100 * x:.0f}%'), du, stop)
+        if not ok or not os.path.exists(t) or os.path.getsize(t) < 50000: raise RuntimeError('YouTube 的影片拿不到')
+    os.replace(t, f); return f
+
+
+def sg_info(ff, f):
+    p = subprocess.run([ff, '-hide_banner', '-i', f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, creationflags=NOWIN); s = p.stderr.decode('utf-8', 'replace'); m = re.search(r'Duration: (\d+):(\d+):([\d.]+)', s); w = re.search(r'Video:.*?\b(\d{2,5})x(\d{2,5})\b', s); rt = re.search(r'rotation of (-?\d+)', s); W, H = (int(w.group(1)), int(w.group(2))) if w else (0, 0)
+    if rt and abs(int(float(rt.group(1)))) in (90, 270): W, H = H, W
+    return (int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0), W, H, ' Audio:' in s
+
+
+def sg_make(job, hub, ff, cb, stop, log, data):
+    """準備一段：拿影片 → 做小檔（手機預覽用）→ 抽比對用的聲音 → 傳回 1060."""
+    k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why()
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    f = sg_full(hub, ff, data, k, lambda x, m: cb(0, 0.5 * x, m), stop); du, W, H, au = sg_info(ff, f)
+    if not au: raise RuntimeError('這一段沒有聲音')
+    if du < 5 or not W: raise RuntimeError('這一段的影片壞掉了')
+    p, a = os.path.join(d, 'px.mp4'), os.path.join(d, 'a.pcm')
+    ok, er = sg_ff(ff, ['-i', f, '-map', '0:v:0', '-map', '0:a:0', '-vf', "scale='if(gt(iw,ih),-2,360)':'if(gt(iw,ih),360,-2)',fps=30:start_time=0", '-g', '15'] + sg_enc(ff, br=650) + ['-c:a', 'aac', '-b:a', '112k', '-ac', '2', '-af', 'aresample=async=1:first_pts=0', '-movflags', '+faststart', '-f', 'mp4', p], lambda x: cb(0, 0.5 + 0.3 * x, '做小檔'), du, stop)
+    if not ok: raise RuntimeError('做小檔沒成功：' + er)
+    ok, er = sg_ff(ff, ['-i', f, '-vn', '-map', '0:a:0', '-af', 'aresample=async=1:first_pts=0', '-ac', '1', '-ar', str(DFP_SR), '-f', 's16le', a], lambda x: None, du, stop)      # 跟小檔用同一種算法：第 0 秒是同一個地方
+    if not ok or os.path.getsize(a) < 4000: raise RuntimeError('聲音解不出來')
+    sg_send(hub, 'px', k, p, lambda x: cb(0, 0.8 + 0.15 * x, '傳回 1060'), stop); sg_send(hub, 'pcm', k, a, lambda x: cb(0, 0.97, '傳回 1060'), stop)
+    log('✂ 準備好一段', round(time.time() - t0, 1), '秒'); return {'k': k, 'dur': round(du, 2), 'w': W, 'h': H, 'sec': round(time.time() - t0, 1)}
+
+
+def sg_align(job, hub, ff, cb, stop, log, data):
+    """幾段對到同一個時間：先都跟主唱那段比；對不起來的，再跟已經對好的比一次."""
+    K = [str(k) for k in job['K']]; ref = str(job.get('ref') or K[0]); D = {}; t0 = time.time(); w = dl_why()
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    for n, k in enumerate(K):
+        if stop(): raise Cancel()
+        cb(0, 0.4 * n / len(K), f'讀第 {n + 1} 段的聲音'); p = os.path.join(sg_dir(data, k), 'a.pcm')
+        if not os.path.exists(p):
+            with hub.req('sg/pcm?k=' + k, tmo=60, raw=True) as h, open(p + '.t', 'wb') as o: shutil.copyfileobj(h, o, 1 << 18)
+            os.replace(p + '.t', p)
+        x = np.fromfile(p, '<i2'); D[k] = sg_prep(x.astype(np.float32) / 32768.0); limit()
+    R = {ref: {'o': 0.0, 'q': 100, 'dr': 0.0, 'key': 0, 'how': 'ref'}}; T = [k for k in K if k != ref]; n = 0
+    for k in T: cb(0, 0.4 + 0.45 * n / len(T), f'比對第 {n + 1}／{len(T)} 段'); n += 1; R[k] = sg_pair(D[ref], D[k]); limit()
+    for _ in range(2):
+        for k in T:
+            if R[k]['q'] >= 60: continue
+            for b in sorted((b for b in T if b != k and R[b]['q'] >= 60), key=lambda b: -R[b]['q']):
+                if stop(): raise Cancel()
+                z = sg_pair(D[b], D[k])
+                if z['q'] > R[k]['q']: R[k] = dict(z, o=round(z['o'] + R[b]['o'], 4), key=(z['key'] + R[b]['key'] + 5) % 12 - 5, q=min(z['q'], R[b]['q']))
+                if R[k]['q'] >= 60: break
+    cb(0, 0.9, '找拍子'); bpm, cf, bt = dl_beats(D[ref]['x']); log('✂ 對齊', len(K), '段', round(time.time() - t0, 1), '秒', [R[k]['q'] for k in K])
+    return {'ref': ref, 'M': {k: {q: R[k].get(q) for q in ('o', 'q', 'dr', 'key', 'how')} for k in K}, 'bpm': bpm if cf >= 20 else 0, 'bt': bt, 'sec': round(time.time() - t0, 1)}
+
+
+def sg_grid(n):
+    """四格版怎麼排（1080×1920）：[(x, y, 寬, 高)]，第一個是主唱."""
+    return [(0, 0, 1080, 1920)] if n == 1 else [(0, 0, 1080, 960), (0, 960, 1080, 960)] if n == 2 else [(0, 0, 1080, 960), (0, 960, 540, 960), (540, 960, 540, 960)] if n == 3 else [(540 * (i % 2), 960 * (i // 2), 540, 960) for i in range(4)]
+
+
+def sg_render(job, hub, ff, cb, stop, log, data):
+    """輸出成品：四格一起（grid）或瞬間換裝（cut：畫面照表直接切、聲音一直是你調好的那個混音，不會跟著斷）."""
+    s = job['spec']; K = s['K']; t0 = time.time(); a, b = float(s['t0']), float(s['t1']); D = round(b - a, 3); w = dl_why()
+    if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
+    if D < 3: raise RuntimeError('太短了')
+    K = sorted(K, key=lambda z: z['k'] != s.get('main')); I = []; F = []; vis = K if s['lay'] == 'grid' else [z for z in K if any(q == z['k'] for _t, q in s['seq'])]; C = sg_grid(len(vis)) if s['lay'] == 'grid' else [(0, 0, 1080, 1920)] * len(vis); au = []; f3 = lambda v: f'{v:.3f}'
+    for n, z in enumerate(K):
+        f = sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.35 * (n + x) / len(K), m), stop); st = max(0.0, a - z['o']); ld = max(0.0, z['o'] - a); I += ['-ss', f3(st), '-t', f3(max(0.1, D - ld)), '-i', f]
+        if z in vis: x, y, W, H = C[vis.index(z)]; F.append(f'[{n}:v]fps=30:start_time=0,scale={W}:{H}:force_original_aspect_ratio=increase:flags=bicubic,crop={W}:{H},setsar=1,tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=duration={f3(D)},setpts=PTS-STARTPTS[v{n}]')
+        if int(z['vol']) > 0: F.append(f"[{n}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={int(z['vol']) / 100:.2f},apad,atrim=duration={f3(D)}[a{n}]"); au.append(f'[a{n}]')
+    F.append(f'color=black:s=1080x1920:r=30:d={f3(D)}[b0]'); pv = 'b0'
+    for i, z in enumerate(vis):
+        n = K.index(z); x, y, W, H = C[i]; en = ''
+        if s['lay'] != 'grid':
+            Q = s['seq']; R = [(t - a, (Q[m + 1][0] if m + 1 < len(Q) else b) - a) for m, (t, q) in enumerate(Q) if q == z['k']]; en = ":enable='" + '+'.join(f'gte(t,{f3(max(0, p - 0.001))})*lt(t,{f3(q - 0.001)})' for p, q in R) + "'"
+        F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat{en}[b{i + 1}]'); pv = f'b{i + 1}'
+    if not au: raise RuntimeError('全部都沒有聲音')
+    F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.15,afade=t=out:st={f3(max(0, D - 0.6))}:d=0.6[ao]')
+    od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); o = os.path.join(od, f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}.mp4"); sc = o + '.txt'
+    with open(sc, 'w', encoding='utf-8') as h: h.write(';\n'.join(F))
+    ok, er = sg_ff(ff, I + ['-filter_complex_script', sc, '-map', f'[{pv}]', '-map', '[ao]'] + sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-c:a', 'aac', '-b:a', '192k', '-t', f3(D), '-movflags', '+faststart', '-f', 'mp4', o], lambda x: cb(0, 0.35 + 0.5 * x, f'輸出 {100 * x:.0f}%'), D, stop, 3600)
+    try:
+        if not ok: raise RuntimeError('輸出沒成功：' + er)
+        sg_send(hub, 'out', job['pid'], o, lambda x: cb(0, 0.86 + 0.13 * x, f'傳回 1060 {100 * x:.0f}%'), stop, job['rv'])
+    finally:
+        for q in (o, sc):
+            try: os.remove(q)
+            except OSError: pass
+    log('✂ 輸出', round(D), '秒的成品，花', round(time.time() - t0, 1), '秒'); return {'sec': round(time.time() - t0, 1), 'dur': D}
+
+
+LAB = {'dfp': 'dfp', 'dgrp': 'dgrp', 'dal': 'dal', 'sgp': 'sgp', 'sga': 'sga', 'sgr': 'sgr'}      # 實驗室的工作種類（之後別的實驗室也加在這裡）
+
+
 def dlab_grp(job, hub, cb, stop, log, data):
     """這一位全部的指紋 → 分組. 指紋先用這台留的那一份；少的才跟 1060 拿."""
     uh = str(job.get('uh') or ''); uh = uh if re.fullmatch(r'[0-9a-f]{6,40}', uh) else 'x'; keys = [str(k) for k in job.get('keys') or []]; want = set(keys); D = {}; sd = os.path.join(data, 'dlab'); os.makedirs(sd, exist_ok=True); p = os.path.join(sd, uh + '.jsonl')
@@ -1493,7 +1751,7 @@ def agent_main(ctx):
             with lk: st.update(run=job['run'], k=k, f=round(max(0, min(1, f)), 3), msg=m, t=round(time.time(), 1), cpu=1)
         sp = lambda: stop['run'] in (job['run'], '*')
         try:
-            dl_mark(True); res = dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_aln(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dal' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
+            dl_mark(True); SG = {'sgp': sg_make, 'sga': sg_align, 'sgr': sg_render}.get(job.get('kind')); res = SG(job, hub, ff, cb, sp, log, data) if SG else dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_aln(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dal' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
             if res.get('why'): out['stopped'] = 1
         except Cancel: out['err'] = '停掉了'; out['stopped'] = 1
         except Exception as e:                                                  # 訊息裡可能有網址：只留錯誤的種類和第幾行
@@ -1507,7 +1765,7 @@ def agent_main(ctx):
         with lk: st.clear(); st['idle'] = 1
     def work(job):
         nonlocal tab
-        if job.get('kind') in ('dfp', 'dgrp', 'dal'): return dwork(job)                 # 💃 B03
+        if job.get('kind') in LAB: return dwork(job)                                    # 💃 B03、✂ 唱歌剪輯
         t = time.time(); M = dict(MODELS); M.update(job.get('models') or {}); es = None; out = {'run': job['run'], 'ok': False}
         if os.name == 'nt':
             try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000001)
@@ -1565,7 +1823,7 @@ def agent_main(ctx):
             if r.get('core') and r['core'] != ctx['sha']: return 'reload'
             j = r.get('job')
             if j:
-                with lk: st.clear(); st.update(run=j['run'], k=0, f=0, msg='準備', **({'cpu': 1} if j.get('kind') in ('dfp', 'dgrp', 'dal') else {}))
+                with lk: st.clear(); st.update(run=j['run'], k=0, f=0, msg='準備', **({'cpu': 1} if j.get('kind') in LAB else {}))
                 threading.Thread(target=work, args=(j,), daemon=True).start()
         time.sleep(1.2 if busy or r.get('job') else (3 if r.get('fast') else 8))
     return 'quit'

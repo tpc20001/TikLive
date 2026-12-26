@@ -151,14 +151,21 @@ def _est(win, u, n):
     V = sorted(float(m.get('sec') or 0) for m in list(dat(win, u, 'meta').values()) if m.get('sec') and not m.get('err'))[-400:]; return round(n * (V[len(V) // 2] if V else 2.5) + 3, 1)
 
 
-def nxt(win):
-    c = cfg(win); u = c.get('u'); now = time.time()
+def nxt(win, who='3060', fly=()):
+    c = cfg(win); u = c.get('u'); now = time.time(); fly = [j for j in fly or () if str(j.get('kind')) in ('dfp', 'dgrp', 'dal')]; kd = {j['kind'] for j in fly}
     if not want(win) or now < float(c.get('nx') or 0) or hold(win): return None
-    W, _L = todo(win, u, now); base = {'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': 0, 'u': u, 'uh': uh(u), 'wf': {'id': 'dl', 'nm': '💃 跳舞實驗室'}, 'parts': [], 'rg': None, 't': round(now), 'auto': 1}
+    W, _L = todo(win, u, now); bz = {z['k'] for j in fly for z in j.get('clips') or []}      # V1.6.25 另一台正在算的那幾段不要重複派
+    if bz: W = [z for z in W if z['k'] not in bz]
+    if who == '4080':
+        try: far = M(win, 'hlp2').P(win).far()
+        except Exception: far = True
+        if far and W: W = [z for z in W if z['src'] == 'lo']                    # 4080 帶出門：YouTube 的網址只有家裡的網路能用
+        if far and not W: return None
+    base = {'run': time.strftime('%m%d%H%M%S') + os.urandom(2).hex(), 'sid': 0, 'u': u, 'uh': uh(u), 'wf': {'id': 'dl', 'nm': '💃 跳舞實驗室'}, 'parts': [], 'rg': None, 't': round(now), 'auto': 1}
     if W: B = W[:BATCH]; return dict(base, kind='dfp', clips=[{'k': z['k']} for z in B], cd={z['k']: z['d'] for z in B}, dur=round(sum(z['d'] for z in B)), est=[['dfp', '', _est(win, u, len(B)), 0]])
     K = usable(win, u); g = dat(win, u, 'grp')
-    if len(K) < 2: return None
-    if g.get('sig') == gsig(win, u, K): return _aln_job(win, u, base)
+    if len(K) < 2 or kd & {'dfp', 'dgrp'}: return None                          # 另一台還在算指紋、分組：等它
+    if g.get('sig') == gsig(win, u, K): return _aln_job(win, u, base, {x['g'] for j in fly for x in j.get('G') or []})
     return dict(base, kind='dgrp', keys=sorted(K), lv=int(c.get('lv') or 2), sig=gsig(win, u, K), dur=len(K), est=[['dgrp', '', round(5 + len(K) * 0.05), 0]])
 
 
@@ -184,8 +191,8 @@ def al_todo(win, u, F=None):
     return out
 
 
-def _aln_job(win, u, base):
-    T = al_todo(win, u); G_ = []; n = 0
+def _aln_job(win, u, base, skip=()):
+    T = [x for x in al_todo(win, u) if x[0] not in skip]; G_ = []; n = 0
     for g, r, L in T:
         if n >= 40: break
         G_.append({'g': g, 'ref': r, 'M': L[:40]}); n += len(L[:40]) + 1
@@ -220,7 +227,7 @@ def finish(win, j, d):
         if not d.get('stopped'): c['nx'] = now + 600; c['err'] = er or '3060 沒做成'; cfg_save(win); note(win, u, f"這一批沒做成：{c['err']}（10 分鐘後再試）")
         return
     wy = str(res.get('why') or '')
-    if wy and wy != 'stop': c['nx'] = now + 60; c['wy'] = wy[:40]; c.pop('err', None); cfg_save(win)      # 3060 被叫先停（玩遊戲、調度）：一分鐘後再問，不要一直派
+    if wy and wy != 'stop' and j.get('who') != '4080': c['nx'] = now + 60; c['wy'] = wy[:40]; c.pop('err', None); cfg_save(win)      # 3060 被叫先停（玩遊戲、調度）：一分鐘後再問，不要一直派
     if j.get('kind') == 'dgrp': return _fin_grp(win, u, j, res)
     if j.get('kind') == 'dal': return _fin_aln(win, u, j, res)
     Me = dat(win, u, 'meta'); ks = {str(z.get('k')) for z in j.get('clips') or []}; cd = j.get('cd') or {}; n = b = yb = 0; ln = []; yk = clips(win, u)['K']
@@ -392,7 +399,7 @@ def info(win):
     o['eta'] = round(_est(win, u, len(left)) + (10 if need else 0) + 0.4 * an) if left or need or an else 0
     o['al'] = {'left': an, 'ok': sum(1 for v in aq if v >= 20), 'mid': sum(1 for v in aq if 0 < v < 20), 'no': sum(1 for v in aq if v <= 0)}; need = need or bool(an)
     if mine: o['run'] = {'k': J['kind'], 'f': round(100 * float(cur.get('f') or 0)), 'msg': str(cur.get('msg') or ''), 'nn': len(J.get('clips') or J.get('keys') or J.get('G') or []), 'stop': int(bool(cur.get('stop')))}
-    h = hold(win); o['why'] = '' if mine or not c.get('on') else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not a_on and (left or need) else '排在後面：3060 正在聽唱歌，聽完那一場就輪到這裡' if cur and (left or need) else (f"剛剛沒做成（{c['err']}），{max(1, round((float(c.get('nx') or 0) - now) / 60))} 分鐘後再試" if c.get('err') else f"3060 先停著：{c.get('wy') or '等一下'}") if now < float(c.get('nx') or 0) else '只剩 YouTube 的片段：YouTube 在擋，晚一點自己再試' if left and not W and now < float(c.get('ytnx') or 0) else '有幾段沒拿到，等一下自己再試' if left and not W else '馬上開始' if left or need else ''
+    h = hold(win); o['why'] = '' if mine or not c.get('on') else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not a_on and (left or need) else SL(win).lab_wait(win) if cur and (left or need) else (f"剛剛沒做成（{c['err']}），{max(1, round((float(c.get('nx') or 0) - now) / 60))} 分鐘後再試" if c.get('err') else f"3060 先停著：{c.get('wy') or '等一下'}") if now < float(c.get('nx') or 0) else '只剩 YouTube 的片段：YouTube 在擋，晚一點自己再試' if left and not W and now < float(c.get('ytnx') or 0) else '有幾段沒拿到，等一下自己再試' if left and not W else '馬上開始' if left or need else ''
     o['done'] = int(not left and not need and bool(g.get('t')))
     nx = {tuple(sorted(q)) for q in dat(win, u, 'edit').get('nx') or []}; ids = {z['id']: z for z in F}; o['mb'] = [{'a': a, 'b': b, 'v': v, 'na': gname(ids[a]), 'nb': gname(ids[b]), 'ta': ids[a]['ref'], 'tb': ids[b]['ref'], 'ia': _tid(K, ids[a]), 'ib': _tid(K, ids[b])} for a, b, v in g.get('maybe') or [] if a in ids and b in ids and tuple(sorted((a, b))) not in nx][:20]
     o['G'] = [_card(K, z) for z in F]; return o
