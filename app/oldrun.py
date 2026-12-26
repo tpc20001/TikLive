@@ -41,7 +41,7 @@ def save(win):
 GAP1 = 3600                                                                     # 中間斷不到這麼久＝同一場
 BUF = 1.2e12                                                                    # R 槽給舊帳號的緩衝（使用者 12/26）
 FREE = 100e9                                                                    # 影片庫那顆至少要剩這麼多才傳過來
-BUFR = 4e11                                                                     # 3060 選了暫存硬碟以後：R 槽只放這麼多，其他先留在 3060
+BUFR = 4e11                                                                     # 3060 選了大硬碟以後：R 槽最多放這麼多（另外還有「最多幾支」，見 RB）
 KEEP3 = 150e9                                                                   # 3060 那顆暫存硬碟至少留這麼多，不塞滿
 AHEAD = 3                                                                       # 3060 手上最多幾場等著看動作、AI
 
@@ -446,25 +446,86 @@ def _undo(x):
 def _tmp(win, p): return win._phr_root() / '_work' / f"old_{p['v']}.mp4"
 
 
+# ---------- 1060 的 R 槽放幾支 ----------
+# 使用者 12/27 03:08：「R 槽最多放 50 支，放滿就不再從 3060 拿；傳好、確定、刪掉以後，剩 40 支再補 10 支，不用一支一支補…早上場次比較少的時候去補」
+RB = {'n': 50, 's': 10, 'h': 'auto'}                                            # 最多幾支、一次補幾支、什麼時候補（auto＝早上開播最少的 6 小時、all＝整天、或 '1-7'）
+
+
+def rcfg(win):
+    c = dict(RB, **{k: v for k, v in (load(win).get('rb') or {}).items() if k in RB}); n = max(10, min(200, int(c['n']))); s = max(1, min(n // 2, int(c['s'])))
+    h = str(c['h']); a, b = quiet(win) if h == 'auto' else (0, 24) if h == 'all' else [int(v) for v in h.split('-')]
+    return {'n': n, 's': s, 'h': h, 'a': a, 'b': b}
+
+
+def setrb(win, d):
+    c = dict(load(win).get('rb') or {})
+    try:
+        if 'n' in d: c['n'] = max(10, min(200, int(d['n'])))
+        if 's' in d: c['s'] = max(1, min(50, int(d['s'])))
+    except (TypeError, ValueError): return {'ok': False, 'message': '數字不對'}
+    if 'h' in d:
+        if str(d['h']) not in ('auto', 'all', '1-7'): return {'ok': False, 'message': '不認得的時段'}
+        c['h'] = str(d['h'])
+    load(win)['rb'] = c; save(win); r = rcfg(win); kick(win); return {'ok': True, 'message': f"R 槽最多放 {r['n']} 支，剩 {r['n'] - r['s']} 支才補"}
+
+
+def quiet(win):
+    """早上開播最少的 6 個小時（看最近 14 天 1060 錄了誰、從幾點到幾點；在 4～15 點裡面挑）. 半天算一次；場次太少就用 7～13 點."""
+    c = win.__dict__.get('_oldrun_qh'); now = time.time()
+    if c and now - c[0] < 43200: return c[1]
+    H = [0.0] * 24; n = 0; r = (7, 13)
+    try:
+        t0 = datetime.fromtimestamp(now - 14 * 86400).astimezone().isoformat(timespec='seconds')
+        for a, b in win._web_db('SELECT started_at,ended_at FROM sessions WHERE id<9000000 AND started_at>=? AND ended_at IS NOT NULL', (t0,)) or []:
+            try: a, b = datetime.fromisoformat(str(a)).timestamp(), datetime.fromisoformat(str(b)).timestamp()
+            except ValueError: continue
+            n += 1; b = min(b, a + 86400)
+            while a < b: e = min(b, (a // 3600 + 1) * 3600); H[datetime.fromtimestamp(a).hour] += e - a; a = e
+        if n >= 50: k = min(range(4, 10), key=lambda k: (sum(H[k:k + 6]), abs(k - 7))); r = (k, k + 6)
+    except Exception: pass
+    win.__dict__['_oldrun_qh'] = (now, r); return r
+
+
+def rnum(win):
+    """R 槽現在放著幾支舊的：正在傳過來的、還沒傳上 YouTube 的、傳好了還沒刪掉的（超過兩天還沒刪＝有收藏之類的，不算，免得卡住不補）."""
+    keep(win); now = time.time(); n = 0
+    try: vi = win._vb_index() or {}
+    except Exception: vi = {}
+    for x in load(win)['items']:
+        if not x.get('sid'): n += int(x.get('st') == 'run' and bool(x.get('xf')))
+        elif x.get('up') == 'ready': n += int(now - float(x.get('upt') or 0) < 2 * 86400 and bool(vi.get(int(x['sid']))))
+        else: n += int(x.get('st') != 'err' or bool(vi.get(int(x['sid']))))
+    return n
+
+
 def room(win):
-    """選了 3060 暫存硬碟：1060 這邊有位子才傳過來（最多 3 場等著看、R 槽最多 400 GB）. 回等什麼，''＝可以傳."""
-    if not load(win).get('bufd'): return ''
-    n = sum(1 for x in runs(win) if int(x['k']) in (3, 4)); b = buf(win)
-    return f'抓好了，放在 3060 的暫存硬碟；前面還有 {n} 場在看' if n >= ahead(win) else '抓好了，放在 3060 的暫存硬碟；等 1060 傳掉一些' if b >= BUFR else ''
+    """選了 3060 的大硬碟：1060 一批一批拿，不是傳掉一支就補一支. 回在等什麼，''＝可以拿."""
+    d = load(win)
+    if not d.get('bufd'): return ''
+    c = rcfg(win); n = rnum(win); N, s = c['n'], c['s']; h = datetime.now().hour; on = c['a'] <= h < c['b']; t = f"{c['a']}～{c['b']} 點"; f = bool(d.get('rf')); w = ''
+    if n >= N: f = False; w = f'R 槽放滿 {N} 支了，剩 {N - s} 支再補'
+    elif buf(win) >= BUFR: f = False; w = f'R 槽已經放了 {BUFR / 1e9:.0f} GB，等傳掉一些'
+    elif f and not on and n >= 2 * s: f = False; w = f'R 槽有 {n} 支夠傳，{t}再補滿'
+    elif not f and n > N - s: w = f'R 槽還有 {n} 支，剩 {N - s} 支再補'
+    elif not f and not on and n >= s: w = f'R 槽還有 {n} 支，{t}再補'
+    else: f = True
+    if f != bool(d.get('rf')): d['rf'] = int(f); save(win)
+    return ('抓好了，放在 3060 的大硬碟；' + w) if w else ''
 
 
 def _s2(win, x):
     P_ = G(win)['_side_module']('oldpre')                                       # V1.6.20 🗄 先看好的正在看這一場：看完再傳
     w = '' if x.get('xf') else P_.wait(win, x)
     if w: x['msg'] = '抓好了；' + w; x['pct'] = None; return 30
-    w = room(win)
+    w = '' if x.get('xf') else room(win)                                        # 傳到一半的（重開過）：先傳完
     if w and not any(_tmp(win, p).exists() for p in x['ps']): x['msg'] = w; x['pct'] = None; return 30
     x['xf'] = 1
     for i, p in enumerate(x['ps']): _fetch(win, x, p, _no(x, i))
 
 
 def _fetch(win, x, q, no):
-    """從 3060 拿檔案：斷了從斷的地方接；硬碟或電腦忙就停一下；最快 60 MB/s."""
+    """從 3060 拿檔案：斷了從斷的地方接；硬碟或電腦忙就停一下；最快 60 MB/s，一批一批補的時候不趕，25 MB/s."""
+    top = 25e6 if load(win).get('bufd') else 60e6
     p = _tmp(win, q); size = int(q['size']); p.parent.mkdir(parents=True, exist_ok=True); part = p.with_suffix('.part')
     if p.exists() and p.stat().st_size == size: return None
     import shutil
@@ -486,7 +547,7 @@ def _fetch(win, x, q, no):
             while True:
                 b = r.read(4 << 20)
                 if not b: break
-                f.write(b); n += len(b); _chk(win, x); w = n / 60e6 - (time.time() - t0)
+                f.write(b); n += len(b); _chk(win, x); w = n / top - (time.time() - t0)
                 if w > 0: time.sleep(min(2.0, w))
                 if time.time() - tp > 3:
                     tp = time.time(); x['pct'] = round((off + n) * 100 / size, 1); x['msg'] = f'{no}{(off + n) / 1e9:.1f}／{size / 1e9:.1f} GB'; tw = time.time()
@@ -615,7 +676,7 @@ def parts(win, x):
 def _s4(win, x):
     p = x['parts'] = parts(win, x); m_, x['pct'] = ('', None) if p['motion'] and p['ai'] else seen(win, int(x['sid'])); x['msg'] = '、'.join(t for t in ('看動作 ✔' if p['motion'] else '', 'AI 看跳舞 ✔' if p['ai'] else '', m_) if t)
     nohlp = str(x['sid']) in (win._jh_S().get('nohlp') or set()) or x['u'] in win._noai()
-    if not (p['motion'] and (p['ai'] or nohlp)): return 10 if x['pct'] is not None else 30
+    if not (p['motion'] and (p['ai'] or nohlp)): return 10 if x['pct'] is not None else max(30, 6 * sum(1 for y in runs(win) if int(y['k']) == 4))      # V1.6.21 手上最多 50 場在等：問慢一點
     _free(win, x); return None                                                  # 看完了 → 3060 那份清掉
 
 
@@ -744,7 +805,7 @@ def all_n(win):
 
 
 def info(win):
-    d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; ac_ = [x for x in act if int(x['k']) != 2] + [x for x in act if int(x['k']) == 2][:3]; L = ([x for x in I if x.get('st') != 'run'][-4:] + ac_)[-12:]; q = {}
+    d = load(win); I = d['items']; act = [x for x in I if x.get('st') == 'run']; ac_ = [x for x in act if int(x['k']) >= 5][:3] + [x for x in act if int(x['k']) == 4 and x.get('pct') is None][:4] + [x for x in act if int(x['k']) == 2 and not x.get('xf')][:3] + [x for x in act if int(x['k']) == 4 and x.get('pct') is not None] + [x for x in act if int(x['k']) < 4 and (int(x['k']) != 2 or x.get('xf'))]; L = ([x for x in I if x.get('st') != 'run'][-4:] + ac_)[-12:]; q = {}
     for i in win._yt_q().get('items') or []: q[int(i.get('sid') or 0)] = i
     out = []
     for x in L:
@@ -753,7 +814,7 @@ def info(win):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'days': days(win), 'ah': int(d.get('ah') or 3), 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': O(win).later(win, 'dup', lambda: dups_pub(win))}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'days': days(win), 'ah': int(d.get('ah') or 3), 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'rb': dict(rcfg(win), have=rnum(win), on=int(d.get('rf') or 0)) if d.get('bufd') else None, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': O(win).later(win, 'dup', lambda: dups_pub(win))}
 
 
 # ---------- 3060 那一邊 ----------
