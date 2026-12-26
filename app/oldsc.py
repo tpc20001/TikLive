@@ -33,23 +33,50 @@ def _call(win, d, timeout=30):
     return r
 
 
-def refresh(win):
-    """跟 3060 拿一次清單（一千部一頁），對主播和開播時間."""
-    o = O(win); t0 = time.time()
-    while True:
-        r = _call(win, {'op': 'sclist', 'off': 0}, 60)
-        if not r.get('ok'): raise RuntimeError(r.get('message') or '3060 沒有回清單')
-        if not r.get('run'): break
-        o.S(win)['n'] = int(r.get('n') or 0)
-        if time.time() - t0 > 3 * 3600 or G(win)['_app_closing'](): raise RuntimeError('3060 找太久，等一下再試')
-        time.sleep(5)
+def _grab(win, r, **kw):
+    """清單的第一頁 → 整份（一千部一頁），換成這邊的格式、對好主播和開播時間."""
     L = list(r['rows'])
     while len(L) < int(r['tot']):
-        q = _call(win, {'op': 'sclist', 'off': len(L)}, 60)
+        q = _call(win, {'op': 'sclist', 'off': len(L), **kw}, 60)
         if q.get('run') or not q.get('rows'): raise RuntimeError('清單剛好換新的，等一下再試')
         L += q['rows']
     rows = [{'v': str(x['v']), 't': '', 'f': str(x['f'])[:200], 'z': int(x['z']), 'd': int(x['d']), 'p': 'local', 's': 'processed', 'a': '', 'src': 'sc', **({'na': 1} if x.get('na') else {})} for x in L if is_sc(x.get('v'))]
-    o.match(win, rows); put(win, {'t': round(time.time()), 'root': r.get('root') or '', 'left': int(r.get('left') or 0), 'bad': int(r.get('bad') or 0), 'hand': r.get('hand'), 'rows': rows}); n = sum(1 for x in rows if x.get('na')); return f'✔ SortCut 算好的 {len(rows) - n} 部，還沒算的 {n} 部這邊接手'
+    O(win).match(win, rows); return {'root': r.get('root') or '', 'left': int(r.get('left') or 0), 'bad': int(r.get('bad') or 0), 'hand': r.get('hand'), 'rows': rows}
+
+
+def refresh(win):
+    """跟 3060 拿一次清單. V1.6.16 使用者 12/26 20:50「三格都是 0」：看好的先收進來，還沒看過的慢慢量長度；做到哪、為什麼停寫在卡片上；3060 斷線一下會接著等."""
+    w = win.__dict__; pg = w['_oldsc_pg'] = {'t0': time.time()}
+    try: r = _refresh(win, pg); w.pop('_oldsc_er', None); return r
+    except Exception as ex: w['_oldsc_er'] = str(ex)[:120] if isinstance(ex, RuntimeError) else f'連不到 3060（{type(ex).__name__}）'; raise
+    finally: w.pop('_oldsc_pg', None)
+
+
+def _refresh(win, pg):
+    t0 = time.time(); miss = got = 0
+    while True:
+        if time.time() - t0 > 6 * 3600 or G(win)['_app_closing'](): raise RuntimeError('3060 找太久，等一下再試')
+        try: r = _call(win, {'op': 'sclist', 'off': 0}, 60)
+        except RuntimeError: raise
+        except Exception as ex:                                                 # 3060 在更新、網路斷一下：等它回來（最多大約 10 分鐘）
+            miss += 1; pg['miss'] = miss
+            if miss > 40 or getattr(ex, 'code', 0) in (401, 403, 404): raise
+            time.sleep(15); continue
+        miss = 0; pg.pop('miss', None)
+        if not r.get('ok'): raise RuntimeError(r.get('message') or '3060 沒有回清單')
+        if not r.get('run'): break
+        n = {k: int(r.get(k) or 0) for k in ('n', 'tot', 'w', 'W')}; pt = bool(r.get('pt'))
+        if pt and 't1' not in pg: pg.update(t1=time.time(), w1=n['w'])
+        pg.update(n, pt=pt)
+        if pt and got < 3:                                                      # 看好的已經對完了：先收進來，不用等全部量完
+            try:
+                q = _call(win, {'op': 'sclist', 'off': 0, 'part': 1}, 60)
+                if q.get('ok') and not q.get('run'):
+                    c = _grab(win, q, part=1); got = 9
+                    if len(c['rows']) > len(load(win)['rows']): put(win, dict(c, t=0))
+            except Exception: got += 1
+        time.sleep(5)
+    c = _grab(win, r); put(win, dict(c, t=round(time.time()))); n = sum(1 for x in c['rows'] if x.get('na')); return f"✔ SortCut 算好的 {len(c['rows']) - n} 部，還沒算的 {n} 部這邊接手"
 
 
 def put(win, c):
@@ -71,10 +98,19 @@ def _todo(win, R):
     T = {z['k'] for z in P['P'] if not z['st']}; SP = o._sp(win); return sum(1 for r in R if o._k(r, SP) in T)
 
 
+def _prog(win, c):
+    """卡片上寫的：正在對到哪裡（還要幾分鐘）、上次為什麼沒成功、在等什麼."""
+    w = win.__dict__; pg = w.get('_oldsc_pg'); er = w.get('_oldsc_er') or ''
+    if pg:
+        a = {k: pg.get(k) or 0 for k in ('n', 'tot', 'w', 'W', 'miss')}; dn = a['w'] - int(pg.get('w1') or 0); dt = time.time() - float(pg.get('t1') or 0)
+        return {'pg': dict(a, pt=1 if pg.get('pt') else 0, eta=round((a['W'] - a['w']) * dt / dn / 60) if pg.get('pt') and dn >= 20 else None)}
+    return {'er': er} if er else {'wt': O(win).S(win)['run'] or '1'} if c.get('root') and not c.get('t') else {}
+
+
 def info(win):
     c = load(win); R = c['rows']; d = M(win, 'oldrun').load(win); I = [x for x in d['items'] if x.get('sc')]
     n = lambda s: sum(len(M(win, 'oldrun').vids(x)) for x in I if x.get('st') == s)
-    return {'root': c.get('root') or '', 't': c.get('t') or 0, 'n': sum(1 for r in R if not r.get('na')), 'na': sum(1 for r in R if r.get('na')), 'b': sum(r['z'] for r in R), 'h': round(sum(r['d'] for r in R) / 3600), 'left': c.get('left') or 0, 'bad': c.get('bad') or 0, 'hand': c.get('hand'), 'run': n('run'), 'done': n('done'), 'err': n('err'), 'who': _todo(win, R)}
+    return {'root': c.get('root') or '', 't': c.get('t') or 0, 'n': sum(1 for r in R if not r.get('na')), 'na': sum(1 for r in R if r.get('na')), 'b': sum(r['z'] for r in R), 'h': round(sum(r['d'] for r in R) / 3600), 'left': c.get('left') or 0, 'bad': c.get('bad') or 0, 'hand': c.get('hand'), 'run': n('run'), 'done': n('done'), 'err': n('err'), 'who': _todo(win, R), **_prog(win, c)}
 
 
 def do(win, op, d):
@@ -185,8 +221,12 @@ def hand(J):
     except Exception: return None, {}
 
 
+class _Moved(Exception): pass                                                  # 找到一半，使用者換了位置
+
+
 def _scan(win, S):
-    """一部一部對：SortCut 有沒有算好（只看檔名、大小、日期；長度看它寫的歷程，沒有才讀結果檔）."""
+    """一部一部對：SortCut 有沒有算好（只看檔名、大小、日期；長度看它寫的歷程，沒有才讀結果檔）.
+    V1.6.16 兩段：①看好的先對完、存起來（1060 先收）②還沒看過的一部一部量長度，每 200 部存一次（程式重開不用從頭量）."""
     o = O(win); C = o._jl(win, IDX, {}) or {}; root = Path(C['root']); J = root / 'Data' / 'dance'; old = C.get('m') or {}
     cf = (json.loads((root / 'Data' / 'settings.json').read_text(encoding='utf-8-sig')) or {}).get('dance') or {}; src = str(cf.get('src') or ''); out = os.path.normcase(os.path.abspath(cf['out'])) if cf.get('out') else '\0'
     if not src or not os.path.isdir(src): raise RuntimeError('SortCut 選的影片資料夾不在（硬碟沒接？）')
@@ -195,35 +235,47 @@ def _scan(win, S):
         for ln in f.read_text(encoding='utf-8', errors='replace').splitlines():
             try: x = json.loads(ln); H[os.path.normcase(str(x['p']))] = x
             except Exception: pass
-    m = {}; left = bad = 0; HS, HT = hand(J); seen = set()
+    m = {}; W = []; ws = set(); left = bad = 0; HS, HT = hand(J); seen = set(); S.update(tot=HS['n'] if HS else 0, w=0, W=0, pt=0)
+    def save(t):
+        with _LK:
+            if _idx(win).get('root') != C.get('root'): raise _Moved()
+            c = dict(C, hand=dict(HS, miss=sum(1 for q in HT if q not in seen)) if HS else None, m=dict(m), t=t, left=left, bad=bad, src=src); o._js(win, IDX, c); win.__dict__['_oldsc_ix'] = c
+    def chk():
+        if G(win)['_app_closing'](): raise RuntimeError('程式要關了')
+        if _idx(win).get('root') != C.get('root'): raise _Moved()
     for r, ds, fs in os.walk(src):
         ds[:] = [d for d in ds if os.path.normcase(os.path.abspath(os.path.join(r, d))) != out and not d.startswith(('_', '.')) and d != M(win, 'oldrun').BUFN]
         for f in fs:
-            if G(win)['_app_closing'](): raise RuntimeError('程式要關了')
+            chk()
             if os.path.splitext(f)[1].lower() not in VID or f.endswith('_跳舞精華.mp4'): continue
             p = os.path.join(r, f)
             try: st = os.stat(p)
             except OSError: continue
             k = _key(p, st); v = 'S~' + hashlib.sha1(f'{f.lower()}|{st.st_size}'.encode('utf-8', 'replace')).hexdigest()[:9]; S['n'] += 1
             if S['n'] % 50 == 0: time.sleep(0.05)
-            if v in m: continue
+            if v in m or v in ws: continue
             z = old.get(v); hx = HT.get((f.lower(), st.st_size)) or {}; seen.add((f.lower(), st.st_size))
             if not (J / f'{k}.json').exists():                                  # 換過資料夾或磁碟代號（結果檔的名字是用路徑算的）→ 用交接單、上次記的那一個
                 k = next((q for q in (hx.get('k'), (z or {}).get('k')) if q and (J / f'{q}.json').exists()), k)
             if HS and hx.get('st') == 'part': k = 'part-' + k[:15]              # 交接了、SortCut 只看到一部分的 → 這邊整支自己看
             if not (J / f'{k}.json').exists():                                  # V1.6.12 使用者 12/26 16:33：「以後全權由你接管」→ SortCut 還沒看的也收，排在看好的後面，這邊自己看
                 if time.time() - st.st_mtime < 600: left += 1; continue         # 還在寫的先不收
-                if not (z and z.get('k') == k and z.get('na')):
-                    d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), p)[3] or 0); z = {'z': st.st_size, 'd': int(d), 'k': k, 'na': 1, **({'e': 1} if d < 5 else {})}; time.sleep(0.2)      # 只讀檔頭，慢慢來
-                m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
+                y = z if z and z.get('k') == k and z.get('na') else {}
+                if y and not (y.get('e') and int(y.get('tr') or 1) < 3): m[v] = dict(y, p=p); bad += int(bool(y.get('e')))
+                else: ws.add(v); W.append((v, p, st.st_size, k, int(y.get('tr') or bool(y))))      # 沒量過的；量不出來的（硬碟太忙？）下次再試，最多三次
+                continue
             if z and z.get('k') == k and not z.get('na'): m[v] = dict(z, p=p); bad += int(bool(z.get('e'))); continue
             h = H.get(os.path.normcase(p)) or {}; d = float(h.get('dur') or 0); e = bool(h.get('err') or h.get('part'))
             if not h or int(h.get('z') or 0) != st.st_size or (not d and not e):
                 try: R = json.loads((J / f'{k}.json').read_text(encoding='utf-8')); d = float(R.get('dur') or 0); e = bool(R.get('_err') or R.get('_bad') or R.get('_part')); time.sleep(0.02)
                 except Exception: e = True
             e = e or d < 5; bad += int(e); m[v] = {'p': p, 'z': st.st_size, 'd': int(d), 'k': k, **({'e': 1} if e else {})}
-    C.update(hand=dict(HS, miss=sum(1 for q in HT if q not in seen)) if HS else None, m=m, t=round(time.time()), left=left, bad=bad, src=src)
-    with _LK: o._js(win, IDX, C); win.__dict__['_oldsc_ix'] = C
+    if W: save(0); S.update(W=len(W), pt=1)                                     # t＝0：還沒量完，程式重開會接著量
+    for i, (v, p, zz, k, tr) in enumerate(W):
+        chk(); S['w'] = i; d = float(G(win)['ffmpeg_info'](win._experiment_ffmpeg(), p)[3] or 0); e = d < 5; bad += int(e)
+        m[v] = {'z': zz, 'd': int(d), 'k': k, 'na': 1, 'p': p, **({'e': 1, 'tr': tr + 1} if e else {})}; time.sleep(0.2)      # 只讀檔頭，慢慢來
+        if i % 200 == 199: save(0)
+    save(round(time.time()))
 
 
 def _idx(win):
@@ -258,16 +310,18 @@ def h_do(win, d):
     if op == 'sclist':
         off = max(0, int(d.get('off') or 0)); c = _idx(win)
         if not c.get('root'): return {'ok': False, 'message': '還沒選 SortCut 放在哪'}
-        if S['run']: return {'ok': True, 'run': 1, 'n': S['n']}
-        if not off and time.time() - float(c.get('t') or 0) > 600:
+        pt = bool(d.get('part') and S['run'] and S.get('pt'))                   # 1060 先拿看好的那些（還沒量完的不給）
+        if S['run'] and not pt: return {'ok': True, 'run': 1, 'n': S['n'], **{k: int(S.get(k) or 0) for k in ('tot', 'w', 'W', 'pt')}}
+        if not pt and not off and time.time() - float(c.get('t') or 0) > 600:
             if S['err']: e = S['err']; S['err'] = ''; return {'ok': False, 'message': e}
-            S.update(run=True, n=0, err='')
+            S.update(run=True, n=0, err='', tot=0, w=0, W=0, pt=0)
             def go():
                 try: _scan(win, S)
+                except _Moved: pass
                 except Exception as ex: S['err'] = str(ex)[:120] if isinstance(ex, RuntimeError) else f'SortCut 的資料讀不到（{type(ex).__name__}）'
                 finally: S['run'] = False
             threading.Thread(target=go, name='TikLiveHelperSC', daemon=True).start(); return {'ok': True, 'run': 1, 'n': 0}
-        L = sorted((v, x) for v, x in (c.get('m') or {}).items() if not x.get('e'))
+        L = sorted((v, x) for v, x in (c.get('m') or {}).items() if not x.get('e') and not (pt and x.get('na')))
         return {'ok': True, 'root': c['root'], 'tot': len(L), 'left': c.get('left'), 'bad': c.get('bad'), 'hand': c.get('hand'), 'rows': [{'v': v, 'f': os.path.basename(x['p']), 'z': x['z'], 'd': x['d'], **({'na': 1} if x.get('na') else {})} for v, x in L[off:off + 1000]]}
     v = str(d.get('vid') or ''); x = (_idx(win).get('m') or {}).get(v)
     if not is_sc(v) or not x: return {'ok': False, 'message': '3060 上沒有這一部了'}
