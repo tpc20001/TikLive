@@ -336,6 +336,8 @@ def _yt_run(win, jid, x, vid, ff, rate, gap=None):
             except RuntimeError as e2: blk_ = blk_ or any(b in str(e2) for b in YT_BLK); raise
             finally: _yt_paced(win, gap, blk_)
         x['st'] = 'wait'; x['pct'] = 0
+        try: x['dur'] = float(G(win)['ffmpeg_info'](ff, f, timeout=30)[3] or 0); x['gb'] = round(f.stat().st_size / 1e9, 2)      # V1.6.22 調度寫得出多長、幾倍速
+        except Exception: pass
         win._hlp_run_ai(jid, str(f), ff, True)                                  # True：自己挑封面小圖（跟以前看 YouTube 一樣）
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]; x['end'] = time.time(); win._hlp_joblog(x)
     finally:

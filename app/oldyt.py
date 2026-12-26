@@ -513,6 +513,11 @@ def order(win, op, k):
     return {'ok': True, 'message': '排到最前面了' if op == 'top' else '照原本的順序'}
 
 
+def _pics(R, n):
+    """挑幾部的小圖給他認人：看得到圖的先，前中後平均挑. V1.6.22 直的、一排放得下幾張就顯示幾張."""
+    see = lambda A: A[::max(1, len(A) // n)][:n]; V = see([r for r in R if r.get('src') == 'sc' or r['p'] != 'private']); h = {r['v'] for r in V}; V += see([r for r in R if r['v'] not in h])[:n - len(V)]; return [r['v'] for r in V]
+
+
 def pick(win, k):
     """核對一位：這一堆長什麼樣子＋可以並入誰（最像的先）."""
     HM = G(win)['_side_module']('hostmerge'); z = next((z for z in plan(win)['P'] if z['k'] == k), None)
@@ -525,8 +530,7 @@ def pick(win, k):
     for u, (n, np, nv) in hlist(win).items():                                   # V1.6.17 使用者 12/26 20:59：「我按新增之後，他還有其他筆也要並進來，可是找不到，沒有看到 H 級」
         f = F.get(u.casefold()) or (0, 0, 0)
         if u not in RO: L.append({'u': u, 'name': n, 'g': 'H', 's': round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '', 'live': 0, 'nt': f'你新增的 · 已經有 {np} 堆 {nv} 部' if np else '你新增的'})
-    see = lambda A: A[::max(1, len(A) // 6)][:6]; VS = see([r for r in R if r.get('src') == 'sc' or r['p'] != 'private']); VS += see([r for r in R if r not in VS])[:6 - len(VS)]      # 小圖：看得到圖的先挑
-    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': [r['v'] for r in VS], 'L': L, 'sim': like(win, k) if not z['st'] else []}
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': _pics(R, 12), 'L': L, 'sim': like(win, k) if not z['st'] else []}
 
 
 def hlist(win):
@@ -553,7 +557,11 @@ def like(win, k):
         if len(b) < 2: continue
         s, l = sorted((a, b), key=len); r = 1.0 if s in l and len(s) >= (2 if any(ord(c) > 0x2e80 for c in s) else 4) else 2 * sum((Counter(a) & Counter(b)).values()) / (len(a) + len(b))
         if r >= (.75 if len(s) >= 4 else .85): out.append((r, y['all'], y['k'], y['name']))
-    return [{'k': k_, 'name': n_, 'n': c_} for r_, c_, k_, n_ in sorted(out, reverse=True)[:8]]
+    T = sorted(out, reverse=True)[:8]; ks = {t[2] for t in T}; RR = defaultdict(list); SP = _sp(win)      # V1.6.22 使用者 12/27 03:27：「名字很像的，右邊也要有預覽圖，我才看得出是不是他」
+    for r in rows(win) if T else ():
+        q = _k(r, SP)
+        if q in ks: RR[q].append(r)
+    return [{'k': k_, 'name': n_, 'n': c_, 'V': _pics(sorted(RR[k_], key=lambda r: -(r['w'] or 0)), 10)} for r_, c_, k_, n_ in T]
 
 
 def who_set(win, d):

@@ -184,6 +184,85 @@ def _lim(v):
     return {'unit': re.sub(r'[^0-9A-Za-z/%\u4e00-\u9fff]', '', str(v.get('unit') or ''))[:8], 'now': round(_n(v.get('now'), 0, 1e6, 0), 1), 'cap': round(_n(v.get('cap'), 0, 1e6, 0), 1), 'set': sorted({int(x) for x in s})}
 
 
+def _spd(v):
+    """V1.6.22 每張卡的速度（使用者 12/27：「每個卡片都寫倍數，心裡比較踏實」）：now＝現在、avg＝最近 24 小時平均、unit＝單位（沒寫＝倍速）、n＝24 小時做完幾件、h＝24 小時看了幾小時的影片或聲音."""
+    if not isinstance(v, dict): return None
+    f = lambda k, hi: (lambda x: None if x is None else round(x, 1) if x < 100 else round(x))(None if v.get(k) is None or isinstance(v.get(k), bool) else _n(v.get(k), 0, hi))
+    o = {'now': f('now', 1e5), 'avg': f('avg', 1e5), 'n': None if f('n', 1e7) is None else round(f('n', 1e7)), 'h': f('h', 1e6)}
+    return dict(o, u=re.sub(r'[^0-9A-Za-z/%\u4e00-\u9fff]', '', str(v.get('unit') or ''))[:8] or '倍速') if any(x is not None for x in o.values()) else None
+
+
+def _wk(v):
+    """V1.6.22 一行工作：{what 是什麼, n 幾件, gb 幾 GB, h 幾小時}. 只收數字和 8 個字以內的種類."""
+    if not isinstance(v, dict): return None
+    f = lambda k, hi: (lambda x: None if x is None else round(x, 1) if x < 100 else round(x))(None if v.get(k) is None or isinstance(v.get(k), bool) else _n(v.get(k), 0, hi))
+    n = f('n', 1e7); o = {'w': re.sub(r'[^0-9A-Za-z \u4e00-\u9fff]', '', str(v.get('what') or '')).strip()[:12] or '工作', 'n': None if n is None else round(n), 'gb': f('gb', 1e7), 'h': f('h', 1e7)}
+    return o if any(o[k] for k in ('n', 'gb', 'h')) else None
+
+
+def _wks(v): return [x for x in (_wk(x) for x in (v if isinstance(v, list) else [])[:6]) if x]
+
+
+def _still(S, frm, app, a, now):
+    """說在跑、可是進度多久沒動了（分鐘）：半小時以上才算；沒有進度數字的不判斷（使用者：「有沒有人卡著」）."""
+    D = S.setdefault('stl', {}); k = (frm, app, a['id'])
+    if a['state'] != 'run' or a.get('prog') is None or (a.get('sp') or {}).get('now'): D.pop(k, None); return 0
+    g = (a['prog'], a['note'], a['q'])
+    if k not in D or D[k][0] != g: D[k] = (g, now)
+    m = (now - D[k][1]) / 60; return round(m) if m >= 30 else 0
+
+
+def _pool(win, app, i, m, on):
+    """TikLive 幫手：真正的排隊在 1060. 兩台一起做的，兩張卡都寫同一份."""
+    if app != 'TikLive' or not on: return None
+    try: Q = G(win)['_side_module']('schedq'); v = Q.get(real(win)).get(i)
+    except Exception: return None
+    return {'L': _wks(v), 'both': int(i in Q.BOTH)} if v and (m == '3060' or i in Q.BOTH and m == '4080') else None
+
+
+def _eta(S, app, i, m, sp, L, left):
+    """全部做完大概還要幾小時：它自己報的 → 照最近 24 小時實際做的速度（一起做的兩台加起來）→ 一直做的話（平均倍速）."""
+    if left: return {'h': round(left / 3600, 1), 'by': 'self'}
+    h = sum(float(x.get('h') or 0) for x in L or ())
+    if not h: return None
+    d = sum(float(v[1].get('h') or 0) for k, v in list(S.get('spl', {}).items()) if k[0] == app and k[1] == _base(i) and time.time() - v[0] < 86400)
+    if d >= 3: return {'h': round(h / d * 24, 1), 'by': 'day'}
+    return {'h': round(h / float(sp['avg']), 1), 'by': 'avg'} if sp and sp.get('avg') else None
+
+
+def _base(i): return re.sub(r'_(1060|3060|4080)$', '', str(i))                  # gen_image_4080 跟 gen_image 是同一種工作
+
+
+def spshare(S, app, i, m):
+    """這種工作最近 24 小時，這台做了幾 %（只有一台在做、還不知道 → None）."""
+    now = time.time(); T = {k[2]: v[1] for k, v in list(S.get('spl', {}).items()) if k[0] == app and k[1] == _base(i) and now - v[0] < 86400}
+    k = 'h' if any(x.get('h') for x in T.values()) else 'n'; t = sum(float(x.get(k) or 0) for x in T.values())
+    return round(100 * float(T[m].get(k) or 0) / t) if len(T) > 1 and m in T and t > 0 else None
+
+
+VIEW = ('motion', 'ai_dance', 'yt_old', 'old_acct')                             # TikLive 幫手「看影片」的工作：加起來算哪一台幫了多少
+
+
+def helped(S, m):
+    """這台最近 24 小時幫 1060 看了幾小時的影片、佔所有幫手的幾 %."""
+    now = time.time(); T = {}
+    for (a, i, mm), (t, x) in list(S.get('spl', {}).items()):
+        if a == 'TikLive' and i in VIEW and now - t < 86400: T[mm] = T.get(mm, 0) + float(x.get('h') or 0)
+    s = sum(T.values()); return {'h': round(T[m], 1), 'p': round(100 * T[m] / s) if len(T) > 1 else None} if T.get(m) else None
+
+
+def singsp(win):
+    """聽唱歌：是 3060 上另外一個程式做的，時間記在 1060 這邊 → 這裡算."""
+    S = st(win); c = S.get('sgsp')
+    if c and time.time() - c[0] < 60: return c[1]
+    v = None
+    try:
+        L = [x for x in list((real(win)._jh_load('sg2done', {}) or {}).values()) if isinstance(x, dict) and x.get('sec') and x.get('dur') and time.time() - float(x.get('t') or 0) < 86400]; s = sum(float(x['sec']) for x in L); d = sum(float(x['dur']) for x in L)
+        if s: v = _spd({'avg': d / s, 'n': len(L), 'h': d / 3600})
+    except Exception: v = None
+    S['sgsp'] = (time.time(), v); return v
+
+
 def _limit(C, app, aid, m):
     """V1.5.79 使用者設的速度上限（某一台的某個功能）；0＝沒設、不限."""
     return int(_n((C.get('limits') or {}).get(f'{app}/{aid}@{m}'), 0, 5000, 0))
@@ -220,8 +299,11 @@ def ingest(win, d):
         seen.add(i)
         acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
                      'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
-                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40)})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
-    use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16)
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40), 'sp': _spd(a.get('speed')), 'ab': _txt(a.get('about'), 60), 'cur': _wk(a.get('cur')), 'wk': _wks(a.get('work')), 'left': _n(a.get('left_s'), 0, 1e9)})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
+    use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16); LS_ = S.setdefault('spl', {})
+    for a in acts:
+        a['still'] = _still(S, frm, app, a, now)
+        if a['sp'] and (a['sp']['h'] or a['sp']['n']) and ((app, _base(a['id']), a['machine']) in LS_ or len(LS_) < 400): LS_[(app, _base(a['id']), a['machine'])] = (now, a['sp'])      # 關機的那台，一天內還算得出它幫了多少
     with S['lk']:
         if (frm, app) not in S['rep'] and len(S['rep']) >= 64: return {'ok': False, 'message': '回報的軟體太多了'}
         ow = (S['rep'].get((frm, app)) or {}).get('since') or {}
@@ -240,13 +322,13 @@ def ingest(win, d):
     if any((frm, app, a['id']) not in A['act'] for a in acts): A = calc(win, 0.0)   # 上一次算的時候還沒有這個動作 → 一定要重算（不能用「全部放行」的預設）
     uc = _n(use.get('cpu'), 0, 100); lim_ = A['cpu'].get((frm, app))             # V1.5.79 誰用超過：記下超過了多久（調度 App 變紅、LOG 會寫）
     if A['on'] and uc is not None and lim_ is not None and lim_ < 100 and uc > lim_ + 8 and now - t0_ < 30: O_ = S.setdefault('over', {}); O_[(frm, app)] = O_.get((frm, app), 0) + (now - t0_)
-    FC = cfg(win).get('forces') or {}; DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
+    DA = {'go': True, 'share': 100, 'unload': False, 'tier': 2, 'rank': 99, 'hold': False, 'why': ''}
     Mf = A['M'].get(frm) or {}; CL = cfg(win)
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) | {'force': int(FC.get(f"{app}/{a['id']}@{a['machine']}") or 0)} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')})(A['act'].get((frm, app, a['id'])) or DA) | {'force': _force(win, CL, f"{app}/{a['id']}@{a['machine']}")} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -269,6 +351,14 @@ def _tier(C, app, aid, m=None):
 def _held(C, app, aid, m):
     """V1.5.66 使用者在效能調度按了「先停這個」（某一台的某個功能）."""
     return bool((C.get('holds') or {}).get(f'{app}/{aid}@{m}'))
+
+
+def _force(win, C, k):
+    """帶給那一套的 force：強制繼續＝一直帶著；放行＝只帶一分鐘（那一套把自己以前的暫停解開），之後變回 0＝照平常排隊、讓路."""
+    f = int((C.get('forces') or {}).get(k) or 0)
+    if f: return f
+    r = int((C.get('rels') or {}).get(k) or 0)
+    return r if r and time.time() - st(win).setdefault('reld', {}).setdefault(k, time.time()) < 60 else 0
 
 
 def _pins(C, m):
@@ -441,6 +531,9 @@ def alerts(win, out):
             if not a['on']: continue
             for x in a['actions']:
                 if (x['hold'] or x.get('blk')) and not x['lock'] and (x['state'] in ('wait', 'run') or (x.get('q') or 0) > 0): L.append({'blk': '' if x['hold'] else x['blk'], 'm': m, 'app': a['app'], 'id': x['id'], 'label': x['label'], 'q': x.get('q'), 'gpu': use, 'free': int(bool(ok and use < 50 and ((M['sys'] or {}).get('cpu') or 0) < 75))})
+    for m, M in out.items():                                                    # V1.6.22 說在跑、進度很久沒動的：放最前面
+        L += [{'blk': '', 'm': m, 'app': a['app'], 'id': x['id'], 'label': x['label'], 'q': x.get('q'), 'gpu': None, 'free': 2, 'still': x['still']} for a in M['apps'] if a['on'] for x in a['actions'] if x.get('still')]
+    R_ = cfg(win).get('rels') or {}; L = [x for x in L if x.get('still') or not (x['blk'] and '按了' not in x['blk'] and f"{x['app']}/{x['id']}@{x['m']}" in R_)]      # 已經放行、只是在讓別人的：不用再問要不要放行
     return sorted(L, key=lambda x: -x['free'])[:20]
 
 
@@ -461,14 +554,16 @@ def state(win, can=False):
             rows = []
             for a in la:
                 g = A['act'].get((frm, app, a['id'])) if onl else None
-                rows.append({'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
+                sp = (a.get('sp') or (singsp(win) if app == 'TikLive' and a['id'] == 'sing' and m == '3060' else None)) if onl else None
+                pl = _pool(win, app, a['id'], m, onl); et = _eta(S, app, a['id'], m, sp, (pl or {}).get('L') or a.get('wk'), a.get('left')) if onl else None
+                rows.append({'cur': a.get('cur') if onl else None, 'wk': a.get('wk') or [] if onl else [], 'pool': pl, 'eta': et, 'still': a.get('still') or 0 if onl else 0, 'rel': int((C.get('rels') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'sp': dict(sp, p=spshare(S, app, a['id'], m)) if sp else None, 'ab': a.get('ab') or '', 'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
                              'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99, 'q': waitn(win, app, a, m) if onl else None, 'blk': blocked(win, app, a, m) if onl else '', 'fc': int((C.get('forces') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'hp': a.get('hp') or ('1060' if app == 'TikLive' and m != '1060' else '')})
             for x_ in rows: x_['stk'] = stuck(x_, onl, int((v or {}).get('rev') or 0), app, now)
             out.setdefault(m, mach(m))['apps'].append({'rev': int((v or {}).get('rev') or 0) if onl else 0, 'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
-                                                       'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
+                                                       'hp24': helped(S, m) if app == 'TikLive' and onl else None, 'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'alerts': alerts(win, out), 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
@@ -501,7 +596,12 @@ def set_cfg(win, d):
     for k, v in (d.get('holds') if isinstance(d.get('holds'), dict) else {}).items():      # V1.5.66 先停／放行：某一台的某個功能
         if not re.fullmatch(r'[0-9A-Za-z_\-]{1,24}/[0-9A-Za-z_\-]{1,32}@[0-9A-Za-z_\-]{1,16}', str(k)): continue
         H_ = C.setdefault('holds', {})
-        C['log'] = (C.get('log') or [])[-19:] + [[round(time.time()), str(k), 0 if v else 1]]      # 最近 20 次停、繼續（只有軟體、功能、機器）
+        C['log'] = (C.get('log') or [])[-19:] + [[round(time.time()), str(k), 2 if v == 'go' else 0 if v else 1]]      # 最近 20 次停、繼續（只有軟體、功能、機器）
+        R_ = C.setdefault('rels', {}); R_.pop(str(k), None); st(win).setdefault('reld', {}).pop(str(k), None)
+        if v == 'go':                                                           # V1.6.22 使用者 12/27 03:21：「放行＝我沒有要它停，也沒有要它馬上執行」→ 解開一次暫停，之後照順位排隊、該讓就讓
+            C['holds'].pop(str(k), None); C.setdefault('forces', {}).pop(str(k), None); R_[str(k)] = round(time.time()); n += 1
+            for z in sorted(R_, key=R_.get)[:-200]: R_.pop(z)
+            continue
         F_ = C.setdefault('forces', {})                                          # V1.6.06 使用者 12/26 04:25：「我按繼續，別的軟體擋它的通通聽調度的」→ 放行＝記下時間，回報時帶 force 給那一套；按先停就取消
         if v:
             if str(k) in H_ or len(H_) < 200: H_[str(k)] = True; F_.pop(str(k), None); n += 1
@@ -1278,8 +1378,11 @@ def my_report(win):
     return o
 
 
-def _act(i, lab, kind, state, prog=None, note=''):
+def _act(i, lab, kind, state, prog=None, note='', speed=None, cur=None, work=None):
     o = {'id': i, 'label': lab, 'kind': kind, 'state': state}
+    if cur: o['cur'] = cur
+    if work: o['work'] = work
+    if speed: o['speed'] = speed
     if prog is not None and state == 'run': o['prog'] = round(max(0.0, min(100.0, float(prog))))
     if note: o['note'] = note
     return o
@@ -1293,7 +1396,7 @@ def main_actions(w):
     out.append(_act('record', '錄影監控', 'cpu', 'run' if n else 'idle', note=f'{n} 場' if n else ''))
     try: c = (w._yt_state() or {}).get('cur')
     except Exception: c = None
-    out.append(_act('upload', '上傳 YouTube', 'cpu', 'run' if c else 'idle', prog=(100.0 * float(c.get('sent') or 0) / float(c['size'])) if c and c.get('size') else None))
+    out.append(_act('upload', '上傳 YouTube', 'cpu', 'run' if c else 'idle', prog=(100.0 * float(c.get('sent') or 0) / float(c['size'])) if c and c.get('size') else None, speed={'now': float((w._yt_state() or {}).get('speed') or 0) / 1e6, 'unit': 'MB/s'} if c else None))
     try: q = G(w)['_merge_queue'](); a = bool(q.get('active')); nw = len(q.get('waiting') or [])
     except Exception: a = False; nw = 0
     out.append(_act('convert', '轉檔', 'cpu', 'run' if a else 'wait' if nw else 'idle', note=f'排隊 {nw}' if nw else ''))
@@ -1321,12 +1424,36 @@ def _dl_busy(w):
     except Exception: return False
 
 
+def spnow(w, j, x):
+    """手上這一件現在幾倍速：看最近兩分鐘進度走了多少（停在原地＝0）. 下載、複製的時候不算."""
+    D = st(w).setdefault('spm', {}); k = str(x.get('kind') or 'stt'); now = time.time(); p = _n(x.get('pct'), 0, 100); s = str(x.get('step') or '')
+    d = float(_n(x.get('min'), 0, 1e5, 0)) * 60 if k == 'stt' else float(_n(x.get('dur'), 0, 1e7, 0))
+    if k not in ('jh', 'ai', 'aiurl', 'pre', 'stt') or x.get('st') != 'run' or not d or p is None or '下載' in s or '複製' in s: D.pop(j, None); return None
+    L = D.setdefault(j, [])
+    if L and p < L[-1][1]: L.clear()
+    L.append((now, p))
+    while len(L) > 2 and now - L[1][0] > 120: L.pop(0)
+    return round((p - L[0][1]) / 100 * d / (now - L[0][0]), 1) if now - L[0][0] >= 20 else None
+
+
 def helper_actions(w):
     """幫手在做什麼：照手上的工作（_hlp_j）歸成六種動作. 被中央叫停的，跑到一半的也報「在等」."""
-    K = KIND; agg = {}
-    for x in list((w.__dict__.get('_hlp_j') or {}).values()):
+    K = KIND; agg = {}; SP = {}; J_ = dict(w.__dict__.get('_hlp_j') or {}); D_ = st(w).get('spm') or {}
+    for j in [j for j in D_ if j not in J_]: D_.pop(j, None)
+    try: FS = (w._hlp_sum() or {}).get('fs') or {}
+    except Exception: FS = {}
+    for f, (n, mn, sc) in FS.items(): SP[f] = {'avg': mn * 60 / max(1, sc), 'n': n, 'h': mn / 60}
+    CU, WK = {}, {}
+    for j, x in J_.items():
         s = x.get('st')
         if s not in ('run', 'wait'): continue
+        try:                                                                    # V1.6.22 手上這件、排隊的各是幾件、幾 GB、幾小時
+            k = str(x.get('kind') or 'stt'); z = (CU if s == 'run' else WK).setdefault(K.get(k, 'stt'), {'what': '聲音' if k == 'stt' else '片段' if k == 'emb' else '影片', 'n': 0, 'gb': 0.0, 'h': 0.0})
+            z['n'] += 1; z['gb'] += float(x.get('gb') or 0); z['h'] += float(x.get('min') or 0) / 60 if k == 'stt' else float(x.get('dur') or 0) / 3600
+        except Exception: pass
+        try: v = spnow(w, j, x)
+        except Exception: v = None
+        if v is not None: z = SP.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {}); z['now'] = z.get('now', 0) + v
         a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}); a[s] += 1
         if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100); a['ph'] = '下載中' if '下載' in str(x.get('step') or '') else ''
     if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': ''}
@@ -1335,7 +1462,7 @@ def helper_actions(w):
     for i, lab in ACTS:
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
-        out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t)))
+        out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t), speed=SP.get(i), cur=CU.get(i), work=[WK[i]] if i in WK else None))
     return out
 
 

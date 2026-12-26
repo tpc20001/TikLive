@@ -718,7 +718,7 @@ def auto_finish(win, j, d):
         win._jh_log(f'🎤 @{u} #{sid} 聽唱歌沒成功（第 {n0 + 1} 次）：{er}'); return
     if j.get('src') == 'yt': s['ytbad'] = 0
     S = res.get('songs') or []; p = win._jh_d() / 'sg2'; p.mkdir(parents=True, exist_ok=True); js(p / f'{sid}.json', {'songs': S, 'dur': res.get('dur'), 'ver': res.get('ver'), 't': round(time.time())})
-    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), src=j.get('src'))
+    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), dur=round(res.get('aud') or j['dur']), src=j.get('src'))      # V1.6.22 dur＝聽了多長（算倍速）
     if tm: learn(win, tm, res.get('aud') or j['dur'], S)
     d1 = '、'.join(f"{core()['ns']['STEP_NM'].get(x['s'], x['s'])} {x['sec']:.0f}" for x in tm if x['sec'] >= 1)
     win._jh_log(f"🎤 @{u} #{sid} 聽完 {(res.get('aud') or 0) / 60:.0f} 分鐘：{len(S)} 首，花 {sc / 60:.1f} 分鐘（{d1} 秒）" + ('｜等 1060 剪' if S else ''))

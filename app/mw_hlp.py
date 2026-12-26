@@ -2183,6 +2183,8 @@ class MainWindow:
                     if k_ == 'stt': V_[0] += int(e.get('min') or 0); V_[2] += 1; V_[6] += sc_
                     elif k_ == 'jh': V_[1] = round(V_[1] + float(e.get('gb') or 0), 2); V_[3] += 1; V_[7] += sc_; V_[9] = round(V_[9] + float(e.get('min') or 0), 1)
                     elif k_ in ('ai', 'aiurl', 'pre'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2); V_[8] += sc_; V_[10] = round(V_[10] + float(e.get('min') or 0), 1)
+                if now - t < 86400 and e.get('st') != 'err' and float(e.get('min') or 0) > 0 and str(e.get('k') or 'stt') in ('jh', 'ai', 'aiurl', 'pre', 'stt'):      # V1.6.22 調度的每一張卡：最近 24 小時 [幾件, 影片幾分鐘, 花幾秒]
+                    F_ = o.setdefault('fs', {}).setdefault(_side_module('sched').KIND[str(e.get('k') or 'stt')], [0, 0.0, 0]); F_[0] += 1; F_[1] = round(F_[1] + float(e['min']), 1); F_[2] += max(1, int(e.get('secs') or 0))
                 if now - t < 86400:                                             # V1.5.11 最近 24 小時各種工作各做了幾件（效能頁的「誰做了什麼」）
                     k24_ = o.setdefault('k24', {}); kk_ = 'err' if e.get('st') == 'err' else str(e.get('k') or 'stt'); k24_[kk_] = k24_.get(kk_, 0) + 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
@@ -2579,6 +2581,9 @@ class MainWindow:
         """kind ai（已經看過動作、只差 AI 的舊場次）／aiurl（YouTube 網址）：排在看動作那條（顯示卡一次一件）."""
         J = self.__dict__.setdefault('_hlp_j', {}); x = J.get(jid) or {}; lk = self.__dict__.setdefault('_hlp_jl', threading.Lock()); es = None
         x['step'] = '排隊，等前一支看完'
+        if not url and not x.get('dur'):                                        # V1.6.22 調度寫得出這一支多長、現在幾倍速
+            try: x['dur'] = float(ffmpeg_info(ff, src, timeout=30)[3] or 0)
+            except Exception: pass
         try:
             with _side_module('sched').turn(self, x, lk):                       # V1.5.67 🚦 照效能調度排的先後拿；沒開調度跟以前一樣
                 if x.get('cancel'): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
