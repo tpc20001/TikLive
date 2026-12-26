@@ -1863,7 +1863,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                 for n, (p, q, k, c) in enumerate(G[c0:c0 + 36]):
                     m = (min(N, fr(q)) - fr(p)); z = M[k]
                     if m <= 0: continue
-                    ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss)), '-t', f3(m / 30 + 0.25), '-i', FL[k]]; F.append(f"[{len(ns)}:v]fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS[v{len(ns)}]"); ns.append(m)
+                    ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss)), '-t', f3(m / 30 + 0.25), '-i', FL[k]]; F.append(f"[{len(ns)}:v]fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS{',fade=t=in:s=0:n=3:c=white' if s.get('fl') and c0 + n else ''}[v{len(ns)}]"); ns.append(m)
                 F.append(''.join(f'[v{i}]' for i in range(len(ns))) + f'concat=n={len(ns)}:v=1:a=0' + (f',setpts=PTS+{t_:.4f}/TB,ass={sub},setpts=PTS-{t_:.4f}/TB' if sub else '') + '[vo]'); V.append((I, F, sum(ns) / 30))
         done = 0.0; L = []
         for n, (I, F, du) in enumerate(V):

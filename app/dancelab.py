@@ -86,12 +86,12 @@ def clips(win, u, fresh=False):
     I = [x for x in list(win._jh_load('items', {}).values()) if x.get('u') == u and _ok(x)]; sh = 0; per = {}; L = []; ed = dat(win, u, 'edit'); drop = set(ed.get('drop') or [])
     for x in I:
         if float(x.get('d') or 0) < MINS: sh += 1; continue
-        per.setdefault(int(x['sid']), []).append({'t': float(x['t']), 'd': float(x['d']), 'id': str(x.get('id') or ''), 'sc': round(float(x.get('sc') or 0), 2), 'fav': int(bool(x.get('fav'))), 'f': str(x.get('f') or '')})
+        per.setdefault(int(x['sid']), []).append({'t': float(x['t']), 'd': float(x['d']), 'id': str(x.get('id') or ''), 'sc': round(float(x.get('sc') or 0), 2), 'ai': round(100 * float(x['ai'].get('p') or 0)) if isinstance(x.get('ai'), dict) else 0, 'fav': int(bool(x.get('fav'))), 'f': str(x.get('f') or '')})
     T0 = {}
     for sid, sa, ep in win._web_db('SELECT id, started_at, live_start_epoch FROM sessions WHERE username=? COLLATE NOCASE', (u,)) or []:
         try: T0[int(sid)] = float(ep) if ep else datetime.fromisoformat(str(sa)).timestamp()
         except Exception: pass
-    vi = win._vb_index() or {}; ytm = win._yt_linkmap() or {}; dup = 0
+    vi = win._vb_index() or {}; ytm = win._yt_linkmap() or {}; dup = jn = two = 0
     for sid, X in per.items():
         X.sort(key=lambda z: (z['t'], -z['d'])); o = []
         for z in X:
@@ -100,15 +100,21 @@ def clips(win, u, fresh=False):
                 dup += 1; p['fav'] |= z['fav']
                 if z['d'] > p['d'] * 1.5: z['fav'] |= p['fav']; o[-1] = z
                 continue
-            if p and -1.0 <= z['t'] - e < 2.0: p.update(d=round(z['t'] + z['d'] - p['t'], 1), fav=p['fav'] | z['fav'], j=int(p.get('j') or 1) + 1); continue
+            if p and -1.0 <= z['t'] - e < 2.0: p.update(d=round(z['t'] + z['d'] - p['t'], 1), fav=p['fav'] | z['fav'], ai=max(p['ai'], z['ai']), j=int(p.get('j') or 1) + 1); jn += 1; continue
             o.append(z)
         lo = bool(vi.get(sid)); y = sid in ytm
         for z in o:
             k = f"{sid}_{int(round(z['t']))}"; fy = z['f'].startswith('yt:')
-            L.append({'k': k, 'sid': sid, 't': round(z['t'], 1), 'd': round(z['d'], 1), 'id': z['id'], 'sc': z['sc'], 'fav': z['fav'], 'w': round(T0[sid] + z['t']) if sid in T0 else 0, 'src': 'lo' if lo or not fy else 'yt' if fy or y else '', 'yt': z['f'][3:] if fy else '', 'x': int(k in drop), 'j': int(z.get('j') or 0)})
+            L.append({'k': k, 'sid': sid, 't': round(z['t'], 1), 'd': round(z['d'], 1), 'id': z['id'], 'sc': z['sc'], 'ai': z['ai'], 'fav': z['fav'], 'w': round(T0[sid] + z['t']) if sid in T0 else 0, 'src': 'lo' if lo or not fy else 'yt' if fy or y else '', 'yt': z['f'][3:] if fy else '', 'x': int(k in drop), 'j': int(z.get('j') or 0)})
     L.sort(key=lambda z: (-z['w'], z['k'])); K = {}
-    L = [K.setdefault(z['k'], z) for z in L if z['k'] not in K]
-    c = s[u] = {'t': now, 'L': L, 'K': K, 'short': sh, 'dup': dup}
+    L = [K.setdefault(z['k'], z) for z in L if z['k'] not in K]; W = sorted((z for z in L if z['w']), key=lambda z: z['w']); bad = set()      # V1.6.28 同一段時間錄了兩份（兩個場次疊在一起）：只留一份，留這台有檔的、標 ⭐ 的、長的
+    for i, z in enumerate(W):
+        for q in W[i + 1:]:
+            if q['w'] >= z['w'] + z['d']: break
+            if q['sid'] == z['sid'] or z['k'] in bad or q['k'] in bad or min(z['w'] + z['d'], q['w'] + q['d']) - q['w'] < .6 * min(z['d'], q['d']): continue
+            o_ = min((z, q), key=lambda x: (x['src'] == 'lo', x['fav'], x['d'])); bad.add(o_['k']); (q if o_ is z else z)['fav'] |= o_['fav']; two += 1
+    if bad: L = [z for z in L if z['k'] not in bad]; K = {z['k']: z for z in L}
+    c = s[u] = {'t': now, 'L': L, 'K': K, 'short': sh, 'dup': dup, 'raw': len(I), 'jn': jn, 'two': two}
     for q in [q for q in s if q != u]: s.pop(q, None)
     return c
 
@@ -328,10 +334,10 @@ def _src(win, z):
         for q in P:
             if q['kind'] == 'video' and q['a'] - 0.5 <= t and (not q['dur'] or t + d <= q['a'] + q['dur'] + 2.0): return 'file', str(F[q['f']]['path']), t - q['fa']
     f = win._jh_path(z['id'])
-    if f is not None: return 'file', str(f), 0.0                                 # 整場的檔不在了，剪好的那一段還在
+    if f is not None: return 'file', str(f), float(z.get('so') or 0)              # 整場的檔不在了，剪好的那一段還在（so＝要的是那一段裡的第幾秒）
     if z.get('yt'):
         m = re.fullmatch(r'([\w-]{11})@(\d+)', z['yt'])
-        if m: return 'yt', m.group(1), float(m.group(2))
+        if m: return 'yt', m.group(1), float(m.group(2)) + float(z.get('so') or 0)
     for q in reversed(P if kind == 'yt' else []):
         m = re.search(r'(?:v=|youtu\.be/)([\w-]{11})', str(q.get('yt') or ''))
         if m and q['a'] <= t + 1: return 'yt', m.group(1), t - q['a']
@@ -386,6 +392,67 @@ def final(win, u):
 def gname(z): return z['nm'] or f"第 {z['id']} 號音樂"
 
 
+def pieces(win, u, F=None):
+    """一段影片裡連跳好幾首 → 照每一首對到的時間切成一小段一小段（只是記數字，不會真的去切檔）：{片段: [[開始秒, 結束秒, 哪一組, 差幾秒]]}. 只跳一首的不在裡面.
+    兩首中間有空檔：各留半秒；沒有空檔：從音樂換的那一下切."""
+    K = clips(win, u)['K']; T = {}
+    for z in F if F is not None else final(win, u):
+        for m in z['M']:
+            if m[0] in K and float(m[3]) - float(m[2]) >= 4: T.setdefault(m[0], []).append([float(m[2]), float(m[3]), z['id'], m[1]])
+    O = {}
+    for k, L in T.items():
+        L.sort(); o = []
+        for x in L:                                                              # 疊在一起一半以上的＝同一小段（兩組其實是同一首、還沒併）：只算一段
+            if o and min(o[-1][1], x[1]) - x[0] >= .5 * min(o[-1][1] - o[-1][0], x[1] - x[0]):
+                if x[1] - x[0] > o[-1][1] - o[-1][0]: o[-1] = x
+                continue
+            o.append(x)
+        if len(o) < 2: continue
+        d = K[k]['d']; R = []
+        for i, (a, b, g, off) in enumerate(o):
+            if i: q = o[i - 1][1]; a = a - .5 if a - q > 1.5 else (a + q) / 2
+            else: a = 0.0 if a < 8 else a - .5
+            if i + 1 < len(o): q = o[i + 1][0]; b = b + .5 if q - b > 1.5 else (b + q) / 2
+            else: b = d if d - b < 8 else b + .5
+            R.append([round(max(0.0, a), 2), round(min(d, b), 2), g, off])
+        O[k] = R
+    return O
+
+
+def wh(win, u, Z):
+    """這幾段影片多寬多高（讀 MP4 檔頭幾十個位元組，讀過就記住）. 只剩 YouTube 的、檔不在的：不知道."""
+    c = dat(win, u, 'wh'); n = 0
+    for z in Z:
+        if z['k'] in c or z.get('yt'): continue
+        try: f = win._jh_path(z['id']); c[z['k']] = list(mp4wh(f)) if f is not None else [0, 0]; n += 1
+        except Exception: c[z['k']] = [0, 0]
+    if n:
+        try: dsave(win, u, 'wh')
+        except Exception: pass
+    return c
+
+
+def mp4wh(f):
+    """MP4 裡寫的畫面大小（有轉九十度的換過來）. 只跳著讀檔頭，不解影片."""
+    import struct
+    with open(f, 'rb') as h:
+        h.seek(0, 2); end = h.tell()
+        def walk(a, b, want):
+            while a + 8 <= b:
+                h.seek(a); q = h.read(16); n = struct.unpack('>I', q[:4])[0]; t = q[4:8]; hd = 8
+                if n == 1: n = struct.unpack('>Q', q[8:16])[0]; hd = 16
+                elif n == 0: n = b - a
+                if n < hd: return
+                if t == want: yield a + hd, a + n
+                a += n
+        for a, b in walk(0, end, b'moov'):
+            for a1, b1 in walk(a, b, b'trak'):
+                for a2, b2 in walk(a1, b1, b'tkhd'):
+                    h.seek(a2); q = h.read(min(104, b2 - a2)); i = 40 if q[0] == 0 else 52; m = struct.unpack('>9i', q[i:i + 36]); w, x = struct.unpack('>II', q[i + 36:i + 44]); w >>= 16; x >>= 16
+                    if w and x: return (x, w) if m[0] == 0 and m[1] else (w, x)
+    return 0, 0
+
+
 def info(win):
     """頁面最上面、數字、每一組的卡片."""
     if win._hlp_role(): return {'ok': True, 'helper': 1}
@@ -395,49 +462,105 @@ def info(win):
     s = SL(win).L(win); cur = next((z for _w, z in SL(win).lab_runs(win) if z['job'].get('kind') in ('dfp', 'dgrp', 'dal')), None) or s.get('cur'); a_on = now - float(s.get('agt') or 0) < 25 or bool(SL(win).lab_on(win)); J = (cur or {}).get('job') or {}; mine = J.get('kind') in ('dfp', 'dgrp', 'dal')
     need = len(usable(win, u)) >= 2 and g.get('sig') != gsig(win, u); left = [z for z in L]; at = al_todo(win, u, F); an = sum(len(x[2]) + 1 for x in at); AL = dat(win, u, 'aln').get('G') or {}; aq = [v[1] for z in F for k, v in ((AL.get(str(z['id'])) or {}).get('M') or {}).items() if k in K]
     o.update(nm=(getattr(win, 'streamer_names', {}) or {}).get(u, u), n=len(A), m=len({z['sid'] for z in A}), h=round(sum(z['d'] for z in A) / 3600, 1), lo=sum(1 for z in A if z['src'] == 'lo'), yt=sum(1 for z in A if z['src'] == 'yt'), no=sum(1 for z in A if not z['src']), x=len(C['L']) - len(A), short=C['short'], dup=C['dup'],
-             fp=len(Gd), mu=fl('', 'low'), low=fl('low'), nomu=fl('few', 'silent', 'short'), bad=sum(1 for z in A if (Me.get(z['k']) or {}).get('err')), left=len(left), gone=sum(1 for z in A if dead(z, Me.get(z['k']))), gt=g.get('t') or 0, glv=g.get('lv') or 0, ng=len(F), ing=len(ing), one=sum(1 for z in Gd if z['k'] not in ing and int(Me[z['k']].get('n') or 0) >= 30))
+             raw=C.get('raw') or 0, jn=C.get('jn') or 0, two=C.get('two') or 0, fp=len(Gd), mu=fl('', 'low'), low=fl('low'), nomu=fl('few', 'silent', 'short'), bad=sum(1 for z in A if (Me.get(z['k']) or {}).get('err')), left=len(left), gone=sum(1 for z in A if dead(z, Me.get(z['k']))), gt=g.get('t') or 0, glv=g.get('lv') or 0, ng=len(F), ing=len(ing), one=sum(1 for z in Gd if z['k'] not in ing and int(Me[z['k']].get('n') or 0) >= 30))
     o['eta'] = round(_est(win, u, len(left)) + (10 if need else 0) + 0.4 * an) if left or need or an else 0
     o['al'] = {'left': an, 'ok': sum(1 for v in aq if v >= 20), 'mid': sum(1 for v in aq if 0 < v < 20), 'no': sum(1 for v in aq if v <= 0)}; need = need or bool(an)
     if mine: o['run'] = {'k': J['kind'], 'f': round(100 * float(cur.get('f') or 0)), 'msg': str(cur.get('msg') or ''), 'nn': len(J.get('clips') or J.get('keys') or J.get('G') or []), 'stop': int(bool(cur.get('stop')))}
     h = hold(win); o['why'] = '' if mine or not c.get('on') else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not a_on and (left or need) else SL(win).lab_wait(win) if cur and (left or need) else (f"剛剛沒做成（{c['err']}），{max(1, round((float(c.get('nx') or 0) - now) / 60))} 分鐘後再試" if c.get('err') else f"3060 先停著：{c.get('wy') or '等一下'}") if now < float(c.get('nx') or 0) else '只剩 YouTube 的片段：YouTube 在擋，晚一點自己再試' if left and not W and now < float(c.get('ytnx') or 0) else '有幾段沒拿到，等一下自己再試' if left and not W else '馬上開始' if left or need else ''
     o['done'] = int(not left and not need and bool(g.get('t')))
     nx = {tuple(sorted(q)) for q in dat(win, u, 'edit').get('nx') or []}; ids = {z['id']: z for z in F}; o['mb'] = [{'a': a, 'b': b, 'v': v, 'na': gname(ids[a]), 'nb': gname(ids[b]), 'ta': ids[a]['ref'], 'tb': ids[b]['ref'], 'ia': _tid(K, ids[a]), 'ib': _tid(K, ids[b])} for a, b, v in g.get('maybe') or [] if a in ids and b in ids and tuple(sorted((a, b))) not in nx][:20]
-    o['G'] = [_card(K, z) for z in F]; return o
+    SE = dat(win, u, 'edit').get('see') or {}; o['G'] = [_card(K, z, int((SE.get(str(z['id'])) or [0])[0])) for z in F]; return o
 
 
 def _tid(K, z):
     x = K.get(z['ref']) or next((K[m[0]] for m in z['M'] if m[0] in K), None); return x['id'] if x and not x['yt'] else ''
 
 
-def _card(K, z):
+def _card(K, z, see=0):
     X = [K[k] for k in dict.fromkeys(m[0] for m in z['M']) if k in K]; W = [x['w'] for x in X if x['w']]; r = K.get(z['ref']); P = ([r] if r in X else []) + [x for x in X if x is not r]
-    return {'id': z['id'], 'nm': z['nm'], 'n': len(X), 'm': len({x['sid'] for x in X}), 'a': min(W or [0]), 'b': max(W or [0]), 'len': z['len'], 'lk': z['lk'], 'mg': len(z['mg']), 'th': [x['id'] for x in P if not x['yt']][:4]}
+    return {'id': z['id'], 'nm': z['nm'], 'see': see, 'n': len(X), 'm': len({x['sid'] for x in X}), 'a': min(W or [0]), 'b': max(W or [0]), 'len': z['len'], 'lk': z['lk'], 'mg': len(z['mg']), 'th': [x['id'] for x in P if not x['yt']][:4]}
 
 
 def _row(win, z, m, **k):
-    return {'k': z['k'], 'id': z['id'], 'lb': win._sid_label(z['sid']), 'sid': z['sid'], 't': z['t'], 'd': z['d'], 'w': z['w'], 'yt': z['yt'], 'src': z['src'], 'fav': z['fav'], 'j': z.get('j') or 0, 'q': (m or {}).get('q'), 'fl': (m or {}).get('fl') or '', 'err': (m or {}).get('err') or '', 'x': z['x'], **k}
+    return {'k': z['k'], 'id': z['id'], 'lb': win._sid_label(z['sid']), 'sid': z['sid'], 't': z['t'], 'd': z['d'], 'w': z['w'], 'yt': z['yt'], 'src': z['src'], 'fav': z['fav'], 'j': z.get('j') or 0, 'q': (m or {}).get('q'), 'fl': (m or {}).get('fl') or '', 'err': (m or {}).get('err') or '', 'x': z['x'], 'ai': z.get('ai') or 0, 'sec': (m or {}).get('sec') or 0, **k}
 
 
 def group(win, gid):
     u = cfg(win).get('u') or ''; z = next((z for z in final(win, u) if z['id'] == gid), None) if u else None
     if not z: return {'ok': False, 'message': '沒有這一組了'}
-    K = clips(win, u)['K']; Me = dat(win, u, 'meta'); L = [_row(win, K[m[0]], Me.get(m[0]), off=m[1], a=m[2], b=m[3], v=m[4], ref=int(m[0] == z['ref'])) for m in z['M'] if m[0] in K]
+    K = clips(win, u)['K']; Me = dat(win, u, 'meta'); B = {}; PS = pieces(win, u); WH = wh(win, u, [K[m[0]] for m in z['M'] if m[0] in K][:200])
+    for m in z['M']:                                                            # 同一段影片裡同一首跳兩次：留長的那一次
+        if m[0] in K and (m[0] not in B or m[3] - m[2] > B[m[0]][3] - B[m[0]][2]): B[m[0]] = m
+    L = [_row(win, K[k], Me.get(k), off=m[1], a=m[2], b=m[3], v=m[4], ref=int(k == z['ref'])) for k, m in B.items()]
+    for x in L:                                                                  # s0～s1＝這段影片裡屬於這首的那一截（只跳一首的＝整段）
+        q = PS.get(x['k']) or []; i = next((i for i, y in enumerate(q) if y[2] == gid and min(y[1], x['b']) - max(y[0], x['a']) > .5 * (x['b'] - x['a'])), -1); x['s0'], x['s1'] = (q[i][0], q[i][1]) if i >= 0 else (0.0, x['d']); x['pn'], x['pm'] = (i + 1, len(q)) if i >= 0 else (0, 0); x['wh'] = WH.get(x['k']) or [0, 0]
     a = (dat(win, u, 'aln').get('G') or {}).get(str(gid)) or {}; a = a if a.get('ref') == z['ref'] else {}; AM = a.get('M') or {}; AJ = (dat(win, u, 'edit').get('adj') or {}).get(str(gid)) or {}
     for x in L:                                                                 # o＝這一段的第 0 秒是音樂的第幾秒（對準過的＋你手動調的）；沒對準過先用大概的
         v = AM.get(x['k']) or [None, None, 0]; x['aq'] = 100 if x['ref'] else v[1]; x['dr'] = v[2]; x['aj'] = float(AJ.get(x['k']) or 0); o_ = 0.0 if x['ref'] else v[0] if v[0] is not None else x['off']; x['o'] = None if o_ is None else round(o_ + x['aj'], 4)
     L.sort(key=lambda x: (-x['ref'], -x['w']))
-    return {'ok': True, 'id': gid, 'nm': z['nm'], 'len': z['len'], 'lk': z['lk'], 'mg': z['mg'], 'L': L[:200], 'n': len(L), 'bpm': a.get('bpm') or 0, 'bc': a.get('bc') or 0, 'bt': a.get('bt') or []}
+    return {'ok': True, 'id': gid, 'nm': z['nm'], 'len': z['len'], 'lk': z['lk'], 'mg': z['mg'], 'L': L[:200], 'n': len(L), 'see': int(((dat(win, u, 'edit').get('see') or {}).get(str(gid)) or [0])[0]), 'busy': busy(win), 'bpm': a.get('bpm') or 0, 'bc': a.get('bc') or 0, 'bt': a.get('bt') or []}
 
 
-def table(win, tab, p):
-    """片段清單（一次 60 段）. all 全部／one 只跳過一次／no 沒有音樂、不確定、拿不到／x 你拿掉的."""
+def busy(win):
+    """1060 現在是不是很忙（好幾格一起看會一直從硬碟讀影片）."""
+    try: s = M(win, 'sched').my_sys(win); d = max([int(x.get('busy') or 0) for x in s.get('disk') or []] or [0]); return '1060 的硬碟現在很忙' if d >= 80 else '1060 的 CPU 現在很忙' if float(s.get('cpu') or 0) >= 85 else ''
+    except Exception: return ''
+
+
+def _hz(h): return round((h >> 15) * 1000 / 383)                               # 指紋的前九個位元＝第一個音的高低
+
+
+def fpoints(win, k):
+    """一段的指紋長什麼樣：[[第幾秒, 音高 0～1000]]（畫一張小圖）."""
+    u = cfg(win).get('u') or ''; m = dat(win, u, 'meta').get(k) if u else None
+    if not m or m.get('err'): return {'ok': False, 'message': '這一段還沒有指紋'}
+    raw = None
+    try:
+        with open(_fps(win, u), encoding='utf-8') as f:
+            for ln in f:
+                if f'"{k}"' in ln[:60]:
+                    try: raw = base64.b64decode(json.loads(ln)['fp'])
+                    except Exception: pass
+    except OSError: pass
+    if not raw: return {'ok': False, 'message': '這一段的指紋不見了'}
+    n = len(raw) // 6; h = memoryview(raw[:4 * n]).cast('I'); t = memoryview(raw[4 * n:6 * n]).cast('H'); st = max(1, n // 1500); FR = 256 / SR; return {'ok': True, 'n': n, 'd': m.get('dur') or 0, 'pre': m.get('pre') or 0, 'P': [[round(t[i] * FR, 2), _hz(h[i])] for i in range(0, n, st)]}
+
+
+def table(win, tab, p, sort='', mon='', q=''):
+    """片段清單（一次 60 段）. all 全部／one 只跳過一次／no 沒有音樂、不確定、拿不到／x 你拿掉的. 可以照日期、長度、AI 分數排，只看某個月、某一場."""
     u = cfg(win).get('u') or ''
     if not u: return {'ok': False, 'message': '先選一位主播'}
     C = clips(win, u); Me = dat(win, u, 'meta'); ing = {m[0] for z in final(win, u) for m in z['M']} if tab == 'one' else set(); A = []
     for z in C['L']:
         m = Me.get(z['k']); gd = good(z, m)
         if tab == 'x' and z['x'] or tab != 'x' and not z['x'] and (tab == 'all' or tab == 'one' and gd and z['k'] not in ing and int(m.get('n') or 0) >= 30 or tab == 'no' and (not z['src'] or m and (m.get('err') or m.get('fl')))): A.append(z)
-    return {'ok': True, 'n': len(A), 'p': p, 'L': [_row(win, z, Me.get(z['k'])) for z in A[p * 60:p * 60 + 60]]}
+    mo = {}; ym = lambda z: time.strftime('%Y-%m', time.localtime(z['w'])) if z['w'] else ''
+    for z in A: mo[ym(z)] = mo.get(ym(z), 0) + 1
+    if mon: A = [z for z in A if ym(z) == mon]
+    if q: A = [z for z in A if str(z['sid']) == q]
+    key = {'old': lambda z: (z['w'] or 9e12, z['k']), 'len': lambda z: -z['d'], 'ai': lambda z: (-z['ai'], -z['w'])}.get(sort)
+    if key: A.sort(key=key)
+    if p < 0:                                                                    # 整份匯出（只有編號和數字）
+        gi = {}
+        for z in final(win, u):
+            for m in z['M']: gi.setdefault(m[0], z['id'])
+        return {'ok': True, 'n': len(A), 'R': [[z['k'], z['sid'], time.strftime('%Y-%m-%d %H:%M', time.localtime(z['w'])) if z['w'] else '', round(z['t'] / 60, 1), z['d'], z['ai'], gi.get(z['k']) or '', (Me.get(z['k']) or {}).get('n') or '', (Me.get(z['k']) or {}).get('q') if good(z, Me.get(z['k'])) else '', int(bool(z['fav']))] for z in A[:5000]]}
+    B = A[p * 60:p * 60 + 60]; W = wh(win, u, B); return {'ok': True, 'n': len(A), 'p': p, 'mo': sorted(((a, b) for a, b in mo.items() if a), reverse=True)[:60], 'L': [_row(win, z, Me.get(z['k']), wh=W.get(z['k']) or [0, 0]) for z in B]}
+
+
+def media(win, sock, q):
+    """抽好的那一段聲音，給頁面聽（確認沒抽錯段）. 只有這台有影片的；YouTube 的直接點圖看."""
+    k = str(q.get('k') or '')
+    def work():
+        r = {}
+        for _ in range(60 if re.fullmatch(r'\d{1,10}_\d{1,6}', k) else 0):
+            r = audio(win, k)
+            if not r.get('wait'): break
+            time.sleep(.5)
+        p = root(win) / 'aud' / f'{k}.wav'
+        if r.get('ok') and not r.get('url') and p.exists(): win._web_send_file(sock, p, 'audio/wav', touch=False)
+        else: win._ui_call.emit(lambda: win._phone_send(sock, '404 Not Found', 'x'))
+    threading.Thread(target=work, name='TikLiveDLabWav', daemon=True).start()
 
 
 # ---------------- 按鈕（要密碼）----------------
@@ -488,6 +611,12 @@ def do(win, d):
         if k not in {m[0] for m in F[g]['M']}: return {'ok': False, 'message': '這一段不在這一組'}
         for i in [g] + F[g]['mg']: L = ed.setdefault('out', {}).setdefault(str(i), []); k in L or L.append(k)
         note(win, u, f'第 {g} 組拿出去一段（你說不是同一首）'); return save('拿出去了，之後重新分組也不會放回來')
+    if op == 'realn':                                                           # 這一組重新對拍（你手動調的留著）
+        A_ = dat(win, u, 'aln').get('G') or {}; A_.pop(str(g), None); dsave(win, u, 'aln'); c.update(on=1, nx=0); cfg_save(win); return {'ok': True, 'message': '這一組重新對拍' + kick()}
+    if op == 'see':                                                             # 一起看過幾次（之後知道哪一組你最常看）
+        v = ed.setdefault('see', {}).setdefault(str(g), [0, 0]); now = time.time()
+        if now - float(v[1]) > 600: v[0] += 1
+        v[1] = round(now); dsave(win, u, 'edit'); return {'ok': True, 'message': ''}
     if op == 'adj':                                                             # 手動微調：往前往後一格一格移
         k = str(d.get('k') or ''); v = max(-3.0, min(3.0, float(d.get('v') or 0)))
         if k not in {m[0] for m in F[g]['M']}: return {'ok': False, 'message': '這一段不在這一組'}
@@ -524,4 +653,4 @@ def w_route(win, sock, n, q, A):
 
 def get(win, name, q):
     n = lambda k: int(re.sub(r'\D', '', str(q.get(k) or ''))[:9] or 0)
-    return {'info': lambda: info(win), 'hosts': lambda: hosts(win), 'group': lambda: group(win, n('g')), 'clips': lambda: table(win, str(q.get('t') or 'all'), n('p')), 'log': lambda: {'ok': True, 'L': dat(win, cfg(win).get('u') or '-', 'log')[-60:][::-1] if cfg(win).get('u') else []}}.get(name, lambda: {'ok': False, 'message': '不認得'})()
+    return {'info': lambda: info(win), 'hosts': lambda: hosts(win), 'group': lambda: group(win, n('g')), 'clips': lambda: table(win, str(q.get('t') or 'all'), -1 if q.get('p') == 'all' else n('p'), str(q.get('s') or '')[:4], str(q.get('m') or '')[:7], re.sub(r'\D', '', str(q.get('q') or ''))[:9]), 'fp': lambda: fpoints(win, str(q.get('k') or '')[:20]), 'log': lambda: {'ok': True, 'L': dat(win, cfg(win).get('u') or '-', 'log')[-60:][::-1] if cfg(win).get('u') else []}}.get(name, lambda: {'ok': False, 'message': '不認得'})()

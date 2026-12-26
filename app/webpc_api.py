@@ -935,7 +935,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'rad/pk' and method == 'GET':                             # V1.3.86 背景電台：每場的 PK 時段（只讀）
         s_ = str(q.get('sids', '') or ''); _bg(win, sock, lambda: win._rad_pk(s_)); return True
     if name == 'rad/songs' and method == 'GET':                          # V1.6.13 背景電台「只聽歌曲」：每場認出來的歌（只讀）
-        s_ = str(q.get('sids', '') or ''); _bg(win, sock, lambda: G['_side_module']('radsong').get(win, s_)); return True
+        s_ = str(q.get('sids', '') or ''); o_ = str(q.get('one', '') or '')[:80]; _bg(win, sock, lambda: G['_side_module']('radsong').get(win, s_, o_)); return True
     if name == 'rad/hosts' and method == 'GET':                          # V1.3.85 背景電台：AS 主播格子（只讀）
         g_ = str(q.get('g', 'AS') or 'AS'); _bg(win, sock, lambda: win._rad_hosts(g_)); return True
     if name == 'hostprof/all' and method == 'GET':                       # V1.3.50 主播資料表（只讀）
@@ -951,6 +951,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
     if name in ('sg/px', 'sg/out', 'sg/au') and method == 'GET': G['_side_module']('songcut').media(win, sock, name[3:], q); return True   # V1.6.25 ✂ 唱歌剪輯：預覽的小檔、成品
     if name.startswith('sg/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('songcut').get(win, n_, q)); return True   # ✂（只讀）
+    if name == 'dl/wav' and method == 'GET': G['_side_module']('dancelab').media(win, sock, q); return True   # V1.6.28 💃 抽好的聲音（只讀）
     if name.startswith('dl/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('dancelab').get(win, n_, q)); return True   # 💃 B03 跳舞實驗室（只讀）
     if name == 'oldyt/face' and method == 'GET': J(G['_side_module']('oldface').info(win, str(q.get('u', ''))[:20])); return True      # V1.6.24 🖼 H 級大頭照找到沒（只讀）
     if name == 'oldyt/th' and method == 'GET':                                 # V1.6.17 🖼 D15 的小圖（只讀）

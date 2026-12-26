@@ -4,6 +4,7 @@
 記法：每一位記「以前累積了幾秒」＋「這一段從什麼時候開始」；在監控名單裡、沒有封存＝正在算；被移出名單或封存＝停，加回來接著算.
 以前沒有記加入的時間 → 第一次用估的：從第一次錄到場次那天算；移除過的算到移除那天，再從移除以後第一場接著算（標 est）. 之後每一分鐘對一次，是準的.
 只記數字和帳號，放在 _DB_SSD\\roster_days.json.
+V1.6.28：停一次就把那一段的頭尾記下來（H），長按主播看得到哪幾段時間在監控；以前估的那一段只知道一共幾天.
 """
 import json, os, sys, threading, time
 from datetime import datetime
@@ -96,8 +97,16 @@ def tick(win, roster, now=None, sure=False):
             if x is None: m[u] = {'a': 0, 'on': round(now)}; ch = 1
             elif not x.get('on'): x['on'] = round(now); ch = 1
         for u, x in m.items():
-            if x.get('on') and u not in on: x['a'] = round(float(x.get('a') or 0) + max(0.0, now - float(x['on']))); x['on'] = 0; ch = 1
+            if x.get('on') and u not in on: x['a'] = round(float(x.get('a') or 0) + max(0.0, now - float(x['on']))); x['H'] = (x.get('H') or [])[-39:] + [[round(float(x['on'])), round(now), int(bool(x.get('est')) and not x.get('H'))]]; x['on'] = 0; ch = 1
     if ch: threading.Thread(target=_save, args=(win,), name='TikLiveMonDays', daemon=True).start()
+
+
+def detail(win, u, now=None):
+    """一位：監控幾天、哪幾段時間在監控. → {d, on 現在這一段從哪時候開始（0＝現在沒有在監控）, H:[[頭, 尾, 估的嗎]], old 更早以前一共幾秒（不知道是哪幾天）, est}."""
+    now = now or time.time(); x = load(win)['m'].get(str(u or '').casefold())
+    if not x: return None
+    H = [[int(a), int(b), int(e)] for a, b, e in x.get('H') or []]; a = float(x.get('a') or 0); on = int(x.get('on') or 0)
+    return {'d': int((a + (max(0.0, now - on) if on else 0)) // 86400), 'on': on, 'H': H, 'old': max(0, round(a - sum(b - s for s, b, _e in H))), 'est': int(bool(x.get('est')) and not H)}
 
 
 def days(win, now=None):

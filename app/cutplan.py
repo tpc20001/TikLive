@@ -125,9 +125,9 @@ def points(a, b, bt, cut, ly=()):
     return [(B, 3.4, 7.6, 5.0)]
 
 
-def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=()):
-    """→ {S:[[開始秒, 哪一段, 切的那一塊, 這一刀多像 0～100]], T 臉的位置, use 能切的}. lock＝[(開始, 結束, 哪一段)]：你鎖住的，照你的."""
-    T0, pool = frame(C, main, room=1, use=use); M = {c.k: c for c in C}; K = [k for k in pool if k in M]; K = K if len(K) >= 2 else [c.k for c in C]; K = [main] + [k for k in K if k != main] if main in M else K; bg = {}
+def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=(), order=()):
+    """→ {S:[[開始秒, 哪一段, 切的那一塊, 這一刀多像 0～100]], T 臉的位置, use 能切的}. lock＝[(開始, 結束, 哪一段)]：你鎖住的，照你的. order＝照這個順序輪流（例如照日期）；沒給＝挑最像的，最後盡量回到第一段（重複播的時候接得起來）."""
+    T0, pool = frame(C, main, room=1, use=use); M = {c.k: c for c in C}; K = [k for k in pool if k in M]; K = K if len(K) >= 2 else [c.k for c in C]; ld = next((k for k in order if k in K and M[k].a <= a + .03), None) if order else main; main = ld if ld else main; K = [main] + [k for k in K if k != main] if main in M else K; O_ = [k for k in order if k in K]; ix = {k: i for i, k in enumerate(O_)}; sq = lambda i, k: 0.0 if len(O_) < 2 or i not in ix or k not in ix else 1.1 * ((ix[k] - ix[i]) % len(O_) - 1); bg = {}
     un = lambda t, i, j: bg[(t, i, j)] if (t, i, j) in bg else bg.setdefault((t, i, j), .7 * unlike(M[i].at(t), M[j].at(t), M[i].z, M[j].z) + .3 * lean(M[i], M[j], t) if M[i].ok and M[j].ok else .55); best = None; rn = random.Random(seed); nz = {}
     def noise(t, k): return 0.0 if not seed else nz.setdefault((t, k), rn.random() * .55)
     cov = lambda k, p, q: M[k].a <= p + .03 and M[k].b >= q - .03
@@ -157,13 +157,14 @@ def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=
                             if len(K) >= 4 and _p is not None and _q in D[_p]: q3 = D[_p][_q][2]
                         for k in K:
                             if k == i: continue
-                            v = vi + pl + un(t, i, k) + bias[k] + noise(t, k) + (.34 if k == q2 else .17 if k == q3 else 0.0)
+                            v = vi + pl + un(t, i, k) + bias[k] + noise(t, k) + (sq(i, k) if O_ else .34 if k == q2 else .17 if k == q3 else 0.0)
                             if (D[n].get(k) or (1e9,))[0] > v: D[n][k] = (v, m, i)
             for n, t in enumerate(T):
                 L = b - t
                 if L > mx * 1.35 or L < min(1.2, mn * .6) or brk(t, b): continue
                 for k, (v, _m, _i) in D[n].items():
-                    if cov(k, t, b) and not forced(k, t, b) and v + pn * abs(L - want) / want < end[0]: end = (v + pn * abs(L - want) / want, (n, k))
+                    v2 = v + pn * abs(L - want) / want + (.12 if k != main and not O_ else 0.0)
+                    if cov(k, t, b) and not forced(k, t, b) and v2 < end[0]: end = (v2, (n, k))
             if end[1] is None: break
             S = []; n, k = end[1]
             while n is not None: v, m, i = D[n][k]; S.append((T[n], k)); n, k = m, i
