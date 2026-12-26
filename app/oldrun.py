@@ -144,9 +144,17 @@ def is_all(r):
 def vids(x): return [p['v'] for p in x.get('src') or x['ps']]                      # 這一場用到舊帳號上的哪幾部（合成一支以後也查得到）
 
 
+def roster(win):
+    """現在的主播名單（V1.6.14：用名字表，不去讀畫面上的清單——這裡是背景的線，一分鐘會問一次）."""
+    for _ in range(3):
+        try: return set(getattr(win, 'streamer_names', None) or {})
+        except RuntimeError: time.sleep(0.05)                                   # 剛好有人在加、刪主播：再讀一次
+    return set()
+
+
 def pick_yt(win):
     """照順序的下一場，只要舊 YouTube 的."""
-    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = set(win._roster_ids())
+    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = roster(win)
     return next((g for g in groups([r for r in Q if r['to'] in RO or r['to'].startswith('h_')]) if not any(r['v'] in done for r in g)), None)
 
 
@@ -187,7 +195,7 @@ def groups(L):
 
 def pick(win, vid='', first=False):
     """→ ([那一場的每一段], 不行的原因). 沒指定＝核對過的裡面最短、10 分鐘以上的一場；first＝照排好的順序拿第一場."""
-    Q = O(win).queue(win); done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = set(win._roster_ids()); isn = lambda u: u in RO or u.startswith('h_')
+    Q = O(win).queue(win); done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = roster(win); isn = lambda u: u in RO or u.startswith('h_')
     if not Q: return None, '先核對主播：至少把一位「並入」或「新增」，才知道這一場是誰的'
     if vid:
         r = next((r for r in Q if r['v'] == vid), None)

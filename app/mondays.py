@@ -41,8 +41,9 @@ def _ts(x):
 
 def _est(win, on_now, off_now, now):
     """第一次：照場次紀錄估. on_now＝現在在監控的；off_now＝{帳號: 什麼時候停的}（封存、移除過）."""
-    F = {}; A = {}
-    for u, e, sa in win._web_db('SELECT LOWER(username), live_start_epoch, started_at FROM sessions WHERE id < 9000000'):
+    F = {}; A = {}; R = win._web_db('SELECT LOWER(username), live_start_epoch, started_at FROM sessions WHERE id < 9000000')
+    if not R: return None                                                       # 資料庫剛好在忙、讀不到：這次不估（不然大家都變 0 天，而且之後不會再估）
+    for u, e, sa in R:
         t = float(e or 0) or _ts(sa)
         if t > 1e9: k = str(u or ''); F[k] = min(F.get(k, t), t); A.setdefault(k, []).append(t)
     try: RM = {str(k).casefold(): float((x or {}).get('t') or 0) for k, x in (win._roster_removed() or {}).items()}
@@ -70,7 +71,9 @@ def sync(win, roster, now=None):
         try: RM = {str(k).casefold(): float((x or {}).get('t') or 0) for k, x in (win._roster_removed() or {}).items()}
         except Exception: RM = {}
         off = {u: t for u, t in RM.items() if u not in on and t}; off.update(PZ)
-        with _LK: d['m'] = _est(win, on, off, now); d.pop('new', None); d['t0'] = round(now)
+        m = _est(win, on, off, now)
+        if m is None: win.__dict__['_md_bg'] = 0; return d['m']                  # 下一分鐘再試
+        with _LK: d['m'] = m; d.pop('new', None); d['t0'] = round(now)
         _save(win); win._wd_log(f"🗓 主播監控天數：第一次估好了（{len(d['m'])} 位，之後每天照實記）")
     tick(win, roster, now, True); return d['m']
 
