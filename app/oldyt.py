@@ -427,6 +427,13 @@ def hid(win, name):
 
 
 def plan(win):
+    s = S(win)
+    if s.get('plan'): return s['plan']
+    with s.setdefault('plk', threading.Lock()):                                 # 好幾個畫面同時問：只算一次
+        return s.get('plan') or _plan(win)
+
+
+def _plan(win):
     """每一堆（同一個名字的影片）現在是什麼狀態、排第幾. 並入／新增的才做：你排最前面的 → 照等級 → 新增的；同一位的幾堆放一起."""
     s = S(win)
     if s.get('plan'): return s['plan']
@@ -446,7 +453,8 @@ def plan(win):
         if z['st'] == 'life': z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; LF.append(dict(r, cat=z['tn'])); continue      # V1.6.05 🏠 生活：只下載，不比重複、不算場次
         if r['v'] in DP: no['twice'] += 1; continue
         u = z['to'] or ('' if sp else r['u'])
-        if r.get('dd') and u and any(a < datetime.fromtimestamp(r['w']).replace(hour=0, minute=0).timestamp() + 86400 and b > datetime.fromtimestamp(r['w']).replace(hour=0, minute=0).timestamp() for a, b, _s in HV.get(u, ())): no['day'] += 1; continue      # V1.6.08 只有日期、那天這邊已經有場次：可能是同一場，也可能不是 → 不做、也不算重疊（不會進可以刪的清單）
+        d0_ = datetime.fromtimestamp(r['w']).replace(hour=0, minute=0, second=0).timestamp() if r.get('dd') and u else 0
+        if d0_ and any(a < d0_ + 86400 and b > d0_ for a, b, _s in HV.get(u, ())): no['day'] += 1; continue      # V1.6.08 只有日期、那天這邊已經有場次：可能是同一場，也可能不是 → 不做、也不算重疊（不會進可以刪的清單）
         sd = _near(HV.get(u, ()), r['w'], r['d']) if u and r['h'] and not r.get('dd') else 0
         if sd: no['have'] += 1; H_.append((r['v'], sd, u, r['w'], r['d'])); continue      # 這邊已經有那一場
         z['n'] += 1; z['h'] += r['d']; z['b'] += r['z']; Q[k].append(r)
@@ -554,11 +562,24 @@ def summary(win):
     s['sum'] = o; return o
 
 
+def later(win, k, fn, keep=60):
+    """V1.6.09 要算比較久的：先給上次的（第一次給 None），背景重算；同一樣一次只算一份. 畫面永遠不用等."""
+    C = win.__dict__.setdefault('_oldyt_lt', {}); z = C.setdefault(k, {'t': 0, 'v': None, 'on': False})
+    if not z['on'] and time.time() - z['t'] > keep:
+        z['on'] = True
+        def go():
+            try: z['v'] = fn()
+            except Exception as ex: z['e'] = type(ex).__name__
+            finally: z['t'] = time.time(); z['on'] = False
+        threading.Thread(target=go, name='TikLiveOldYtCalc', daemon=True).start()
+    return z['v']
+
+
 def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
     return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': G(win)['_side_module']('olddel').info(win) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'try': _jl(win, TRY, [])[-12:]}
+            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'try': _jl(win, TRY, [])[-12:]}
 
 
 def _mt(win):

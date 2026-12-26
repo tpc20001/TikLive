@@ -232,7 +232,7 @@ def stop(win):
 def kick(win):
     try: win._hlp_role() or names(win)
     except Exception: pass
-    try: G(win)['_side_module']('oldlife').kick(win)                             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
+    try: G(win)['_side_module']('oldlife').kick(win); lens_kick(win)             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
     except Exception: pass
     try: G(win)['_side_module']('olddel').kick(win); weekly(win)                 # V1.6.08
     except Exception: pass
@@ -601,6 +601,39 @@ def ready_del(win):
     return {'ok': ok, 'no': no}
 
 
+LENF = 'yt_old_len.json'
+
+
+def _lens(win):
+    c = win.__dict__.get('_oldrun_ln')
+    if c is None: c = win.__dict__['_oldrun_ln'] = O(win)._jl(win, LENF, {}) or {}
+    return c
+
+
+def lens_kick(win):
+    """重疊的那些場次實際錄了多長：背景一次量一場、歇 5 秒，電腦忙就不量（V1.6.09）. 量完存起來，不會再量."""
+    if win.__dict__.get('_oldrun_lnon') or win._hlp_role() or not win.__dict__.get('_oldrun_lnq'): return
+    win.__dict__['_oldrun_lnon'] = True
+    def go():
+        n = 0
+        try:
+            while win.__dict__.get('_oldrun_lnq') and not _gone(win):
+                try: busy = win._busy_guard()[0]
+                except Exception: busy = False
+                if busy: time.sleep(30); continue
+                sid = win.__dict__['_oldrun_lnq'].pop(0)
+                if str(sid) in _lens(win): continue
+                try: v = sum(float(x[1]) - float(x[0]) for x in win._hist_ranges(sid) or [])
+                except Exception: v = 0
+                _lens(win)[str(sid)] = round(v); n += 1
+                if n % 10 == 0: O(win)._js(win, LENF, _lens(win))
+                time.sleep(5)
+        finally:
+            if n: O(win)._js(win, LENF, _lens(win)); win.__dict__.pop('_oldrun_dp', None)
+            win.__dict__['_oldrun_lnon'] = False
+    threading.Thread(target=go, name='TikLiveOldLen', daemon=True).start()
+
+
 def dups(win):
     """V1.6.03 使用者 12/26：「重疊的照 TikLive 的版本」. 舊帳號上、這邊也有的那些 → 可不可以刪（只列，不刪）.
     要：這邊那場全部傳上新的 YouTube、處理完、沒被擋；而且舊的沒有比這邊長很多（長很多＝這邊當時可能漏錄 → 留著、列出來）. 真的要刪之前還會再問 YouTube 兩邊的實際長度."""
@@ -615,10 +648,10 @@ def dups(win):
     except Exception: bk = None
     try: vi = win._vb_index() or {}
     except Exception: vi = {}
+    LN = _lens(win); win.__dict__['_oldrun_lnq'] = [s for s in B if str(s) not in LN]
     for sid, L in B.items():
         I = q.get(sid) or []; a, b = T.get(sid, (0, 0)); new = b - a; old = sum(x[3] for x in L)
-        try: rg = sum(float(x[1]) - float(x[0]) for x in win._hist_ranges(sid) or []); new = rg or new
-        except Exception: pass
+        new = float(LN.get(str(sid)) or 0) or new                               # V1.6.09 量過的用量過的；沒量過先用開播～下播（不在這裡開檔案量：幾百場一次量，畫面等好幾分鐘）
         why = '版權狀況讀不到' if bk is None else '這邊只有紀錄、沒有影片' if not I and not vi.get(sid) else '這邊的還沒傳上新的 YouTube' if not I or any(i.get('state') != 'ready' or not i.get('vid') for i in I) or len(I) < int(I[0].get('n') or 1) else '新的那一部被版權擋' if any(str(i['vid']) in bk for i in I) else ''
         if old > new * 1.1 + 600: lg.append({'sid': sid, 'nm': NM.get(L[0][1], L[0][1]), 'w': round(min(x[2] for x in L)), 'o': round(old), 'n': round(new), 'k': len(L)}); continue
         if why: no[why] = no.get(why, 0) + len(L)
@@ -678,7 +711,7 @@ def info(win):
             i = q.get(int(x['sid'])) or {}; y['lb'] = win._sid_label(x['sid']); y['parts'] = parts(win, x); y['up'] = i.get('state') or ''; y['url'] = i.get('url') or ''
         out.append(y)
     done = sum(1 for x in I if x.get('st') == 'done')
-    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'days': days(win), 'ah': int(d.get('ah') or 3), 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': dups_pub(win)}
+    return {'L': out[::-1], 'step': STEP, 'busy': bool(cur(win)), 'auto': int(d.get('auto') or 0), 'why': d.get('why') or '', 'days': days(win), 'ah': int(d.get('ah') or 3), 'bufd': d.get('bufd') or '', 'bufi': {k: (d.get('bufi') or {}).get(k) for k in ('free', 'total', 'n', 'b')} if d.get('bufd') else None, 'pre': sum(1 for x in act if int(x['k']) == 2), 'all': all_n(win), 'n': {'done': done, 'up': sum(1 for x in I if x.get('up') == 'ready'), 'run': len(act), 'err': sum(1 for x in I if x.get('st') == 'err'), 'today': day_n(win), 'q': quota(win), 'buf': buf(win), 'cap': BUF}, 'del': (lambda r: {'n': len(r['ok']), 'no': r['no']})(ready_del(win)), 'dup': O(win).later(win, 'dup', lambda: dups_pub(win))}
 
 
 # ---------- 3060 那一邊 ----------
