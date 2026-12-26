@@ -1733,6 +1733,9 @@ class MainWindow:
     def _yt_tick(self):
         try: _side_module('oldrun').kick(self)                                  # V1.5.87 📦 舊帳號那一場做到一半（更新、重開）→ 接著做
         except Exception: pass
+        try:
+            if not self._hlp_role() and time.time() - float(self.__dict__.get('_md_tk') or 0) > 55: self.__dict__['_md_tk'] = time.time(); _side_module('mondays').tick(self, self._roster_ids())      # V1.6.13 🗓 監控天數：名單有變就記
+        except Exception: pass
         try: self._yt_auth_remind()
         except Exception: pass
         if not self.__dict__.get('_yt_refind_done'):                            # TK_V0.9.83 開程式／熱更新後一次：把誤標「檔案不見了」的找回來

@@ -624,6 +624,8 @@ class MainWindow:
         except Exception: pass
         users = rs + sorted(u for u, x in gr.items() if u.lower() not in rl and isinstance(x, dict) and not x.get('done') and u.lower() in cnt)
         rows = []; PIN_ = self._roster_pins(); NO_ = {u: i for i, u in enumerate(rs, 1)}; PZ_ = dict(self._paused()); NC_ = dict(self._nc())
+        try: _md = _side_module('mondays'); _md.sync(self, rs); MD_ = _md.days(self)      # V1.6.13 🗓 監控了幾天（大頭照正下方）
+        except Exception: MD_ = {}
         for u in users:
             x = gr.get(u) if isinstance(gr.get(u), dict) else {}
             if x.get('done'):
@@ -633,7 +635,7 @@ class MainWindow:
             try: lt_ = datetime.fromisoformat(str(last)[:19].replace(' ', 'T')).timestamp() if last else 0   # V1.1.03 上次開播（給「幾小時／幾天前」和同等級排序）
             except Exception: lt_ = 0
             rows.append({'u': u, 'name': self.streamer_names.get(u, u), 'g': x.get('g', ''), 'n': n, 'last': last[:16].replace('T', ' '), 'lt': lt_, 'mp4': by.get(u.lower(), 0),
-                         'live': self.engine_status.get(u) == 'LIVE', 'mon': u.lower() in rl, 'hl': hlc.get(u.lower()), 'no': NO_.get(u, 0), 'pin': u in PIN_})
+                         'live': self.engine_status.get(u) == 'LIVE', 'mon': u.lower() in rl, 'hl': hlc.get(u.lower()), 'no': NO_.get(u, 0), 'pin': u in PIN_, 'md': MD_.get(u.lower())})
             if u in PZ_: rows[-1]['pz'] = 1; rows[-1]['pt'] = PZ_[u]; rows[-1]['pzl'] = _side_module('pzlive').get(self, u)     # V1.1.62 封存中：審核頁收到最下面「封存」那一欄
             if u in NC_: rows[-1]['nc'] = 1                                       # V1.3.01 🔇 不收集資料（紫框）
             try:                                                                # V1.3.24 主播清單的搜尋也找得到主播資料（巨蟹座、台中…）

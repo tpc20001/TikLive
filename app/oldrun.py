@@ -7,7 +7,7 @@
 ・R 槽裡舊帳號的最多 1.2 TB，滿了先不抓；上傳名額 1060 的監控優先，舊帳號用剩下的（以前積欠的還多就先 20 部）。
 舊帳號上的影片不刪。做到一半關掉、更新：打開自己接著做。
 """
-import json, os, re, sqlite3, sys, threading, time, urllib.error, urllib.request
+import bisect, json, os, re, sqlite3, sys, threading, time, urllib.error, urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -52,7 +52,8 @@ def runs(win): return [x for x in load(win)['items'] if x.get('st') == 'run']
 
 def left(win):
     """核對好、還沒做的大約幾部（給效能調度寫「還有幾部在等」）."""
-    P = O(win).plan(win); return max(0, int(P['n']) - sum(len(vids(x)) for x in load(win)['items'] if x.get('st') in ('run', 'done'))) + sum(1 for x in runs(win) if int(x['k']) < 2)
+    P = O(win).plan_now(win)                                                    # V1.6.13 不在這裡算（調度回報、首頁那一行會叫到）；還沒算好回 None
+    return None if P is None else max(0, int(P['n']) - sum(len(vids(x)) for x in load(win)['items'] if x.get('st') in ('run', 'done'))) + sum(1 for x in runs(win) if int(x['k']) < 2)
 
 
 def quota(win):
@@ -163,12 +164,15 @@ def groups(L):
                 if r['d'] > p['d']: K[-1] = r
                 continue
             K.append(r)
-        AL = [r for r in K if is_all(r)]                                         # V1.6.01 _ALL＝已經合併好的一整場：自己一場；在它那段時間裡、加起來不比它長的零碎檔＝同一場的，不用做
-        for a in AL:
-            Z = [r for r in K if r is not a and not is_all(r) and a['w'] - 120 <= r['w'] < a['w'] + a['d'] + GAP1]
-            if Z and sum(r['d'] for r in Z) <= a['d'] * 1.08 + 120: ids = {id(r) for r in Z}; K = [r for r in K if id(r) not in ids]
-            own[a['v']] = [a]
-        K = [r for r in K if not is_all(r)]
+        IA = [is_all(r) for r in K]; AL = [r for r, x in zip(K, IA) if x]         # V1.6.01 _ALL＝已經合併好的一整場：自己一場；在它那段時間裡、加起來不比它長的零碎檔＝同一場的，不用做
+        K = [r for r, x in zip(K, IA) if not x]                                  # V1.6.13 以前每一支 _ALL 都把整位的檔從頭看一遍（一位幾千部就是幾百萬次，真機上 D15 一直轉就是卡在這）→ 照時間排好，只看那一段
+        if AL:
+            W = [r['w'] for r in K]; gone = set()
+            for a in AL:
+                Z = [r for r in K[bisect.bisect_left(W, a['w'] - 120):bisect.bisect_left(W, a['w'] + a['d'] + GAP1)] if id(r) not in gone]
+                if Z and sum(r['d'] for r in Z) <= a['d'] * 1.08 + 120: gone.update(id(r) for r in Z)
+                own[a['v']] = [a]
+            if gone: K = [r for r in K if id(r) not in gone]
         for r in K:
             if g and r['w'] - end < GAP1 and r['w'] - g[0]['w'] < 16 * 3600: g.append(r)
             else: g = [r]
@@ -284,9 +288,9 @@ def brief(win):
     """首頁那一行：(字, 要不要黃色)；沒在用回 None."""
     d = load(win); I = d['items']
     if not I: return None
-    e = sum(1 for x in I if x.get('st') == 'err'); dn = sum(1 for x in I if x.get('st') == 'done'); L = left(win); t0 = min([float(x.get('t') or 0) for x in I if x.get('t')] or [time.time()]); r = sum(len(vids(x)) for x in I if x.get('st') == 'done') / max(1.0, (time.time() - t0) / 86400); td = sum(1 for x in I if time.time() - float((x.get('tk') or {}).get('4') or 0) < 86400)
+    e = sum(1 for x in I if x.get('st') == 'err'); dn = sum(1 for x in I if x.get('st') == 'done'); L0 = left(win); L = L0 or 0; t0 = min([float(x.get('t') or 0) for x in I if x.get('t')] or [time.time()]); r = sum(len(vids(x)) for x in I if x.get('st') == 'done') / max(1.0, (time.time() - t0) / 86400); td = sum(1 for x in I if time.time() - float((x.get('tk') or {}).get('4') or 0) < 86400)
     bad = e >= 1 or '連續 3 部' in str(d.get('why') or ''); eta = datetime.fromtimestamp(time.time() + L / r * 86400).strftime('%Y/%m') if r >= 1 and L and dn >= 5 else ''
-    return f"今天看完 {td} 場、一共 {dn} 場，還有約 {L} 部" + (f'，照這速度 {eta} 做完' if eta else '') + (f'；⚠ {e} 場沒成功' if e else '') + (f"；{str(d['why'])[:40]}" if d.get('why') else ''), bad
+    return f"今天看完 {td} 場、一共 {dn} 場" + (f'，還有約 {L} 部' if L0 is not None else '') + (f'，照這速度 {eta} 做完' if eta else '') + (f'；⚠ {e} 場沒成功' if e else '') + (f"；{str(d['why'])[:40]}" if d.get('why') else ''), bad
 
 
 def _kick(win):
@@ -787,7 +791,7 @@ def h_do(win, d):
         vid = str(d.get('vid') or ''); ff = win._experiment_ffmpeg()
         if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid): return {'ok': False, 'message': '影片編號不對'}
         if not ff: return {'ok': False, 'message': '3060 沒有 FFmpeg'}
-        h_sweep(win); jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldget', 'label': str(d.get('label') or '')[:80], 'who': str(d.get('who') or '')[:60], 'fn': '舊帳號的影片', 'step': '▶ 等著下載', 'best': 1}
+        h_sweep(win); jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldlife' if d.get('life') else 'oldget', 'label': str(d.get('label') or '')[:80], 'who': str(d.get('who') or '')[:60], 'fn': '舊帳號的影片', 'step': '▶ 等著下載', 'best': 1}
         threading.Thread(target=_h_run, args=(win, jid, x, vid, ff, H), name='TikLiveHelperOld', daemon=True).start(); return {'ok': True, 'id': jid}
     if op == 'join':
         ids = [str(i) for i in d.get('ids') or []][:40]; ff = win._experiment_ffmpeg()

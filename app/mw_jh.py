@@ -2002,6 +2002,8 @@ class MainWindow:
                 w_[k_].add(it.get('sid') or it.get('id'))
         for u, z_ in ws_.items(): per[u].update(zip(('new', 'ns', 'nb', 'ng'), map(len, z_)))      # V1.5.88、V1.5.92 使用者 12/26：圓圈都算「幾場」——右上橘＝跳舞、右下紫＝唱歌、左下綠＝有趣的話（左上藍＝禮物，只有 S）；同一場三種都有就各加一
         live = {u for u, e in self.engines.items() if self.engine_status.get(u) == 'LIVE'} if hasattr(self, 'engine_status') else set()
+        try: MD_ = _side_module('mondays').days(self)                            # V1.6.13 🗓 監控了幾天
+        except Exception: MD_ = {}
         groups = []; DN = self._jh_load('done', {}); dz = Counter(); nn = Counter()   # V1.2.96 還沒有片段的：處理過幾場沒找到／幾場沒有手機錄屏（影片）
         for v in list(DN.values()):
             if v.get('st') == 'none': nn[v.get('u')] += 1
@@ -2009,11 +2011,11 @@ class MainWindow:
         PZ_ = self._jh_pz()                                                     # V1.5.22 封存的主播：不在等級裡，收到最下面「封存」
         for g in tuple(self.JH_DGRADES) + ('H',):                               # V1.5.88 H＝舊 YouTube 帳號收進來的
             cq = self._jh_S().get('cq') or {}; cu = re.match(r'@(\S+)', str(self._jh_S().get('cur') or '')); cu = cu.group(1) if cu else ''
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g and u not in PZ_]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': g, 'live': u in live, 'md': MD_.get(str(u).lower()), 'q': int(cq.get(u) or 0), 'run': u == cu, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u, gg in G.items() if gg == g and u not in PZ_]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             groups.append({'g': g, 'rows': rows})
         if PZ_:
-            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': 'Z', 'rg': G.get(u, ''), 'live': False, 'q': 0, 'run': False, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u in PZ_ if u in G]
+            rows = [{'u': u, 'name': self.streamer_names.get(u, u), 'g': 'Z', 'rg': G.get(u, ''), 'live': False, 'md': MD_.get(str(u).lower()), 'q': 0, 'run': False, 'dz': dz.get(u, 0), 'nn': nn.get(u, 0), **per.get(u, {'new': 0, 'n': 0, 'last': 0, 'nb': 0})} for u in PZ_ if u in G]
             rows.sort(key=lambda r: (-(r['new'] > 0), -r['last'], r['name']))
             if rows: groups.append({'g': 'Z', 'rows': rows})
         try:                                                                    # V1.5.03 📦 Others：主播刪了、YouTube 還在的（AI 看過才會有片段）

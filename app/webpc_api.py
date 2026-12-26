@@ -934,6 +934,8 @@ def route(win, sock, method, rest, q, body):
         h_ = q.get('h', 24); _bg(win, sock, lambda: win._res_api(int(h_ or 24) if str(h_ or '').isdigit() else 24)); return True
     if name == 'rad/pk' and method == 'GET':                             # V1.3.86 背景電台：每場的 PK 時段（只讀）
         s_ = str(q.get('sids', '') or ''); _bg(win, sock, lambda: win._rad_pk(s_)); return True
+    if name == 'rad/songs' and method == 'GET':                          # V1.6.13 背景電台「只聽歌曲」：每場認出來的歌（只讀）
+        s_ = str(q.get('sids', '') or ''); _bg(win, sock, lambda: G['_side_module']('radsong').get(win, s_)); return True
     if name == 'rad/hosts' and method == 'GET':                          # V1.3.85 背景電台：AS 主播格子（只讀）
         g_ = str(q.get('g', 'AS') or 'AS'); _bg(win, sock, lambda: win._rad_hosts(g_)); return True
     if name == 'hostprof/all' and method == 'GET':                       # V1.3.50 主播資料表（只讀）

@@ -4,11 +4,13 @@
 不建場次、不看動作、不看 AI、不上傳. 刪舊帳號上的影片：只刪使用者在清單裡勾、按下去的那幾部；每一部刪之前再看一次 3060 的檔還在、大小一樣；一部一部慢慢刪.
 """
 import base64, json, os, re, subprocess, sys, threading, time
+from datetime import datetime
 from pathlib import Path
 
 FN, HF = 'yt_old_life.json', 'yt_old_life_files.json'                            # 1060 記做到哪；3060 記存在哪
-GAP, DAYDEL, DAYGET = 90, 40, 40                                                 # 隔幾秒刪一部、一天最多刪幾部、抓幾部（改不公開、刪除各 50 點額度，不搶現在的上傳）
+GAP, DAYDEL, DAYGET = 90, 40, 20                                                 # 隔幾秒刪一部、一天最多刪幾部、抓幾部（改不公開、刪除各 50 點額度，不搶現在的上傳）
 FREE = 20e9
+DQ_MIN, DQ_MAX, DQ_UP = 10, 60, 10                                               # V1.6.13 一天抓幾部自己調：從 20 開始，順利抓滿就 +10（最多 60），被 YouTube 擋就少三成（最少 10），額度不夠就砍半
 _LK = threading.RLock()
 
 
@@ -43,6 +45,22 @@ def ready(win):
     R = rows(win); d = load(win); D = set(d['del']); return [v for v, x in d['items'].items() if x.get('st') == 'done' and v in R and v not in D]
 
 
+def quota(win, now=None):
+    """今天抓幾部（自己調）：{'day', 'n' 今天的量, 'got' 今天開始抓了幾部, 'blk' 今天被擋幾次, 'qe' 額度不夠幾次, 'note' 上次為什麼調}. 換日的時候照昨天的情況調."""
+    d = load(win); now = now or time.time(); day = datetime.fromtimestamp(now).strftime('%Y-%m-%d'); q = d.get('dq'); ts = lambda x: datetime.strptime(x, '%Y-%m-%d').timestamp()
+    if not isinstance(q, dict) or 'n' not in q: q = d['dq'] = {'day': day, 'n': DAYGET, 'blk': 0, 'qe': 0, 'note': ''}
+    t0 = ts(day); cnt = lambda a, b: sum(1 for x in list(d['items'].values()) if a <= float(x.get('g') or 0) < b)
+    if q.get('day') != day:
+        n = int(q['n']); y0 = ts(q['day']) if q.get('day') else t0; got = cnt(y0, y0 + 86400)
+        if q.get('qe'): n2 = max(5, n // 2); why = f'YouTube 額度不夠，{n} → {n2}'
+        elif q.get('blk'): n2 = max(DQ_MIN, int(n * .7)); why = f"被 YouTube 擋了 {q['blk']} 次，{n} → {n2}"
+        elif got >= n: n2 = min(DQ_MAX, n + DQ_UP); why = f'昨天 {got} 部都順利，{n} → {n2}' if n2 != n else f'昨天 {got} 部都順利，已經是最多'
+        else: n2 = n; why = q.get('note') or ''
+        if n2 != n: win._wd_log(f'🏠 生活影片：一天抓幾部自己調了（{why}）')
+        q.update(day=day, n=n2, blk=0, qe=0, note=why); save(win)
+    q['got'] = cnt(t0, t0 + 86400); return q
+
+
 def _day(win, k): return sum(1 for x in load(win)['items'].values() if time.time() - float(x.get(k) or 0) < 86400)
 
 
@@ -51,7 +69,8 @@ def info(win):
     R = rows(win); d = load(win); I = d['items']; T = ready(win); n = lambda s: sum(1 for v in R if (I.get(v) or {}).get('st') == s); c = next((I[v] for v in R if (I.get(v) or {}).get('st') == 'run'), None)
     if not R and not I and not d.get('dir'): return None
     s = lambda V, k: sum(float(I[v].get(k) or 0) for v in V)
-    return {'dir': d.get('dir') or '', 'on': int(d.get('on') or 0), 'why': d.get('why') or '', 'all': len(R), 'h': round(sum(r['d'] for r in R.values()) / 3600, 1), 'b': sum(r['z'] for r in R.values()), 'done': n('done') + n('gone'), 'err': n('err'), 'left': sum(1 for v in R if (I.get(v) or {}).get('st') not in ('done', 'gone', 'err')),
+    q = quota(win)
+    return {'dir': d.get('dir') or '', 'dq': {k: q.get(k) for k in ('n', 'got', 'blk', 'note')}, 'on': int(d.get('on') or 0), 'why': d.get('why') or '', 'all': len(R), 'h': round(sum(r['d'] for r in R.values()) / 3600, 1), 'b': sum(r['z'] for r in R.values()), 'done': n('done') + n('gone'), 'err': n('err'), 'left': sum(1 for v in R if (I.get(v) or {}).get('st') not in ('done', 'gone', 'err')),
             'now': {'msg': c.get('msg'), 'pct': c.get('pct'), 'f': c.get('f')} if c and d.get('on') else None, 'ready': len(T), 'rh': round(s(T, 'nd') / 3600, 1), 'rb': s(T, 'size'), 'del': len(d['del']), 'gone': sum(1 for x in I.values() if x.get('st') == 'gone'), 'dwhy': d.get('dwhy') or '',
             'E': [{'f': I[v].get('f'), 'msg': I[v].get('msg')} for v in R if (I.get(v) or {}).get('st') == 'err'][:20]}
 
@@ -113,7 +132,7 @@ def kick(win):
     if win.__dict__.get('_oldlife_on') or win._hlp_role(): return
     d = load(win)
     if d.get('dir') and not d.get('on') and not d.get('off'):                   # V1.6.06 預設就是做：選過資料夾、有還沒抓的 → 自己開始
-        try: d['on'] = int(any(v not in d['items'] or d['items'][v].get('st') == 'run' for v in rows(win)))
+        try: d['on'] = int(any(r['v'] not in d['items'] or d['items'][r['v']].get('st') == 'run' for r in (O(win).S(win).get('life') or []))) if O(win).plan_now(win) else 0      # V1.6.13 這裡是畫面執行緒：核對表還沒算好就下一分鐘再看
         except Exception: pass
     if not (d.get('on') or d['del']): return
     win.__dict__['_oldlife_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldLife', daemon=True).start()
@@ -141,9 +160,15 @@ def _get1(win):
     d = load(win); R = rows(win); I = d['items']; o = O(win)
     r = next((R[v] for v in I if v in R and I[v].get('st') == 'run'), None) or next((r for v, r in R.items() if v not in I), None)
     if r is None: d['on'] = 0; d['why'] = '都抓完了，按「核對、刪除」看一次'; save(win); win._wd_log(f"🏠 舊 YouTube 帳號：生活類抓完了，{len(ready(win))} 部可以核對"); return 0
-    v = r['v']; x = I.get(v); w = OR(win).held_by(win)
+    v = r['v']; x = I.get(v)
+    try: w = G(win)['_side_module']('sched').off(win, 'old_life')                # V1.6.13 效能調度裡自己一格「生活影片下載」（預設在跑；跟「舊 YouTube 帳號」分開）
+    except Exception: w = ''
     if w: d['why'] = w + '，放行以後自己接著做'; return 20
-    if not (x or {}).get('g') and _day(win, 'g') >= DAYGET: d['why'] = f'今天抓了 {DAYGET} 部，明天接著（不搶上傳的額度）'; return 1800
+    q = quota(win)
+    if not (x or {}).get('g') and q['got'] >= q['n']: d['why'] = f"今天抓了 {q['got']} 部（今天的量是 {q['n']} 部），明天接著"; return 1800
+    try: ys = win._yt_state() or {}
+    except Exception: ys = {}
+    if float(ys.get('pause_until') or 0) > time.time() and '額度' in str(ys.get('pause_why') or ''): d['why'] = '現在這支帳號的上傳額度用完了，生活影片先不抓（不跟上傳搶）'; return 1800
     if x is None: x = I[v] = {'st': 'run', 'f': (r['f'] or r['t'])[:160]}
     def chk():
         if _gone(win) or not d.get('on'): raise Stop()
@@ -171,13 +196,13 @@ def _get1(win):
                     x['pv'] = 1
                 x['un'] = 1; x['g'] = round(time.time()); save(win)
             if not x.get('jid'):
-                a = _hl(win, {'op': 'start', 'vid': v, 'label': '🏠 生活', 'who': ''})
+                a = _hl(win, {'op': 'start', 'vid': v, 'label': '🏠 生活', 'who': '', 'life': 1})
                 if not a.get('id'): raise RuntimeError(a.get('message') or '3060 沒有開始')
                 x['jid'] = a['id']; save(win)
             s = wait(x['jid'], '')
             if s['st'] != 'done':
                 x.pop('jid', None); m = str(s.get('msg') or '3060 重開過'); H = G(win)['_side_module']('hlp2')
-                if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = m[:80] + ' → 休息一下再抓'; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
+                if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = m[:80] + ' → 休息一下再抓'; quota(win)['blk'] += 1; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
                 raise RuntimeError(m)
             a = _hl(win, {'op': 'lkeep', 'id': x['jid'], 'vid': v, 'dir': d['dir'], 'cat': x['cat'], 'name': x['f'], 'd': r['d']})
             if not a.get('id'): raise RuntimeError(a.get('message') or '3060 沒有開始搬')
@@ -195,6 +220,7 @@ def _get1(win):
         save(win); return 1
     except Exception as ex:
         m = str(ex)[:150]
+        if '額度' in m: quota(win)['qe'] += 1
         if '授權過期' in m or '額度' in m or '連不到 3060' in m or '更新到' in m or '效能調度' in m or '重開過' in m or not isinstance(ex, RuntimeError): d['why'] = m if isinstance(ex, RuntimeError) else '3060 沒開或連不到，開機以後自己接著做'; x['msg'] = d['why']; save(win); return 6 * 3600 if '額度' in m else 900 if '授權過期' in m or '更新到' in m else 60
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = m
         if x['bad'] < 3: save(win); return 60
@@ -274,7 +300,7 @@ def h_do(win, d):
         if f is None: return {'ok': False, 'message': '抓好的檔不見了，重新下載'}
         if q is None: return {'ok': False, 'message': '選的資料夾不見了（硬碟拔掉？）'}
         if shutil.disk_usage(str(q)).free < f.stat().st_size + FREE: return {'ok': False, 'message': '3060 那顆硬碟剩不到 20 GB'}
-        jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldget', 'label': '🏠 生活', 'who': '', 'fn': '存到選的資料夾', 'step': '檢查、存到選的資料夾'}
+        jid = os.urandom(8).hex(); x = J[jid] = {'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'oldlife', 'label': '🏠 生活', 'who': '', 'fn': '存到選的資料夾', 'step': '檢查、存到選的資料夾'}
         threading.Thread(target=_h_keep, args=(win, jid, x, f, q, vid, d), name='TikLiveHelperLife', daemon=True).start(); return {'ok': True, 'id': jid}
     return {'ok': False, 'message': '不認得'}
 

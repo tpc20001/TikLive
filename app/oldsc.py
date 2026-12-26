@@ -66,7 +66,9 @@ def tick(win):
 def _todo(win, R):
     """還沒核對主播的有幾部."""
     if not R: return 0
-    o = O(win); T = {z['k'] for z in o.plan(win)['P'] if not z['st']}; SP = o._sp(win); return sum(1 for r in R if o._k(r, SP) in T)
+    o = O(win); P = o.S(win).get('plan')                                        # 核對表還沒算好：先不寫（不在這裡等）
+    if not P: return None
+    T = {z['k'] for z in P['P'] if not z['st']}; SP = o._sp(win); return sum(1 for r in R if o._k(r, SP) in T)
 
 
 def info(win):
@@ -177,8 +179,9 @@ def hand(J):
         H = {}
         for x in d['items']:
             k = str(x.get('k') or ''); H[(str(x['n']).lower(), int(x['z']))] = {'k': k if re.fullmatch(r'[0-9a-f]{20}', k) else '', 'st': str(x.get('st') or '')}
-        n = lambda *s: sum(1 for x in H.values() if x['st'] in s)
-        return {'t': int(d.get('t') or 0), 'n': len(H), 'ok': n('ok'), 'none': n('none', 'part'), 'bad': n('err')}, H
+        n = lambda *s: sum(1 for x in H.values() if x['st'] in s); sm = d.get('sum') if isinstance(d.get('sum'), dict) else {}
+        SM = {k: int(sm[k]) for k in ('ok', 'none', 'part', 'err', 'bad', 'hl', 'hl_b') if isinstance(sm.get(k), (int, float)) and not isinstance(sm.get(k), bool) and 0 <= sm[k] < 1e15}      # V1.6.13 SortCut V0.9.22 多寫的總數（bad＝待查壞檔、hl＝精華幾支、hl_b＝精華一共多大）：只收數字
+        return {'t': int(d.get('t') or 0), 'n': len(H), 'ok': n('ok'), 'none': n('none', 'part'), 'bad': n('err'), **({'sum': SM} if SM else {})}, H
     except Exception: return None, {}
 
 

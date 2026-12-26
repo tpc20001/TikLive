@@ -404,7 +404,9 @@ def _have(win):
     def ts(x):
         try: return datetime.fromisoformat(str(x)).timestamp()
         except Exception: return 0.0
-    for sid, u, e, sa, ea in win._web_db('SELECT id, username, live_start_epoch, started_at, ended_at FROM sessions'):
+    R = win._web_db('SELECT id, username, live_start_epoch, started_at, ended_at FROM sessions')
+    if not R and c and c[1]: s['have'] = (time.time() - 240, c[1]); return c[1]      # V1.6.13 資料庫剛好在忙、讀不到：用上次的（一分鐘後再讀），不能當成「這邊一場都沒有」
+    for sid, u, e, sa, ea in R:
         a = float(e or 0) or ts(sa); b = ts(ea)
         if a: D[str(u)].append((a, max(a, b), int(sid)))
     for v in D.values(): v.sort()
@@ -432,11 +434,26 @@ def hid(win, name):
     return u
 
 
-def plan(win):
+def plan(win, wait=90):
     s = S(win)
     if s.get('plan'): return s['plan']
-    with s.setdefault('plk', threading.Lock()):                                 # 好幾個畫面同時問：只算一次
-        return s.get('plan') or _plan(win)
+    lk = s.setdefault('plk', threading.Lock())                                  # 好幾個畫面同時問：只算一次
+    if not lk.acquire(timeout=wait): raise RuntimeError('主播核對表還在算，等一下再試')      # V1.6.13 不會無限等下去
+    try:
+        if s.get('plan'): return s['plan']
+        t0 = time.time(); o = _plan(win); dt = time.time() - t0
+        if dt > 8 and time.time() - float(s.get('slowt') or 0) > 600: s['slowt'] = time.time(); win._wd_log(f"📦 D15：主播核對表算了 {dt:.0f} 秒（{len(o['P'])} 堆）")
+        return o
+    finally: lk.release()
+
+
+def plan_now(win):
+    """V1.6.13 不等、不算：算好的就給，沒有回 None、順便叫背景去算. 畫面執行緒、效能調度回報、首頁那一行都用這個（以前直接算，主程式會跟著卡住）."""
+    p = S(win).get('plan')
+    if p: return p
+    try: heavy(win, 0)
+    except Exception: pass
+    return None
 
 
 def _plan(win):
@@ -584,11 +601,75 @@ def later(win, k, fn, keep=60):
     return z['v']
 
 
+# ---------- V1.6.13 D15 的每一塊各算各的 ----------
+# 使用者 12/26 15:16、17:20：「D15 讀取中，一直轉不進去」. 以前整頁的資料在同一個要求裡從頭算到尾，其中一塊慢（或卡住），整頁就永遠是「讀取中」，也看不出卡在哪.
+# 現在：背景一塊一塊算，網頁最多等 WAIT 秒，先給算好的；還在算的寫「正在算哪一塊」；同一塊超過 STUCK 秒 → 記進紀錄（卡在程式的哪一行），其他的照樣出來.
+SECS = (('run1', '一場一場做的進度'), ('sum', '清單的總數'), ('nd', '看不出日期的'), ('sc', 'SortCut 那批'), ('plan', '主播核對表'), ('life', '生活影片'))
+WAIT, STUCK = 4.0, 25.0
+
+
+def _sec(win, k):
+    M = G(win)['_side_module']
+    if k == 'run1': return M('oldrun').info(win)
+    if k == 'sc': return M('oldsc').info(win)
+    if not rows(win): return 0 if k == 'nd' else None
+    return summary(win) if k == 'sum' else plan(win) if k == 'plan' else len(nodate(win)) if k == 'nd' else M('oldlife').info(win)
+
+
+def _where(th):
+    """那條線現在停在程式的哪裡（只有程式檔名、行數、函式名）."""
+    try:
+        f = sys._current_frames().get(th.ident); L = []
+        while f is not None and len(L) < 7: L.append(f'{os.path.basename(f.f_code.co_filename)}:{f.f_lineno} {f.f_code.co_name}'); f = f.f_back
+        return ' ← '.join(L)
+    except Exception: return ''
+
+
+def heavy(win, wait=None):
+    """→ {每一塊的值（還沒算過＝沒有這個 key）, 'calc': 正在算的那一塊, 'st': 卡住、算不出來的}. 一次只有一輪在算；一輪卡在同一塊太久，那一塊放著讓它自己算完，其他的另開一輪."""
+    H = win.__dict__.setdefault('_oldyt_hv', {'v': {}, 'e': {}, 'run': None, 'stuck': {}, 'sn': {}, 'lk': threading.Lock()}); NM = dict(SECS); tc = time.time(); end = tc + (WAIT if wait is None else wait)
+    def go(r):
+        try:
+            for k, _n in SECS:
+                z = H['stuck'].get(k)
+                if z:
+                    if z['th'].is_alive() and (time.time() - z['t'] < 900 or z['n'] >= 3): continue      # 上一輪還卡在這一塊：先不碰（15 分鐘後再試，最多 3 次，免得一條一條疊上去）
+                    H['stuck'].pop(k, None)
+                r['k'] = k; r['t1'] = time.time()
+                try: v = _sec(win, k); H['v'][k] = v; H['e'].pop(k, None)
+                except Exception as ex: H['e'][k] = (str(ex) if isinstance(ex, RuntimeError) else type(ex).__name__)[:80]
+                dt = time.time() - r['t1']
+                if r['dead'] or dt > STUCK:
+                    H['stuck'].pop(k, None); win._wd_log(f'📦 D15：「{NM[k]}」後來算好了，一共 {dt:.0f} 秒')
+                    if r['dead']: return
+        finally: r['on'] = False; r['done'].set()
+    while True:
+        log = None
+        with H['lk']:
+            r = H['run']
+            if r and r['on'] and time.time() - r['t1'] > STUCK and r['k']:
+                k = r['k']; r['dead'] = True
+                if k not in H['stuck']: H['sn'][k] = H['sn'].get(k, 0) + 1; H['stuck'][k] = {'t': r['t1'], 'th': r['th'], 'n': H['sn'][k]}; log = (k, r['th'], time.time() - r['t1'])
+                r = None
+            if not (r and r['on']):
+                r = H['run'] = {'on': True, 't0': time.time(), 't1': time.time(), 'k': '', 'dead': False, 'done': threading.Event()}
+                r['th'] = threading.Thread(target=go, args=(r,), name='TikLiveOldYtPage', daemon=True); r['th'].start()
+        if log: win._wd_log(f'📦 D15：「{NM[log[0]]}」算了 {log[2]:.0f} 秒還沒好，先顯示其他的。停在：{_where(log[1])}')
+        r['done'].wait(max(0.0, end - time.time()))
+        if not r['done'].is_set() or r['t0'] >= tc or time.time() >= end: break   # 要的是「我問了以後才開始算」的那一輪（剛按完並入，不能拿到按之前算的）
+    now = time.time(); o = {k: H['v'][k] for k, _n in SECS if k in H['v']}
+    o['calc'] = {'nm': NM.get(r['k'], ''), 'sec': round(now - r['t0'])} if r['on'] else None
+    o['st'] = {'stuck': [{'k': k, 'nm': NM[k], 'sec': round(now - z['t'])} for k, z in list(H['stuck'].items())], 'err': {NM[k]: e for k, e in list(H['e'].items())}, 'pend': [k for k, _n in SECS if k not in H['v']]}
+    return o
+
+
 def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
-    s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev')
-    return {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-            'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': summary(win) if rows(win) else None, 'plan': plan(win) if rows(win) else None, 'run1': G(win)['_side_module']('oldrun').info(win), 'life': G(win)['_side_module']('oldlife').info(win) if rows(win) else None, 'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if rows(win) else None, 'nd': len(nodate(win)) if rows(win) else 0, 'sc': G(win)['_side_module']('oldsc').info(win), 'try': _jl(win, TRY, [])[-12:]}
+    s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev'); h = heavy(win)
+    o = {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
+         'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': None, 'plan': None, 'run1': None, 'life': None, 'nd': 0, 'sc': None,
+         'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if h.get('sum') else None, 'try': _jl(win, TRY, [])[-12:]}
+    o.update(h); return o
 
 
 def _mt(win):
