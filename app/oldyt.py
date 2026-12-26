@@ -626,7 +626,7 @@ def later(win, k, fn, keep=60):
 # ---------- V1.6.13 D15 的每一塊各算各的 ----------
 # 使用者 12/26 15:16、17:20：「D15 讀取中，一直轉不進去」. 以前整頁的資料在同一個要求裡從頭算到尾，其中一塊慢（或卡住），整頁就永遠是「讀取中」，也看不出卡在哪.
 # 現在：背景一塊一塊算，網頁最多等 WAIT 秒，先給算好的；還在算的寫「正在算哪一塊」；同一塊超過 STUCK 秒 → 記進紀錄（卡在程式的哪一行），其他的照樣出來.
-SECS = (('run1', '一場一場做的進度'), ('sum', '清單的總數'), ('nd', '看不出日期的'), ('sc', 'SortCut 那批'), ('plan', '主播核對表'), ('life', '生活影片'))
+SECS = (('run1', '一場一場做的進度'), ('sum', '清單的總數'), ('nd', '看不出日期的'), ('sc', 'SortCut 那批'), ('pre', '先看好、等上傳'), ('plan', '主播核對表'), ('life', '生活影片'))
 WAIT, STUCK = 4.0, 25.0
 
 
@@ -635,6 +635,7 @@ def _sec(win, k):
     if k == 'run1': return M('oldrun').info(win)
     if k == 'sc': return M('oldsc').info(win)
     if not rows(win): return 0 if k == 'nd' else None
+    if k == 'pre': return M('oldpre').info(win)
     return summary(win) if k == 'sum' else plan(win) if k == 'plan' else len(nodate(win)) if k == 'nd' else M('oldlife').info(win)
 
 
@@ -689,7 +690,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev'); h = heavy(win)
     o = {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-         'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': None, 'plan': None, 'run1': None, 'life': None, 'nd': 0, 'sc': None,
+         'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': None, 'plan': None, 'run1': None, 'life': None, 'nd': 0, 'sc': None, 'pre': None,
          'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if h.get('sum') else None, 'try': _jl(win, TRY, [])[-12:]}
     o.update(h); return o
 
@@ -722,6 +723,7 @@ def do(win, op, d=None):
     if op == 'unsplit': return unsplit(win, str((d or {}).get('k') or '')[:200])
     if op == 'run1': return G(win)['_side_module']('oldrun').start(win, str((d or {}).get('v') or ''))
     if op in ('auto1', 'auto0'): return G(win)['_side_module']('oldrun').auto(win, op == 'auto1')
+    if op.startswith('pr'): return G(win)['_side_module']('oldpre').do(win, op, d or {})
     if op == 'bufdir': return G(win)['_side_module']('oldrun').setbuf(win, (d or {}).get('p'))
     if op == 'run1stop': return G(win)['_side_module']('oldrun').stop(win)
     if op in ('top', 'norm'): return order(win, op, str((d or {}).get('k') or '')[:200])

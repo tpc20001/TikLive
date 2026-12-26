@@ -2222,8 +2222,8 @@ class MainWindow:
             A.append(['▶ 傳上 YouTube', sum(1 for x in Q if now - float(x.get('done_t') or 0) < 86400), '部'])
         except Exception: Q = []
         P = (self.__dict__.get('_hlp_pc') or (0, None))[1] or {}; K = ((P.get('sum') or {}).get('k24')) or {}
-        NM = {'ai': '🤖 AI 看跳舞', 'aiurl': '🤖 AI 看 YouTube 舊場次', 'stt': '🎙 轉字幕', 'jh': '✨ 幫忙找精華', 'emb': '🔍 建畫面索引', 'ffmpeg': '🎞 轉檔', 'save': '💾 存檔', 'err': '⚠ 失敗'}
-        for k in ('ai', 'aiurl', 'stt', 'jh', 'emb', 'ffmpeg', 'save', 'err'):
+        NM = {'ai': '🤖 AI 看跳舞', 'aiurl': '🤖 AI 看 YouTube 舊場次', 'pre': '🗄 先看好、等上傳', 'stt': '🎙 轉字幕', 'jh': '✨ 幫忙找精華', 'emb': '🔍 建畫面索引', 'ffmpeg': '🎞 轉檔', 'save': '💾 存檔', 'err': '⚠ 失敗'}
+        for k in ('ai', 'aiurl', 'pre', 'stt', 'jh', 'emb', 'ffmpeg', 'save', 'err'):
             if K.get(k): B.append([NM[k], int(K[k]), '件' if k in ('save', 'err') else '場'])
         # 排隊曲線：30 分鐘一筆的紀錄；以前的：背景分析／精華從每分鐘效能紀錄補、YouTube 從排隊時間和傳好時間倒推
         S = {'yt': {}, 'ai': {}, 'hl': {}, 'jh': {}}

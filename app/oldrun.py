@@ -260,6 +260,8 @@ def kick(win):
     except Exception: pass
     try: G(win)['_side_module']('olddel').kick(win); G(win)['_side_module']('oldsc').tick(win); weekly(win)                 # V1.6.08
     except Exception: pass
+    try: G(win)['_side_module']('oldpre').kick(win)                             # V1.6.20 🗄 先看好、等上傳
+    except Exception: pass
     _kick(win)
 
 
@@ -438,7 +440,7 @@ def _undo(x):
     """檔案不見、長度不對：回到「一段一段重新下載」."""
     if x.get('src'): x['ps'] = x.pop('src')
     for p in x['ps']: p.pop('jid', None); p.pop('size', None)
-    x['k'] = 1
+    x['k'] = 1; x.pop('xf', None)
 
 
 def _tmp(win, p): return win._phr_root() / '_work' / f"old_{p['v']}.mp4"
@@ -452,8 +454,12 @@ def room(win):
 
 
 def _s2(win, x):
+    P_ = G(win)['_side_module']('oldpre')                                       # V1.6.20 🗄 先看好的正在看這一場：看完再傳
+    w = '' if x.get('xf') else P_.wait(win, x)
+    if w: x['msg'] = '抓好了；' + w; x['pct'] = None; return 30
     w = room(win)
     if w and not any(_tmp(win, p).exists() for p in x['ps']): x['msg'] = w; x['pct'] = None; return 30
+    x['xf'] = 1
     for i, p in enumerate(x['ps']): _fetch(win, x, p, _no(x, i))
 
 
@@ -593,6 +599,9 @@ def _s3(win, x):
         try: ok_ = G(win)['_side_module']('oldsc').ai(win, x)
         except Exception as ex: ok_ = False; x['aie'] = str(ex)[:80]
         if not ok_: win._wd_log(f"✂ {tag(x['sid'])} SortCut 的 AI 結果用不上，這邊自己看")
+    if not x.get('sc') and not x.get('aip'):                                    # V1.6.20 🗄 在大硬碟等的時候就先看好了 → 直接用
+        try: G(win)['_side_module']('oldpre').ai(win, x)
+        except Exception as ex: x['aie'] = str(ex)[:80]
     for k in ('_vb_idx',): win.__dict__.get(k, {}).update(t=0)
                                                                                 # V1.6.01 3060 那份先留著給它自己看動作、AI（不用再傳回去），看完才清（_s4）
 
@@ -793,6 +802,7 @@ def h_do(win, d):
     op = str(d.get('op') or ''); J = win.__dict__.setdefault('_hlp_j', {}); H = G(win)['_side_module']('hlp2')
     if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
     if op in ('scfind', 'scset', 'sclist', 'scopen', 'scres', 'scdel', 'scth'): return G(win)['_side_module']('oldsc').h_do(win, d)      # V1.6.11 ✂
+    if op in ('prinf', 'prssd', 'prego', 'prnet', 'prpx', 'prst', 'prfree', 'prtk'): return G(win)['_side_module']('oldpre').h_do(win, d)      # V1.6.20 🗄
     if op == 'linfo': return h_info(win)
     if op == 'lbuf': return h_buf(win, str(d.get('p') or '')[:240])
     if op == 'start':

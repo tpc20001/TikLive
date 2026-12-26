@@ -221,8 +221,12 @@ def yt_start(win, d):
     except Exception: rate = 1.0
     try: gap = max(0.0, min(600.0, float(d.get('gap') if d.get('gap') is not None else YT_GAP)))
     except Exception: gap = YT_GAP
-    jid = os.urandom(8).hex(); J = win.__dict__.setdefault('_hlp_j', {})
-    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'aiurl', 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載'}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
+    J = win.__dict__.setdefault('_hlp_j', {}); pre = bool(d.get('pre'))          # V1.6.20 🗄 pre＝先看好、等上傳（算在「舊 YouTube 帳號」）
+    if pre:                                                                     # 1060 重開過又問同一部：回原本那一件，不要抓兩次
+        j_ = next((j for j, v in list(J.items()) if v.get('prk') == vid + 'yt' and v.get('st') in ('wait', 'run', 'done') and not v.get('cancel')), '')
+        if j_: return {'ok': True, 'id': j_}
+    jid = os.urandom(8).hex()
+    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'pre' if pre else 'aiurl', **({'prk': vid + 'yt'} if pre else {}), 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載'}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
     threading.Thread(target=_yt_run, args=(win, jid, x, vid, ff, rate, gap), name='TikLiveHelperYt', daemon=True).start()
     return {'ok': True, 'id': jid}
 
@@ -525,6 +529,9 @@ def aw_hint(h):
     """1060 這邊：這台幫手的 YouTube 正在休息 → 回「還要醒著幾秒」（最多 4 小時多一點）；沒在休息回 0."""
     try: r = float((h.__dict__.get('_hlp_s') or {}).get('yt_off') or 0) - time.time()
     except Exception: return 0
+    if r <= 0:                                                                  # V1.6.20 🗄 先看好的正在它手上（拿檔、排隊的時候顯示卡沒在動，不要睡著）
+        try: return 240 if h is not h._w and any(k[:4] == '4080' for k in (h._w.__dict__.get('_oldpre') or {}).get('now') or {}) else 0
+        except Exception: return 0
     return int(min(r + 180, YT_REST[-1] + 300)) if r > 0 else 0
 
 

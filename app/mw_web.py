@@ -59,6 +59,11 @@ class MainWindow:
             try: _side_module('singlab').route(self,sock,method,'/'.join(parts[2:]),q,body,_side_module('webpc_api'))
             except Exception as ex: self._phone_send(sock,'500 Internal Server Error',json.dumps({'ok':False,'err':f'{type(ex).__name__}: {ex}'[:200]},ensure_ascii=False),'application/json; charset=utf-8')
             return
+        if parts==['api','pc','helper','oldtk'] and method=='GET':                # V1.6.20 🗄 4080 拿著票來拿那一支檔（票：3060 開的亂數、只能拿一支、12 小時過期；不用給它 3060 的密碼）
+            f_=_side_module('oldpre').h_ticket(self,str((getattr(sock,'_hdr',{}) or {}).get('x-old-key','') or ''))
+            if f_: self._web_send_file(sock,f_,'video/mp4',touch=False)
+            else: self._phone_send(sock,'404 Not Found','{"ok":false}','application/json; charset=utf-8')
+            return
         base=None
         if parts and self._web_auth(sock,parts[0]): base='/'+parts[0]; parts=parts[1:]
         elif self._web_pw_set():                              # V0.5.29 fixed address + password login

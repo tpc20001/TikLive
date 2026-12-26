@@ -1035,7 +1035,7 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab'}          # 幫手手上的工作種類 → 功能代號
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'pre': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab'}          # 幫手手上的工作種類 → 功能代號
 ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '跳舞實驗室'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 
@@ -1123,6 +1123,10 @@ def job_hold(win, x, drop=True):
     停著的時候把「一次一件」的位子（鎖）讓出來，別的功能才能先用；可以跑了要先拿回位子（V1.5.68：以前被停的還佔著位子，按「先做」的那個功能進不來，兩邊都不動）."""
     if srching(win) and not x.get('lkoff') and x.get('st') == 'run': x['pz'] = 1; x['step'] = '🚦 停在原地：先讓精彩搜尋（幾秒）'; return '先讓精彩搜尋（幾秒）'      # V1.5.97
     L_ = [a for a in job_fn(win, x) if not a.get('go', True)]
+    if not L_ and x.get('kind') == 'pre':                                       # V1.6.20 🗄 先看好的（不急）：有新下播的在排隊 → 停在原地讓它先
+        try: y_ = G(win)['_side_module']('oldpre').yld(win, x)
+        except Exception: y_ = ''
+        if y_: L_ = [{'go': False, 'why': y_}]
     if not L_:
         if x.get('lkoff'):
             x['lkq'] = 1

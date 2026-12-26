@@ -1067,7 +1067,7 @@ class MainWindow:
         if not b: raise RuntimeError('還沒設定幫手電腦的網址')
         if time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0) and str(path).split('?')[0] in ('helper/up', 'helper/start', 'helper/aiurl'): raise RuntimeError('3060 現在讓給唱歌實驗室')   # V1.5.28
         if data is not None and str(path) in ('helper/start', 'helper/aiyt', 'helper/aiurl'):   # V1.5.67 🚦 最後一道：效能調度按了「先停」的功能，這裡不送（各條線自己開始前也會看；更新前就在跑的舊線靠這裡）
-            S_ = _side_module('sched'); k_ = str(data.get('kind') or 'stt') if str(path) == 'helper/start' else 'aiurl'; w_ = S_.off(self, S_.KIND[k_]) if k_ in S_.KIND else ''
+            S_ = _side_module('sched'); k_ = str(data.get('kind') or 'stt') if str(path) == 'helper/start' else 'pre' if data.get('pre') else 'aiurl'; w_ = S_.off(self, S_.KIND[k_]) if k_ in S_.KIND else ''
             if w_: raise RuntimeError(w_)
         h = {'X-Pw': str(self._hlp_cfg().get('pw') or '')}
         if h['X-Pw']: h['X-TLM-PW'] = h['X-Pw']                                 # V1.4.21 幫手設了網頁密碼、網址沒帶代碼時：讀資料（GET）也要帶密碼，不然 401
@@ -2182,7 +2182,7 @@ class MainWindow:
                     V_ = o['hrv'][23 - hb]; k_ = e.get('k') or 'stt'; sc_ = max(0, int(e.get('secs') or 0))
                     if k_ == 'stt': V_[0] += int(e.get('min') or 0); V_[2] += 1; V_[6] += sc_
                     elif k_ == 'jh': V_[1] = round(V_[1] + float(e.get('gb') or 0), 2); V_[3] += 1; V_[7] += sc_; V_[9] = round(V_[9] + float(e.get('min') or 0), 1)
-                    elif k_ in ('ai', 'aiurl'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2); V_[8] += sc_; V_[10] = round(V_[10] + float(e.get('min') or 0), 1)
+                    elif k_ in ('ai', 'aiurl', 'pre'): V_[4] += 1; V_[5] = round(V_[5] + float(e.get('gb') or 0), 2); V_[8] += sc_; V_[10] = round(V_[10] + float(e.get('min') or 0), 1)
                 if now - t < 86400:                                             # V1.5.11 最近 24 小時各種工作各做了幾件（效能頁的「誰做了什麼」）
                     k24_ = o.setdefault('k24', {}); kk_ = 'err' if e.get('st') == 'err' else str(e.get('k') or 'stt'); k24_[kk_] = k24_.get(kk_, 0) + 1
                 for key, ok in (('h1', now - t < 3600), ('d1', t >= t0)):
@@ -2624,7 +2624,7 @@ class MainWindow:
         if x.get('pz') and x.get('st') in ('run', 'wait'): o['pz'] = 1          # V1.5.67 🚦 停在原地等：1060 不要算它「看太久」
         if x.get('st') == 'done':
             if x.get('kind') == 'jh': o['tsp'] = x.get('tsp'); o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
-            elif x.get('kind') in ('ai', 'aiurl'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'
+            elif x.get('kind') in ('ai', 'aiurl', 'pre'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'
             else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
 

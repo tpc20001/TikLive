@@ -147,14 +147,14 @@ def ai(win, x):
     sid = int(x['sid']); S0 = x.get('src') or x['ps']
     if x.get('aip') or not all(p.get('sc') for p in S0): return bool(x.get('aip'))
     if win._jh_ai_p(sid).exists(): x['aip'] = 1; return True
-    R = []
+    R = []; PR = M(win, 'oldpre')
     for p in S0:
-        r = _call(win, {'op': 'scres', 'vid': p['v']}, 90).get('r')
+        r = PR.res(win, p['v']) or _call(win, {'op': 'scres', 'vid': p['v']}, 90).get('r')      # V1.6.20 🗄 這邊先看好的優先（SortCut 沒看過的那些）
         if not isinstance(r, dict) or not (r.get('kf') or {}).get('t') or abs(float(r.get('dur') or 0) - p['d']) > max(5, p['d'] * .02): return False
         R.append(r)
     fs = [Path(str(f)) for f in (win._vb_index(True).get(sid) or []) if str(f).lower().endswith('.mp4')]
     if len(fs) != 1: return False
-    win._jh_ai_put(sid, fs[0].name, merge(R)); x['aip'] = 1; return True
+    win._jh_ai_put(sid, fs[0].name, merge(R)); x['aip'] = 1; PR.used(win, [p['v'] for p in S0]); return True
 
 
 def merge(R):
