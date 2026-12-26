@@ -390,7 +390,7 @@ def finish(win, d):
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
         if j is None: return {'ok': True}
         s['cur'] = None; q_save(win)
-        if j.get('kind') in ('dfp', 'dgrp'):                                     # 💃 B03 跳舞實驗室
+        if j.get('kind') in ('dfp', 'dgrp', 'dal'):                                     # 💃 B03 跳舞實驗室
             s['dl_s'] = float(s.get('dl_s') or 0) + max(0.0, time.time() - c['t']); s['dl_fin'] = threading.Thread(target=lambda: _dl(win).fin(win, j, d), name='TikLiveDLabFin', daemon=True); s['dl_fin'].start(); return {'ok': True}
         if j.get('auto'): auto_finish(win, j, d); return {'ok': True}
         res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []

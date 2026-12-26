@@ -10,7 +10,7 @@
 import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.3.0'
+CORE_VER = '1.4.0'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -1189,6 +1189,76 @@ def dfp_pair(A, B, lv=2):
     return [(round(dt * FR, 3), v, round(a0 * FR, 2), round(a1 * FR, 2)) for j, dt, v, a0, a1 in _dq(-1, A['h'], A['t'], B['h'][od], np.zeros(len(od), np.int32), B['t'][od], P)]
 
 
+# ---- 對到同一拍（V1.6.19）：一小段一小段（4 秒）直接比聲音的波形，準到幾毫秒；順便看有沒有越差越多（音樂被變速）----
+DAL_VER = 1
+
+
+DAL_H = 64                                                                      # 一格 5.8 毫秒
+
+
+def dal_feat(x):
+    """聲音 → 每一格（5.8 毫秒）、24 個頻帶「突然變大聲」多少. 同一首歌在不同房間、有人講話，這個形狀還是一樣."""
+    n, h = 512, DAL_H; nf = 1 + (len(x) - n) // h
+    if nf < 60: return np.zeros((0, 24), np.float32)
+    f = np.fft.rfftfreq(n, 1 / DFP_SR); e = np.unique(np.searchsorted(f, np.geomspace(90, 4700, 34))); e = e[:25] if len(e) > 25 else e; w = np.hanning(n).astype(np.float32); ar = np.arange(n)[None, :]; Z = np.empty((nf, len(e) - 1), np.float32)
+    for a in range(0, nf, 2048): b = min(nf, a + 2048); Z[a:b] = np.add.reduceat(np.abs(np.fft.rfft(x[np.arange(a, b)[:, None] * h + ar] * w, axis=1)) ** 2, e[:-1], axis=1)[:, :]
+    Z = 10 * np.log10(Z + 1e-7 * float(Z.max()) + 1e-12); D = np.maximum(0, Z[2:] - Z[:-2]); D = np.vstack([D[:1], D, D[-1:]]); k = int(DFP_SR / h); c = np.cumsum(np.vstack([np.zeros((1, D.shape[1])), D]), axis=0); lo = np.maximum(0, np.arange(nf) - k // 2); hi = np.minimum(nf, lo + k); D = D - ((c[hi] - c[lo]) / (hi - lo)[:, None]).astype(np.float32)
+    return (D / (D.std(axis=0) + 1e-6)).astype(np.float32)
+
+
+def _dal_c(A, B, L, r):
+    """A 的第 i 格對 B 的第 i−L 格：L 附近前後 r 格，每一種差法有多像（−1～1）."""
+    o = np.zeros(2 * r + 1)
+    for n, l in enumerate(range(L - r, L + r + 1)):
+        a, b = max(0, l), min(len(A), l + len(B))
+        if b - a >= 170: P, Q = A[a:b], B[a - l:b - l]; o[n] = float((P * Q).sum()) / (float(np.sqrt((P * P).sum() * (Q * Q).sum())) + 1e-9)
+    return o
+
+
+def _dal_p(c, w):
+    """中間前後 w 格裡最高的 → (位置, 多像, 比別的地方突出幾倍)."""
+    m = len(c) // 2; a, b = max(0, m - w), min(len(c), m + w + 1); i = a + int(np.argmax(c[a:b])); far = np.r_[c[:max(0, i - 4)], c[i + 5:]]; z = (c[i] - far.mean()) / (far.std() + 1e-9) if len(far) > 20 else 0.0; d = 0.0
+    if 0 < i < len(c) - 1: p, q, s = c[i - 1], c[i], c[i + 1]; k = p - 2 * q + s; d = max(-.5, min(.5, 0.5 * (p - s) / k)) if abs(k) > 1e-12 else 0.0
+    return i - m + d, float(c[i]), float(z)
+
+
+def dal_pair(A, B, off, rng=0.09):
+    """A、B：dal_feat 的結果；B 的第 0 秒＝A 的第 off 秒（大概）→ (準的 off, 把握 0～100, 每 10 秒多差幾毫秒, 重疊幾秒). 對不到 → 把握 0."""
+    fr = DFP_SR / DAL_H; L = int(round(off * fr)); w = int(round(rng * fr)); a, b = max(0, L), min(len(A), L + len(B)); n = b - a; sl = 0.0
+    if n < 170: return off, 0, 0.0, round(max(0, n) / fr, 1)
+    d, r, z = _dal_p(_dal_c(A, B, L, 130), w); q = int(max(0, min(100, round(min((z - 4.0) * 12.5, (r - 0.05) * 500)))))
+    if q and n > 9 * fr:                                                        # 前三分之一、後三分之一各找一次：差得不一樣＝音樂被變速、越差越多
+        t = n // 3; M = int(round(L + d))
+        def part(s):
+            b0 = max(0, s - M - 60); c = _dal_c(A[s:s + t], B[b0:s - M + t + 60], b0 + M - s, 60); return _dal_p(c, 14)
+        (d0, r0, z0), (d1, r1, z1) = part(a), part(b - t)
+        if min(z0, z1) > 4.5 and abs(d1 - d0) > 1.0: q = max(q, int(min(100, round((min(z0, z1) - 4.0) * 12.5)))); sl = (d1 - d0) / fr / ((n - t) / fr); d = (d0 + d1) / 2 + (M - L)
+    return float((L + d) / fr) if q else off, q, round(float(sl) * 10000, 1), round(n / fr, 1)
+
+
+def dl_beats(x):
+    """拍子：→ (一分鐘幾拍, 把握 0～100, [每一拍在第幾秒])；找不到規律 → (0, 0, [])."""
+    n, h = 512, 64; nf = 1 + (len(x) - n) // h
+    if nf < 700: return 0.0, 0, []
+    w = np.hanning(n).astype(np.float32); ar = np.arange(n)[None, :]; E = np.empty(nf, np.float32); pv = None
+    for a in range(0, nf, 2048):
+        b = min(nf, a + 2048); S = np.log1p(20 * np.abs(np.fft.rfft(x[np.arange(a, b)[:, None] * h + ar] * w, axis=1)[:, 6:210])); Z = np.vstack([S[:1] if pv is None else pv, S]); E[a:b] = np.maximum(0, np.diff(Z, axis=0)).mean(axis=1); pv = S[-1:]
+    fr = DFP_SR / h; k = int(fr); mv = np.convolve(E, np.ones(k) / k, 'same'); E = np.maximum(0, E - mv); E = E / (E.std() + 1e-9); F = np.fft.rfft(E - E.mean(), 2 * nf); ac = np.fft.irfft(np.abs(F) ** 2)[:nf]; ac = ac / (ac[0] + 1e-9)
+    L = np.arange(int(fr * 60 / 190), int(fr * 60 / 62)); sc = np.array([ac[l] + 0.5 * ac[2 * l] + 0.25 * ac[min(nf - 1, 4 * l)] for l in L]) * np.exp(-0.5 * (np.log2(60 * fr / L / 118) / 0.9) ** 2); l0 = int(L[int(np.argmax(sc))]); cf = int(max(0, min(100, round(100 * float(ac[l0]) / 0.35))))
+    if cf < 20: return 0.0, cf, []
+    V = np.convolve(E, np.hanning(9) / 4, 'same'); P = V.copy(); B = np.full(nf, -1, np.int32); lo, hi = int(l0 * .6), int(l0 * 1.6); pen = -6.0 * np.log(np.arange(lo, hi + 1) / l0) ** 2      # 動態規劃：間隔接近一拍、又落在聲音變化大的地方
+    for i in range(lo, nf):
+        a = max(0, i - hi); J = P[a:i - lo + 1] + pen[::-1][-(i - lo + 1 - a):]; j = int(np.argmax(J))
+        if J[j] > 0: P[i] = V[i] + J[j]; B[i] = a + j
+    i = int(np.argmax(P[-hi:])) + nf - hi; T = []
+    while i >= 0: T.append(i); i = int(B[i])
+    T = np.array(T[::-1], float) * h / DFP_SR + n / 2 / DFP_SR
+    if len(T) < 6: return 0.0, cf, []
+    iv = float(np.median(np.diff(T)))
+    if 60 / iv < 85: T = np.sort(np.r_[T, (T[:-1] + T[1:]) / 2]); iv /= 2         # 抓到一半速度的：中間補一拍（剪換裝的時候可以切得比較細）
+    return round(60 / iv, 1), cf, [round(float(t), 3) for t in T]
+
+
 def dl_why():
     """跳舞實驗室的工作現在要不要先停（只用 CPU：顯示卡太熱、ComfyUI 在跑都不用讓）. 小幫手寫的小檔裡 dl＝原因；小幫手關著＝停（跟自動聽唱歌一樣）."""
     try:
@@ -1241,7 +1311,7 @@ def dlab_fp(job, hub, ff, cb, stop, log, data):
         cb(0, f, hd + '：拿聲音'); t1 = time.time()
         try:
             x, pre, src = dl_pcm(hub, ff, k, tmp, stop, lambda m: cb(0, f, hd + '：' + m)); cb(0, f, hd + '：算指紋')
-            r = dfp_make(x); r.update(k=k, pre=round(pre, 3), src=src, v=DFP_VER); r['fp'] = dfp_pack(r.pop('h'), r.pop('t')); r['sec'] = round(time.time() - t1, 2)
+            r = dfp_make(x); r.update(k=k, pre=round(pre, 3), src=src, v=DFP_VER); dl_keep(data, uh, k, x, pre); r['fp'] = dfp_pack(r.pop('h'), r.pop('t')); r['sec'] = round(time.time() - t1, 2)
             try:
                 with open(os.path.join(sd, uh + '.jsonl'), 'a', encoding='utf-8') as o: o.write(json.dumps({z: r[z] for z in ('k', 'v', 'pre', 'dur', 'q', 'fp')}) + '\n')      # 3060 自己也留一份（分組的時候不用再跟 1060 拿）
             except OSError: pass
@@ -1251,6 +1321,66 @@ def dlab_fp(job, hub, ff, cb, stop, log, data):
         R.append(r); limit()
     shutil.rmtree(tmp, ignore_errors=True); sec = round(time.time() - t0, 1); log('💃 指紋', len(R), '段', sec, '秒', '（沒做完）' if why else '')
     return {'clips': R, 'why': why, 'n': len(C), 'sec': sec, 'ver': CORE_VER}
+
+
+def _pcmp(data, uh, k): return os.path.join(data, 'dlab', 'pcm', uh, k + '.pcm')
+
+
+def dl_keep(data, uh, k, x, pre):
+    """聲音留一份在 3060（一段不到 1 MB，最多 5 GB，滿了清最舊的）：對拍子的時候不用再跟 1060 拿."""
+    try:
+        if shutil.disk_usage(data).free < 60e9: return
+        p = _pcmp(data, uh, k); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f: f.write(struct.pack('<4sif', b'TLD1', len(x), float(pre)) + np.asarray(x, '<i2').tobytes())
+        if random_tick(): 
+            L = [(e.stat().st_mtime, e.stat().st_size, e.path) for d in os.scandir(os.path.join(data, 'dlab', 'pcm')) if d.is_dir() for e in os.scandir(d.path)]; tot = sum(z[1] for z in L)
+            for t, z, q in sorted(L):
+                if tot < 5e9: break
+                os.remove(q); tot -= z
+    except OSError: pass
+
+
+def random_tick(): DAL_T[0] += 1; return DAL_T[0] % 100 == 0
+DAL_T = [0]
+
+
+def dl_get(hub, ff, data, uh, k, tmp, stop, say):
+    try:
+        b = open(_pcmp(data, uh, k), 'rb').read(); m, n, pre = struct.unpack('<4sif', b[:12])
+        if m == b'TLD1' and len(b) == 12 + 2 * n: return np.frombuffer(b, '<i2', n, 12), pre
+    except (OSError, struct.error): pass
+    x, pre, _s = dl_pcm(hub, ff, k, tmp, stop, say); dl_keep(data, uh, k, x, pre); return x, pre
+
+
+def dlab_aln(job, hub, ff, cb, stop, log, data):
+    """幾組音樂：每一段對「標準版」對到同一拍. job['G']：[{g, ref, M:[[k, 大概差幾秒（不知道＝None）]]}]."""
+    uh = str(job.get('uh') or ''); uh = uh if re.fullmatch(r'[0-9a-f]{6,40}', uh) else 'x'; tmp = os.path.join(data, 'tmp', 'dlab'); os.makedirs(tmp, exist_ok=True); tot = max(1, sum(len(g['M']) + 1 for g in job['G'])); n = 0; R = []; why = ''; t0 = time.time(); fl = lambda x: x.astype(np.float32) / 32768.0
+    for g in job['G']:
+        o = {'g': g['g'], 'ref': g['ref'], 'M': []}
+        try:
+            cb(0, n / tot, f"第 {g['g']} 號音樂：找拍子"); r, rp = dl_get(hub, ff, data, uh, g['ref'], tmp, stop, lambda m: cb(0, n / tot, m)); r = fl(r); bpm, cf, bt = dl_beats(r); o.update(bpm=bpm, bc=cf, bt=[round(t - rp, 3) for t in bt]); rf = None; ra = dal_feat(r)
+        except Cancel: why = 'stop'; break
+        except Exception as e: o['err'] = str(e)[:100] if isinstance(e, RuntimeError) else type(e).__name__; R.append(o); n += len(g['M']) + 1; continue
+        n += 1
+        for k, off in g['M']:
+            w = dl_why()
+            if stop() or w: why = w or 'stop'; break
+            cb(0, n / tot, f"第 {g['g']} 號音樂：對拍子 {len(o['M']) + 1}／{len(g['M'])}"); n += 1
+            try:
+                x, pre = dl_get(hub, ff, data, uh, k, tmp, stop, lambda m: cb(0, n / tot, m)); x = fl(x)
+                if off is None:                                                  # 你自己併進來的：先用指紋找大概差幾秒
+                    if rf is None: rf = dfp_make(r)
+                    z = dfp_pair(rf, dfp_make(x), 3)
+                    if not z: o['M'].append([k, None, 0, 0.0]); continue
+                    raw = z[0][0]
+                else: raw = float(off) + rp - pre                                # 換成兩個聲音檔開頭的差
+                v, q, dr, nw = dal_pair(ra, dal_feat(x), raw); o['M'].append([k, round(v - rp + pre, 4), q, dr])
+            except Cancel: why = 'stop'; break
+            except Exception as e: o['M'].append([k, None, -1, 0.0]); log('💃 對拍', type(e).__name__)
+            limit()
+        R.append(o)
+        if why: o['part'] = 1; break
+    shutil.rmtree(tmp, ignore_errors=True); log('💃 對拍', sum(len(o['M']) for o in R), '段', round(time.time() - t0, 1), '秒'); return {'G': R, 'why': why, 'sec': round(time.time() - t0, 1), 'v': DAL_VER, 'ver': CORE_VER}
 
 
 def dlab_grp(job, hub, cb, stop, log, data):
@@ -1363,7 +1493,7 @@ def agent_main(ctx):
             with lk: st.update(run=job['run'], k=k, f=round(max(0, min(1, f)), 3), msg=m, t=round(time.time(), 1), cpu=1)
         sp = lambda: stop['run'] in (job['run'], '*')
         try:
-            dl_mark(True); res = dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
+            dl_mark(True); res = dlab_fp(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dfp' else dlab_aln(job, hub, ff, cb, sp, log, data) if job.get('kind') == 'dal' else dlab_grp(job, hub, cb, sp, log, data); out.update(ok=True, res=res)
             if res.get('why'): out['stopped'] = 1
         except Cancel: out['err'] = '停掉了'; out['stopped'] = 1
         except Exception as e:                                                  # 訊息裡可能有網址：只留錯誤的種類和第幾行
@@ -1377,7 +1507,7 @@ def agent_main(ctx):
         with lk: st.clear(); st['idle'] = 1
     def work(job):
         nonlocal tab
-        if job.get('kind') in ('dfp', 'dgrp'): return dwork(job)                 # 💃 B03
+        if job.get('kind') in ('dfp', 'dgrp', 'dal'): return dwork(job)                 # 💃 B03
         t = time.time(); M = dict(MODELS); M.update(job.get('models') or {}); es = None; out = {'run': job['run'], 'ok': False}
         if os.name == 'nt':
             try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000001)
@@ -1435,7 +1565,7 @@ def agent_main(ctx):
             if r.get('core') and r['core'] != ctx['sha']: return 'reload'
             j = r.get('job')
             if j:
-                with lk: st.clear(); st.update(run=j['run'], k=0, f=0, msg='準備', **({'cpu': 1} if j.get('kind') in ('dfp', 'dgrp') else {}))
+                with lk: st.clear(); st.update(run=j['run'], k=0, f=0, msg='準備', **({'cpu': 1} if j.get('kind') in ('dfp', 'dgrp', 'dal') else {}))
                 threading.Thread(target=work, args=(j,), daemon=True).start()
         time.sleep(1.2 if busy or r.get('job') else (3 if r.get('fast') else 8))
     return 'quit'
