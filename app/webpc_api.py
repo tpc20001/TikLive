@@ -950,6 +950,7 @@ def route(win, sock, method, rest, q, body):
         u_ = str(q.get('u', '')); _bg(win, sock, lambda: win._host_info(u_)); return True
     if name == 'yt/holdlist' and method == 'GET': _bg(win, sock, win._yt_hold_list); return True   # TK_V1.0.97 隔離區抽查（只讀）
     if name.startswith('dl/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('dancelab').get(win, n_, q)); return True   # 💃 B03 跳舞實驗室（只讀）
+    if name == 'oldyt/face' and method == 'GET': J(G['_side_module']('oldface').info(win, str(q.get('u', ''))[:20])); return True      # V1.6.24 🖼 H 級大頭照找到沒（只讀）
     if name == 'oldyt/th' and method == 'GET':                                 # V1.6.17 🖼 D15 的小圖（只讀）
         v_ = str(q.get('v', '') or ''); _img_bg(win, sock, lambda: G['_side_module']('oldth').get(win, v_) if re.fullmatch(r'[\w~-]{11}', v_) else None, 86400 * 7); return True
     if name in ('oldyt/info', 'oldyt/rows', 'oldyt/pick', 'oldyt/life', 'oldyt/del') and method == 'GET':        # V1.5.77 📦 舊 YouTube 帳號整理（只讀）

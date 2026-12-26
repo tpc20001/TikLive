@@ -210,7 +210,7 @@ class MainWindow:
             except Exception: _gav_want(u)
             self._phone_send(sock,'404 Not Found','not found'); return
         if parts[:1]==['avatar'] and len(parts)>=2:                # V1.1.49 背景讀
-            u_=parts[1]; self._img_bg_send(sock,lambda: avatar_path(u_),86400); return
+            u_=parts[1]; self._img_bg_send(sock,lambda: avatar_path(u_),60 if u_.startswith('h_') else 86400); return      # V1.6.24 H 級的會換
         self._phone_send(sock,'404 Not Found','not found')
 
     def _web_update_upload(self, sock, body, q):

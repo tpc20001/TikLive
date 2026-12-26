@@ -752,6 +752,7 @@ def do(win, op, d=None):
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
     if op == 'undo': return undo(win)
+    if op == 'avnew': return G(win)['_side_module']('oldface').new(win, (d or {}).get('u'))
     if op in ('scfind', 'scset', 'scget'): return G(win)['_side_module']('oldsc').do(win, op, d or {})
     if op == 'date': return date_set(win, str((d or {}).get('v') or ''), (d or {}).get('t'))
     if op in ('delgo', 'delstop', 'delretry', 'delauto1', 'delauto0'): return G(win)['_side_module']('olddel').do(win, op, d or {})

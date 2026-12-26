@@ -150,15 +150,16 @@ class Bg:
 
 # ---------------- 模型 ----------------
 class Models:
-    def __init__(self, cpu=False):
+    def __init__(self, cpu=False, only=()):
         import onnxruntime as ort
         self.ort = ort
         av = ort.get_available_providers()
         pv = (['DmlExecutionProvider'] if 'DmlExecutionProvider' in av and not cpu else []) + (['CUDAExecutionProvider'] if 'CUDAExecutionProvider' in av and not cpu else []) + ['CPUExecutionProvider']
         so = ort.SessionOptions(); so.log_severity_level = 3
+        if only: so.intra_op_num_threads = 2                                    # 大頭照不急：最多用兩條，不跟別的搶
         def S(name):
             p = os.path.join(MD, name)
-            if not os.path.exists(p): return None
+            if not os.path.exists(p) or only and name not in only: return None      # 只找臉的不用載聽聲音、CLIP 那兩個大的
             try: return ort.InferenceSession(p, so, providers=pv)
             except Exception:
                 return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
@@ -625,6 +626,64 @@ def scan(a):
     return 0
 
 
+# ---------- V1.6.24 🖼 大頭照：從幾場影片裡挑一張五官最清楚的（使用者 12/27：「截五場，比較哪一張臉比較清晰，可以辨別出到底是誰」） ----------
+def _grab(ff, src, t, w=0):
+    """一格畫面 → RGB 陣列；t＝第幾秒，None＝這是一張圖片（bytes 或檔名）."""
+    inp = src if isinstance(src, bytes) else None; vf = "scale='min(1080,iw)':-2"
+    r = subprocess.run([ff, '-hide_banner', '-loglevel', 'error'] + (['-ss', f'{t:.2f}'] if t is not None else []) + ['-i', 'pipe:0' if inp is not None else src, '-an', '-sn', '-frames:v', '1', '-vf', vf, '-f', 'image2pipe', '-c:v', 'ppm', 'pipe:1'], **({'input': inp} if inp is not None else {'stdin': subprocess.DEVNULL}), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90, creationflags=NOWIN).stdout
+    m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', r[:40])
+    if not m: return None
+    W, H = int(m.group(1)), int(m.group(2)); b = r[m.end():m.end() + W * H * 3]; return np.frombuffer(b, np.uint8).reshape(H, W, 3) if len(b) == W * H * 3 else None
+
+
+def _sq(img, cx, cy, sd):
+    """以 (cx, cy) 為中心切一塊正方形；超出畫面就往裡面移，還是不夠就縮小（不補黑邊）."""
+    H, W = img.shape[:2]; sd = int(min(sd, H, W)); x = int(min(max(0, cx - sd / 2), W - sd)); y = int(min(max(0, cy - sd / 2), H - sd)); return img[y:y + sd, x:x + sd]
+
+
+def face_score(M, img):
+    """這一格裡主角的臉有多清楚 → (分數 0～100, 大頭照那一塊, 細項)；看不到臉、不是正面、臉的位置對不起來 → None."""
+    B = M.persons(img)
+    if not B: return None
+    kp = M.keypoints(img, B[0])
+    if kp is None or min(kp[0, 2], kp[1, 2], kp[2, 2]) < 0.45: return None      # 鼻子、兩眼都要看得到
+    n, a, b = kp[0, :2], kp[1, :2], kp[2, :2]; mid = (a + b) / 2; e = float(np.hypot(*(a - b)))
+    if e < 14: return None                                                      # 臉太小，放大也糊
+    fr = 1 - min(1.0, abs(float(n[0] - mid[0])) / e / 0.55); up = float(n[1] - mid[1]) / e
+    if fr < 0.25 or not 0.1 < up < 1.3 or abs(float(a[1] - b[1])) / e > 0.55: return None      # 側臉、歪太多
+    sd = max(e * 2.4, 16); f = _sq(img, mid[0], mid[1] + 0.45 * e, sd); g = _resize(f, 128, 128).astype(np.float32) @ np.array([.299, .587, .114], np.float32)
+    lap = float((g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]).var()); br = float(g.mean()); eye = 1.0
+    if M.lmk:                                                                   # 臉部 106 點：再確認一次真的是臉、眼睛有張開
+        q = sd * 1.5; x0, y0 = mid[0] - q / 2, mid[1] + 0.45 * e - q / 2; H, W = img.shape[:2]; pad = np.zeros((int(q), int(q), 3), np.uint8); X, Y = int(x0), int(y0)
+        xa, ya, xb, yb = max(0, X), max(0, Y), min(W, X + int(q)), min(H, Y + int(q)); pad[ya - Y:yb - Y, xa - X:xb - X] = img[ya:yb, xa:xb]
+        o = (M.lmk.run(None, {M.lmk.get_inputs()[0].name: _resize(pad, 192, 192).astype(np.float32).transpose(2, 0, 1)[None]})[0][0].reshape(-1, 2)[:106] + 1) * 96 * q / 192 + np.array([X, Y], np.float32)
+        L = [o[33:43], o[87:97]]; c = [z.mean(0) for z in L]; d = min(np.hypot(*(c[0] - a)) + np.hypot(*(c[1] - b)), np.hypot(*(c[0] - b)) + np.hypot(*(c[1] - a))) / e
+        if d > 0.9: return None                                                 # 兩個模型找到的眼睛不在同一個地方 → 不是真的臉（圖案、貼圖、被擋住）
+        eye = min(1.0, min(float((z[:, 1].max() - z[:, 1].min()) / max(1e-3, z[:, 0].max() - z[:, 0].min())) for z in L) / 0.30)
+    two = len(B) > 1 and (B[1][2] - B[1][0]) * (B[1][3] - B[1][1]) > 0.5 * (B[0][2] - B[0][0]) * (B[0][3] - B[0][1])      # 畫面上有另一個一樣大的人（連線、PK）：不知道是誰，扣分
+    s = 100 * (0.35 * min(1.0, lap / 220) + 0.25 * min(1.0, e / 70) + 0.25 * fr + 0.15 * eye) * (1 - min(0.6, max(0, 60 - br, br - 215) / 60)) * (0.55 if two else 1) * (0.6 + 0.4 * float(min(1, kp[:3, 2].min())))
+    return round(s, 1), _sq(img, mid[0], mid[1] + 0.35 * e, e * 5.2), {'e': round(e), 'lap': round(lap), 'fr': round(fr, 2), 'eye': round(eye, 2), 'br': round(br), 'two': int(two)}
+
+
+def _jpeg(ff, img, n=320):
+    h, w = img.shape[:2]; r = subprocess.run([ff, '-hide_banner', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w}x{h}', '-i', 'pipe:0', '-frames:v', '1', '-vf', f'scale={n}:{n}:flags=lanczos', '-q:v', '3', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1'], input=np.ascontiguousarray(img).tobytes(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, creationflags=NOWIN); return r.stdout
+
+
+def face(a):
+    """--src 清單.json：[{k, f 檔案, t:[第幾秒…]} 或 {k, b 圖片 base64}] → --out：每一個來源最好的一張 [{k, t, s, d, b}]，分數高的在前."""
+    with open(a.src, encoding='utf-8') as f: L = json.load(f)
+    M = Models(cpu=a.cpu, only=('person.onnx', 'pose.onnx', 'face106.onnx')); out = []; ctl = Ctl(a.ctl, a.prog); N = max(1, sum(len(x.get('t') or [0]) for x in L)); i = 0
+    for x in L:
+        best = None
+        for t in (x.get('t') or [None]):
+            i += 1; ctl.check(); ctl.say('找臉', 100 * i / N)
+            try: im = _grab(a.ff, base64.b64decode(x['b']) if x.get('b') else x['f'], None if x.get('b') else float(t)); r = face_score(M, im) if im is not None else None
+            except Exception: r = None
+            if r and (best is None or r[0] > best[0]): best = (r[0], r[1].copy(), r[2], t)
+        if best: out.append({'k': x['k'], 't': best[3], 's': best[0], 'd': best[2], 'b': base64.b64encode(_jpeg(a.ff, best[1])).decode()})
+    out.sort(key=lambda z: -z['s']); jdump(a.out, {'v': 1, 'L': out, 'n': N}); ctl.say('做完', 100); return 0
+
+
 class NS:
     def __init__(self, **k): self.__dict__.update(k)
 
@@ -639,7 +698,7 @@ def main(argv):
         v = getattr(a, k)
         if isinstance(v, bool): setattr(a, k, True); i += 1
         else: setattr(a, k, float(argv[i + 1]) if isinstance(v, float) else argv[i + 1]); i += 2
-    return scan(a)
+    return face(a) if a.cmd == 'face' else scan(a)
 
 
 def _entry():

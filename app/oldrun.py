@@ -262,6 +262,8 @@ def kick(win):
     except Exception: pass
     try: G(win)['_side_module']('oldpre').kick(win)                             # V1.6.20 🗄 先看好、等上傳
     except Exception: pass
+    try: G(win)['_side_module']('oldface').kick(win)                            # V1.6.24 🖼 H 級的大頭照
+    except Exception: pass
     _kick(win)
 
 
@@ -877,6 +879,7 @@ def h_do(win, d):
     if op in ('lls', 'lhas', 'lkeep'): return G(win)['_side_module']('oldlife').h_do(win, d)      # V1.6.05 🏠 生活影片存到使用者選的資料夾
     if op in ('scfind', 'scset', 'sclist', 'scopen', 'scres', 'scdel', 'scth'): return G(win)['_side_module']('oldsc').h_do(win, d)      # V1.6.11 ✂
     if op in ('prinf', 'prssd', 'prego', 'prnet', 'prpx', 'prst', 'prfree', 'prtk'): return G(win)['_side_module']('oldpre').h_do(win, d)      # V1.6.20 🗄
+    if op in ('avface', 'avget'): return G(win)['_side_module']('oldface').h_do(win, d)      # V1.6.24 🖼
     if op == 'linfo': return h_info(win)
     if op == 'lbuf': return h_buf(win, str(d.get('p') or '')[:240])
     if op == 'start':
