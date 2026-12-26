@@ -392,7 +392,7 @@ def info(win):
     c = cfg(win); u = c.get('u') or ''; o = {'ok': True, 'u': u, 'on': int(bool(c.get('on'))), 'lv': int(c.get('lv') or 2), 'err': c.get('err') or '', 'lvn': LVN}
     if not u: return o
     now = time.time(); SL(win).L(win)['seen'] = now; C = clips(win, u); Me = dat(win, u, 'meta'); W, L = todo(win, u, now); A = [z for z in C['L'] if not z['x']]; Gd = [z for z in A if good(z, Me.get(z['k']))]; g = dat(win, u, 'grp'); F = final(win, u); ing = {m[0] for z in F for m in z['M']}; K = C['K']; fl = lambda *a: sum(1 for z in Gd if Me[z['k']].get('fl') in a)
-    s = SL(win).L(win); cur = s.get('cur'); a_on = now - float(s.get('agt') or 0) < 25; J = (cur or {}).get('job') or {}; mine = J.get('kind') in ('dfp', 'dgrp', 'dal')
+    s = SL(win).L(win); cur = next((z for _w, z in SL(win).lab_runs(win) if z['job'].get('kind') in ('dfp', 'dgrp', 'dal')), None) or s.get('cur'); a_on = now - float(s.get('agt') or 0) < 25 or bool(SL(win).lab_on(win)); J = (cur or {}).get('job') or {}; mine = J.get('kind') in ('dfp', 'dgrp', 'dal')
     need = len(usable(win, u)) >= 2 and g.get('sig') != gsig(win, u); left = [z for z in L]; at = al_todo(win, u, F); an = sum(len(x[2]) + 1 for x in at); AL = dat(win, u, 'aln').get('G') or {}; aq = [v[1] for z in F for k, v in ((AL.get(str(z['id'])) or {}).get('M') or {}).items() if k in K]
     o.update(nm=(getattr(win, 'streamer_names', {}) or {}).get(u, u), n=len(A), m=len({z['sid'] for z in A}), h=round(sum(z['d'] for z in A) / 3600, 1), lo=sum(1 for z in A if z['src'] == 'lo'), yt=sum(1 for z in A if z['src'] == 'yt'), no=sum(1 for z in A if not z['src']), x=len(C['L']) - len(A), short=C['short'], dup=C['dup'],
              fp=len(Gd), mu=fl('', 'low'), low=fl('low'), nomu=fl('few', 'silent', 'short'), bad=sum(1 for z in A if (Me.get(z['k']) or {}).get('err')), left=len(left), gone=sum(1 for z in A if dead(z, Me.get(z['k']))), gt=g.get('t') or 0, glv=g.get('lv') or 0, ng=len(F), ing=len(ing), one=sum(1 for z in Gd if z['k'] not in ing and int(Me[z['k']].get('n') or 0) >= 30))
@@ -452,7 +452,8 @@ def do(win, d):
     def halt():
         L = SL(win).L(win)
         with L['lk']:
-            if L.get('cur') and L['cur']['job'].get('kind') in ('dfp', 'dgrp', 'dal'): L['cur']['stop'] = 1
+            for _w, z in SL(win).lab_runs(win):
+                if z['job'].get('kind') in ('dfp', 'dgrp', 'dal'): z['stop'] = 1
     if op == 'pick':
         v = str(d.get('u') or ''); H = {x['u']: x for x in hosts(win)['L']}
         if v and v not in H: return {'ok': False, 'message': '這位還沒有跳舞片段'}

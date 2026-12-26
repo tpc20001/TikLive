@@ -1741,7 +1741,8 @@ def agent_main(ctx):
                     if n and g < n: raise RuntimeError('聲音傳到一半斷了')
             os.replace(tp, dst); return 0 if wt else float(r.get('sec') or 0)
         return f
-    def dwork(job):
+    lst = {'idle': 1}; lstop = {'run': ''}; lon = [1]                             # 🧪 V1.6.26 實驗室自己一條線（使用者 12/27 04:35：「一個小時了還在排在後面」）：只用 CPU，跟聽唱歌同時跑，不用等、也不用停它
+    def dwork(job, st=st, stop=stop):
         """💃 跳舞實驗室的工作（算指紋／分組）：只用 CPU，不碰顯示卡、不載模型；按停、被叫先停都會把做好的先交回去."""
         out = {'run': job['run'], 'ok': False, 'kind': job.get('kind')}; es = None
         if os.name == 'nt':
@@ -1763,6 +1764,19 @@ def agent_main(ctx):
                 except Exception: pass
         jdump(os.path.join(outd, job['run'] + '.json'), out)
         with lk: st.clear(); st['idle'] = 1
+    def lane():
+        while lon[0]:
+            with lk: S = dict(lst)
+            try: r = hub.req('poll', {'lane': 'lab', 'v': CORE_VER, 'sha': ctx['sha'], 'host': socket.gethostname(), 'st': S}, tmo=15)
+            except Exception: time.sleep(4); continue
+            lstop['run'] = r.get('stop') or ''; j = r.get('job')
+            if j and S.get('idle') and j.get('kind') in LAB:
+                with lk: lst.clear(); lst.update(run=j['run'], k=0, f=0, msg='準備', cpu=1)
+                threading.Thread(target=dwork, args=(j, lst, lstop), daemon=True).start()
+            time.sleep(1.2 if j or not S.get('idle') else 3 if r.get('fast') else 8)
+    threading.Thread(target=lane, name='lab', daemon=True).start()
+    def bye(w):
+        lon[0] = 0; return w
     def work(job):
         nonlocal tab
         if job.get('kind') in LAB: return dwork(job)                                    # 💃 B03、✂ 唱歌剪輯
@@ -1807,11 +1821,11 @@ def agent_main(ctx):
         except Exception as e:
             miss += 1
             if miss == 5: log('連不到 1060：', e)
-            if miss >= 10 and not busy: return 'lost'
+            if miss >= 10 and not busy: return bye('lost')
             time.sleep(3); continue
         stop['run'] = r.get('stop') or ''
         c = r.get('cmd') or {}
-        if c.get('op') == 'quit' and not busy: hub.req('poll', {'bye': 1}); return 'quit'
+        if c.get('op') == 'quit' and not busy: hub.req('poll', {'bye': 1}); return bye('quit')
         if c.get('op') == 'lyr':
             if tab is None: tab = hub.req('tab', tmo=60)
             rep = {'lyr': Lyr(tab, os.path.join(data, 'lyrics.json'), log).check()}; continue
@@ -1820,10 +1834,13 @@ def agent_main(ctx):
                 if re.fullmatch(r'[\w\-]{1,40}', str(m)): shutil.rmtree(os.path.join(data, 'models', str(m)), ignore_errors=True); log('刪掉模型', m)
         if c.get('op') == 'clean': shutil.rmtree(os.path.join(data, 'cache'), ignore_errors=True); log('暫存清掉了')
         if not busy:
-            if r.get('core') and r['core'] != ctx['sha']: return 'reload'
+            if r.get('core') and r['core'] != ctx['sha']:                          # 換新版：實驗室那條線手上的先做完
+                with lk: li = bool(lst.get('idle'))
+                if li: return bye('reload')
+                time.sleep(2); continue
             j = r.get('job')
             if j:
                 with lk: st.clear(); st.update(run=j['run'], k=0, f=0, msg='準備', **({'cpu': 1} if j.get('kind') in LAB else {}))
                 threading.Thread(target=work, args=(j,), daemon=True).start()
         time.sleep(1.2 if busy or r.get('job') else (3 if r.get('fast') else 8))
-    return 'quit'
+    return bye('quit')

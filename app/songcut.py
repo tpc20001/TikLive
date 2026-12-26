@@ -327,16 +327,16 @@ def info(win, pid):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     p = P(win, pid)
     if not p: return {'ok': False, 'message': '沒有這個專案了'}
-    s = SL(win).L(win); now = time.time(); s['seen'] = now; on = now - float(s.get('agt') or 0) < 25; b = s.get('b') or {}; on4 = now - float(b.get('agt') or 0) < 25; al = p.get('al') or {}; aj = p.get('aj') or {}; run = []
-    for nm, c in (('3060', s.get('cur')), ('4080', b.get('cur'))):
+    s = SL(win).L(win); now = time.time(); s['seen'] = now; on = now - float(s.get('agt') or 0) < 25 or bool(SL(win).lab_on(win)); al = p.get('al') or {}; aj = p.get('aj') or {}; run = []
+    for nm, c in SL(win).lab_runs(win):
         j = (c or {}).get('job') or {}
         if j.get('kind') in ('sgp', 'sga', 'sgr') and j.get('pid') == p['id']: run.append({'pc': nm, 'k': j['kind'], 'c': j.get('k') or j.get('rv') or '', 'f': round(100 * float(c.get('f') or 0)), 'msg': str(c.get('msg') or '')})
     L = []
     for k in p['K']:
         z = p['T'][k]; x = p['px'].get(k) or {}; a = al.get(k); o = None if not a or not a['q'] and k not in aj else round(a['o'] + float(aj.get(k) or 0), 4)
         L.append(dict(z, k=k, rd=int(ready(p, k)), len=x.get('d') or 0, err=x.get('err') or '', dead=int(bool(x.get('dead'))), o=o, q=a['q'] if a else -1, key=a['key'] if a else 0, how=a['how'] if a else '', dr=a['dr'] if a else 0, aj=float(aj.get(k) or 0), vol=int(p['vol'].get(k) or 0), ref=int(k == p.get('ref'))))
-    left = _left(p) or _al_need(p); wt = any(r['st'] in ('wait', 'run') for r in p['R']); h = hold(win); c = s.get('cur') or {}; J = c.get('job') or {}
-    why = '' if run or not (left or wt) else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on and not on4 else SL(win).lab_wait(win) if J else '馬上開始'
+    left = _left(p) or _al_need(p); wt = any(r['st'] in ('wait', 'run') for r in p['R']); h = hold(win)
+    why = '' if run or not (left or wt) else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on else SL(win).lab_wait(win)
     a, b_ = span(p); a2, b2 = span(p, 'all')
     return {'ok': True, 'id': p['id'], 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'run': run, 'why': why, 'aerr': p.get('aerr') or '', 'st': stage(win, p),
             'R': [{q: r.get(q) for q in ('v', 'st', 'err', 'z', 'sec', 't')} | {'lay': r['spec']['lay'], 'd': round(r['spec']['t1'] - r['spec']['t0'])} for r in p['R'][::-1]]}

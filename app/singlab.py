@@ -388,12 +388,12 @@ def _lab_fin(win, s, j, d): s['dl_fin'] = threading.Thread(target=lambda: _lab(w
 def finish(win, d, who='3060'):
     s = L(win); run = str(d.get('run') or '')
     if not re.fullmatch(r'[0-9a-f]{6,24}', run): return {'ok': True}
-    if who == '4080':                                                           # 🧪 V1.6.25 4080 幫忙做的
-        with s['lk']:
-            b = s.setdefault('b', {'cur': None, 'agt': 0.0}); c = b.get('cur')
-            if not c or c['job']['run'] != run: return {'ok': True}
+    with s['lk']:                                                               # 🧪 實驗室那條線做的（3060、4080）
+        b = slot(s, who); c = b.get('cur')
+        if c and c['job']['run'] == run:
             if s.get('dl_fin') and s['dl_fin'].is_alive(): return {'ok': False}  # 另一台的結果正在存：等一下再送一次
-            wy = str((d.get('res') or {}).get('why') or ''); b['cur'] = None; b['nx'] = time.time() + 45 if wy and wy != 'stop' else 0; _lab_fin(win, s, c['job'], d); return {'ok': True}      # 它說手上還有工作：45 秒後再問
+            wy = str((d.get('res') or {}).get('why') or ''); b['cur'] = None; b['nx'] = time.time() + 45 if who == '4080' and wy and wy != 'stop' else 0; _lab_fin(win, s, c['job'], d); return {'ok': True}      # 4080 說手上還有工作：45 秒後再問
+    if who == '4080': return {'ok': True}
     with s['lk']:
         c = s['cur']; j = c['job'] if c and c['job']['run'] == run else None
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
@@ -443,11 +443,11 @@ def key_ok(win, sock):
 
 
 # ---------------- 🧪 實驗室共用的規矩（使用者 12/27 03:59～04:01）----------------
-# 「只要是實驗室的，以後可能還有其他實驗室，都用一樣的方法：插隊，但是不去動現在的工作，排在它後面」「手邊的才剛開始做、不到二十趴，就直接停了，那一筆排在這個後面」「4080 有開，就 3060 加 4080 一起分」
+# 「只要是實驗室的，以後可能還有其他實驗室，都用一樣的方法：插隊，但是不去動現在的工作，排在它後面」「4080 有開，就 3060 加 4080 一起分」
+# 04:36 改成：「即使到九十趴了也都不要等，直接插隊、直接做」→ 3060：實驗室自己一條線，跟聽唱歌同時跑（不用等、也不用把它砍掉）；4080：手上那件停在原地，實驗室做完接著做
 # 新的實驗室：寫一個模組，有 nxt(win, who, fly)、need(win)、fin(win, j, d)，加進 LABS 和 LABK 就好
 LABS = ('songcut', 'dancelab')                                                  # 先問誰
 LABK = {'sgp': 'songcut', 'sga': 'songcut', 'sgr': 'songcut', 'dfp': 'dancelab', 'dgrp': 'dancelab', 'dal': 'dancelab'}      # 工作種類 → 哪個實驗室
-YL = 0.2                                                                        # 手上做不到兩成 → 先停、排到實驗室後面
 
 
 def _lab(win, n): return G(win)['_side_module'](n)
@@ -461,10 +461,25 @@ def lab_need(win):
     return ''
 
 
+def slot(s, who):
+    """實驗室的線：3060 一條（跟聽唱歌同時跑）、4080 一條."""
+    return s.setdefault('lab3' if who == '3060' else 'b', {'cur': None, 'agt': 0.0, 'lt': 0.0})
+
+
+def lab_runs(win):
+    """現在在做的實驗室工作 [(哪一台, 手上這件)]."""
+    s = L(win); return [(w, c) for w, c in (('3060', slot(s, '3060').get('cur')), ('4080', slot(s, '4080').get('cur')), ('3060', s.get('cur'))) if c and c['job'].get('kind') in LABK]
+
+
+def lab_on(win):
+    """有沒有哪一台的實驗室那條線連著."""
+    s = L(win); now = time.time(); return [w for w in ('3060', '4080') if now - float(slot(s, w).get('lt') or 0) < 25]
+
+
 def lab_nxt(win, s, who):
-    """下一件實驗室的工作. 另一台手上正在做的不會再派一次."""
+    """下一件實驗室的工作. 別條線手上正在做的不會再派一次."""
     if s.get('dl_fin') and s['dl_fin'].is_alive(): return None                   # 上一批的結果還在存：等一下
-    fly = [c['job'] for w, c in (('3060', s.get('cur')), ('4080', (s.get('b') or {}).get('cur'))) if c and w != who and c['job'].get('kind') in LABK]
+    fly = [c['job'] for _w, c in lab_runs(win)]
     for n in LABS:
         try: j = _lab(win, n).nxt(win, who, fly)
         except Exception as e: s['dlerr'] = type(e).__name__; continue
@@ -480,39 +495,46 @@ def frac(c):
 def lab_wait(win):
     """頁面上寫：現在在等什麼."""
     s = L(win); c = s.get('cur')
-    if not c or c['job'].get('kind') in LABK: return '排在下一個'
-    if c.get('stop'): return '3060 手上的剛開始做，先停下來讓這個，馬上開始'
+    if lab_on(win) or not c or c['job'].get('kind') in LABK: return '馬上開始'
+    if c.get('stop'): return '3060 手上的先停下來換新版，換好馬上開始'
     return f'排在下一個：3060 正在聽唱歌（{100 * frac(c):.0f}%），聽完這一場就輪到這裡'
 
 
 def lab_yield(win, s, c, now):
-    """聽唱歌才剛開始（不到兩成）、有實驗室的工作在等 → 先停，這一場排到實驗室後面. 20 分鐘內不會停第二次."""
-    if not c['job'].get('auto') or c['job'].get('kind') or c.get('stop') or now - float(s.get('yl_t') or 0) < 1200 or frac(c) >= YL: return
-    if float(s.get('dl_s') or 0) >= 900 or not lab_need(win): return
-    c['stop'] = 1; c['job']['yl'] = 1; s['yl_t'] = now; s['msg'] = '剛開始聽的那一場先停，讓實驗室先做'
+    """（備用）實驗室那條線沒連上的時候：聽唱歌先停、排到實驗室後面. 20 分鐘內不會停第二次."""
+    if lab_on(win) or not c['job'].get('auto') or c['job'].get('kind') or c.get('stop') or now - float(s.get('yl_t') or 0) < 1200: return      # V1.6.26 實驗室自己有一條線：同時跑，不用停
+    if not lab_need(win): return
+    c['stop'] = 1; c['job']['yl'] = 1; s['yl_t'] = now; s['msg'] = '聽唱歌先停，讓實驗室先做'
 
 
-def poll4(win, d):
-    """4080 的工人來問：只給實驗室的工作（聽唱歌還是 3060 做）."""
-    s = L(win); C = core(); now = time.time(); b = s.setdefault('b', {'cur': None, 'agt': 0.0})
+def poll_lab(win, d, who):
+    """實驗室那條線來問（3060、4080 都一樣）：只給實驗室的工作."""
+    s = L(win); C = core(); now = time.time(); b = slot(s, who)
     with s['lk']:
-        if d.get('bye'): b['agt'] = 0; return {'ok': True}
-        st = d.get('st') or {}; b['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'log')}; b['agt'] = now; c = b.get('cur')
-        o = {'ok': True, 'core': C['sha'], 'sig': hmac.new(key4(win).encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
+        st = d.get('st') or {}; b['lt'] = now; c = b.get('cur'); o = {'ok': True, 'fast': int(now - s.get('seen', 0) < 60)}
         if c:
             if st.get('run') == c['job']['run']:
                 c.update(seen=now, f=st.get('f'), msg=st.get('msg'))
                 if c.get('stop'): o['stop'] = c['job']['run']
-            elif st.get('idle') and now - c['seen'] > 25: b['cur'] = None
+            elif st.get('idle') and now - c['seen'] > 25: b['cur'] = None        # 工人重開過、這件不見了：之後再派一次
         elif st.get('idle') and d.get('sha') == C['sha'] and now >= float(b.get('nx') or 0):
-            j = lab_nxt(win, s, '4080')
-            if j: b['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 4080'}; o['job'] = j
+            j = lab_nxt(win, s, who)
+            if j: b['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 ' + who}; o['job'] = j
     return o
+
+
+def poll4(win, d):
+    """4080 的工人主線來問：它不聽唱歌，這條只用來換新版、收結果."""
+    s = L(win); C = core(); now = time.time(); b = slot(s, '4080')
+    with s['lk']:
+        if d.get('bye'): b['agt'] = 0; return {'ok': True}
+        b['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'log')}; b['agt'] = now
+        return {'ok': True, 'core': C['sha'], 'sig': hmac.new(key4(win).encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
 
 
 def start4(win):
     """有實驗室的工作、4080 有開 → 請它也開工人（沒裝會自己裝一次）."""
-    s = L(win); b = s.setdefault('b', {'cur': None, 'agt': 0.0}); now = time.time(); H = G(win)['_side_module']('hlp2')
+    s = L(win); b = slot(s, '4080'); now = time.time(); H = G(win)['_side_module']('hlp2')
     if now - float(b.get('agt') or 0) < 60 or now - float(b.get('as_t') or 0) < 600 or not H.on(win): return
     p = H.P(win)
     if p._hlp_ping() is None: return
@@ -560,14 +582,12 @@ def _dl(win): return G(win)['_side_module']('dancelab')
 
 
 def _turn(win, s):
-    """3060 閒著：這次輪到誰. 跳舞實驗室是你按了才有、一批一兩分鐘 → 先做；連續做滿 15 分鐘就讓聽唱歌做一場，不會誰等誰等不到."""
-    dl = None; full = float(s.get('dl_s') or 0) >= 900
+    """3060 主線閒著：下一場唱歌. 實驗室自己有一條線（V1.6.26）；那條線沒連上（不應該發生）才從這裡派."""
     if s.get('dl_fin') and s['dl_fin'].is_alive(): return None
-    if not full:
-        dl = lab_nxt(win, s, '3060')
-        if dl: return dl
-    j = auto_next(win); s['dl_s'] = 0.0
-    return j if j or not full else lab_nxt(win, s, '3060')
+    if '3060' not in lab_on(win):
+        j = lab_nxt(win, s, '3060')
+        if j: return j
+    return auto_next(win)
 
 
 def state(win):
@@ -903,17 +923,10 @@ def a_two(win):
 HEAVY = ('ai', 'aiurl', 'pre', 'jh', 'stt', 'emb')                               # 幫手手上算得比較重的工作
 
 
-def lab_hand(win):
-    """4080：手上有做超過兩成的 → 實驗室等它做完（使用者 12/27：「先把手邊的事情做完再開始」）."""
-    for x in list((win.__dict__.get('_hlp_j') or {}).values()):
-        if x.get('kind') in HEAVY and x.get('st') == 'run' and not x.get('pz') and float(x.get('pct') or 0) >= 100 * YL: return f"先等 4080 手上這一件做完（{float(x.get('pct') or 0):.0f}%）"
-    return ''
-
-
 def lab_first(win, x):
-    """4080：實驗室的工作來了、手上這件還不到兩成（或還沒開始）→ 停在原地讓實驗室先，做完接著做."""
+    """4080：實驗室的工作來了 → 手上這件不管做到幾成，停在原地讓實驗室先，做完從原地接著做."""
     try:
-        if x.get('kind') not in HEAVY or not a_two(win) or float(x.get('pct') or 0) >= 100 * YL and x.get('st') == 'run': return ''
+        if x.get('kind') not in HEAVY or not a_two(win): return ''
         s = win.__dict__['_slab_a']; now = time.time()
         if now - s.get('lb_t', 0) > 2: z = jl(win.SB_DIR.parent / 'TikLive' / 'dlab.json', {}) or {}; s['lb_t'] = now; s['lb'] = bool(z.get('busy') and now - float(z.get('t') or 0) < 40)
         return '實驗室先做，做完接著做這個' if s.get('lb') else ''
@@ -944,7 +957,6 @@ def a_ctl(win):
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
             dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
-            if not dl and a_two(win): dl = lab_hand(win)                         # 🧪 V1.6.25 4080：手上做超過兩成的先做完
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
@@ -1018,7 +1030,7 @@ def route(win, sock, method, name, q, body, A):
         who = key_ok(win, sock)
         if not who: win._phone_send(sock, '403 Forbidden', '{"ok":false}', 'application/json; charset=utf-8'); return True
         n = n[2:]
-        if n == 'poll' and method == 'POST': d = A._body(body); bg(lambda: (poll4 if who == '4080' else poll)(win, d)); return True
+        if n == 'poll' and method == 'POST': d = A._body(body); bg(lambda: poll_lab(win, d, who) if d.get('lane') == 'lab' else (poll4 if who == '4080' else poll)(win, d)); return True
         if n == 'result' and method == 'POST': d = A._body(body); bg(lambda: finish(win, d, who)); return True
         if n == 'core': win._phone_send(sock, '200 OK', core()['b'].decode('utf-8'), 'text/plain; charset=utf-8'); return True
         if n == 'tab': win._phone_send(sock, '200 OK', (HERE / 'singlab_tab.json').read_text(encoding='utf-8'), 'application/json; charset=utf-8'); return True
