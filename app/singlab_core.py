@@ -7,10 +7,10 @@
 每一種工作流＝上面積木的一種組合；每一步都記錄花了幾秒，下次估算會更準。
 只用 numpy＋onnxruntime。
 """
-import base64, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
+import base64, gc, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
 import numpy as np
 
-CORE_VER = '1.4.0'
+CORE_VER = '1.4.1'
 NOWIN = 0x08000000 if os.name == 'nt' else 0
 KS = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 UV = 'https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/'
@@ -256,7 +256,7 @@ class MDX:
     def run(s, ff, src, out, dur, prog, ranges=None, bs=4, spd=1.0):
         """src → out（人聲 16k WAV）；回每 0.1 秒的 人聲／伴奏 音量（dB）. ranges：只拆這幾段（其他填靜音）. spd：聲音先加速幾倍（dur、ranges、out 都是加速後的時間）."""
         N = int(math.ceil(dur * 10)) + 20; EV = np.full(N, 1e-12); EI = np.full(N, 1e-12); norm = (s.nf * float((s.win ** 2).sum()) / 2) * 2
-        o = subprocess.Popen([ff, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', '22050', '-ac', '1', '-i', 'pipe:0', '-ar', '16000', '-c:a', 'pcm_s16le', str(out)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NOWIN)
+        o = subprocess.Popen([ff, '-y', '-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', '22050', '-ac', '1', '-i', 'pipe:0', '-ar', '16000', '-c:a', 'pcm_s16le', str(out)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN)
         done = 0.0; tot = sum(b - a for a, b in ranges) if ranges is not None else dur
         try:
             pos = 0
@@ -286,7 +286,10 @@ class MDX:
                     try:
                         g = 0
                         while True:
-                            v = Q2.get()
+                            try: v = Q2.get(timeout=1)
+                            except queue.Empty:                                  # V1.6.30 別條出錯了就跟著結束（以前會永遠等在這裡，模型和檔案都放不掉）
+                                if er: return
+                                continue
                             if v is None: return
                             for (F, O, real) in v:
                                 y, ie = s.inv(F, O); y = y[:real // 2]; o.stdin.write(y.tobytes())
@@ -298,7 +301,8 @@ class MDX:
                 wr.g = 0; tr, tw = threading.Thread(target=rd, daemon=True), threading.Thread(target=wr, daemon=True); tr.start(); tw.start()
                 try:
                     while not er:
-                        B = Q1.get()
+                        try: B = Q1.get(timeout=1)
+                        except queue.Empty: continue                             # V1.6.30 出錯的時候不會有人再放東西進來：一秒看一次有沒有出錯
                         if B is None: break
                         X = np.stack([b[0][1] for b in B]); n = len(B)
                         if n < bs and s.net.dev == 'GPU': X = np.concatenate([X, np.zeros((bs - n,) + X.shape[1:], np.float32)])      # 顯示卡：固定大小比較快
@@ -311,9 +315,17 @@ class MDX:
                 finally:
                     try: p.kill()
                     except Exception: pass
+        except OSError as e:                                                    # V1.6.30 存檔的那個 FFmpeg 自己先結束了（硬碟滿、檔還鎖著…；Windows 只會說 Errno 22）→ 寫出它說的原因
+            try: o.stdin.close()
+            except Exception: pass
+            try: o.wait(5); w_ = o.stderr.read().decode('utf-8', 'replace').strip().splitlines()
+            except Exception: w_ = []
+            raise RuntimeError('存人聲沒成功：' + (w_[-1].rsplit(': ', 1)[-1][:60] if w_ else f'{type(e).__name__} {e.errno or ""}')) from None
         finally:
             try: o.stdin.close(); o.wait(60)
             except Exception: o.kill()
+            try: o.stderr.close()
+            except Exception: pass
         return (10 * np.log10(np.maximum(EV, 1e-12))).astype(np.float32), (10 * np.log10(np.maximum(EI, 1e-12))).astype(np.float32)
 
 
@@ -748,6 +760,8 @@ class Runner:
             allc = False; t = time.time()
             ex = 0.0
             if not os.path.exists(src): ex = float(s.get(q, src, lambda f, m: s.prog((k + f * 0.7) / len(s.parts), m)) or 0)      # ex：1060 早就抽好了 → 那次花的秒數也算進「單獨跑」
+            try: os.remove(mx)                                                    # V1.6.30 舊的先刪掉：以前上一場的檔還鎖著、蓋不過去，就會拿上一場的聲音來聽
+            except FileNotFoundError: pass
             subprocess.run([s.ff, '-y', '-hide_banner', '-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', mx], stdin=subprocess.DEVNULL, creationflags=NOWIN)
             if not os.path.exists(mx) or os.path.getsize(mx) < 40000: raise RuntimeError('聲音拿到了但是空的（影片沒有聲音？）')
             q['dur'] = len(wav_mem(mx)) / 16000; jdump(mx + '.json', {'sec': time.time() - t + ex, 'dur': q['dur'], 'v': 2}); cs += time.time() - t + ex; s.prog((k + 1) / len(s.parts), '拿聲音')
@@ -1835,13 +1849,42 @@ def sg_karaoke(W, L, best, dur):
     return O
 
 
+def sg_follow(ff, F, Q, a, D, out, cb, stop):
+    """V1.6.30 畫面換到誰就誰唱：每一條聲音照切換的時間大小聲（換人那一下 0.08 秒接過去），一秒一秒混成一條（不用一次放進記憶體）.
+    F＝[(檔, 從歌的第幾秒開始, 在畫面上多大聲, 不在的時候多大聲, 哪一段或 None＝伴奏)]；Q＝[(第幾秒換, 換成哪一段, …)]."""
+    SR = 48000; L = []; N = int(D * SR); i = 0
+    try:
+        for f, o, on, of, k in F:
+            v = lambda n: on if k is None or Q[n][1] == k else of
+            X, Y = [a - 1.0], [v(0)]
+            for n in range(1, len(Q)):
+                if v(n) != v(n - 1): X += [Q[n][0] - .04, Q[n][0] + .04]; Y += [v(n - 1), v(n)]
+            if max(Y) <= 0: continue
+            ld = max(0.0, o - a); p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{max(0.0, a - o):.3f}', '-t', f'{max(0.1, D - ld):.3f}', '-i', f, '-vn', '-map', '0:a:0', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-ar', str(SR), '-f', 's16le', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN); L.append((p, int(round(ld * SR)), np.array(X), np.array(Y)))
+        if not L: raise RuntimeError('全部都沒有聲音')
+        with open(out, 'wb') as h:
+            while i < N:
+                if stop(): raise Cancel()
+                m = min(SR, N - i); t = a + np.arange(i, i + m) / SR; s = np.zeros((m, 2), np.float32)
+                for p, ld, X, Y in L:
+                    q = max(0, ld - i)
+                    if q >= m: continue
+                    b = p.stdout.read((m - q) * 4); x = np.frombuffer(b[:len(b) // 4 * 4], '<i2').reshape(-1, 2)
+                    if len(x): s[q:q + len(x)] += x.astype(np.float32) * (np.interp(t[q:q + len(x)], X, Y) / 32768.0).astype(np.float32)[:, None]
+                h.write(s.tobytes()); i += m; cb(i / N)
+    finally:
+        for p, *_r in L:
+            try: p.kill(); p.stdout.close(); p.wait(10)
+            except Exception: pass
+
+
 def sg_render(job, hub, ff, cb, stop, log, data):
     """輸出成品（V1.6.27 重寫）：畫面一小批一小批做好再接起來（不會有上百個檔同時開）、聲音另外混一條從頭到尾連續的、最後合起來.
     grid：幾格一起（每一格切哪一塊、放在哪，1060 算好了）；cut：照表直接切，每一刀都有自己的放大和位置."""
     s = job['spec']; K = s['K']; t0 = time.time(); a, b = float(s['t0']), float(s['t1']); D = round(b - a, 3); w = dl_why(); PID[0] = str(job.get('pid') or ''); M = {z['k']: z for z in K}; f3 = lambda v: f'{v:.3f}'
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     if D < 3: raise RuntimeError('太短了')
-    FL = {z['k']: sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.25 * (n + x) / len(K), m), stop) for n, z in enumerate(K)}; od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); nm = f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}"; P = lambda e: os.path.join(od, nm + e); TMP = [P('.mp4'), P('.m4a'), P('.ass'), P('.lst')]; enc = sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-video_track_timescale', '30000']
+    FL = {z['k']: sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.25 * (n + x) / len(K), m), stop) for n, z in enumerate(K)}; od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); nm = f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}"; P = lambda e: os.path.join(od, nm + e); TMP = [P('.mp4'), P('.m4a'), P('.ass'), P('.lst'), P('.f32')]; enc = sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-video_track_timescale', '30000']
     def cr(c, W, H, tone=None, flip=0):
         """切哪一塊 → 放大到這一格 → 膚色."""
         c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic,setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
@@ -1875,14 +1918,24 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         cb(0, 0.81, '混聲音'); I = []; F = []; au = []
         def put(f, o, vol):
             st = max(0.0, a - o); ld = max(0.0, o - a); n = len(au); I.extend(['-ss', f3(st), '-t', f3(max(0.1, D - ld)), '-i', f]); F.append(f'[{n}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={vol:.3f},apad,atrim=duration={f3(D)}[a{n}]'); au.append(f'[a{n}]')
+        fo = bool(s.get('vf') and s['lay'] == 'cut'); FO = []; ON = {q[1] for q in s.get('seq') or []}
         for z in K:
-            vol = float(z['vol']) / 100 * 10 ** (float(z.get('gain') or 0) / 20); bk = float(s.get('bk') if s.get('bk') is not None else 100) / 100
+            g_ = 10 ** (float(z.get('gain') or 0) / 20); vol = float(z['vol']) / 100 * g_; bk = float(s.get('bk') if s.get('bk') is not None else 100) / 100
+            if fo:                                                               # 畫面換到誰就誰唱
+                vol = max(float(z['on']) if z['k'] in ON else 0.0, float(z['of'])) / 100 * g_
             if s.get('stem'):
                 d = sg_dir(data, z['k'])
                 if (vol > 0 or z['k'] == s.get('main')) and not (os.path.exists(os.path.join(d, 'voc.flac')) and os.path.exists(os.path.join(d, 'ins.flac'))): sg_stems({'k': z['k'], 'pid': job.get('pid')}, hub, ff, lambda _k, x, m: cb(0, 0.81, m), stop, log, data)
+                if fo:
+                    if vol > 0: FO.append((os.path.join(d, 'voc.flac'), z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
+                    if z['k'] == s.get('main') and bk > 0: FO.append((os.path.join(d, 'ins.flac'), z['o'], bk, bk, None))
+                    continue
                 if vol > 0: put(os.path.join(d, 'voc.flac'), z['o'], vol)
                 if z['k'] == s.get('main') and bk > 0: put(os.path.join(d, 'ins.flac'), z['o'], bk)
+            elif fo:
+                if vol > 0: FO.append((FL[z['k']], z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
             elif vol > 0: put(FL[z['k']], z['o'], vol)
+        if fo: sg_follow(ff, FO, s['seq'], a, D, P('.f32'), lambda x: cb(0, 0.81 + 0.02 * x, '混聲音'), stop); I = ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', P('.f32')]; au = ['[0:a]']
         if not au: raise RuntimeError('全部都沒有聲音')
         F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.12,afade=t=out:st={f3(max(0, D - 0.7))}:d=0.7[ao]')
         ok, er = sg_ff(ff, I + ['-filter_complex', ';'.join(F), '-map', '[ao]', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', P('.m4a')], lambda x: cb(0, 0.81 + 0.04 * x, '混聲音'), D, stop, 1200)
@@ -1958,6 +2011,7 @@ def share_gpu(busy):
 def agent_main(ctx):
     """ctx：{hub, cfg, data, sha, ver, quit()}；回 'reload'＝1060 有新版核心、'lost'＝連不到 1060、'quit'＝叫我結束."""
     hub, cfg, data = ctx['hub'], ctx['cfg'], ctx['data']; ff = cfg.get('ff') or 'ffmpeg'; st = {'idle': 1}; lk = threading.Lock(); stop = {'run': ''}; logs = []; miss = 0; tab = None; quit_ = False
+    if any(re.search(r'\((wr|rd)\)$', t.name) for t in threading.enumerate()): return 'quit'      # V1.6.30 舊的分析程式留下來、永遠等在那裡的線（模型、檔案都還佔著；這時候手上沒有工作）→ 整個結束，1060 一兩分鐘後會請小幫手重新開
     try: import onnxruntime as ort; gpu = [p.replace('ExecutionProvider', '') for p in ort.get_available_providers()]
     except Exception as e: gpu = [f'壞了：{e}']
     outd = os.path.join(data, 'out'); os.makedirs(outd, exist_ok=True); shutil.rmtree(os.path.join(data, 'tmp'), ignore_errors=True)
@@ -2044,20 +2098,30 @@ def agent_main(ctx):
         if os.name == 'nt':
             try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000001)
             except Exception: es = None
-        if job.get('ck'): shutil.rmtree(os.path.join(data, 'cache', str(job['ck'])), ignore_errors=True)
+        if job.get('ck'):                                                       # V1.6.30 自動的：每一場用自己的資料夾. 以前大家共用一個，上一場做到一半被停掉、檔還開著 → 刪不掉也蓋不過去，後面每一場都失敗（12/26 22:52 起連續 15 次 Errno 22），還可能聽到上一場的聲音
+            gc.collect(); cd_ = os.path.join(data, 'cache'); b_ = re.sub(r'\W', '', str(job['ck'])) or 'auto'
+            for q_ in (os.listdir(cd_) if os.path.isdir(cd_) else []):
+                if q_ == b_ or q_.startswith(b_ + '_'): shutil.rmtree(os.path.join(cd_, q_), ignore_errors=True)
+            job['ck'] = b_ + '_' + (re.sub(r'\W', '', str(job['run']))[-14:] or '0')
         try:
+            if job.get('auto'):                                                  # 放聲音的硬碟快滿了：先不做（不算這一場失敗），清出來再說
+                nd = float(job.get('dur') or 0) * 32000 * 3.2 + 1.5e9; fr = shutil.disk_usage(data).free
+                if fr < nd: out['stopped'] = 1; out['low'] = round(fr / 1e9, 1); raise RuntimeError(f'放聲音的硬碟只剩 {fr / 1e9:.1f} GB，這一場要 {nd / 1e9:.1f} GB')
             if tab is None: tab = hub.req('tab', tmo=60)
             def cb(k, f, m):
                 with lk: st.update(run=job['run'], k=k, f=round(max(0, min(1, f)), 3), msg=m, t=round(time.time(), 1))
             R = Runner(job, data, ff, M, tab, cb, lambda: stop['run'] in (job['run'], '*'), log, cfg.get('wh') or {}, get_audio(job['sid'])); os.utime(R.dir)
             log('開始', job['sid'], job['wf'].get('nm')); res = R.run(); res['sec'] = round(time.time() - t, 1); out.update(ok=True, res=res); log('做完', len(res['songs']), '首', res['sec'], '秒')
         except Cancel: out['err'] = '停掉了'; out['stopped'] = 1; log('停掉了')
-        except Exception as e: out['err'] = f'{type(e).__name__}: {e}'[:400]; out['tb'] = traceback.format_exc()[-1500:]; log('失敗', out['err'])
+        except Exception as e:                                                  # V1.6.30 做到哪一步、第幾行也寫（下次看紀錄就知道是哪裡）
+            R_ = locals().get('R'); nm_ = STEP_NM.get(R_.steps[R_.k][0], '') if R_ is not None and 0 <= R_.k < len(R_.steps) else ''; tb_ = traceback.extract_tb(e.__traceback__)
+            out['err'] = (f'{type(e).__name__}: {e}'[:300] + (f"（做到「{nm_}」{'，第 ' + str(tb_[-1].lineno) + ' 行' if tb_ else ''}）" if nm_ else ''))[:400]; out['tb'] = traceback.format_exc()[-1500:]; log('失敗', out['err'])
         finally:
             if es is not None:
                 try: es.SetThreadExecutionState(0x80000000)
                 except Exception: pass
         out['tm'] = locals()['R'].tm if 'R' in locals() else []
+        R = R_ = tb_ = None; gc.collect()                                        # 把還開著的檔放掉，不然 Windows 刪不掉
         if job.get('ck'): shutil.rmtree(os.path.join(data, 'cache', str(job['ck'])), ignore_errors=True)       # 自動的：做完就清（整場的聲音很大）
         jdump(os.path.join(outd, job['run'] + '.json'), out); share_gpu(False); tidy()
         with lk: st.clear(); st['idle'] = 1

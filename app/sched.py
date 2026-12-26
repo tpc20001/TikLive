@@ -1504,6 +1504,19 @@ def main_actions(w):
     return out
 
 
+def _sing_low(w):
+    """V1.6.30 聽唱歌放聲音的那顆硬碟（這台）剩不到 4 GB → 給使用者看的一句話；夠就 ''. 一分鐘看一次，只看剩多少."""
+    import shutil
+    S = st(w); c = S.get('slw')
+    if c and time.time() - c[0] < 60: return c[1]
+    r = ''
+    try:
+        d = str(json.loads((G(w)['_side_module']('singlab').a_dir(w) / 'agent.json').read_text(encoding='utf-8')).get('data') or ''); f = shutil.disk_usage(d).free / 1e9
+        if f < 4: r = f"{me(w)} 的 {d[:1].upper() + ' 槽' if d[1:2] == ':' else '硬碟'}只剩 {f:.0f} GB，清一下才能聽唱歌"
+    except Exception: pass
+    S['slw'] = (time.time(), r); return r
+
+
 def _sing_busy(w):
     try:
         z = json.loads((w.SB_DIR.parent / 'TikLive' / 'singlab.json').read_text(encoding='utf-8'))
@@ -1587,6 +1600,7 @@ def helper_actions(w):
         if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)
         out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=nt, speed=SP.get(i), cur=CU.get(i), work=[WK[i]] if i in WK else None, bad=FE.get(i, 0)))
+        if i == 'sing' and _sing_low(w): out[-1]['ask'] = _sing_low(w)
     return out
 
 

@@ -728,7 +728,7 @@ def a_run(win, d):
         import urllib.request, zipfile
         try:
             v = '.'.join(map(str, RT_WANT)); u = f'https://github.com/{RT_REPO}/releases/download/sing-v{v}/TikLive_Sing_V{v}.zip'; zp = D / '_dl.zip'; s.update(msg='下載執行環境…', pct=0)
-            with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'TikLive'}), timeout=60) as r, open(zp, 'wb') as f:
+            with urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'TikLive'}), timeout=60, context=G(win)['_side_module']('vecs').tls()) as r, open(zp, 'wb') as f:
                 n = int(r.headers.get('Content-Length') or 0); got = 0
                 while True:
                     b = r.read(1 << 20)
@@ -788,8 +788,9 @@ A_VER = ['']                                                                    
 
 def a_skip(d):
     if not d: return False
+    if d.get('st') == 'done' and not d.get('n') and not d.get('cv') and float(d.get('t') or 0) >= 1798296000: return time.time() < float(d.get('nx') or 0)      # V1.6.30 12/26 22:40 起聽完是 0 首的：那幾小時可能拿到上一場的聲音 → 用新的再聽一次（新的會記 cv，不會一直重來）
     if d.get('st') in ('cut', 'done', 'none') or time.time() < float(d.get('nx') or 0): return True
-    if int(d.get('try') or 0) < 3: return False
+    if int(d.get('try') or 0) < 3 or 'Errno 22' in str(d.get('err') or ''): return False      # Errno 22＝上一場的檔鎖著，不是這一場的問題（V1.6.30 修好了；新的錯誤不會是這句）
     # V1.5.61 試了 3 次都不行就不再試——除非那 3 次是「程式自己出錯」，而且程式後來更新過、也隔了一天：再給一次機會（一個版本最多一次）
     # LOG 12/24：#9416、#9384 連三次 TypeError，同一個錯兩小時後修掉了（#9317 第三次就成功），那兩場卻永遠不會再聽
     return not (d.get('st') == 'err' and A_VER[0] and str(d.get('ver') or '') != A_VER[0] and time.time() - float(d.get('t') or 0) > 86400 and any(b in str(d.get('err') or '') for b in A_BUG))
@@ -841,7 +842,7 @@ def auto_finish(win, j, d):
         win._jh_log(f'🎤 @{u} #{sid} 聽唱歌沒成功（第 {n0 + 1} 次）：{er}'); return
     if j.get('src') == 'yt': s['ytbad'] = 0
     S = res.get('songs') or []; p = win._jh_d() / 'sg2'; p.mkdir(parents=True, exist_ok=True); js(p / f'{sid}.json', {'songs': S, 'dur': res.get('dur'), 'ver': res.get('ver'), 't': round(time.time())})
-    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), dur=round(res.get('aud') or j['dur']), src=j.get('src'))      # V1.6.22 dur＝聽了多長（算倍速）
+    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), dur=round(res.get('aud') or j['dur']), src=j.get('src'), cv=str(res.get('ver') or '1'))      # V1.6.22 dur＝聽了多長（算倍速）
     if tm: learn(win, tm, res.get('aud') or j['dur'], S)
     d1 = '、'.join(f"{core()['ns']['STEP_NM'].get(x['s'], x['s'])} {x['sec']:.0f}" for x in tm if x['sec'] >= 1)
     win._jh_log(f"🎤 @{u} #{sid} 聽完 {(res.get('aud') or 0) / 60:.0f} 分鐘：{len(S)} 首，花 {sc / 60:.1f} 分鐘（{d1} 秒）" + ('｜等 1060 剪' if S else ''))

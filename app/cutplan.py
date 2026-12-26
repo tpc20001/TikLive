@@ -203,14 +203,17 @@ def simple(C, main, a, b, bt, cut):
     return O
 
 
-def cells(n):
-    """一起看怎麼排：每一列放幾格 → [(x, y, 寬, 高)]（1080×1920）. 第一格是主唱（主角）."""
-    R = {1: [1], 2: [1, 1], 3: [1, 2], 4: [2, 2], 5: [1, 2, 2], 6: [2, 2, 2], 7: [1, 3, 3], 8: [2, 3, 3]}.get(n, [3, 3, 3]); h = 1920 // len(R); return [(1080 // m * i, h * j, 1080 // m, h) for j, m in enumerate(R) for i in range(m)][:n]
+ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1, 1, 1]], 5: [[1, 2, 2], [2, 3]], 6: [[2, 2, 2], [3, 3], [1, 2, 3]], 7: [[1, 3, 3], [2, 2, 3]], 8: [[2, 3, 3], [2, 2, 2, 2]]}      # V1.6.30 每一種格數有哪幾種排法（第一種是平常的）
 
 
-def grid(C, main):
+def cells(n, v=0):
+    """一起看怎麼排：每一列放幾格 → [(x, y, 寬, 高)]（1080×1920）. 第一格是主唱（主角）. v＝第幾種排法."""
+    A = ALT.get(n) or [[1] if n < 2 else [3, 3, 3]]; R = A[int(v or 0) % len(A)]; h = 1920 // len(R); return [(1080 // m * i, h * j, 1080 // m, h) for j, m in enumerate(R) for i in range(m)][:n]
+
+
+def grid(C, main, v=0):
     """幾格一起：每一格把人放中間、大小差不多. → {哪一段: [x, y, w, h]}."""
-    L = sorted(C, key=lambda c: c.k != main); Z = cells(len(L)); O = {}
+    L = sorted(C, key=lambda c: c.k != main); Z = cells(len(L), v); O = {}
     for g in {(z[2], z[3]) for z in Z}:
         A = [Clip(c.k, c.o, c.b - c.o, c.lk, *g) for c, z in zip(L, Z) if (z[2], z[3]) == g]; wide = g[0] / g[1] > .8; T, _u = frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34)
         for c in A: O[c.k] = crop(c, c.F, T, c.z)[0] if c.ok else [round(.5 - .25 / c.E[0], 4), round(max(0.0, .5 - .25 / c.E[1] - (.12 if c.E[1] > .8 else 0)), 4), round(.5 / c.E[0], 4), round(.5 / c.E[1], 4)]

@@ -10,7 +10,7 @@ from pathlib import Path
 VER, MAXK, MAXD, PAD = 2, 4, 9, 5.0
 _LK = threading.RLock()
 KINDS = ('sgp', 'sga', 'sgr', 'sgl', 'sgw', 'sgv')
-SVK = ('lay', 'cut', 'sd', 'lk', 'main', 'vol', 'mr', 'fx', 'no', 'use', 'cr', 'ord', 'fl', 'sep', 'bk', 'tn', 'sub')      # 「記住這個排法」存哪些
+SVK = ('lay', 'cut', 'sd', 'lk', 'main', 'vol', 'mr', 'fx', 'no', 'use', 'cr', 'ord', 'fl', 'sep', 'bk', 'tn', 'sub', 'vf', 'gl')      # 「記住這個排法」存哪些
 
 
 def G(win): return sys.modules[type(win).__module__].__dict__
@@ -573,7 +573,7 @@ def grid(win, p):
     """幾格一起：({哪一段: 切哪一塊}, [(哪一段, x, y, 寬, 高)])."""
     K = show(p); C = CP(win)
     if not K: return {}, []
-    g = C.grid(clips(win, p, K), p['main']); return {k: fx(p, k, c) for k, c in g.items()}, [(k, *z) for k, z in zip(K, C.cells(len(K)))]
+    v = int(p.get('gl') or 0); g = C.grid(clips(win, p, K), p['main'], v); return {k: fx(p, k, c) for k, c in g.items()}, [(k, *z) for k, z in zip(K, C.cells(len(K), v))]
 
 
 def tone(win, p): return CP(win).tone({k: look(win, k) for k in usable(p)}, p['main']) if p.get('tn') else {}
@@ -584,7 +584,15 @@ def gain(p, k, st):
     f = (lambda q: xg(p, 'sv', q).get('lv')) if st else (lambda q: (p['px'].get(q) or {}).get('lv')); a, b = f(p['main']), f(k); return round(max(-9.0, min(9.0, float(a) - float(b))), 1) if k != p['main'] and a is not None and b is not None else 0.0
 
 
-def stem(p): return bool(not dance(p) and p.get('sep') and usable(p) and all(xg(p, 'sv', k).get('ok') for k in usable(p) if int(p['vol'].get(k) or 0) > 0 or k == p['main']))
+def follow(p): return bool(p.get('vf') and p['lay'] == 'cut' and not dance(p))      # V1.6.30 畫面換到誰，就換誰唱（一人一句）
+
+
+def lead(p, k):
+    """換誰唱的時候：(在畫面上多大聲, 不在畫面上多大聲)，原本的音量＝100. 沒在畫面上的照你拉的當和聲（預設沒聲音）；主唱跟大家一樣."""
+    v = int(p['vol'].get(k) or 0); h = max([int(p['vol'].get(q) or 0) for q in show(p) if q != p['main']] or [0]); return max(100, v), h if k == p['main'] else v
+
+
+def stem(p): return bool(not dance(p) and p.get('sep') and usable(p) and all(xg(p, 'sv', k).get('ok') for k in usable(p) if int(p['vol'].get(k) or 0) > 0 or k == p['main'] or follow(p) and k in show(p)))
 
 
 # ---------------- 頁面 ----------------
@@ -606,7 +614,7 @@ def info(win, pid):
     why = '' if run or not (big or ex) else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on else SL(win).lab_wait(win) if big else ''
     a, b_ = span(p); a2, b2 = span(p, 'all'); ly = xg(p, 'ly', p.get('lyk') or p['main']); H = [(r['z'] / 1e6, float(r['sec']), max(1.0, r['spec']['t1'] - r['spec']['t0'])) for q in _live(win) for r in q.get('R') or [] if r['st'] == 'ok' and r.get('z') and r.get('sec')][:20]; tl = sum(h[2] for h in H); E = [sum(h[0] for h in H) / tl, sum(h[1] for h in H) / tl] if H else [1.1, 1.0]
     return {'ok': True, 'id': p['id'], 'kd': p.get('kd') or 'sing', 'g': p.get('g') or 0, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'cr': p.get('cr') or None, 'run': run, 'why': why, 'ex': int(ex), 'aerr': p.get('aerr') or '', 'st': stage(win, p),
-            'sep': int(p.get('sep') or 0), 'stem': int(stem(p)), 'bk': int(p.get('bk') if p.get('bk') is not None else 100), 'tn': int(p.get('tn') or 0), 'sub': int(p.get('sub') or 0), 'lys': 1 if ly.get('ok') and ly.get('n') else 2 if ly.get('ok') else -1 if ly.get('dead') else 0, 'lyo': float(p.get('lyo') or 0), 'dsc': desc(win, p), 'fl': int(p.get('fl') or 0), 'ord': int(p.get('ord') or 0), 'sd': int(p.get('sd') or 0), 'sv': [{'n': v.get('n') or 0, 'cut': v.get('cut'), 'lay': v.get('lay')} for v in p.get('sv') or []], 'am': [k for k, v in (p.get('am') or {}).items() if v != 'u' and (p.get('mr') or {}).get(k)], 'est': [round(E[0] * (b_ - a)), round(max(8, E[1] * (b_ - a)))],
+            'sep': int(p.get('sep') or 0), 'stem': int(stem(p)), 'bk': int(p.get('bk') if p.get('bk') is not None else 100), 'tn': int(p.get('tn') or 0), 'sub': int(p.get('sub') or 0), 'lys': 1 if ly.get('ok') and ly.get('n') else 2 if ly.get('ok') else -1 if ly.get('dead') else 0, 'lyo': float(p.get('lyo') or 0), 'dsc': desc(win, p), 'fl': int(p.get('fl') or 0), 'vf': int(p.get('vf') or 0), 'gl': int(p.get('gl') or 0), 'ord': int(p.get('ord') or 0), 'sd': int(p.get('sd') or 0), 'sv': [{'n': v.get('n') or 0, 'cut': v.get('cut'), 'lay': v.get('lay')} for v in p.get('sv') or []], 'am': [k for k, v in (p.get('am') or {}).items() if v != 'u' and (p.get('mr') or {}).get(k)], 'est': [round(E[0] * (b_ - a)), round(max(8, E[1] * (b_ - a)))],
             'R': [{q: r.get(q) for q in ('v', 'st', 'err', 'z', 'sec', 't')} | {'lay': r['spec']['lay'], 'd': round(r['spec']['t1'] - r['spec']['t0'])} for r in p['R'][::-1]]}
 
 
@@ -615,7 +623,7 @@ def view(win, pid):
     p = P(win, pid)
     if not p: return {'ok': False}
     if len(show(p)) < 2: return {'ok': True, 'S': [], 'g': {}, 'ce': [], 'tn': {}, 'ly': [], 'gn': {}, 'far': [], 'use': [], 'lk': [], 'sp': [0, 0], 'stem': 0, 'mn': 0}
-    g, ce = grid(win, p); st = stem(p); q = plan(win, p); return {'ok': True, 'S': segs(win, p), 'mn': q.get('mn') or 0, 'use': q.get('use') or [], 'far': q.get('far') or [], 'lk': p.get('lk') or [], 'g': g, 'ce': ce, 'tn': tone(win, p), 'ly': lyric(win, p), 'stem': int(st), 'gn': {k: gain(p, k, st) for k in usable(p)}, 'sp': list(span(p))}
+    g, ce = grid(win, p); st = stem(p); q = plan(win, p); return {'ok': True, 'S': segs(win, p), 'mn': q.get('mn') or 0, 'use': q.get('use') or [], 'far': q.get('far') or [], 'lk': p.get('lk') or [], 'g': g, 'ce': ce, 'tn': tone(win, p), 'ly': lyric(win, p), 'nl': len(CP(win).ALT.get(len(show(p))) or [0]), 'stem': int(st), 'gn': {k: gain(p, k, st) for k in usable(p)}, 'sp': list(span(p))}
 
 
 def desc(win, p):
@@ -647,7 +655,7 @@ def do(win, d):
             if q in p['K']: p['vol'][q] = max(0, min(150, int(v)))
         if d.get('lay') in ('grid', 'cut'): p['lay'] = d['lay']
         if d.get('cut') in ('beat4', 'beat8', 'beat16', 's5', 'line') and d['cut'] != p['cut']: p['cut'] = d['cut']; (p.get('sq') or {}).pop('mn', None)
-        for q, lo, hi in (('sep', 0, 1), ('bk', 0, 150), ('tn', 0, 1), ('sub', 0, 3), ('fl', 0, 1), ('ord', 0, 1)):
+        for q, lo, hi in (('sep', 0, 1), ('bk', 0, 150), ('tn', 0, 1), ('sub', 0, 3), ('fl', 0, 1), ('ord', 0, 1), ('vf', 0, 1), ('gl', 0, 9)):
             if d.get(q) is not None:
                 if q == 'ord' and int(d[q]) != int(p.get('ord') or 0): (p.get('sq') or {}).pop('mn', None)
                 p[q] = max(lo, min(hi, int(d[q])))
@@ -747,7 +755,7 @@ def out(win, p, d):
     a, b = span(p, 'all' if d.get('all') else 'both'); K = show(p); no = lambda m: {'ok': False, 'message': m}
     if len(K) < 2 or b - a < 5: return no('至少要有兩段對好')
     if any(r['st'] in ('wait', 'run') for r in p['R']): return no('上一支還在做')
-    if not any(int(p['vol'].get(q) or 0) for q in K): return no('全部都沒有聲音，先選一個主唱')
+    if not follow(p) and not any(int(p['vol'].get(q) or 0) for q in K): return no('全部都沒有聲音，先選一個主唱')
     try:
         import shutil
         if shutil.disk_usage(str(win.video_root())).free < 5e9: return no('影片那顆硬碟快滿了，先清一下')
@@ -755,13 +763,14 @@ def out(win, p, d):
     st = stem(p); v = 1 + max([r['v'] for r in p['R']] or [0]); g, ce = grid(win, p); tn = tone(win, p); b = min(b, a + 900); Z = []
     for q in K:
         z = {'k': q, 'o': round(off(p, q), 4), 'vol': int(p['vol'].get(q) or 0), 'gain': gain(p, q, st)}
+        if follow(p): z['on'], z['of'] = lead(p, q)
         if q in g: z['c'] = g[q]
         if q in tn: z['tone'] = tn[q]
         if (p.get('mr') or {}).get(q): z['flip'] = 1
         Z.append(z)
     sp = {'fl': int(p.get('fl') or 0), 'lay': p['lay'], 't0': a, 't1': b, 'K': Z, 'main': p['main'], 'stem': int(st), 'bk': int(p.get('bk') if p.get('bk') is not None else 100)}
     if p['lay'] == 'cut':
-        sp['seq'] = [s[:3] for s in segs(win, p)]
+        sp['seq'] = [s[:3] for s in segs(win, p)]; sp['vf'] = int(follow(p))
         if not sp['seq']: return no('還排不出怎麼切')
         use = {s[1] for s in sp['seq']}; sp['K'] = [z for z in Z if z['k'] in use or z['vol'] > 0 or z['k'] == p['main']]
     else: sp['cells'] = [list(c) for c in ce]

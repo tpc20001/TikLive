@@ -1701,7 +1701,7 @@ class MainWindow:
                 b = fh.read(16 << 20)
                 r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                off = int(r.get('got') or (off + len(b))); fh.seek(off)
+                off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
         r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'emb', 'label': f"🧠 @{x.get('u')} 片段"[:80]}, timeout=60)
         if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
         res = self._hlp_ai_wait(jid, limit=1800)
@@ -2486,7 +2486,7 @@ class MainWindow:
                 while off < size:
                     b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                     if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                    off = int(r.get('got') or (off + len(b))); fh.seek(off)
+                    off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
             r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'✂ #{sid} @{u} 初剪'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f.name[:100], 'sid': str(sid), 'win': '0-36000'}, timeout=60)
             if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
             res = self._hlp_ai_wait(jid, limit=3600)

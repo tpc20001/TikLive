@@ -303,7 +303,7 @@ class MainWindow:
                         b = fh.read(CH)
                         r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                         if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                        off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
+                        off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
                 ra, rb, of = rng[nm]
@@ -1166,7 +1166,7 @@ class MainWindow:
                     b = fh.read(CH)
                     r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=120)
                     if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                    off = int(r.get('got') or (off + len(b))); fh.seek(off); frac(0.08 + 0.1 * off / max(1, size))
+                    off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); frac(0.08 + 0.1 * off / max(1, size))
             r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'label': f"#{ctx.get('sid', '')} {ctx.get('name') or ctx.get('u') or ''}"[:80],
                                                      'who': str(ctx.get('name') or ctx.get('u') or '')[:60], 'fn': str(ctx.get('file') or '')[:120], 'sid': ctx.get('sid', '')}, timeout=20)
             if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
@@ -1212,6 +1212,13 @@ class MainWindow:
                 self._jh_S()['pz'] = w_
                 if _app_closing() or time.time() - t_ > 900: return False
                 time.sleep(2)
+        def H(path, **k):
+            """V1.6.30 3060 剛好在更新、重開的那一兩分鐘：等它回來從斷的地方接著傳（LOG：一天 6 次整場退回來，幾 GB 要重傳）."""
+            for n in range(9):
+                try: return self._hlp_http(path, **k)
+                except OSError as e:
+                    if n == 8 or getattr(e, 'code', None) or _app_closing(): raise      # 有回答錯誤代碼的（密碼不對…）、等了兩分鐘還沒回來 → 照原本的
+                    self._jh_S()['pz'] = '3060 在重開，等它回來'; time.sleep(15)
         try:
             t_up = 0.0; t_ = time.time(); stg = {} if _side_module('oldrun').mine(self, sid) else self._hlp_stage(paths, sid, u); t_stg = time.time() - t_                                # V1.4.17 先把這場從 HDD 搬一份到 C 槽中繼（一次一份、照限速），排在前面的在傳的時候這場就在搬
             for i, pth in enumerate(paths):
@@ -1225,14 +1232,14 @@ class MainWindow:
                         if not wait_free(drv): raise RuntimeError('電腦一直很忙，先不傳')
                         self._jh_S()['pz'] = ''
                         b = fh.read(CH)
-                        r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
+                        r = H(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                         if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                        off = int(r.get('got') or (off + len(b))); fh.seek(off); sent += len(b)
+                        off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
                 t_up += time.time() - tb; ia_ = info.get('ai') or {}
                 ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False and not _side_module('sched').off(self, 'ai_dance')) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI；V1.5.67 🚦 只停「AI 看跳舞」→ 動作照看，AI 之後補
-                r = self._hlp_http('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'{tg_} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
+                r = H('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'{tg_} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 jobs.append((onm, jid)); tot += size
             self._jh_S()['cur'] = f'@{u} 🤝 幫手在看動作（{len(jobs)} 支）'; S['cur'] = f'{tg_} 幫手在看精華動作'
@@ -1256,7 +1263,7 @@ class MainWindow:
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
                         if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
-                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else ''}" + (f"｜AI 沒做：{z_.get('ae')}" if z_.get('ae') else '') + f"｜搬到 C 槽 {t_stg / 60:.1f}、傳過去 {t_up / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
+                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else '（加速版沒用到：' + str(z_['fw'])[:100] + '）' if z_.get('fw') else ''}" + (f"｜AI 沒做：{z_.get('ae')}" if z_.get('ae') else '') + f"｜搬到 C 槽 {t_stg / 60:.1f}、傳過去 {t_up / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -1711,7 +1718,7 @@ class MainWindow:
                         S['cur'] = f'📤 #{sid} 複製到 3060：{f.name}（{off / 1e9:.2f}／{size / 1e9:.2f} GB）'
                         b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                         if not r.get('ok'): raise RuntimeError(r.get('message') or '傳不過去')
-                        off = int(r.get('got') or (off + len(b))); fh.seek(off)
+                        off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
                 r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'save', 'fn': f.name, 'label': f'#{sid} 複製'}, timeout=120)
                 out.append(str(r.get('message') or ''))
                 self._jh_log(f'📤 #{sid} {f.name} 複製到 3060：' + (str(r.get('message')) if r.get('ok') else '沒成功 ' + str(r.get('message') or '')))
@@ -1731,7 +1738,7 @@ class MainWindow:
                     S['cur'] = f'把 FFmpeg 傳給 3060（{off / 1e6:.0f}／{size / 1e6:.0f} MB）'
                     b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=120)
                     if not r.get('ok'): raise RuntimeError(r.get('message') or '傳不過去')
-                    off = int(r.get('got') or (off + len(b))); fh.seek(off)
+                    off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
             r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ffmpeg'}, timeout=60)
             self._wd_log('🤝 把 FFmpeg 傳給 3060：' + str(r.get('message') or ('好了' if r.get('ok') else '沒成功')))
             self.__dict__.pop('_hlp_pc', None)
@@ -2338,6 +2345,7 @@ class MainWindow:
                         _side_module('sched').job_hold(self, x, drop=False)
                         x['ai_p'] = y.get('pct') or 0; x['ai_s'] = x['step'] = y.get('step') or '🤖 AI'; x['pct'] = round(6 + float(x['ai_p']) * 0.94, 1); y['cancel'] = bool(y.get('cancel') or x.get('cancel')); yt.join(1)
                     x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
+                    if not y.get('ai_fast') and self.__dict__.get('_ai_fast_why'): x['tsp']['fw'] = str(self.__dict__['_ai_fast_why'])[:100]      # V1.6.30 加速版為什麼沒用到（1060 的紀錄看得到）
                     if y.get('ai_err'): x['ai_err'] = y['ai_err']; x['tsp']['ae'] = str(y['ai_err'])[:120]
                 elif hA_: x['tsp']['ae'] = '效能調度按了先停「AI 看跳舞」（之後補）'
                 elif str(x.get('ai') or '') != '1': x['tsp']['ae'] = '1060 沒叫它看（AI 元件還沒好、或在效能調度按了先停）'
@@ -2402,14 +2410,15 @@ class MainWindow:
             try:
                 hd = {'User-Agent': 'TikLive', 'Accept': 'application/vnd.github+json'}
                 rq = urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/git/matching-refs/tags/ai-v', headers=hd)   # V1.4.36 先找 ai-v 標籤（程式版本發很多，releases 第一頁會被擠掉）
-                with urllib.request.urlopen(rq, timeout=60) as r: TG = [str(x.get('ref', '')).rsplit('/', 1)[-1] for x in json.loads(r.read().decode('utf-8'))]
+                tl_ = _side_module('vecs').tls()                                # V1.6.30 Windows 的憑證不一定有 GitHub 那一串
+                with urllib.request.urlopen(rq, timeout=60, context=tl_) as r: TG = [str(x.get('ref', '')).rsplit('/', 1)[-1] for x in json.loads(r.read().decode('utf-8'))]
                 def vk(t):
                     try: return tuple(int(x) for x in t[4:].split('.'))
                     except Exception: return (0,)
                 RL = []
                 for tg in sorted(TG, key=vk, reverse=True)[:3]:
                     try:
-                        with urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/releases/tags/{tg}', headers=hd), timeout=60) as r: RL.append(json.loads(r.read().decode('utf-8')))
+                        with urllib.request.urlopen(urllib.request.Request(f'https://api.github.com/repos/{self.AI_REPO}/releases/tags/{tg}', headers=hd), timeout=60, context=tl_) as r: RL.append(json.loads(r.read().decode('utf-8')))
                     except Exception: continue
                 best = None
                 for rl in RL:
@@ -2423,7 +2432,7 @@ class MainWindow:
                 if not best: raise RuntimeError('GitHub 上還沒有 AI 元件（雲端還在打包？晚點再按）')
                 S['msg'] = f'下載 {best[3]}（{best[2] / 1e6:.0f} MB）'
                 rq = urllib.request.Request(best[1], headers={'User-Agent': 'TikLive'})
-                with urllib.request.urlopen(rq, timeout=120) as r, open(zp, 'wb') as f:
+                with urllib.request.urlopen(rq, timeout=120, context=tl_) as r, open(zp, 'wb') as f:
                     got = 0
                     while True:
                         b = r.read(1 << 20)
@@ -2466,15 +2475,16 @@ class MainWindow:
         return {'ok': True, 'message': '開始下載 AI 判斷元件（約 400 MB，只要下載一次）'}
 
     def _ai_fast_exe(self):
-        """V1.5.34 (執行檔, app/aicore.py)：用這台已經有的 tlm_sing 執行環境跑加速版（不用重新下載 1.2 GB）；沒有、或連續 3 次跑不起來 → None＝用原本的 tlm_ai."""
+        """V1.5.34 (執行檔, app/aicore.py)：用這台已經有的 tlm_sing 執行環境跑加速版（不用重新下載 1.2 GB）；沒有 → None＝用原本的 tlm_ai.
+        V1.6.30 這裡只管「有沒有這個執行環境」：搜尋、找大頭照也用它. 加速版連續跑不起來要不要先停用，由看跳舞那邊自己看（以前寫在這裡，看跳舞失敗 3 次，搜尋和大頭照也跟著不能用，而且要重開程式才會好）."""
+        D_ = self.__dict__
         try:
-            if int(self.__dict__.get('_ai_fast_bad') or 0) >= 3: return None
             core = Path(__file__).resolve().parent / 'aicore.py'; e0 = _side_module('singlab').a_exe(self)
-            if not e0 or not core.exists(): return None
+            if not e0 or not core.exists(): D_['_ai_fast_why'] = '還沒裝唱歌工人' if not e0 else '少了 aicore.py'; return None
             e1 = e0.with_name('tlm_aifast' + e0.suffix)                         # 換一個名字：唱歌工人是用檔名看有沒有在跑的，不要混在一起
             if not e1.exists() or e1.stat().st_size != e0.stat().st_size: shutil.copy2(e0, e1)
             return e1, core
-        except Exception: return None
+        except Exception as e_: D_['_ai_fast_why'] = f'執行檔複製不了（{type(e_).__name__}）'; return None
 
     def _hlp_ai_scan(self, x, src, ff, win, auto, thumbs, dur):
         """叫 tlm_ai 看一支影片（或 YouTube 網址）；超過效能上限、ComfyUI 在跑、玩遊戲 → 叫它暫停；取消 → 叫它停. 回結果 dict 或 None."""
@@ -2492,7 +2502,9 @@ class MainWindow:
             except Exception: vv_ = (0,)
             if vv_ >= (1, 0, 4): cmd += ['--sing']
         kw = _no_window_kwargs(low_priority=True)                               # 比一般低一點（但不是最低：要餵顯示卡）
-        fast = None if x.get('_noai_fast') else self._ai_fast_exe()             # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
+        D_ = self.__dict__
+        if D_.get('_ai_fast_v') != APP_VERSION: D_['_ai_fast_v'] = APP_VERSION; D_['_ai_fast_bad'] = 0      # V1.6.30 每次更新再給加速版試一次
+        fast = None if x.get('_noai_fast') or int(D_.get('_ai_fast_bad') or 0) >= 3 else self._ai_fast_exe()      # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
         if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]))); cmd = [str(fast[0]), 'test', str(fast[1])]
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
@@ -2501,7 +2513,7 @@ class MainWindow:
         try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
         except Exception as e_:
             if fast:                                                            # V1.5.40 加速版連開都開不起來（被防毒擋之類）→ 一樣換回原本的
-                self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1
+                self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1; D_['_ai_fast_why'] = f"打不開（{type(e_).__name__} {getattr(e_, 'winerror', None) or getattr(e_, 'errno', None) or ''}）"
                 try: self._wd_log(f'🤖 加速版 AI 打不開（{str(e_)[:120]}）→ 這次用原本的')
                 except Exception: pass
                 return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
@@ -2539,13 +2551,17 @@ class MainWindow:
                 try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')[-300:]
                 except Exception: er = ''
                 if fast and not x.get('cancel') and not _app_closing():
-                    self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1
+                    x['_noai_fast'] = 1; el_ = re.sub(r'https?://\S+|[A-Za-z]:[\\/]\S*', '…', (er.strip().splitlines() or [''])[-1])[-70:]
                     try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')
                     except Exception: pass
-                    return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+                    r_ = self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+                    if r_ is not None: D_['_ai_fast_bad'] = int(D_.get('_ai_fast_bad') or 0) + 1; D_['_ai_fast_why'] = f'沒跑起來（{p.returncode}）{el_}'      # V1.6.30 原本的可以、它不行才算它壞；兩個都不行＝那支影片的問題（被 YouTube 擋、檔壞掉），以前這種也算，三次就永遠不用加速版了
+                    return r_
                 x['ai_err'] = f'AI 沒跑完（{p.returncode}）{er}'[:200]; return None
-            try: r_ = json.loads(out.read_text(encoding='utf-8')); x['ai_secs'] = r_.get('secs'); x['ai_fast'] = 1 if r_.get('fast') else 0; return r_
+            try: r_ = json.loads(out.read_text(encoding='utf-8')); x['ai_secs'] = r_.get('secs'); x['ai_fast'] = 1 if r_.get('fast') else 0
             except Exception as e_: x['ai_err'] = f'AI 結果讀不到：{e_}'[:160]; return None
+            if fast and x['ai_fast']: D_['_ai_fast_bad'] = 0; D_.pop('_ai_fast_why', None)      # 成功一次就重新算
+            return r_
         finally:
             try: p.kill()
             except Exception: pass

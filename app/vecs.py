@@ -240,6 +240,15 @@ def tx_exe(win):
     return p if (d / 'ok.txt').exists() and p.exists() else None
 
 
+def tls():
+    """V1.6.30 連 GitHub 用的憑證：Windows 自己的清單不一定有那一串（1060 的 LOG：CERTIFICATE_VERIFY_FAILED）→ 再加上 certifi 的，一樣完整驗證（跟雲端更新同一個做法）."""
+    import ssl
+    c = ssl.create_default_context()
+    try: import certifi; c.load_verify_locations(cafile=certifi.where())
+    except Exception: pass
+    return c
+
+
 class _RF(io.RawIOBase):
     """網路上的 zip 當檔案讀：只抓要的那幾段（整包 1.2 GB，裡面看影片的模型 1060 用不到）. 一次 1 MB、最快約 5 MB/s，電腦一忙就停."""
     def __init__(s, url, wait): s.u, s.w, s.p, s.r, s.rp = url, wait, 0, None, -1; s.n = 0; s.n = int(s._open(0).headers.get('Content-Range', '/0').rsplit('/', 1)[1])
@@ -248,7 +257,7 @@ class _RF(io.RawIOBase):
         if s.r is not None:
             try: s.r.close()
             except Exception: pass
-        s.r = urllib.request.urlopen(urllib.request.Request(s.u, headers={'User-Agent': 'TikLive', 'Range': f'bytes={a}-'}), timeout=60); s.rp = a
+        s.r = urllib.request.urlopen(urllib.request.Request(s.u, headers={'User-Agent': 'TikLive', 'Range': f'bytes={a}-'}), timeout=60, context=tls()); s.rp = a
         if s.r.status != 206: raise OSError('那邊不給分段下載')
         return s.r
     def seekable(s): return True
