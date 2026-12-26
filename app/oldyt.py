@@ -530,7 +530,7 @@ def pick(win, k):
     for u, (n, np, nv) in hlist(win).items():                                   # V1.6.17 使用者 12/26 20:59：「我按新增之後，他還有其他筆也要並進來，可是找不到，沒有看到 H 級」
         f = F.get(u.casefold()) or (0, 0, 0)
         if u not in RO: L.append({'u': u, 'name': n, 'g': 'H', 's': round(HM._like(z['name'], n), 2), 'c': f[0], 'a': f[1], 'b': f[2], 'cat': '', 'live': 0, 'nt': f'你新增的 · 已經有 {np} 堆 {nv} 部' if np else '你新增的'})
-    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': _pics(R, 12), 'L': L, 'sim': like(win, k) if not z['st'] else []}
+    L.sort(key=lambda x: (-x['s'], x['name'])); return {'ok': True, 'un': undo_top(win), 'me': z, 'F': [r['f'] or r['t'] for r in R[::st][:6]], 'V': _pics(R, 12), 'L': L, 'sim': like(win, k) if not z['st'] else []}
 
 
 def hlist(win):
@@ -583,11 +583,39 @@ def who_set(win, d):
         if not x['name']: return {'ok': False, 'message': '先打名字'}
     with s['lk']:
         W = _jl(win, WHO, {}); more = {str(y) for y in (d.get('also') if isinstance(d.get('also'), list) else [])[:8]} & {y['k'] for y in plan(win)['P'] if not y['st']}      # V1.5.93 名字很像、使用者勾了一起的
+        _undo_push(win, W, [k, *sorted(more - {k})], z['name'], d.get('b'), {'join': '並入', 'new': '新增', 'life': '生活', 'out': '排除', '': '還沒決定'}[to])
         for k_ in {k} | more:
             if to: W[k_] = dict(x)
             else: W.pop(k_, None)
         _js(win, WHO, W); s.pop('plan', None)
-    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"並入 H 級的「{hn}」" if hn else f"新增「{x.get('name')}」", 'life': f"歸到生活「{x.get('name')}」", 'out': '排除了（隨時可以改回來）', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
+    return {'ok': True, 'message': {'join': f"並入「{HM._name(win, x.get('u'))}」", 'new': f"並入 H 級的「{hn}」" if hn else f"新增「{x.get('name')}」", 'life': f"歸到生活「{x.get('name')}」", 'out': '排除了', '': '改回還沒核對'}[to] + (f'（連名字很像的一共 {1 + len(more)} 堆）' if more else '')}
+
+
+def _undo_push(win, W, ks, nm, b=0, tx=''):
+    """改分類以前先記下原本是什麼（只記最近 30 次；程式重開就清掉）."""
+    L = S(win).setdefault('undo', []); L.append({'p': {k: dict(W[k]) if k in W else None for k in ks}, 'k': ks[0], 'nm': str(nm)[:40], 'b': str(b or '')[:20], 'tx': tx}); del L[:-30]
+
+
+def undo(win):
+    """V1.6.23 使用者 12/27 03:33：「不小心按錯，把上一筆復原，再回到剛剛那個畫面」→ 把上一次的分類還原（一起勾的、整批按的一起還原），回那一堆."""
+    s = S(win); L = s.get('undo') or []
+    if not L: return {'ok': False, 'message': '沒有可以復原的了'}
+    with s['lk']:
+        x = L.pop(); T = [x]
+        while x['b'] and L and L[-1]['b'] == x['b']: T.append(L.pop())
+        W = _jl(win, WHO, {}); P0 = {z['k']: z for z in plan(win)['P']}
+        for y in T:
+            for k, o in y['p'].items():
+                if o is None: W.pop(k, None)
+                else: W[k] = o
+        _js(win, WHO, W); s.pop('plan', None)
+    ks = {k for y in T for k in y['p']}; SP = _sp(win); a = b = 0
+    if any((P0.get(k) or {}).get('st') in ('join', 'new') for k in ks): a, b = G(win)['_side_module']('oldrun').drop(win, [r['v'] for r in rows(win) if _k(r, SP) in ks])
+    return {'ok': True, 'k': T[-1]['k'], 'nm': T[-1]['nm'], 'message': f"「{T[-1]['nm']}」復原了" + (f'（一共 {len(ks)} 堆）' if len(ks) > 1 else '') + (f'；已經開始做的 {a} 場收回來' if a else '') + (f'；有 {b} 場已經建好了，不會收回' if b else '')}
+
+
+def undo_top(win):
+    L = S(win).get('undo') or []; return {'nm': L[-1]['nm'], 'tx': L[-1]['tx']} if L else None
 
 
 def who_all(win):
@@ -595,6 +623,7 @@ def who_all(win):
     s = S(win); A = [z for z in plan(win)['P'] if not z['st'] and z['u'] and z['on']]
     with s['lk']:
         W = _jl(win, WHO, {})
+        if A: _undo_push(win, W, [z['k'] for z in A], A[0]['name'], 0, '一次全部並入')
         for z in A: W[z['k']] = {'to': 'join', 'u': z['u'], 't': round(time.time())}
         _js(win, WHO, W); s.pop('plan', None)
     return {'ok': True, 'message': f'並入 {len(A)} 位'}
@@ -698,7 +727,7 @@ def info(win):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     s = S(win); tok = _jl(win, TOK, {}); d = s.get('dev'); h = heavy(win)
     o = {'ok': True, 'linked': bool(tok.get('refresh')), 'ch': tok.get('channel', ''), 'vn': tok.get('vn', 0), 'main': (win._yt_json('yt_token.json', {}) or {}).get('channel', ''), 'client': bool(win._yt_json('yt_client.json', {}).get('id')),
-         'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': None, 'plan': None, 'run1': None, 'life': None, 'nd': 0, 'sc': None, 'pre': None,
+         'dev': {k: d.get(k) for k in ('user_code', 'url', 'exp', 'msg', 'on')} if d else None, 'run': s['run'], 'msg': s['msg'], 'k': s['n'], 'tot': s['tot'], 't': _mt(win), 'sum': None, 'plan': None, 'run1': None, 'life': None, 'nd': 0, 'sc': None, 'pre': None, 'undo': undo_top(win),
          'del': later(win, 'del', lambda: G(win)['_side_module']('olddel').info(win), 10) if h.get('sum') else None, 'try': _jl(win, TRY, [])[-12:]}
     o.update(h); return o
 
@@ -722,9 +751,10 @@ def do(win, op, d=None):
     if op == 'read': return _start(win, '讀清單', lambda: _read(win))
     if op == 'match': return _start(win, '重新對主播', lambda: rematch(win))
     if op == 'who': return who_set(win, d or {})
+    if op == 'undo': return undo(win)
     if op in ('scfind', 'scset', 'scget'): return G(win)['_side_module']('oldsc').do(win, op, d or {})
     if op == 'date': return date_set(win, str((d or {}).get('v') or ''), (d or {}).get('t'))
-    if op in ('delgo', 'delstop', 'delretry'): return G(win)['_side_module']('olddel').do(win, op, d or {})
+    if op in ('delgo', 'delstop', 'delretry', 'delauto1', 'delauto0'): return G(win)['_side_module']('olddel').do(win, op, d or {})
     if op.startswith('life'): return G(win)['_side_module']('oldlife').do(win, op, d or {})
     if op == 'whoall': return who_all(win)
     if op == 'split': return split(win, (d or {}).get('vs'), (d or {}).get('name'))

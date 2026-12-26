@@ -9,6 +9,7 @@ import json, sys, threading, time
 FN = 'yt_old_del.json'
 GAP, DAY = 90, 40
 KIND = {'done': '收進來、傳好新的', 'sc': 'SortCut 那批，傳好新的（刪 3060 上的原檔）', 'dup': 'TikLive 本來就有', 'out': '排除的主播'}
+WAIT = 86400                                                                    # V1.6.23 排除滿一天才會自己刪（按錯了來得及復原）
 _LK = threading.RLock()
 
 
@@ -26,6 +27,17 @@ def load(win):
 def save(win):
     win.__dict__.pop('_olddel_i', None)
     with _LK: O(win)._js(win, FN, load(win))
+
+
+def auto(win):
+    """V1.6.23 使用者 12/27 03:32：「既然我都排除了，就代表我已經授權可以刪除了」→ 他打開這個開關以後，排除滿一天的自己排進來慢慢刪（只有 YouTube 上的，3060 本機的檔不碰）."""
+    d = load(win); now = time.time()
+    if not d.get('ao') or now - float(win.__dict__.get('_olddel_at') or 0) < 600: return
+    win.__dict__['_olddel_at'] = now; o = O(win); W = o._jl(win, o.WHO, {}); SP = o._sp(win); A = cand(win, 'out')
+    L = [r for r in A.values() if now - float((W.get(o._k(r, SP)) or {}).get('t') or now) >= WAIT]; n = 200 - sum(1 for x in d['q'] if x['k'] == 'out')
+    if not L or n <= 0: return
+    L.sort(key=lambda r: (r['w'] or 0, r['v']))
+    with _LK: d['q'] += [{'v': r['v'], 'k': 'out', 'sid': 0, 'd': r['d'], 'f': (r['f'] or r['t'])[:120], 'a': 1} for r in L[:n]]; save(win)
 
 
 def cand(win, kind, fresh=False):
@@ -54,7 +66,8 @@ def info(win):
 
 def _info(win):
     d = load(win); C = {k: cand(win, k) for k in KIND}
-    return {'k': {k: {'n': len(c), 'h': round(sum(r['d'] for r in c.values()) / 3600)} for k, c in C.items()}, 'q': len(d['q']), 'gone': len(d['gone']), 'no': len(d['no']), 'why': d.get('why') or '',
+    o = O(win); W = o._jl(win, o.WHO, {}); SP = o._sp(win); now = time.time(); qo = [x for x in d['q'] if x['k'] == 'out']
+    return {'ao': int(d.get('ao') or 0), 'aw': sum(1 for r in C['out'].values() if now - float((W.get(o._k(r, SP)) or {}).get('t') or now) < WAIT), 'aq': len(qo), 'day': DAY, 'td': today(win), 'k': {k: {'n': len(c), 'h': round(sum(r['d'] for r in c.values()) / 3600)} for k, c in C.items()}, 'q': len(d['q']), 'gone': len(d['gone']), 'no': len(d['no']), 'why': d.get('why') or '',
             'NO': [{'f': x.get('f'), 'why': x.get('why')} for x in list(d['no'].values())[-10:]]}
 
 
@@ -71,8 +84,14 @@ def do(win, op, d):
         if not V or len(V) != int(d.get('n') or 0) or not set(V) <= set(A): return {'ok': False, 'message': '清單變了，重新打開核對一次'}
         with _LK: c['q'] += [{'v': v, 'k': k, 'sid': A[v]['sid'], 'd': A[v]['d'], 'f': (A[v]['f'] or A[v]['t'])[:120]} for v in V]; c['why'] = ''; c['nt'] = 0; save(win)
         win._wd_log(f'🗑 舊 YouTube 帳號：使用者核對後按了刪除 {len(V)} 部（{KIND[k]}）'); kick(win); return {'ok': True, 'message': f'開始慢慢刪 {len(V)} 部（一天最多 {DAY} 部）'}
+    if op == 'delauto1':                                                        # 畫面上先給他看總數、按了確定才會到這裡
+        n = len(cand(win, 'out')); c['ao'] = 1; c['why'] = ''; win.__dict__.pop('_olddel_at', None); save(win); win._wd_log(f'🗑 舊 YouTube 帳號：使用者打開「排除的自動刪」（現在 {n} 部）'); auto(win); kick(win)
+        return {'ok': True, 'message': f'打開了：排除滿一天的會慢慢刪（一天最多 {DAY} 部）'}
+    if op == 'delauto0':
+        with _LK: n = sum(1 for x in c['q'] if x.get('a')); c['ao'] = 0; c['q'] = [x for x in c['q'] if not x.get('a')]; save(win)
+        return {'ok': True, 'message': '關掉了，排除的不會再自己刪'}
     if op == 'delstop':
-        with _LK: n = len(c['q']); c['q'] = []; c['why'] = ''; save(win)
+        with _LK: n = len(c['q']); c['q'] = []; c['ao'] = 0; c['why'] = ''; save(win)
         return {'ok': True, 'message': f'停了，剩下的 {n} 部不刪'}
     if op == 'delretry': c['no'] = {}; save(win); return {'ok': True, 'message': '下次再檢查一次'}
     return {'ok': False, 'message': '不認得'}
@@ -82,6 +101,13 @@ def _gone(win): return G(win)['_app_closing']() or getattr(win, '_handoff', Fals
 
 
 def kick(win):
+    if not win._hlp_role() and load(win).get('ao') and not win.__dict__.get('_olddel_au'):
+        win.__dict__['_olddel_au'] = True
+        def go():
+            try: auto(win)
+            except Exception: pass
+            finally: win.__dict__['_olddel_au'] = False
+        threading.Thread(target=go, name='TikLiveOldDelAuto', daemon=True).start()
     if win.__dict__.get('_olddel_on') or win._hlp_role() or not load(win)['q']: return
     win.__dict__['_olddel_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldDel', daemon=True).start()
 
@@ -128,7 +154,7 @@ def today(win): return sum(1 for x in load(win)['gone'].values() if x.get('k') !
 
 
 def _one(win):
-    d = load(win); o = O(win); x = d['q'][0]; v = x['v']
+    d = load(win); o = O(win); x = next((y for y in d['q'] if y['k'] != 'out'), d['q'][0]); v = x['v']      # 他自己按的先刪，排除的在後面慢慢刪
     def out(why=''):
         with _LK:
             if x in d['q']: d['q'].remove(x)
@@ -138,6 +164,7 @@ def _one(win):
     try:
         if x['k'] != 'sc' and o._jl(win, o.TOK, {}).get('channel_id') != o._jl(win, o.LIST, {}).get('ch'): d['q'] = []; d['why'] = '連結的帳號跟清單不一樣，都沒刪'; save(win); return
         d['q'].remove(x); still = v in cand(win, x['k']) or (x['k'] == 'done' and not M(win, 'oldsc').is_sc(v) and any(int(z['sid']) == int(x['sid']) for z in M(win, 'oldrun').ready_del(win)['ok'])); d['q'].insert(0, x)      # 分類、上傳的狀況有沒有變
+        if not still and x['k'] == 'out': return out()                          # 改回來了、不排除了：拿掉就好
         if not still: return out('狀況變了（分類改過，或新的那部不見、被擋）')
         w = check(win, x)
         if w: return out(w)

@@ -355,6 +355,19 @@ class Fatal(Exception): pass
 class Stop(Exception): pass
 
 
+def drop(win, vs):
+    """V1.6.23 分類改了（復原上一筆、換一位）：已經開始做、還沒建場次的先收回來，照新的分類重新排. 回 (收回幾場, 已經建好場次改不了的幾場)."""
+    d = load(win); vs = set(vs); a = b = 0
+    for x in list(d['items']):
+        if x.get('st') != 'run' or not vs & set(vids(x)): continue
+        if int(x['k']) >= 3: b += 1; continue
+        x['st'] = 'err'; x['msg'] = '分類改了，重新排'; a += 1                     # 正在抓、傳的那條線看到不是 run 就停
+        if x in d['items']: d['items'].remove(x)
+        if not x.get('sc'): threading.Thread(target=_free, args=(win, x), daemon=True).start()
+    if a: save(win)
+    return a, b
+
+
 def _chk(win, x):
     if x.get('st') != 'run' or _gone(win): raise Stop()
 
