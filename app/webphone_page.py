@@ -8222,7 +8222,7 @@ function jhTrimUi(V){const x=JH.L[JH.i];if(!x)return;let p=V.querySelector(".jhT
     else if(k==="s"){if(a==null||b==null||b-a<2){if(typeof toast==="function")toast("先標開始和結束（至少 2 秒）");return;}
       const r=await jhPost("/api/pc/jh/trim",{id:x.id,a,b});if(r&&r.ok){x.trim=r.trim;x.fb=1;try{jhFbBtn(V,x);}catch(e){}p.remove();vd.currentTime=x.trim[0];vd.play().catch(()=>{});}if(typeof toast==="function")toast((r&&r.message)||"");}};}
 function jhClick(e){const t=e.target;const b=t.closest("[data-ja],[data-ju],[data-ji],[data-jc],[data-jr2],[data-jai],[data-jss],[data-jsp],[data-jfv],[data-jsg]");if(!b)return;
-  if(b.dataset.jsg){const [sid,i]=b.dataset.jsg.split(":");const s=((JH.ud&&JH.ud.sessions)||[]).find(x=>String(x.sid)===sid);if(s){JH.L=s.items.filter(x=>x.k==="sing");jhOpen(+i);}return;}
+  if(b.dataset.jsg){const [sid,i]=b.dataset.jsg.split(":");const s=((JH.ud&&JH.ud.sessions)||[]).find(x=>String(x.sid)===sid);if(s)jhSgOpen(s,+i);return;}
   if(b.dataset.jfv!=null){JH.L=jhFavL();jhOpen(+b.dataset.jfv);return;}
   if(b.dataset.jai){if(!JH.u||!confirm(`@${JH.u} 的場次全部用最新版 AI 重看？（舊的片段留著，卡片上會寫是哪一版）`))return;b.disabled=true;jhPost("/api/pc/jh/airedo",{u:JH.u}).then(r=>{if(typeof toast==="function")toast((r&&r.message)||"");const n_=new Date();b.textContent=`✔ 已要求重看（${n_.getHours()}:${String(n_.getMinutes()).padStart(2,"0")}）· 3060 排最前面，進度看下面每一格`;b.disabled=false;if(JH.u)setTimeout(()=>jhSgDbg(JH.u),800);});return;}
   if(b.dataset.jsp){const SS=((JH.ud&&JH.ud.sessions)||[]).filter(s=>jhSPieces(s).length||s.items.some(x=>x.ytv));const i=SS.findIndex(s=>String(s.sid)===b.dataset.jsp);if(i>=0)jhSOpen(SS,i,0);return;}
@@ -8303,17 +8303,22 @@ function jhOpen(i){const L=JH.L;if(!L.length)return;JH.i=Math.max(0,Math.min(L.l
   if(!x.seen){x.seen=true;jhSeen(x.id);}}
 /* V1.4.54 使用者 12/13：同一場的片段直接接成一支（不用點進去看分段）；上下（滑／方向鍵）換場；
    左右滑調進度，跟歷史紀錄一樣：滑一次最多整支的 10%，慢慢滑可以微調；電腦：→ +1 秒、Ctrl+→ +10 秒、Shift+→ +5%（← 倒退）. 不另外做新檔：照順序接著播 */
-function jhSPieces(s){const L=(s.items||[]).filter(x=>x.k!=="sing"&&!(x.ytv&&x.ytv.id)&&+x.d>0).slice().sort((a,b)=>(+a.t||0)-(+b.t||0));const P=[];let end=-1e9;
+/* V1.6.10 使用者 12/26 15:26：「唱歌的播放器要跟跳舞同一套，可以左右拉、拉時間軸」→ 歌也用同一個：一場的歌排在一起，時間軸先顯示你點的這一首（關掉「放大」就看整場） */
+function jhSgOpen(s,i){const x=s.items.filter(y=>y.k==="sing")[i];if(!x)return;const one=()=>{JH.L=s.items.filter(y=>y.k==="sing");jhOpen(i);};if((x.ytv&&x.ytv.id)||!(+x.d>0))return one();
+  const SS=((JH.ud&&JH.ud.sessions)||[]).map(z=>({...z,sg:1,items:z.items.filter(y=>y.k==="sing")})).filter(z=>jhSPieces(z).length);const si=SS.findIndex(z=>String(z.sid)===String(s.sid));if(si<0)return one();
+  const p=jhSPieces(SS[si]).find(q=>q.x===x);if(!p)return one();jhSOpen(SS,si,p.o+0.01);}
+function jhSLen(){const S=JH.S,p=S&&S.sg&&S.P[S.k];return p?Math.max(1,p.b-p.a):0;}
+function jhSPieces(s){const L=(s.items||[]).filter(x=>(x.k==="sing")===!!s.sg&&!(x.ytv&&x.ytv.id)&&+x.d>0).slice().sort((a,b)=>(+a.t||0)-(+b.t||0));const P=[];let end=-1e9;
   for(const x of L){const a=x.trim&&x.trim[1]>x.trim[0]?+x.trim[0]:0,b=x.trim&&x.trim[1]>x.trim[0]?+x.trim[1]:+x.d,t0=(+x.t||0)+a,t1=(+x.t||0)+b;
-    if(x.t>=0&&t1<=end+2)continue;P.push({x,a,b});if(x.t>=0)end=Math.max(end,t1);}
+    if(!s.sg&&x.t>=0&&t1<=end+2)continue;P.push({x,a,b});if(x.t>=0)end=Math.max(end,t1);}
   let o=0;for(const p of P){p.o=o;o+=p.b-p.a;}return P;}
 function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length-1,si));const s=SS[si];const P=jhSPieces(s),T=P.reduce((a,p)=>a+p.b-p.a,0);
   if(!P.length){JH.L=s.items.filter(x=>x.ytv);if(JH.L.length)jhOpen(0);return;}
-  JH.S={SS,si,P,T,k:0};let V=document.getElementById("jhV");if(V&&!V.dataset.sm){try{V.querySelector("video").pause();}catch(e){}V.remove();V=null;}
+  JH.S={SS,si,P,T,k:0,sg:!!s.sg};let V=document.getElementById("jhV");if(V&&!V.dataset.sm){try{V.querySelector("video").pause();}catch(e){}V.remove();V=null;}
   if(!V){V=document.createElement("div");V.id="jhV";V.dataset.sm="1";
     V.innerHTML=`<div class="jsVw"><video playsinline autoplay></video><div class="vgPvG jsG"></div><div class="vbSwp"><b></b><small></small><i><u></u></i></div></div>
 <div class="jsCh"></div><div class="jsTl"><button class="jsZ" title="放大：進度條只顯示現在這一段，比較好點準">🔍 放大這段</button><div class="jsTr"><s></s><i></i><b class="jsBub"></b></div><span class="jsTt"></span></div>
-<div class="bar"><button data-jv="x">✕</button><button data-jv="sp">▲ 上一場</button><button data-jv="sn">下一場 ▼</button><button data-jv="pp">⏯</button><span class="ttl"></span><button data-jv="fv" title="這段加到最愛">☆</button><button data-jv="up" title="這段對，是跳舞">👍</button><button data-jv="dn" title="這段不是跳舞（判斷錯了）：藏起來、AI 會學">👎</button><button data-jv="del" title="判斷沒錯，只是不想留：刪掉這段（不算 👎）">🗑</button><button data-jv="rp" title="看這一場的回放（從現在這裡）">↗ 回放</button><button data-jv="a">連播</button></div>`;
+<div class="bar"><button data-jv="x">✕</button><button data-jv="sp">▲ 上一場</button><button data-jv="sn">下一場 ▼</button><button data-jv="pp">⏯</button><span class="ttl"></span><button data-jv="fv" title="這段加到最愛">☆</button><button data-jv="up" title="這段對，是跳舞">👍</button><button data-jv="dn" title="這段不是跳舞（判斷錯了）：藏起來、AI 會學">👎</button><button data-jv="del" title="判斷沒錯，只是不想留：刪掉這段（不算 👎）">🗑</button><button data-jv="rp" title="看這一場的回放（從現在這裡）">↗ 回放</button><button data-jv="dl" title="存到手機／電腦">⬇</button><button data-jv="a">連播</button></div>`;
     document.body.appendChild(V);document.body.classList.add("jhvOn");
     if(!document.getElementById("jsCss")){const c=document.createElement("style");c.id="jsCss";c.textContent=`#jhV .jsVw{flex:1;min-height:0;position:relative;display:flex}#jhV .jsVw video{flex:1;min-height:0;width:100%;background:#000}
 #jhV .jsG{position:absolute;inset:0;touch-action:pan-y;cursor:pointer}#jhV .vbSwp{display:none;position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(0,0,0,.72);color:#fff;border-radius:14px;padding:10px 16px;text-align:center;pointer-events:none;min-width:150px}
@@ -8324,17 +8329,18 @@ function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length
 #jhV .jsBub{display:none;position:absolute;bottom:28px;transform:translateX(-50%);background:rgba(0,0,0,.85);color:#fff;font-size:12.5px;font-weight:600;border-radius:8px;padding:4px 9px;white-space:nowrap;pointer-events:none}
 #jhV .jsZ{border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.1);color:#fff;border-radius:9px;padding:4px 9px;font-size:12.5px;white-space:nowrap}#jhV .jsZ.on{background:#2f7cf6;border-color:#2f7cf6}
 #jhV .jsCh{display:flex;gap:6px;overflow-x:auto;padding:6px 10px 2px;background:rgba(20,22,28,.95);scrollbar-width:none}#jhV .jsCh::-webkit-scrollbar{display:none}
-#jhV .jsCh button{flex:0 0 auto;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;border-radius:9px;padding:4px 10px;font-size:12.5px;font-variant-numeric:tabular-nums}#jhV .jsCh button b{margin-right:5px}#jhV .jsCh button.on{background:#ff4d7d;border-color:#ff4d7d;font-weight:700}#jhV .jsCh button.dn{opacity:.45;text-decoration:line-through}#jhV .jsTt{font-variant-numeric:tabular-nums;white-space:nowrap}`;document.head.appendChild(c);}
+#jhV .jsCh button{flex:0 0 auto;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);color:#fff;border-radius:9px;padding:4px 10px;font-size:12.5px;font-variant-numeric:tabular-nums}#jhV .jsCh button b{margin-right:5px}#jhV .jsCh button.on{background:#ff4d7d;border-color:#ff4d7d;font-weight:700}#jhV .jsCh button.dn{opacity:.45;text-decoration:line-through}#jhV .jsTt{font-variant-numeric:tabular-nums;flex:1;min-width:0;overflow-wrap:anywhere}`;document.head.appendChild(c);}
     const vd=V.querySelector("video");
     vd.ontimeupdate=()=>{const S=JH.S;if(!S)return;const p=S.P[S.k];if(!p)return;if(vd.currentTime>=p.b-0.08){if(S.k<S.P.length-1)jhSGo(S.o2=p.o+p.b-p.a+0.01,true);else{vd.pause();if(JH.auto&&S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);}}jhSBar();};
     vd.onended=()=>{const S=JH.S;if(!S)return;if(S.k<S.P.length-1)jhSGo(S.P[S.k+1].o+0.01,true);else if(JH.auto&&S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);};
     V.onclick=e=>{const b=e.target.closest("[data-jv]");if(!b)return;const S=JH.S,k=b.dataset.jv,x=S&&S.P[S.k]&&S.P[S.k].x;
       if(k==="x")jhClose();else if(k==="sp")jhSOpen(S.SS,S.si-1,0);else if(k==="sn")jhSOpen(S.SS,S.si+1,0);else if(k==="pp"){if(vd.paused)vd.play().catch(()=>{});else vd.pause();}
       else if(k==="a"){JH.auto=!JH.auto;b.classList.toggle("on",JH.auto);}
+      else if(k==="dl"&&x){const a=document.createElement("a");a.href=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}&dl=1`;a.download="";document.body.appendChild(a);a.click();a.remove();}
       else if(k==="rp"&&x){const t=Math.max(0,Math.floor((+x.t||0)+vd.currentTime));const s0=((JH.ud&&JH.ud.sessions)||[]).find(q=>q.sid===x.sid)||{},t0=+s0.t0||+x.t0||0,at=t0?Math.round(t0+t):0;   /* V1.5.09 回放要「那一刻的時間」：開播時間＋秒數（以前給秒數 → 從頭播） */
         if(typeof openHist==="function"&&typeof PAGES!=="undefined"){jhClose();setTimeout(()=>{try{openHist(x.sid,(JH.ud&&JH.ud.name)||x.u||"","",at,"hl");}catch(err){}},80);}else{jhClose(true);try{location.replace("#rp/"+x.sid+(at?"/"+at+"/hl":""));}catch(err){location.hash="#rp/"+x.sid;}}}
       else if(k==="del"&&x){if(!confirm("刪掉這一段？\n判斷沒錯、只是不想留用這個（不算 👎，AI 不會變嚴）。\n片段檔會刪掉，不能復原。"))return;
-        jhPost("/api/pc/jh/del",{id:x.id}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);
+        jhPost("/api/pc/jh/del",{id:x.id}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);((JH.ud&&JH.ud.sessions)||[]).forEach(q=>{q.items=q.items.filter(y=>y!==x);});
         if(jhSPieces(s2).length)jhSOpen(S.SS,S.si,g);else if(S.si<S.SS.length-1)jhSOpen(S.SS,S.si+1,0);else jhClose();}
       else if(k==="fv"&&x){const v=x.fav?0:1;x.fav=v?1:0;if(v&&!x.fb)x.fb=1;jhSFb();jhPost("/api/pc/jh/fav",{id:x.id,v}).then(r=>{if(r&&r.message&&typeof toast==="function")toast(r.message);});}
       else if((k==="up"||k==="dn")&&x){const v=k==="up"?(x.fb>0?0:1):(x.fb<0?0:-1);
@@ -8343,27 +8349,27 @@ function jhSOpen(SS,si,g0){if(!SS.length)return;si=Math.max(0,Math.min(SS.length
         if(v<0){const g=S.P[S.k].o;const s2=S.SS[S.si];s2.items=s2.items.filter(y=>y!==x);jhSOpen(S.SS,S.si,g);}else jhSFb();}};
     const tr=V.querySelector(".jsTr"),bub=V.querySelector(".jsBub");let td=null;   /* V1.4.56 按住進度條拖：上面泡泡寫「第幾段・幾秒」，放開才跳；滑鼠移過去也會顯示 */
     const at=e=>{const S=JH.S,r=tr.getBoundingClientRect(),f=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),[z0,z1]=jhSRange();return [f,z0+f*(z1-z0)];};
-    const tip=e=>{const S=JH.S;if(!S)return;const [f,g]=at(e),[k]=jhSAt(g),p=S.P[k];bub.style.left=(f*100)+"%";bub.style.display="block";bub.textContent=`第 ${k+1}/${S.P.length} 段 · ${jhT(g-p.o)} / ${jhT(p.b-p.a)}`;return g;};
+    const tip=e=>{const S=JH.S;if(!S)return;const [f,g]=at(e),[k]=jhSAt(g),p=S.P[k];bub.style.left=(f*100)+"%";bub.style.display="block";bub.textContent=`${S.sg?(p.x.song||"未知歌曲"):`第 ${k+1}/${S.P.length} 段`} · ${jhT(g-p.o)} / ${jhT(p.b-p.a)}`;return g;};
     tr.addEventListener("pointerdown",e=>{if(!JH.S)return;td=e.pointerId;try{tr.setPointerCapture(e.pointerId);}catch(x){}td={id:e.pointerId,g:tip(e),t:performance.now(),v:0};JH.S.drag=1;jhSBar(td.g);e.preventDefault();});
     tr.addEventListener("pointermove",e=>{const g=tip(e);if(td&&e.pointerId===td.id){const now=performance.now(),dt=Math.max(8,now-td.t);td.v=td.v*0.6+((g-td.g)/dt)*0.4;td.t=now;td.g=g;jhSBar(g);}});
     tr.addEventListener("pointerup",e=>{if(!td||e.pointerId!==td.id)return;const w=td;td=null;bub.style.display="none";if(JH.S)JH.S.drag=0;const [z0,z1]=jhSRange();jhSGlide(w.g,performance.now()-w.t>90?0:w.v,0.16,(z1-z0)*0.025,true);});
     tr.addEventListener("pointerleave",()=>{if(!td)bub.style.display="none";});tr.addEventListener("pointercancel",()=>{td=null;if(JH.S)JH.S.drag=0;bub.style.display="none";});
-    V.querySelector(".jsZ").onclick=e=>{const S=JH.S;if(!S)return;S.z=!S.z;JH.sz=S.z;e.currentTarget.classList.toggle("on",S.z);jhSSegs();jhSBar();};
+    V.querySelector(".jsZ").onclick=e=>{const S=JH.S;if(!S)return;S.z=!S.z;if(S.sg)JH.szg=S.z;else JH.sz=S.z;e.currentTarget.classList.toggle("on",S.z);jhSSegs();jhSBar();};
     V.querySelector(".jsCh").onclick=e=>{const b=e.target.closest("[data-pk]");if(!b||!JH.S)return;const p=JH.S.P[+b.dataset.pk];if(p)jhSGo(p.o+0.01,true);};
     jhSSwipe(V);let sy=0,sx=0;V.addEventListener("touchstart",e=>{sy=e.touches[0].clientY;sx=e.touches[0].clientX;},{passive:true});
     V.addEventListener("touchend",e=>{const dy=e.changedTouches[0].clientY-sy,dx=e.changedTouches[0].clientX-sx;if(Math.abs(dy)>90&&Math.abs(dy)>Math.abs(dx)*1.3&&e.target.tagName!=="BUTTON"){const S=JH.S;if(S)jhSOpen(S.SS,S.si+(dy<0?1:-1),0);}},{passive:true});
     document.addEventListener("keydown",jhSKey,true);
     if(jhPhone()){try{history.pushState({jhv:1},"");}catch(e){}window.addEventListener("popstate",jhPop);}}
   V.querySelector('[data-jv="a"]').classList.toggle("on",!!JH.auto);
-  const t=s.t0?new Date(s.t0*1000):null;V.querySelector(".ttl").textContent=`${si+1}/${SS.length} 場 · ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid} · ${P.length} 段接成 ${jhT(T)}`;
-  JH.S.z=!!JH.sz;V.querySelector(".jsZ").classList.toggle("on",JH.S.z);
-  V.querySelector(".jsCh").innerHTML=P.map((p,i)=>`<button data-pk="${i}"${p.x.fb<0?' class="dn"':""}><b>${i+1}</b>${jhT(p.b-p.a)}<i>${p.x.fav?"⭐":""}</i></button>`).join("");JH.S.ks=-2;
-  for(const x of s.items)if(!x.seen){x.seen=true;jhSeen(x.id);}
+  const t=s.t0?new Date(s.t0*1000):null;V.querySelector(".ttl").textContent=`${si+1}/${SS.length} 場 · ${t?`${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`:"#"+s.sid} · ${s.sg?`🎤 ${P.length} 首 `:`${P.length} 段接成 `}${jhT(T)}`;
+  JH.S.z=s.sg?JH.szg!==false:!!JH.sz;{const z=V.querySelector(".jsZ");z.classList.toggle("on",JH.S.z);z.textContent=s.sg?"🔍 只看這首":"🔍 放大這段";z.title=s.sg?"開著：時間軸只有現在這一首；關掉：整場的歌一起":"放大：進度條只顯示現在這一段，比較好點準";}
+  V.querySelector(".jsCh").innerHTML=P.map((p,i)=>`<button data-pk="${i}"${p.x.fb<0?' class="dn"':""}><b>${i+1}</b>${s.sg?jhE(String(p.x.song||"未知歌曲").slice(0,14))+" ":""}${jhT(p.b-p.a)}<i>${p.x.fav?"⭐":""}</i></button>`).join("");JH.S.ks=-2;
+  if(!s.sg)for(const x of s.items)if(!x.seen){x.seen=true;jhSeen(x.id);}
   JH.S.k=-1;jhSGo(Math.max(0,Math.min(T-0.5,+g0||0)));}
 function jhSAt(g){const S=JH.S;let k=0;for(let i=0;i<S.P.length;i++)if(g>=S.P[i].o-0.001)k=i;const p=S.P[k];return [k,p.a+Math.max(0,Math.min(p.b-p.a-0.05,g-p.o))];}
 function jhSNow(){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return 0;const p=S.P[S.k];if(!p)return 0;const vd=V.querySelector("video");return p.o+Math.max(0,(vd.currentTime||p.a)-p.a);}
 function jhSGo(g,keep){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;const vd=V.querySelector("video");g=Math.max(0,Math.min(S.T-0.05,g));const [k,lt]=jhSAt(g);const pl=keep||!vd.paused||S.k<0;
-  if(k!==S.k){S.k=k;const x=S.P[k].x;vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.onloadedmetadata=()=>{try{vd.currentTime=lt;}catch(e){}if(pl)vd.play().catch(()=>{});};jhSFb();}
+  if(k!==S.k){S.k=k;const x=S.P[k].x;if(S.sg&&!x.seen){x.seen=true;jhSeen(x.id);}vd.src=`${typeof B==="string"?B:""}/api/pc/jh/file?id=${x.id}`;vd.onloadedmetadata=()=>{try{vd.currentTime=lt;}catch(e){}if(pl)vd.play().catch(()=>{});};jhSFb();}
   else{try{vd.currentTime=lt;}catch(e){}if(pl&&vd.paused&&keep)vd.play().catch(()=>{});}jhSBar(g);}
 function jhSFb(){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;const x=S.P[S.k]&&S.P[S.k].x;if(!x)return;const d=x.k==="dance"||x.k==="talk";
   V.querySelectorAll('[data-jv="up"],[data-jv="dn"]').forEach(b=>{b.hidden=!d;});V.querySelector('[data-jv="up"]').classList.toggle("on",x.fb>0);V.querySelector('[data-jv="dn"]').classList.toggle("on",x.fb<0);
@@ -8374,10 +8380,10 @@ function jhSSegs(){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)retur
 function jhSBar(g){const S=JH.S,V=document.getElementById("jhV");if(!S||!V)return;g=g==null?jhSNow():g;
   if(S.zk!==S.k||S.z&&S.zk!==S.k)jhSSegs();if(S.ks!==S.k){S.ks=S.k;V.querySelectorAll(".jsCh button").forEach((b,i)=>{b.classList.toggle("on",i===S.k);if(i===S.k)try{b.scrollIntoView({inline:"center",block:"nearest",behavior:"smooth"});}catch(e){}});}
   S.nt=g;if(S.nd==null||(S.z&&S.k!==S.nk)){S.nd=g;S.nv=0;}S.nk=S.k;jhSNeedle();   /* V1.5.02 指針用彈簧滑過去（像放開油門順順停、最後輕輕帶一點煞車），不再直接跳 */
-  const x=S.P[S.k]&&S.P[S.k].x;V.querySelector(".jsTt").textContent=`${jhT(g)} / ${jhT(S.T)} · 第 ${S.k+1}/${S.P.length} 段${x&&x.t>=0?" · 開播後 "+jhT((+x.t||0)+(g-S.P[S.k].o)+S.P[S.k].a):""}`;}
+  const x=S.P[S.k]&&S.P[S.k].x;V.querySelector(".jsTt").textContent=`${S.sg&&S.z&&S.P[S.k]?`${jhT(g-S.P[S.k].o)} / ${jhT(jhSLen())}`:`${jhT(g)} / ${jhT(S.T)}`} · 第 ${S.k+1}/${S.P.length} ${S.sg?"首 · 🎤 "+((x&&x.song)||"未知歌曲")+(x&&x.art?" － "+x.art:""):"段"}${x&&x.t>=0?" · 開播後 "+jhT((+x.t||0)+(g-S.P[S.k].o)+S.P[S.k].a):""}`;}
 function jhSKey(e){const V=document.getElementById("jhV"),S=JH.S;if(!V||!V.dataset.sm||!S){document.removeEventListener("keydown",jhSKey,true);return;}
   const tg=e.target&&e.target.tagName;if(tg==="INPUT"||tg==="TEXTAREA"||tg==="SELECT")return;const k=e.key;let d=null;
-  if(k==="ArrowRight"||k==="ArrowLeft"){d=e.shiftKey?S.T*0.05:(e.ctrlKey||e.metaKey)?10:1;if(k==="ArrowLeft")d=-d;}
+  if(k==="ArrowRight"||k==="ArrowLeft"){d=e.shiftKey?(jhSLen()||S.T)*0.05:(e.ctrlKey||e.metaKey)?10:1;if(k==="ArrowLeft")d=-d;}
   else if(k==="ArrowDown"){e.preventDefault();jhSOpen(S.SS,S.si+1,0);return;}else if(k==="ArrowUp"){e.preventDefault();jhSOpen(S.SS,S.si-1,0);return;}
   else if(k===" "){e.preventDefault();const vd=V.querySelector("video");if(vd.paused)vd.play().catch(()=>{});else vd.pause();return;}else if(k==="Escape"){jhClose();return;}else return;
   e.preventDefault();jhSGo(jhSNow()+d,true);const box=V.querySelector(".vbSwp");box.querySelector("b").textContent=(d<0?"⏪ −":"⏩ +")+(Math.abs(d)>=60?jhT(Math.abs(d)):Math.round(Math.abs(d))+" 秒");box.querySelector("small").textContent=jhT(jhSNow())+" / "+jhT(S.T);box.querySelector("u").style.width="0";box.style.display="block";clearTimeout(V._kbT);V._kbT=setTimeout(()=>{box.style.display="none";},700);}
@@ -8395,12 +8401,12 @@ function jhSNeedle(){const S=JH.S;if(!S||S.nraf)return;let last=performance.now(
 function jhSGlide(g,vel,tau,maxD,play){const S=JH.S;if(!S)return jhSGo(g,play);let d=vel*tau*1000;d=Math.max(-maxD,Math.min(maxD,d));const f=Math.max(0,Math.min(S.T-0.5,g+d));
   if(Math.abs(d)<0.3)return jhSGo(f,play);S.gl=1;S.nt=f;jhSNeedle();setTimeout(()=>{S.gl=0;jhSGo(f,play);},Math.min(420,tau*1000*1.4));}
 function jhSSwipe(V){const G=V.querySelector(".jsG"),box=V.querySelector(".vbSwp"),vd=V.querySelector("video");let g=null;
-  G.addEventListener("pointerdown",e=>{const S=JH.S;if(e.button>0||!S)return;g={id:e.pointerId,x0:e.clientX,y0:e.clientY,x:e.clientX,t:performance.now(),base:jhSNow(),acc:0,on:false,max:Math.max(1,S.T*0.1),play:!vd.paused};});
+  G.addEventListener("pointerdown",e=>{const S=JH.S;if(e.button>0||!S)return;g={id:e.pointerId,x0:e.clientX,y0:e.clientY,x:e.clientX,t:performance.now(),base:jhSNow(),acc:0,on:false,max:jhSLen()?Math.max(20,jhSLen()*0.25):Math.max(1,S.T*0.1),play:!vd.paused};});
   G.addEventListener("pointermove",e=>{if(!g||e.pointerId!==g.id)return;const S=JH.S,dx=e.clientX-g.x0,dy=e.clientY-g.y0;
     if(!g.on){if(Math.abs(dy)>14&&Math.abs(dy)>Math.abs(dx)){g=null;return;}if(Math.abs(dx)<14||Math.abs(dx)<Math.abs(dy)*1.3)return;g.on=true;try{G.setPointerCapture(e.pointerId);}catch(x){}g.x=e.clientX;g.t=performance.now();box.style.display="block";try{vd.pause();}catch(x){}}
     const now=performance.now(),ddx=e.clientX-g.x,dt=Math.max(8,now-g.t);g.x=e.clientX;g.t=now;const W=Math.max(200,G.getBoundingClientRect().width),sp=Math.abs(ddx)/dt,kk=Math.min(1,Math.max(0.12,(sp-0.05)/1.3));
     const da=ddx/W*g.max*1.6*kk;g.acc=Math.max(-g.max,Math.min(g.max,g.acc+da));g.vel=(g.vel||0)*0.6+(da/dt)*0.4;S.drag=1;const tgt=Math.max(0,Math.min(S.T-0.5,g.base+g.acc)),d=tgt-g.base,a=Math.abs(Math.round(d));
-    box.querySelector("b").textContent=(d<0?"⏪ −":"⏩ +")+(a>=60?jhT(a):a+" 秒");box.querySelector("small").textContent=jhT(tgt)+" / "+jhT(S.T);box.querySelector("u").style.width=Math.round(Math.abs(g.acc)/g.max*100)+"%";jhSBar(tgt);e.preventDefault();});
+    box.querySelector("b").textContent=(d<0?"⏪ −":"⏩ +")+(a>=60?jhT(a):a+" 秒");{const q=S.sg&&S.P[jhSAt(tgt)[0]];box.querySelector("small").textContent=q?jhT(tgt-q.o)+" / "+jhT(q.b-q.a):jhT(tgt)+" / "+jhT(S.T);}box.querySelector("u").style.width=Math.round(Math.abs(g.acc)/g.max*100)+"%";jhSBar(tgt);e.preventDefault();});
   const end=()=>{const w=g;g=null;if(w)box.style.display="none";return w;};
   G.addEventListener("pointerup",e=>{if(!g||e.pointerId!==g.id)return;const w=end();const S=JH.S;if(S)S.drag=0;if(!w.on){if(vd.paused)vd.play().catch(()=>{});else vd.pause();return;}
     const idle=performance.now()-w.t;jhSGlide(w.base+w.acc,idle>90?0:(w.vel||0),0.28,Math.max(2,w.max*0.35),w.play);});
