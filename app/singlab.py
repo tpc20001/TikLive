@@ -390,6 +390,8 @@ def finish(win, d):
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
         if j is None: return {'ok': True}
         s['cur'] = None; q_save(win)
+        if j.get('kind') in ('dfp', 'dgrp'):                                     # 💃 B03 跳舞實驗室
+            s['dl_s'] = float(s.get('dl_s') or 0) + max(0.0, time.time() - c['t']); s['dl_fin'] = threading.Thread(target=lambda: _dl(win).fin(win, j, d), name='TikLiveDLabFin', daemon=True); s['dl_fin'].start(); return {'ok': True}
         if j.get('auto'): auto_finish(win, j, d); return {'ok': True}
         res = d.get('res') or {}; e = sum(x[2] for x in j['est']); tm = res.get('tm') or d.get('tm') or []
         rg = rec_rg(j)
@@ -445,12 +447,30 @@ def poll(win, d):
         if not s['cur'] and s['q'] and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd'):
             j = s['q'].pop(0); s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
         elif not s['cur'] and not s['q'] and not J0 and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd') and not (s.get('keep') and s['keep'] > now):
-            try: j = auto_next(win)                                                # 🎤 沒有手動測試的時候：做勾了唱歌的主播（跟跳舞並排，不叫別的停）
+            try: j = _turn(win, s)                                                 # 🎤 沒有手動測試的時候：做勾了唱歌的主播（跟跳舞並排，不叫別的停）
             except Exception as e: j = None; s['aerr'] = f'{type(e).__name__}: {e}'[:160]
             if j: s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
     if s['q'] or (s['cur'] and not s['cur']['job'].get('auto')): hold_on(win)
     elif s.get('keep') and s['keep'] > now: hold_on(win)
     return o
+
+
+def _dl(win): return G(win)['_side_module']('dancelab')
+
+
+def _turn(win, s):
+    """3060 閒著：這次輪到誰. 跳舞實驗室是你按了才有、一批一兩分鐘 → 先做；連續做滿 15 分鐘就讓聽唱歌做一場，不會誰等誰等不到."""
+    dl = None; full = float(s.get('dl_s') or 0) >= 900
+    if s.get('dl_fin') and s['dl_fin'].is_alive(): return None
+    if not full:
+        try: dl = _dl(win).nxt(win)
+        except Exception as e: s['dlerr'] = type(e).__name__
+        if dl: return dl
+    j = auto_next(win); s['dl_s'] = 0.0
+    if j or not full: return j
+    try: return _dl(win).nxt(win)
+    except Exception as e: s['dlerr'] = type(e).__name__
+    return None
 
 
 def state(win):
@@ -743,10 +763,11 @@ def auto_cut(win, S, t_end):
 def auto_start(win):
     """1060 每一輪：有要聽的、3060 的工人沒在跑 → 請小幫手把它開起來（沒裝會自己裝）."""
     s = L(win); now = time.time()
-    if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600 or not win._sg2_users(): return
-    if not s['cur'] and not auto_cands(win): return
+    if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600: return
+    dl = _dl(win).need(win)                                                     # 💃 B03
+    if not dl and (not win._sg2_users() or (not s['cur'] and not auto_cands(win))): return
     s['as_t'] = now; r = agent_op(win, {'op': 'start', 'stuck': bool(s['agt']) and now - s['agt'] > 900})
-    try: win._jh_log('🎤 有唱歌要聽 → 開 3060 的工人：' + str(r.get('message') or '')[:120])
+    try: win._jh_log(('💃 跳舞實驗室要用' if dl else '🎤 有唱歌要聽') + ' → 開 3060 的工人：' + str(r.get('message') or '')[:120])
     except Exception: pass
 
 
@@ -762,7 +783,7 @@ def auto_status(win):
         threading.Thread(target=go, name='TikLiveSg2Q', daemon=True).start()
     c = s['cur']; NM = getattr(win, 'streamer_names', {}) or {}; D = a_done(win); q = [x for x in (s.get('acand') or (0, []))[1] if not a_skip(D.get(str(x[0]))) and not (c and c['job']['sid'] == x[0])]; o = {'n': len(q), 'q': [{'sid': x[0], 'nm': NM.get(x[1], x[1]), 'yt': int(x[2] == 'yt')} for x in q[:3]], 'on': time.time() - s['agt'] < 30, 'cut': sum(1 for v in D.values() if v.get('st') == 'cut'), 'per': {}}
     for x in q: o['per'][x[1]] = o['per'].get(x[1], 0) + 1
-    if c and c['job'].get('auto'): S = core()['ns']['STEP_NM']; E = c['job']['est']; k = max(0, min(len(E) - 1, int(c.get('k') or 0))); o['cur'] = {'sid': c['job']['sid'], 'u': c['job']['u'], 'nm': NM.get(c['job']['u'], c['job']['u']), 'st': S.get(E[k][0], E[k][0]), 'f': round(100 * float(c.get('f') or 0)), 'msg': c.get('msg') or ''}
+    if c and c['job'].get('auto') and not c['job'].get('kind'): S = core()['ns']['STEP_NM']; E = c['job']['est']; k = max(0, min(len(E) - 1, int(c.get('k') or 0))); o['cur'] = {'sid': c['job']['sid'], 'u': c['job']['u'], 'nm': NM.get(c['job']['u'], c['job']['u']), 'st': S.get(E[k][0], E[k][0]), 'f': round(100 * float(c.get('f') or 0)), 'msg': c.get('msg') or ''}
     if s.get('aerr'): o['err'] = s['aerr']
     return o
 
@@ -795,7 +816,8 @@ def a_ctl(win):
             cs = int(win._hlp_cap()); ce = int(win._hlp_cap_eff()[0]); sc = (win.__dict__.get('_sb') or {}).get('sc') or {}
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
-            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'t': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
+            dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
+            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
 
@@ -871,6 +893,7 @@ def route(win, sock, method, name, q, body, A):
         if n == 'result' and method == 'POST': d = A._body(body); bg(lambda: finish(win, d)); return True
         if n == 'core': win._phone_send(sock, '200 OK', core()['b'].decode('utf-8'), 'text/plain; charset=utf-8'); return True
         if n == 'tab': win._phone_send(sock, '200 OK', (HERE / 'singlab_tab.json').read_text(encoding='utf-8'), 'application/json; charset=utf-8'); return True
+        if n.startswith('dl/'): return _dl(win).w_route(win, sock, n, q, A)       # 💃 B03
         sid, i = int(q.get('sid') or 0), int(q.get('i') or 0)
         if n == 'aud': bg(lambda: audio(win, sid, i)); return True
         if n == 'audf':

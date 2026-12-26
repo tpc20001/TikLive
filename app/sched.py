@@ -1035,8 +1035,8 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing'}          # 幫手手上的工作種類 → 功能代號
-ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab'}          # 幫手手上的工作種類 → 功能代號
+ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '跳舞實驗室'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 
 
@@ -1309,6 +1309,14 @@ def _sing_busy(w):
     except Exception: return False
 
 
+def _dl_busy(w):
+    """💃 B03：3060 的工人正在算跳舞實驗室的（它自己寫的小檔）."""
+    try:
+        z = json.loads((w.SB_DIR.parent / 'TikLive' / 'dlab.json').read_text(encoding='utf-8'))
+        return bool(z.get('busy') and time.time() - float(z.get('t') or 0) < 40)
+    except Exception: return False
+
+
 def helper_actions(w):
     """幫手在做什麼：照手上的工作（_hlp_j）歸成六種動作. 被中央叫停的，跑到一半的也報「在等」."""
     K = KIND; agg = {}
@@ -1318,11 +1326,12 @@ def helper_actions(w):
         a = agg.setdefault(K.get(str(x.get('kind', 'stt')), 'stt'), {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}); a[s] += 1
         if s == 'run': a['pct'] = _n(x.get('pct'), 0, 100); a['ph'] = '下載中' if '下載' in str(x.get('step') or '') else ''
     if _sing_busy(w): agg['sing'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': ''}
+    if _dl_busy(w): agg['dance_lab'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': ''}
     pz = paused(w); out = []; A = (resp(w) or {}).get('actions') or {}
     for i, lab in ACTS:
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': ''}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
-        out.append(_act(i, lab, 'cpu' if i == 'old_life' else 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t)))
+        out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=' '.join(t for t in (a.get('ph'), f"排隊 {a['wait']}" if a['wait'] and a['run'] else '') if t)))
     return out
 
 
