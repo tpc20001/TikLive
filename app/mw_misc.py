@@ -856,6 +856,7 @@ class MainWindow:
         try:
             v = (self.__dict__.get('_qsum') or {}).get('v') or {}
             J['conv'] = {'q': int(v.get('n') or 0), 'gb': round(float(v.get('gb') or 0), 1), 'cur': str(v.get('cur') or '')[:40]}
+            q_ = _merge_queue(); J['conv']['run'] = sum(1 for k_ in ('active', 'active2', 'active3', 'active4') if q_.get(k_))      # V1.6.29 四條線現在幾條在轉（LOG 以前一直寫 0 分鐘）
         except Exception: pass
         try: J['cg'] = int(self._cg2_level() or 0)
         except Exception: pass

@@ -44,7 +44,29 @@ def _write_raw(sock, data):
     except Exception: pass
 
 
-def _img_bg(win, sock, getter, cache=86400, ctype='image/jpeg'):
+def _img_run(win, lane, n, fn, drop):
+    """V1.6.29 圖片一條隊伍最多 n 個一起找，其他的排隊；後要的先做（往下滑的時候，看得到的先出來）.
+    以前一張圖開一條執行緒：12/26 22:19 滑核對清單的時候一次開到 381 條，主程式會被拖累."""
+    S = win.__dict__.setdefault('_imq', {}).setdefault(lane, {'lk': threading.Lock(), 'q': [], 'n': 0}); old = []
+    with S['lk']:
+        S['q'].append((fn, drop))
+        while len(S['q']) > 400: old.append(S['q'].pop(0)[1])                   # 排太多：最早那幾張早就滑過去了，回「沒有」，不要一直佔著
+        go = S['n'] < n; S['n'] += go
+    for d in old: d()
+    if not go: return
+    def run():
+        while True:
+            with S['lk']:
+                if not S['q']: S['n'] -= 1; return
+                f = S['q'].pop()[0]
+            try: f()
+            except Exception: pass
+    try: threading.Thread(target=run, name='TikLiveImg', daemon=True).start()
+    except Exception:
+        with S['lk']: S['n'] -= 1
+
+
+def _img_bg(win, sock, getter, cache=86400, ctype='image/jpeg', lane='', n=16):
     """TK_V0.9.12 圖片：工作執行緒找檔＋讀檔＋做好整包 HTTP 回應（含 ETag，瀏覽器問「有沒有變」就回 304 不再傳一次），
     畫面執行緒只負責把位元組寫出去（以前讀檔也在畫面執行緒，主程式一忙圖就慢）."""
     hdr = getattr(sock, '_hdr', {}) or {}
@@ -62,7 +84,7 @@ def _img_bg(win, sock, getter, cache=86400, ctype='image/jpeg'):
         except Exception: data = None
         if data is None: win._ui_call.emit(lambda: win._phone_send(sock, '404 Not Found', 'not found'))
         else: win._ui_call.emit(lambda d=data: _write_raw(sock, d))
-    threading.Thread(target=work, name='TikLiveImg', daemon=True).start()
+    _img_run(win, lane, n, work, lambda: win._ui_call.emit(lambda: win._phone_send(sock, '404 Not Found', 'not found')))
 
 
 class _DaemonPool:
@@ -955,7 +977,7 @@ def route(win, sock, method, rest, q, body):
     if name.startswith('dl/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('dancelab').get(win, n_, q)); return True   # 💃 B03 跳舞實驗室（只讀）
     if name == 'oldyt/face' and method == 'GET': J(G['_side_module']('oldface').info(win, str(q.get('u', ''))[:20])); return True      # V1.6.24 🖼 H 級大頭照找到沒（只讀）
     if name == 'oldyt/th' and method == 'GET':                                 # V1.6.17 🖼 D15 的小圖（只讀）
-        v_ = str(q.get('v', '') or ''); _img_bg(win, sock, lambda: G['_side_module']('oldth').get(win, v_) if re.fullmatch(r'[\w~-]{11}', v_) else None, 86400 * 7); return True
+        v_ = str(q.get('v', '') or ''); ot_ = G['_side_module']('oldth'); ot_.note(win, v_) if re.fullmatch(r'[\w~-]{11}', v_) else None; _img_bg(win, sock, lambda: G['_side_module']('oldth').get(win, v_) if re.fullmatch(r'[\w~-]{11}', v_) else None, 86400 * 7, lane='oldth', n=8); return True
     if name in ('oldyt/info', 'oldyt/rows', 'oldyt/pick', 'oldyt/life', 'oldyt/del') and method == 'GET':        # V1.5.77 📦 舊 YouTube 帳號整理（只讀）
         oy_ = G['_side_module']('oldyt'); u_, g_ = str(q.get('u', '') or ''), str(q.get('g', '') or ''); _bg(win, sock, (lambda: oy_.info(win)) if name == 'oldyt/info' else (lambda: G['_side_module']('oldlife').table(win, int(re.sub(r'\D', '', str(q.get('p', '')))[:4] or 0))) if name == 'oldyt/life' else (lambda: G['_side_module']('olddel').table(win, str(q.get('k', '') or ''), int(re.sub(r'\D', '', str(q.get('p', '')))[:4] or 0))) if name == 'oldyt/del' else (lambda: oy_.pick(win, str(q.get('k', '') or ''))) if name == 'oldyt/pick' else (lambda: oy_.some(win, u_, g_, str(q.get('k', '') or ''), 1 if str(q.get('all', '')) == '1' else 0))); return True
     if name == 'keeplist' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('keeplist').scan(win)); return True   # V1.5.64 🧾 還留在硬碟的原檔：每一場為什麼還沒刪（只讀）

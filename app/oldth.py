@@ -15,9 +15,16 @@ def S(win): return win.__dict__.setdefault('_oldth', {'cv': threading.Condition(
 def _jpg(b): return bool(b) and 800 < len(b) < 2_000_000 and b[:3] == b'\xff\xd8\xff'
 
 
+def note(win, v):
+    """V1.6.29 這張排隊了（畫面執行緒叫，只記一下）：圖片一次只有幾條在找，問 YouTube 的時候順便把後面排隊的一起問，還是 50 部 1 點額度."""
+    p = S(win).setdefault('pend', set())
+    if len(p) > 2000: p.clear()
+    p.add(v)
+
+
 def get(win, v):
     """→ 圖檔的位置；拿不到 → None（一小時內不再試）."""
-    v = str(v); s = S(win); d = Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD' / 'oldyt_th'; p = d / (hashlib.sha1(v.encode()).hexdigest()[:16] + '.jpg')
+    v = str(v); s = S(win); d = Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD' / 'oldyt_th'; p = d / (hashlib.sha1(v.encode()).hexdigest()[:16] + '.jpg'); s.setdefault('pend', set()).discard(v)
     if p.is_file(): return p
     if time.time() < s['no'].get(v, 0): return None
     try: b = _sc(win, v, s) if M(win, 'oldsc').is_sc(v) else _yt(win, v, s)
@@ -55,6 +62,7 @@ def _url(win, v, s):
         with s['cv']:
             B = sorted(s['w'])[:50]; s['w'] -= set(B)
             if not B: s['on'] = False; break
+            if len(B) < 50: sc = M(win, 'oldsc'); B += [q for q in list(s.get('pend') or ()) if q not in B and not (q in s['u'] and time.time() - s['u'][q][0] < 3 * 3600) and q not in s['no'] and not sc.is_sc(q)][:50 - len(B)]
         R = {}
         try:
             for x in M(win, 'oldyt').api(win, 'GET', 'videos', {'part': 'snippet', 'id': ','.join(B)}).get('items') or []:

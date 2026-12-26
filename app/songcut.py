@@ -33,7 +33,13 @@ def _jl(p, d):
     except Exception: return d
 
 
-def _js(p, o): p = Path(p); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_suffix('.tmp'); tp.write_text(json.dumps(o, ensure_ascii=False), encoding='utf-8'); os.replace(tp, p)
+def _js(p, o):
+    p = Path(p); p.parent.mkdir(parents=True, exist_ok=True); tp = p.with_name(f'{p.stem}.{threading.get_ident()}.tmp'); tp.write_text(json.dumps(o, ensure_ascii=False), encoding='utf-8')      # V1.6.29 每條執行緒用自己的暫存檔
+    for i in range(4):
+        try: os.replace(tp, p); return
+        except PermissionError:                                                 # 剛好有人在讀：等一下再換
+            if i == 3: raise
+            time.sleep(0.05)
 
 
 # ---------------- 歌名、片段 ----------------
