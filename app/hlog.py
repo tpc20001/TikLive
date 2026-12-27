@@ -3,7 +3,7 @@
 以前 LOG 只有 1060 的：3060 上卡住、失敗只能用猜的（12/27：看動作停在 91%、加速版沒用到、聽唱歌連續失敗）.
 只讀；一台最多約 600 KB。金鑰、密碼、權杖、一長串亂數一律拿掉才送出來.
 """
-import json, os, re, shutil, sys, time
+import json, os, re, shutil, sys, threading, time
 from pathlib import Path
 
 
@@ -69,6 +69,22 @@ def now_(win):
     return '\n'.join(L)
 
 
+def winev(win, wait=20):
+    """V1.6.33 Windows 事件檢視器：這台最近 30 天的顯示卡驅動重設、程式當掉、硬碟錯誤（3060 上 AI 當掉是不是顯示卡驅動被重設，看這裡就知道）.
+    PowerShell 要跑好幾秒：背景去問，1 小時內問過就用那一份；等超過 wait 秒 → 這次先不附，下一包 LOG 就有."""
+    if os.name != 'nt': return ''
+    C = win.__dict__.setdefault('_hlog_ev', {}); now = time.time()
+    if now - float(C.get('t') or 0) > 3600 and not C.get('on'):
+        C['on'] = 1
+        def go():
+            try: a, b = win._winev_collect(now - 86400, now); C['s'] = a + '\n\n' + '\n'.join(z for z in str(b).split('\n') if re.search(r'nvlddmkm|Display|Dxgkrnl|WHEA|Kernel-Power|Application Error|Application Hang|disk|^=====', z))[:40000]; C['t'] = time.time()
+            except Exception as e: C['s'] = f'讀不到（{type(e).__name__}）'; C['t'] = time.time()
+            finally: C['on'] = 0
+        threading.Thread(target=go, name='TikLiveWinEv', daemon=True).start()
+    while C.get('on') and time.time() - now < wait: time.sleep(0.5)
+    return C.get('s') or '還在問 Windows，下一包 LOG 會有'
+
+
 def collect(win, hours=24):
     """幫手這台：最近幾小時的紀錄，一份文字."""
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
@@ -83,8 +99,10 @@ def collect(win, hours=24):
     try: dt = str(json.loads((GG['_side_module']('singlab').a_dir(win) / 'agent.json').read_text(encoding='utf-8')).get('data') or '')
     except Exception: dt = ''
     if dt: o.append('== 唱歌、實驗室的工人（agent.log）==\n' + tail(os.path.join(dt, 'agent.log'), 80))
+    ev = winev(win)
+    if ev: o.append('== Windows 事件（顯示卡驅動、程式當掉、硬碟）==\n' + ev)
     for n in ('ui_error_log.txt', 'web_error_log.txt'):
-        s = tail(D / n, 40)
+        s = _since(tail(D / n, 200), t0)[-40 * 1024:]                           # V1.6.33 只附這段時間的（以前連一個禮拜前的也附，新的反而看不到）
         if s: o.append(f'== 錯誤（{n}）==\n' + s)
     return {'ok': True, 'txt': clean('\n\n'.join(o))[-620000:]}
 

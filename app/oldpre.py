@@ -97,9 +97,16 @@ def cands(win, far=False):
     return L, n
 
 
-def _take(win, m, far):
-    """拿一支：另一台正在做的那一場不碰."""
+def _busy(win):
+    """3060 現在專心看新下播的（看動作、AI 有在排），而且沒有正在跑舊的."""
+    try: J = (win._hlp_ping() or {}).get('jobs') or []; return any(j.get('k') in ('jh', 'ai', 'emb') for j in J) and not any(j.get('k') == 'pre' and j.get('st') == 'run' and '停在原地' not in str(j.get('step')) for j in J)
+    except Exception: return False
+
+
+def _take(win, m, far, w=None):
+    """拿一支：另一台正在做的那一場不碰. w＝剛剛斷掉的那一支（1060 換新版、連線斷一下）：那台還在做它，排第一個接著等."""
     L, _n = cands(win, far); s = S(win)
+    if w: L.sort(key=lambda u: u['k'] != w)
     with _LK:
         for u in L:
             c = s['cl'].get(u['x'])
@@ -295,13 +302,16 @@ def _loop(win, k):
         while not _gone(win):
             w = _stop(win, m); far = m == '4080' and not w and _far(win); s['far'] = far if m == '4080' else s.get('far')
             if w: s['why'][m] = w; return
-            u = _take(win, m, far)
+            kp = s.setdefault('kp', {}).pop(k, None)
+            if m == '3060' and _busy(win) and not _stop(win, '4080'): s['why'][m] = '3060 先看新下播的，舊的先由 4080 看'; return      # V1.6.33 以前兩支舊的一直掛在 3060 上等，等 4 個小時也輪不到；4080 一支只要幾分鐘
+            u = _take(win, m, far, kp)
             if not u: s['why'][m] = '' if s['cl'].get('=') else '目前沒有要先看的'; return
             t0 = time.time(); now = s['now'][k] = {'u': u, 't': t0, 'step': '交給 ' + m, 'pct': None}; r = None; er = ''
             try:
                 s['why'][m] = ''
                 try: r = _one(win, m, u, now)
                 except RuntimeError as ex: er = str(ex)[:120]
+                except (Off, OSError): s['kp'][k] = u['k']; raise                # V1.6.33 那台還在做這一支：接回來的時候先找它（以前換一支新的，舊的那份沒人要、一直佔著）
                 _fin(win, m, u, r, er, t0)
             finally: s['now'].pop(k, None); _give(win, u)                       # 結果存好了才放手（不然另一條線會再拿同一支）
             ok = (load(win)['R'].get(u['k']) or {}).get('st') != 'err'; n = s['bad'][m] = 0 if ok else int(s['bad'].get(m) or 0) + 1

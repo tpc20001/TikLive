@@ -715,8 +715,9 @@ def main(argv):
 def _entry():
     try: rc = main(json.loads(os.environ['TLM_AI_ARGS'])) or 0
     except SystemExit as e: rc = int(e.code or 0) if not isinstance(e.code, str) else 1
-    except BaseException as ex:
-        sys.stderr.write(json.dumps({'ok': False, 'err': f'{type(ex).__name__}: {ex}'}, ensure_ascii=False)); rc = 1
+    except BaseException as ex:                                                 # V1.6.33 顯示卡元件的中文錯誤不是 UTF-8，Python 會改報「解碼失敗」、真正的原因看不到 → 用這台的編碼解回來
+        m = ex.object.decode('mbcs' if os.name == 'nt' else 'utf-8', 'replace') if isinstance(ex, UnicodeDecodeError) and isinstance(ex.object, bytes) else str(ex)
+        sys.stderr.write('\n' + json.dumps({'ok': False, 'err': f'{type(ex).__name__}: {m[-260:]}'})); rc = 1
     try: sys.stdout.flush(); sys.stderr.flush()
     except Exception: pass
     os._exit(rc)

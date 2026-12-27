@@ -347,17 +347,19 @@ class MainWindow:
         if not A or not A.get('files'): return None
         try: rng = self._hist_ranges(sid) or []
         except Exception: rng = []
-        RM = {nm: (float(ra), float(rb), float(off)) for ra, rb, nm, off in rng}; P = []
+        V_ = _side_module('vecs'); RM = V_.rmap(rng); P = []                    # V1.6.33 一支裡接了好幾段的，每一段都算（以前只算最後一段）
         for nm, R in (A.get('files') or {}).items():
             sg = R.get('sg') or {}
             if not sg.get('p'): continue
-            if R.get('yt'): ra, rb, off = float(R['yt'].get('ra') or 0), float(R['yt'].get('ra') or 0) + float(R.get('dur') or 0), 0.0
-            elif nm in RM: ra, rb, off = RM[nm]
+            if R.get('yt'): a_ = float(R['yt'].get('ra') or 0); L_ = [(a_, a_ + float(R.get('dur') or 0), 0.0)]
+            elif nm in RM: L_ = RM[nm]
             else: continue
             for t, s_, sp, mu in sg['p']:
-                if off - 1 <= t <= off + (rb - ra) + 2: P.append((ra + t - off, float(s_), float(sp), float(mu)))
+                x_ = V_.at(L_, t)
+                if x_ is not None: P.append((x_, float(s_), float(sp), float(mu)))
             for t, o_ in (R.get('mo') or []):                                   # V1.4.73 AI 1.0.5：唱歌時嘴巴張開程度（-1＝看不到臉）
-                if off - 1 <= t <= off + (rb - ra) + 2: self.__dict__.setdefault('_sing_mo', {}).setdefault(int(sid), []).append((ra + t - off, float(o_)))
+                x_ = V_.at(L_, t)
+                if x_ is not None: self.__dict__.setdefault('_sing_mo', {}).setdefault(int(sid), []).append((x_, float(o_)))
         return sorted(P) or None
 
     def _jh_sing_bg(self, sid, a, b):
@@ -884,7 +886,7 @@ class MainWindow:
         T = []; B = []; src = []; SV = []
         RM = {}
         if remote:                                                              # V1.4.03 🤝 幫手那條線：全部交給幫手看；有一支沒成功就整場放回去（這台的線之後自己看）
-            try: RM = self._hlp_remote_jh([files[nm] for _a, _b, nm, _o in rng], sid, u) or {}
+            try: RM = self._hlp_remote_jh(list(dict.fromkeys(files[nm] for _a, _b, nm, _o in rng)), sid, u) or {}
             except Exception as ex: self._jh_log(f'@{u} #{sid} 幫手看動作出錯：{ex}'); RM = {}
             if any(nm not in RM for _a, _b, nm, _o in rng): return 'wait'
         for ra, rb, nm, off in rng:
@@ -895,6 +897,7 @@ class MainWindow:
                 if why: return 'wait'
                 self._jh_S()['cur'] = f'@{u} 💃 看動作 {nm}'
                 R = self._jh_scan_file(ff, files[nm], rate)
+                if R is not None: RM[nm] = R = [tuple(x) for x in R]            # V1.6.33 一支裡接了好幾段（中途斷線）：看一次就好（以前有幾段就整支重看幾次）
             if R is None: return 'wait'
             for ft, *bb in R:
                 if float(off) - 1 <= ft <= float(off) + (rb - ra) + 2:
@@ -1102,35 +1105,38 @@ class MainWindow:
         if not A or not A.get('files'): return None
         try: rng = self._hist_ranges(sid) or []
         except Exception: rng = []
-        RM = {nm: (ra, rb, off) for ra, rb, nm, off in rng}
+        V_ = _side_module('vecs'); RM = V_.rmap(rng)                            # V1.6.33 一支裡接了好幾段（中途斷線重連）：每一段都換算（以前只留最後一段，前面 AI 看到的跳舞都丟掉了）
         KF = []; DN = []; AU = {}; E10 = []; AW = []
         for nm, R in (A.get('files') or {}).items():
-            if R.get('yt'): ra, rb, off = float(R['yt'].get('ra') or 0), float(R['yt'].get('ra') or 0) + float(R.get('dur') or 0), 0.0
-            elif nm in RM: ra, rb, off = RM[nm]; ra, rb, off = float(ra), float(rb), float(off)
+            if R.get('yt'): a_ = float(R['yt'].get('ra') or 0); L_ = [(a_, a_ + float(R.get('dur') or 0), 0.0)]
+            elif nm in RM: L_ = RM[nm]
             else: continue
-            ok = lambda ft: off - 1 <= ft <= off + (rb - ra) + 2
-            m = lambda ft: ra + ft - off
+            m = lambda ft: V_.at(L_, ft)
             kf = R.get('kf') or {}; C = kf.get('clip') or {}
             for i, ft in enumerate(kf.get('t') or []):
-                if ok(ft): KF.append((m(ft), kf['np'][i], kf['st'][i], kf['h'][i], {k: v[i] for k, v in C.items()}))
+                x_ = m(ft)
+                if x_ is not None: KF.append((x_, kf['np'][i], kf['st'][i], kf['h'][i], {k: v[i] for k, v in C.items()}))
             for w in R.get('dn') or []:
                 ML_ = w.get('ml') or []                                         # V1.4.47 AI 元件 1.0.2 起：手腳「相對身體」的動作（坐椅子整個人晃不算）
                 for i, ft in enumerate(w.get('t') or []):
-                    if ok(ft):
+                    x_ = m(ft)
+                    if x_ is not None:
                         mv_ = ML_[i] if i < len(ML_) and ML_[i] is not None else (w['mv'][i] if not ML_ else None)
-                        DN.append((m(ft), mv_, w['st'][i], w['np'][i]))
+                        DN.append((x_, mv_, w['st'][i], w['np'][i]))
             au = R.get('au') or {}
             for i in range(len(au.get('rms') or [])):
-                if ok(i): AU[int(m(i))] = (au['rms'][i], au['bt'][i] if i < len(au.get('bt') or []) else 0, au['mu'][i] if i < len(au.get('mu') or []) else 0)
+                x_ = m(i)
+                if x_ is not None: AU[int(x_)] = (au['rms'][i], au['bt'][i] if i < len(au.get('bt') or []) else 0, au['mu'][i] if i < len(au.get('mu') or []) else 0)
             e = kf.get('e10') or {}
             try:
                 raw = base64.b64decode(e.get('d') or ''); n = len(raw) // 1024
                 for j, k10 in enumerate((e.get('k') or [])[:n]):
-                    ft = k10 * 10 + 5
-                    if ok(ft): E10.append((m(ft), list(_st.unpack_from('<512e', raw, j * 1024))))
+                    x_ = m(k10 * 10 + 5)
+                    if x_ is not None: E10.append((x_, list(_st.unpack_from('<512e', raw, j * 1024))))
             except Exception: pass
             for a_, b_ in R.get('aw') or []:
-                if ok(a_): AW.append((m(a_), m(b_), nm))
+                x_ = m(a_); y_ = m(b_)
+                if x_ is not None: AW.append((x_, y_ if y_ is not None else x_ + b_ - a_, nm))
         KF.sort(key=lambda r: r[0]); DN.sort(key=lambda r: r[0]); E10.sort(key=lambda r: r[0])
         vs = sorted({str(R.get('ver') or '') for R in (A.get('files') or {}).values() if R.get('ver')})
         return {'kf': KF, 'dn': DN, 'au': AU, 'e10': E10, 'aw': sorted(AW), 'ver': vs[-1] if vs else ''}
@@ -1268,18 +1274,30 @@ class MainWindow:
         D = self._jh_load('done', {}); G = self._jh_grades(); todo = []
         try: aid = self._jh_d() / 'ai'; L = sorted(aid.glob('*.json'), key=lambda p_: p_.stat().st_mtime, reverse=True)
         except Exception: L = []
+        if int(CF.get('aiv') or 0) < 4:                                         # V1.6.33 中途斷線重連、合成一支的場次：以前只用到最後一段的 AI 結果 → 原檔還在的，前面幾段補找一次（AI 不用重看）
+            nr = 0
+            for p_ in L[:400]:
+                if _app_closing(): return
+                v = D.get(p_.stem) or {}
+                if v.get('st') not in ('done', 'none') or v.get('rc'): continue
+                try: _l, fs_, sg_ = self._web_replay_files(int(p_.stem)); k_ = [x['f'] for x in sg_ if fs_[x['f']]['kind'] == 'video']; ok_ = len(k_) > len(set(k_)) and self._jh_feat_ready(int(p_.stem))
+                except Exception: continue
+                if ok_: v['rc'] = 1; nr += 1
+                time.sleep(0.02)
+            CF['aiv'] = 4; self._jh_save('done'); self._jh_save('cfg')
+            if nr: self._jh_log(f'🤖 中途斷線、接成一支的 {nr} 場：以前只用到最後一段的 AI 結果，前面幾段補找跳舞（不用重看）')
         for p_ in L[:400]:
             try: sid = int(p_.stem)
             except Exception: continue
             v = D.get(str(sid)) or {}
-            if not v or v.get('g') != 'AD' or v.get('st') not in ('done', 'none'): continue
+            if not v or v.get('g') != 'AD' and not v.get('rc') or v.get('st') not in ('done', 'none'): continue
             try: mt = p_.stat().st_mtime
             except Exception: continue
-            if float(v.get('ai_cut') or 0) >= mt: continue
+            if float(v.get('ai_cut') or 0) >= mt and not v.get('rc'): continue
             todo.append((sid, str(v.get('u') or ''), mt))
         for sid, u, mt in todo:
             if time.time() > t_end or self._jh_why_not(): return
-            if not u or G.get(u) != 'AD': continue
+            if not u or G.get(u) != 'AD' and not (D.get(str(sid)) or {}).get('rc'): continue
             try:
                 rw = self._web_db('SELECT live_start_epoch, started_at, ended_at FROM sessions WHERE id=?', (sid,)) or []
                 ls, sa, ea = rw[0]; t0 = float(ls) if ls else datetime.fromisoformat(str(sa)).timestamp(); te = datetime.fromisoformat(str(ea)).timestamp()
@@ -1289,7 +1307,7 @@ class MainWindow:
             except Exception as ex: st, n = 'err', 0; self._jh_log(f'#{sid} 🤖 補剪失敗：{ex}')
             if st == 'wait': continue
             with S['lk']:
-                d_ = D.get(str(sid)) or {}; d_['ai_cut'] = int(max(time.time(), mt)) + 1; d_['n'] = max(int(d_.get('n') or 0), n)
+                d_ = D.get(str(sid)) or {}; d_['ai_cut'] = int(max(time.time(), mt)) + 1; d_['n'] = max(int(d_.get('n') or 0), n); d_.pop('rc', None)
                 if n and d_.get('st') == 'none': d_['st'] = 'done'
                 D[str(sid)] = d_
             self._jh_save('done')
@@ -2476,8 +2494,7 @@ class MainWindow:
             rw = self._web_db('SELECT live_start_epoch, started_at FROM sessions WHERE id=?', (sid,)) or []
             if rw: t0 = float(rw[0][0]) if rw[0][0] else datetime.fromisoformat(str(rw[0][1])).timestamp()
             if sg:
-                for ra, rb, nm, off in self._hist_ranges(sid) or []:
-                    if nm == sg.get('n'): t_base = float(ra) + float(sg.get('a') or 0) - float(off); break
+                V_ = _side_module('vecs'); t_base = V_.at(V_.rmap(self._hist_ranges(sid)).get(sg.get('n')) or [], float(sg.get('a') or 0)) or 0.0
         except Exception: pass
         size = f.stat().st_size; jid = os.urandom(8).hex(); off = 0
         S['ai_cur'] = f'#{sid} @{u} ✂ 初剪片段給 AI 再剪一刀（{size / 1e6:.0f} MB）'

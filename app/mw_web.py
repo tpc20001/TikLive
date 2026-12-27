@@ -949,7 +949,7 @@ class MainWindow:
         return {'id':sid,'u':u,'name':self.streamer_names.get(u,u),'avatar':avatar_path(u).exists(),'live_start':live,'total':round(total,1),'ended':bool(en),
                 'start':datetime.fromtimestamp(live).strftime('%Y-%m-%d %H:%M'),'dur':fmt_elapsed(total),'viewers':tv,'peak':peak,
                 'files':fl,'segs':segs,'stream':ff and any(f['kind'] in ('video','flv') for f in files),
-                'chat':chat,'gifts':gifts,'joins':joins,'songs':songs,'vs':vs,'top':top,'lk':thin(lk),'lkn':lkn,'lku':lku,'sh':sh,'fo':fo,'uo':thin(uo),'rj':thin(rj),'lv':self._web_lv_ok(u,sid) if not en else False,'snaps':snaps,'snap_layout':self._shot_layout(sid),'yt':[{'L0':y[0],'url':y[1],'k':y[2]} for y in (self._yt_linkmap().get(int(sid)) or [])]}
+                'chat':chat,'gifts':gifts,'joins':joins,'songs':songs,'vs':vs,'top':top,'lk':thin(lk),'lkn':lkn,'lku':lku,'sh':sh,'fo':fo,'uo':thin(uo),'rj':thin(rj),'lv':self._web_lv_ok(u,sid) if not en else False,'snaps':snaps,'snap_layout':self._shot_layout(sid),'yt':[dict({'L0':y[0],'url':y[1],'k':y[2]},**({'rg':_side_module('vecs').ytrg(self,y[1])} if _side_module('vecs').ytrg(self,y[1]) else {})) for y in (self._yt_linkmap().get(int(sid)) or [])]}
 
     def _web_lv_ok(self, u, sid):
         """V0.6.53 這場還在直播、而且正在錄影 → 回放畫面可以用「直播畫面（可回看）」（LIVE 時移）。"""

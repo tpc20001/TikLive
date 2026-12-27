@@ -1245,6 +1245,7 @@ def job_fn(win, x):
 def job_hold(win, x, drop=True):
     """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊.
     停著的時候把「一次一件」的位子（鎖）讓出來，別的功能才能先用；可以跑了要先拿回位子（V1.5.68：以前被停的還佔著位子，按「先做」的那個功能進不來，兩邊都不動）."""
+    lost(win, x)
     if srching(win) and not x.get('lkoff') and x.get('st') == 'run': x['pz'] = 1; x['step'] = '🚦 停在原地：先讓精彩搜尋（幾秒）'; return '先讓精彩搜尋（幾秒）'      # V1.5.97
     lw = G(win)['_side_module']('singlab').lab_first(win, x) if not x.get('lkoff') else ''      # 🧪 V1.6.25 4080：實驗室先
     if lw: x['pz'] = 1; x['step'] = '🚦 停在原地：' + lw; return lw
@@ -1267,6 +1268,38 @@ def job_hold(win, x, drop=True):
     x['step'] = '🚦 停在原地：' + why; return why
 
 
+def same(win, jid, kind=None):
+    """V1.6.33 幫手：這個編號（同一支影片永遠同一個）的工作還在、結果還沒被拿走 → True. 以前同一支送兩次會撞在一起：檔案改名失敗、整場退回 1060 自己看."""
+    x = (win.__dict__.get('_hlp_j') or {}).get(str(jid)); k = (x or {}).get('kind') or 'stt'
+    if not x or x.get('cancel') or kind and k != kind: return False
+    if x.get('st') in ('wait', 'run'): return True
+    return x.get('st') == 'done' and x.get({'jh': 'res', 'ai': 'ai_res', 'stt': 'srt'}.get(k, '?')) is not None
+
+
+def mv(win, p, jid, ext):
+    """V1.6.33 幫手：收好的檔改成正式的名字. 同一支的上一次還沒收乾淨（剛取消）、防毒正在掃 → 換一個名字、等一下再改，不要整支重傳."""
+    o = (win.__dict__.get('_hlp_j') or {}).get(jid) or {}; er = None
+    for i in range(24):                                                         # 最多 12 秒（1060 等 30 秒）
+        n = i % 6 if i or o.get('st') not in ('wait', 'run') else 1             # 上一次的還在收尾：直接用別的名字，免得它把新的刪掉
+        q = p.with_name(f"{jid}{'.' + str(n) if n else ''}{ext}")
+        try: os.replace(p, q); return q
+        except PermissionError as e: er = e; time.sleep(0.5)
+    raise er
+
+
+LOST = {'pre': 1200}
+
+
+def lost(win, x):
+    """V1.6.33 幫手：這一件還有沒有人在等？1060 每 5 秒會來問每一件；一直沒人問這件、可是 1060 都有來問別的 → 沒人要了（1060 更新、重開以後換了一支）.
+    以前這種會一直佔著 SSD 和位子（12/27 LOG：3060 上有 5 支等了快 4 小時，其實早就沒人要）. 先看好的 20 分鐘、其他 2 小時."""
+    k = x.get('kind')
+    if k not in ('jh', 'ai', 'emb', 'aiurl', 'pre') or x.get('cancel') or x.get('st') not in ('wait', 'run'): return False
+    n = time.time(); a = float(x.setdefault('ask', n))
+    if n - a < LOST.get(k, 7200) or n - float(real(win).__dict__.get('_hlp_ask') or 0) > 60: return False
+    x['why'] = '1060 沒有在等這一件了，放掉'; x['cancel'] = True; return True
+
+
 def spare(win):
     """這台現在很閒：可以同時看第二支（跟一開始拿第二條線同一個標準）."""
     try: w = real(win); u = w._hlp_usage() or {}; return max(float(u.get('cpu') or 0), float(u.get('gpu') or 0)) < min(60.0, float(w._hlp_cap()) * 0.7)
@@ -1285,6 +1318,7 @@ def _again(win, x):
 
 def job_turn(win, x):
     """幫手：輪到這件工作拿顯示卡了嗎——排隊的裡面，有別的功能先後排在它前面就讓它先；調度關著 → 一律 True（跟以前一樣，誰先等到誰先）."""
+    if float(x.get('yfree') or 0) > time.time(): return True                    # V1.6.33 先看好的讓了 45 分鐘：這半小時換它（以前這裡又照先後擋掉，等於永遠輪不到）
     rk = lambda L: min([int(_n(a.get('rank'), 0, 99, 99)) or 99 for a in L] or [0])
     r = rk(job_fn(win, x)); me_ = (r, 0 if x.get('lkoff') else 1)               # 同一個功能：做到一半被叫停的先接著做
     if not r: return True
@@ -1318,7 +1352,7 @@ class turn:
         x = self.x; x['lkq'] = 1
         try:
             while not x.get('cancel'):
-                if not job_hold(self.win, x) and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; x['lk'] = self.lk; break
+                if not job_hold(self.win, x) and not x.get('cancel') and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; x['lk'] = self.lk; break
                 time.sleep(0.5)
         finally: x.pop('lkq', None)
         return self

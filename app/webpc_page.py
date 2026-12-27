@@ -898,17 +898,21 @@ const HP={t:0,sid:0,R:null,page:null,
     this.recStart=R&&R.segs&&R.segs.length?Math.min(...R.segs.map(s=>s.start)):0;this.total=R?R.total:0;},
   /* ---- V0.8.24 YouTube 內嵌播放 ---- */
   ytId(u){const m=/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/.exec(String(u||""));return m?m[1]:"";},
-  ytAt(t){let p=null;for(const y of this.ytL||[])if(y.L0<=t+1)p=y;return p;},
+  /* V1.6.33 rg＝中途斷線、接成一支的：[[開播後起,迄,影片裡第幾秒],…]，照落在哪一段換算（以前前面幾段會歪掉斷線的那些秒數） */
+  ytBeg(y){return y.rg?y.rg[0][0]-y.rg[0][2]:y.L0;},
+  ytPos(y,t){if(!y.rg)return Math.max(0,t-y.L0);let r=y.rg[0];for(const z of y.rg)if(z[0]<=t+1)r=z;return Math.max(0,r[2]+Math.min(t,r[1])-r[0]);},
+  ytLive(y,c){if(!y.rg)return y.L0+c;let r=y.rg[0];for(const z of y.rg)if(z[2]<=c)r=z;return r[0]+c-r[2];},
+  ytAt(t){let p=null;for(const y of this.ytL||[])if(this.ytBeg(y)<=t+1)p=y;return p;},
   ytSetup(){const sid=this.sid;loadYtApi().then(ok=>{if(!ok||this.sid!==sid||!this.ytm){if(!ok)$("#hpState").textContent="YouTube 播放器載入失敗（網路？）";return;}
       const first=this.ytAt(this.t||this.recStart)||this.ytL[0];this.ytCur=first;
-      this.ytP=new window.YT.Player("hpYtP",{width:"100%",height:"100%",videoId:this.ytId(first.url),playerVars:{playsinline:1,rel:0,modestbranding:1,mute:typeof JHQ!=="undefined"&&JHQ.mute?1:0,origin:location.origin,start:Math.max(0,Math.floor((this.t||0)-first.L0))},
+      this.ytP=new window.YT.Player("hpYtP",{width:"100%",height:"100%",videoId:this.ytId(first.url),playerVars:{playsinline:1,rel:0,modestbranding:1,mute:typeof JHQ!=="undefined"&&JHQ.mute?1:0,origin:location.origin,start:Math.floor(this.ytPos(first,this.t||0))},
         events:{onReady:()=>{this.setVol();if(this.ytWant){const w=this.ytWant;this.ytWant=null;this.ytSeek(w.t,w.play);}},
-          onStateChange:e=>{if(e.data===0){const i=this.ytL.indexOf(this.ytCur);if(i>=0&&i<this.ytL.length-1)this.ytSeek(this.ytL[i+1].L0,true);else $("#hpState").textContent="播放完成";}},
+          onStateChange:e=>{if(e.data===0){const i=this.ytL.indexOf(this.ytCur);if(i>=0&&i<this.ytL.length-1)this.ytSeek(this.ytBeg(this.ytL[i+1]),true);else $("#hpState").textContent="播放完成";}},
           onError:e=>{$("#hpState").textContent=`YouTube 播不了（${e.data===101||e.data===150?"影片不允許內嵌：要改成「不公開」，或還在處理":e.data===100?"影片不見了":"錯誤 "+e.data}）`;}}});});},
   ytSeek(t,play){t=Math.max(0,Math.min(this.total||t,t));this.t=t;this.follow=true;const y=this.ytAt(t);
     if(!this.ytP||!this.ytP.seekTo){this.ytWant={t,play};this.sync();return;}
     if(!y){try{this.ytP.pauseVideo();}catch(e){}$("#hpState").textContent="這個時間點 YouTube 上沒有（還沒開始錄）";this.sync();return;}
-    const mt=Math.max(0,t-y.L0);
+    const mt=this.ytPos(y,t);
     if(y!==this.ytCur){this.ytCur=y;try{(play?this.ytP.loadVideoById:this.ytP.cueVideoById).call(this.ytP,{videoId:this.ytId(y.url),startSeconds:mt});}catch(e){}}
     else{try{this.ytP.seekTo(mt,true);if(play)this.ytP.playVideo();}catch(e){}}
     $("#hpState").textContent=`▶ YouTube 第 ${this.ytL.indexOf(y)+1}/${this.ytL.length} 段`;this.sync();},
@@ -925,7 +929,7 @@ const HP={t:0,sid:0,R:null,page:null,
   paused(){if(this.ytm){try{return !this.ytP||!this.ytP.getPlayerState||this.ytP.getPlayerState()!==1;}catch(e){return true;}}return !this.el||this.el.paused;},
   setVol(){const v=+(($("#hpVol")||{}).value||80);if(this.ytm){try{this.ytP&&this.ytP.setVolume(Math.min(100,v));}catch(e){}return;}if(!this.el)return;if(v<=100){this.el.volume=v/100;if(this.gain)this.gain.gain.value=1;}
     else{this.el.volume=1;try{if(!this.actx){this.actx=new AudioContext();}if(!this.gain||this.gainEl!==this.el){const src=this.actx.createMediaElementSource(this.el);this.gain=this.actx.createGain();src.connect(this.gain).connect(this.actx.destination);this.gainEl=this.el;}this.gain.gain.value=v/100;}catch(e){}}},
-  tick(){if(this.ytm){if(this.ytP&&this.ytCur&&!this.paused()){try{this.t=this.ytCur.L0+(this.ytP.getCurrentTime()||0);}catch(e){}this.sync();
+  tick(){if(this.ytm){if(this.ytP&&this.ytCur&&!this.paused()){try{this.t=this.ytLive(this.ytCur,this.ytP.getCurrentTime()||0);}catch(e){}this.sync();
       const p=this.page;if(p&&p.D)try{gfxReplay(p.D.rows.g,this.t,r=>+r[2]||0,r=>({k:gfxKey(r[9],r[5]),gid:r[9],name:r[5],nick:r[4]||r[3],count:+r[6]||1,dia:+r[8]||0}));}catch(e){}}return;}
     const el=this.el;if(this.lv&&this.R)this.total=Math.max(this.total||0,Date.now()/1000-this.R.live_start);
     if(el&&!el.paused&&(this.cur||this.lvm)){this.t=this.lvm?this.lvCur():this.flv?this.base+el.currentTime:this.cur.start+(el.currentTime-this.cur.off)-this.off;this.sync();

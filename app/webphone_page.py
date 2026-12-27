@@ -4368,21 +4368,25 @@ const MODE_SHORT={video:"🎬 影片",phone:"📱 手機",afile:"🎧 聲音",st
 const RC12=[["live","直播時間"],["viewers","目前在線"],["total_viewers","累積觀眾"],["peak","最高在線"],["unique_observed","觀測使用者"],["comments","留言"],["gifts","禮物"],["diamonds","鑽石"],["repeat","重複進入"],["likes","按讚"],["shares","分享"],["follows","追蹤"]];
 const MODE_NAME={video:"🎬 影片",phone:"📱 手機錄屏（有完整動畫）",afile:"🎧 聲音",stream:"🎧 只聽聲音",text:"📝 只看文字",lv:"📺 直播畫面（可回看）",yt:"▶ YouTube"};
 /* TK_V0.8.86 ▶ YouTube 模式：本機影片刪了、但有傳到 YouTube（不公開）的場次，直接在回放畫面裡播 YouTube，留言／時間軸跟著走 */
-const RYT={p:null,ready:false,id:"",L0:0};
+const RYT={p:null,ready:false,id:"",y:{L0:0}};
 function ytVid(u){const m=String(u||"").match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([\w-]{11})/);return m?m[1]:"";}
 function ytApi(){return new Promise(res=>{if(window.YT&&YT.Player)return res();setTimeout(res,12000);if(!document.getElementById("ytApiJs")){const s=document.createElement("script");s.id="ytApiJs";s.src="https://www.youtube.com/iframe_api";s.onerror=()=>{s.remove();res();};document.head.appendChild(s);}
   const old=window.onYouTubeIframeAPIReady;window.onYouTubeIframeAPIReady=()=>{try{if(old)old();}catch(e){}res();};const iv=setInterval(()=>{if(window.YT&&YT.Player){clearInterval(iv);res();}},300);});}
-function ytPick(t){const L=(RP&&RP.d.yt)||[];let p=L[0];for(const y of L)if(y.L0<=t+1)p=y;return p;}
-async function ytSeek(t,play){if(!RP)return;RP.t=t;const p=ytPick(t);if(!p){smsg("沒有 YouTube 網址");return;}const id=ytVid(p.url),pos=Math.max(0,t-p.L0);RP.playing=!!play;btns();paint(true);if(!RYT.ready)smsg("YouTube 載入中…");
+/* V1.6.33 rg＝中途斷線、接成一支的：[[開播後起,迄,影片裡第幾秒],…]，照落在哪一段換算（以前前面幾段會歪掉斷線的那些秒數） */
+function ytBeg(y){return y.rg?y.rg[0][0]-y.rg[0][2]:y.L0;}
+function ytPos(y,t){if(!y.rg)return Math.max(0,t-y.L0);let r=y.rg[0];for(const z of y.rg)if(z[0]<=t+1)r=z;return Math.max(0,r[2]+Math.min(t,r[1])-r[0]);}
+function ytLive(y,c){if(!y.rg)return y.L0+c;let r=y.rg[0];for(const z of y.rg)if(z[2]<=c)r=z;return r[0]+c-r[2];}
+function ytPick(t){const L=(RP&&RP.d.yt)||[];let p=L[0];for(const y of L)if(ytBeg(y)<=t+1)p=y;return p;}
+async function ytSeek(t,play){if(!RP)return;RP.t=t;const p=ytPick(t);if(!p){smsg("沒有 YouTube 網址");return;}const id=ytVid(p.url),pos=ytPos(p,t);RP.playing=!!play;btns();paint(true);if(!RYT.ready)smsg("YouTube 載入中…");
   try{await ytApi();}catch(e){}if(!RP||RP.mode!=="yt")return;if(!(window.YT&&YT.Player)){smsg("YouTube 播放器載入失敗（網路？）");RP.playing=false;btns();return;}
   let box=$("#ytbox");if(!box){box=document.createElement("div");box.id="ytbox";box.className="ytbox";$("#stage").appendChild(box);}$("#stage").classList.add("ytm");   /* TK_V0.9.49 YouTube 佔滿影片區（以前沒有大小，被擠成右邊一小格） */
-  if(!RYT.p||RYT.id!==id){if(RYT.p){try{RYT.p.destroy();}catch(e){}}box.innerHTML='<div id="ytp"></div>';RYT.id=id;RYT.L0=p.L0;RYT.ready=false;smsg("YouTube 載入中…");
+  if(!RYT.p||RYT.id!==id){if(RYT.p){try{RYT.p.destroy();}catch(e){}}box.innerHTML='<div id="ytp"></div>';RYT.id=id;RYT.y=p;RYT.ready=false;smsg("YouTube 載入中…");
     RYT.p=new YT.Player("ytp",{width:"100%",height:"100%",videoId:id,playerVars:{start:Math.floor(pos),autoplay:play?1:0,mute:typeof JHQ!=="undefined"&&JHQ.mute?1:0,playsinline:1,rel:0,modestbranding:1,controls:1,fs:1},
       events:{onReady:e=>{RYT.ready=true;smsg("");try{e.target.setPlaybackRate(+UI.rate||1);}catch(x){}try{e.target.seekTo(pos,true);if(play)e.target.playVideo();else e.target.pauseVideo();}catch(x){}},
-        onStateChange:e=>{if(!RP||RP.mode!=="yt")return;const s=e.data;if(s===1||s===2){RP.playing=s===1;btns();}if(s===0){const nx=(RP.d.yt||[]).find(y=>y.L0>RYT.L0+1);if(nx)ytSeek(nx.L0,true);else{RP.playing=false;btns();}}},
+        onStateChange:e=>{if(!RP||RP.mode!=="yt")return;const s=e.data;if(s===1||s===2){RP.playing=s===1;btns();}if(s===0){const nx=(RP.d.yt||[]).find(y=>ytBeg(y)>ytBeg(RYT.y)+1);if(nx)ytSeek(ytBeg(nx),true);else{RP.playing=false;btns();}}},
         onError:e=>{smsg("YouTube 不讓嵌入播放（錯誤 "+e.data+"）：按右下「▶ YouTube」到 YouTube 看");}}});}
-  else{RYT.L0=p.L0;if(RYT.ready){try{RYT.p.seekTo(pos,true);play?RYT.p.playVideo():RYT.p.pauseVideo();}catch(x){}}}}
-function ytCurT(){if(!RYT.p||!RYT.ready)return null;try{const c=RYT.p.getCurrentTime();return typeof c==="number"?RYT.L0+c:null;}catch(e){return null;}}
+  else{RYT.y=p;if(RYT.ready){try{RYT.p.seekTo(pos,true);play?RYT.p.playVideo():RYT.p.pauseVideo();}catch(x){}}}}
+function ytCurT(){if(!RYT.p||!RYT.ready)return null;try{const c=RYT.p.getCurrentTime();return typeof c==="number"?ytLive(RYT.y,c):null;}catch(e){return null;}}
 function ytToggle(){if(!RYT.p||!RYT.ready){ytSeek(RP.t,true);return;}try{if(RYT.p.getPlayerState()===1)RYT.p.pauseVideo();else RYT.p.playVideo();}catch(x){}}
 function ytStop(){if(RYT.p){try{RYT.p.destroy();}catch(e){}}RYT.p=null;RYT.ready=false;RYT.id="";const b=$("#ytbox");if(b)b.remove();const st_=$("#stage");if(st_)st_.classList.remove("ytm");}
 /* ---- V0.6.53 LIVE 時移 = 歷史回放的畫面：還在直播、正在錄影的場次用「📺 直播」模式（約 10 秒延遲，可往回看到開始錄影），版面、12 格、大小全部跟歷史回放一樣 ---- */

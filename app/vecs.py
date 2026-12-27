@@ -27,30 +27,94 @@ def _jl(p, d):
 
 
 # ---------- 1060：一場 → 索引 ----------
+def rmap(rng):
+    """V1.6.33 一支檔案裡可以接了好幾段（中途斷線重連、下播後合成一支）→ {檔名: [(開播後起, 迄, 檔內偏移), …]}，照檔內順序.
+    以前每支只記得最後一段：前面幾段的 AI 結果全部對不到時間、被丟掉（12/27 LOG：11 場裡有 3 場是接起來的）."""
+    M = {}
+    for ra, rb, nm, off in rng or (): M.setdefault(nm, []).append((float(ra), float(rb), float(off)))
+    for L in M.values(): L.sort(key=lambda r: r[2])
+    return M
+
+
+def at(L, ft):
+    """檔案裡第 ft 秒 → 開播後第幾秒；那一秒不在錄到的範圍 → None."""
+    if not L or ft < L[0][2] - 1: return None
+    r = L[0]
+    for x in L[1:]:
+        if ft < x[2]: break
+        r = x
+    t = r[0] + ft - r[2]
+    return t if t <= r[1] + 2 else None if r is L[-1] else r[1]
+
+
+def ytrg(win, url): return (win.__dict__.get('_yt_lm') or {}).get('g', {}).get(url)      # YouTube 那一部是哪幾段接起來的（只有一段的 → None）
+
+
+def ytpos(win, L, t):
+    """開播後第 t 秒 → (YouTube 那一部的第幾秒, 是哪一部). L＝_yt_linkmap 那一場的清單."""
+    t = float(t); st = lambda y: (lambda r: r[0][0] - r[0][2] if r else float(y[0]))(ytrg(win, y[1])); y = L[0]
+    for z in L:
+        if st(z) <= t + 1: y = z
+    r = ytrg(win, y[1])
+    if not r: return max(0.0, t - float(y[0])), y
+    z = next((z for z in reversed(r) if z[0] <= t + 1), r[0]); return max(0.0, z[2] + min(t, z[1]) - z[0]), y
+
+
+def rgfill(win):
+    """V1.6.33 已經傳上 YouTube、原檔還在的：補記它是哪幾段接起來的（只做一次，之後排上傳的時候就會記）."""
+    S = st(win); d = win._jh_vec_dir()
+    if S.get('rgf') or (d / '_rg1.txt').exists(): S['rgf'] = 1; return
+    A = {}; n = 0; C = {}
+    for x in list(win._yt_q()['items']):
+        if G(win)['_app_closing'](): return
+        if x.get('pfx') or x.get('rg') or x.get('L0') is None or not x.get('name'): continue
+        sid = int(x['sid'])
+        if sid not in C:
+            try: _l, _fs, sg = win._web_replay_files(sid); C[sid] = rmap(win._hist_ranges(sid)) if len(sg) > len({g['f'] for g in sg}) else {}
+            except Exception: C[sid] = {}
+            time.sleep(0.01)
+        r = C[sid].get(x['name']) or []
+        if len(r) > 1: A[(sid, x['name'])] = [list(z) for z in r]
+    if A:
+        s = win._yt_state()
+        with s['lock']:
+            q = win._yt_q()
+            for x in q['items']:
+                r = A.get((int(x['sid']), x.get('name')))
+                if r and not x.get('rg') and not x.get('pfx'): x['rg'] = r; n += 1
+            win._yt_save('yt_queue.json', q)
+        win.__dict__.get('_yt_lm', {})['t'] = 0
+        for sid in {k[0] for k in A}:                                           # 從 YouTube 看的那種索引：時間也重算
+            if any(str(z[0]).startswith('yt') for z in _jl(d / f'{sid}.json', {}).get('sp') or []): S.setdefault('oldy', set()).add(sid)
+    d.mkdir(parents=True, exist_ok=True); (d / '_rg1.txt').write_text(str(n)); S['rgf'] = 1
+    if n: win._jh_log(f'▶ YouTube 上中途斷線、接成一支的 {n} 部：補記每一段的時間，之後跳到某一刻、跟留言對時間都會準')
+
+
 def spans(win, sid, F):
-    """每支影片是開播後第幾秒：{檔名: (起, 迄, 檔內偏移, 是不是約略的)}. 原檔已經刪掉的：用上傳 YouTube 時記的開始時間；都沒有就照順序接起來（約略）."""
-    try: RM = {nm: (float(ra), float(rb), float(off), 0) for ra, rb, nm, off in (win._hist_ranges(sid) or [])}
+    """每支影片是開播後第幾秒：{檔名: ([(起, 迄, 檔內偏移), …], 是不是約略的)}. 原檔已經刪掉的：用上傳 YouTube 時記的開始時間；都沒有就照順序接起來（約略）."""
+    try: RM = rmap(win._hist_ranges(sid))
     except Exception: RM = {}
-    out = {}; miss = []
+    out = {}; miss = []; Q = []
     for nm, R in F.items():
         d = float(R.get('dur') or 0) or 86400.0
-        if R.get('yt'): a = float(R['yt'].get('ra') or 0); out[nm] = (a, a + d, 0.0, 0)
-        elif nm in RM: out[nm] = RM[nm]
+        if R.get('yt'): a = float(R['yt'].get('ra') or 0); out[nm] = ([(a, a + d, 0.0)], 0)
+        elif nm in RM: out[nm] = (RM[nm], 0)
         else: miss.append((nm, d))
     if not miss and not any(R.get('yt') for R in F.values()): return out
-    try: Q = sorted(((float(x.get('L0') or 0), Path(str(x.get('path') or '')).name) for x in win._yt_q()['items'] if int(x.get('sid') or 0) == int(sid) and not x.get('pfx')))
+    try: Q = sorted(((float(x.get('L0') or 0), Path(str(x.get('path') or '')).name, x.get('rg')) for x in win._yt_q()['items'] if int(x.get('sid') or 0) == int(sid) and not x.get('pfx')), key=lambda z: z[:2])
     except Exception: Q = []
     for nm, R in F.items():                                                     # YouTube 那種：當初上傳的原檔叫什麼（預覽圖是照原檔名放的，原檔刪了圖還在）
         if R.get('yt'):
-            a = out[nm][0]; n = next((n for x, n in Q if n and abs(x - a) < 1.5), '')
+            a = out[nm][0][0][0]; n, g = next(((n, g) for x, n, g in Q if n and abs(x - a) < 1.5), ('', None))
+            if g: out[nm] = ([tuple(map(float, z)) for z in g], 0)             # V1.6.33 上傳的時候有記它是哪幾段接起來的
             if n and n not in F: out['=' + n] = out[nm]
-    B = {n: a for a, n in Q}; miss.sort(); cur = 0.0; same = len(Q) == len(F) == len(miss)
+    B = {n: (a, g) for a, n, g in Q}; miss.sort(); cur = 0.0; same = len(Q) == len(F) == len(miss)
     for i, (nm, d) in enumerate(miss):
-        ap = 0
-        if nm in B: a = B[nm]
-        elif same: a = Q[i][0]
+        ap = 0; g = None
+        if nm in B: a, g = B[nm]
+        elif same: a, g = Q[i][0], Q[i][2]
         else: a = cur; ap = 1
-        out[nm] = (a, a + d, 0.0, ap); cur = a + (d if d < 86400 else 0)
+        out[nm] = ([tuple(map(float, z)) for z in g] if g else [(a, a + d, 0.0)], ap); cur = a + (d if d < 86400 else 0)
     return out
 
 
@@ -63,10 +127,10 @@ def build(win, sid, A=None):
         e = (R.get('kf') or {}).get('e10') or {}
         try: raw = base64.b64decode(e.get('d') or '')
         except Exception: continue
-        ra, rb, off, a_ = SP[nm]
+        L_, a_ = SP[nm]
         for j, k in enumerate((e.get('k') or [])[:len(raw) // 1024]):
-            ft = k * 10 + 5
-            if off - 1 <= ft <= off + (rb - ra) + 2: E.append((ra + ft - off, raw[j * 1024:(j + 1) * 1024])); ap |= a_
+            t = at(L_, k * 10 + 5)
+            if t is not None: E.append((t, raw[j * 1024:(j + 1) * 1024])); ap |= a_
     if not E: return 0
     E.sort(key=lambda r: r[0]); d = win._jh_vec_dir(); d.mkdir(parents=True, exist_ok=True)
     try: u = str((win._web_db('SELECT username FROM sessions WHERE id=?', (sid,)) or [['']])[0][0] or '')
@@ -75,8 +139,13 @@ def build(win, sid, A=None):
         tp = d / f'{sid}.bin.tmp'; tp.write_bytes(b''.join(b for _t, b in E)); os.replace(tp, d / f'{sid}.bin')
         T = [round(t, 1) for t, _b in E]; o = _jl(d / f'{sid}.json', None)
         if ap and o and len(o.get('t') or []) == len(T): T = o['t']; ap = 0      # 以前建的那份時間是準的（那時原檔還在）：留著
-        _js(d / f'{sid}.json', {'t': T, 'u': u, 'g': f'{len(E)}-{int(time.time())}', 'sp': [[nm, round(a, 2), round(b, 2), round(c, 2)] for nm, (a, b, c, _z) in SP.items()], **({'ap': 1} if ap else {})})
+        _js(d / f'{sid}.json', {'t': T, 'u': u, 'g': f'{len(E)}-{int(time.time())}', 'mr': 1, 'sp': [[nm, round(a, 2), round(b, 2), round(c, 2)] for nm, (L_, _z) in SP.items() for a, b, c in L_], **({'ap': 1} if ap else {})})
     st(win).setdefault('new', set()).add(sid); return len(E)
+
+
+def _oldx(j):
+    """這份索引要重整理嗎：沒記檔名的（V1.5.01～68），或只記到接起來的最後一段的（V1.6.32 以前）."""
+    return 'sp' not in j or not j.get('mr') and any(float(x[3] or 0) > 1 for x in j['sp'])
 
 
 def _ids(d):
@@ -87,10 +156,11 @@ def _ids(d):
 def todo(win):
     """還欠的場次（新的先）；AI 結果裡沒有畫面特徵的記在 none.json，不一直重試."""
     d = win._jh_vec_dir(); a = _ids(win._jh_ai_p(0).parent); v = _ids(d); N = _jl(d / '_none.txt', []); S = st(win)
-    if S.get('old') is None:                                                    # V1.5.01～68 建的沒有記檔名（找截圖要用）→ 重整理一次
-        S['old'] = set() if (d / '_v2.txt').exists() else {i for i in v if 'sp' not in _jl(d / f'{i}.json', {})}
-        if not S['old'] and v and not (d / '_v2.txt').exists(): (d / '_v2.txt').write_text('1')
-    v = v - (S['old'] & a); L = sorted(a - v - set(N), reverse=True); S.update(ai=len(a), have=len(v), none=len(set(N) & a), left=len(L), cnt_t=time.time()); return L, N
+    if S.get('v3') is None:                                                     # V1.6.33 以前建的，有的沒記檔名、有的只有最後一段 → 重整理一次（不用重看，AI 的結果都還在）
+        S['v3'] = 1; z = (d / '_v3.txt').exists(); S['old'] = set() if z else {i for i in v if _oldx(_jl(d / f'{i}.json', {}))}
+        if not z and N: N = []; _js(d / '_none.txt', N)                         # 以前說「沒有畫面」的也再看一次
+        if not S['old'] and v and not (d / '_v3.txt').exists(): (d / '_v3.txt').write_text('1')
+    S['old'] |= S.pop('oldy', set()); v = v - (S['old'] & a); L = sorted(a - v - set(N), reverse=True); S.update(ai=len(a), have=len(v), none=len(set(N) & a), left=len(L), cnt_t=time.time()); return L, N
 
 
 # ---------- 1060：背景補＋傳給 3060 ----------
@@ -113,7 +183,10 @@ def tick(win):
 def _work(win):
     S = st(win); G_ = G(win); close = G_['_app_closing']
     try:
-        G_['_io_background'](True); L, N = todo(win); n = 0; t0 = time.time(); d = win._jh_vec_dir()
+        G_['_io_background'](True)
+        try: rgfill(win)
+        except Exception as ex: S['err'] = f'補記時間：{type(ex).__name__}'
+        L, N = todo(win); n = 0; t0 = time.time(); d = win._jh_vec_dir()
         for sid in L:
             if close() or time.time() - t0 > 900: break                         # 一輪最多 15 分鐘，下一輪接著（更新後才換得到新的做法）
             w = _busy(win); S['why'] = w
@@ -125,7 +198,7 @@ def _work(win):
             if k: S['have'] += 1
             else: N.append(sid); _js(d / '_none.txt', N); S['none'] = S.get('none', 0) + 1
             S['left'] -= 1; n += 1; time.sleep(GAP)
-        if not S['left'] and not S['old'] and d.is_dir() and not (d / '_v2.txt').exists(): (d / '_v2.txt').write_text('1')
+        if not S['left'] and not S['old'] and d.is_dir() and not (d / '_v3.txt').exists(): (d / '_v3.txt').write_text('1')
         if n: win._jh_log(f"🔍 搜尋資料：補了 {n} 場以前看過的，還欠 {S['left']} 場")
         if not close(): sync(win)
         if not close() and time.time() >= S.get('ar_t', 0): ar_round(win); S['ar_t'] = time.time() + (60 if S.get('ar_left') else 3600)
@@ -516,19 +589,21 @@ def frames(win, sid, a, b, C, n=4):
     """[a, b]（開播後秒數）裡挑 n 張：平均分；段落太短就拿前後 75 秒內的補. 回 ['p第幾支.大小.檔名秒數' 或 's第幾支.第幾張', …]."""
     if sid not in C:
         L = []
-        for i, (nm, x0, x1, off) in enumerate(_jl(win._jh_vec_dir() / f'{sid}.json', {}).get('sp') or []):
-            H = {}; nm = nm.lstrip('=')
+        P_ = _jl(win._jh_vec_dir() / f'{sid}.json', {}).get('sp') or []; N_ = {}
+        for z in P_: N_[z[0]] = N_.get(z[0], 0) + 1
+        for i, (nm, x0, x1, off) in enumerate(P_):
+            H = {}; lo = off - 1 if N_[nm] > 1 else -9e9; nm = nm.lstrip('=')
             for h, d in _dirs(win, sid, nm):
                 try: F = [e.name[:-4] for e in os.scandir(d) if e.name.endswith('.jpg')]
                 except OSError: continue
                 for f in F:
                     if f.isdigit(): H.setdefault(int(f), h)
-            if H: L += [(x0 + t - off, f'p{i}.{h}.{t}') for t, h in H.items() if t - off <= x1 - x0 + 15]
+            if H: L += [(x0 + t - off, f'p{i}.{h}.{t}') for t, h in H.items() if lo <= t and t - off <= x1 - x0 + 15]
             elif re.fullmatch(r'yt\d+', nm):
                 J = _jl(win._jh_d() / 'shots' / f'{sid}_{nm[2:]}.json', {}); s = float(J.get('s') or 30)
-                L += [(x0 + s * j + s / 2, f's{nm[2:]}.{j}') for j in range(max(0, len(J.get('o') or []) - 1))]
+                L += [(x0 + s * j + s / 2 - off, f's{nm[2:]}.{j}') for j in range(max(0, len(J.get('o') or []) - 1)) if lo <= s * j + s / 2 and (lo < -1e9 or s * j + s / 2 - off <= x1 - x0 + 15)]
             if not H and not nm.startswith('yt'):                               # C 槽的刪掉了 → 留底的
-                J = _jl(ar_idx(win) / f"{_dirs(win, sid, nm)[0][1].name[:-5]}.json", {}); L += [(x0 + t - off, f'a{i}.{j}') for j, t in enumerate(J.get('t') or []) if t - off <= x1 - x0 + 15]
+                J = _jl(ar_idx(win) / f"{_dirs(win, sid, nm)[0][1].name[:-5]}.json", {}); L += [(x0 + t - off, f'a{i}.{j}') for j, t in enumerate(J.get('t') or []) if lo <= t and t - off <= x1 - x0 + 15]
         C[sid] = sorted(L)
     L = C[sid]; I = [x for x in L if a <= x[0] <= b]
     if len(I) > n: I = [I[round(i * (len(I) - 1) / (n - 1))] for i in range(n)]

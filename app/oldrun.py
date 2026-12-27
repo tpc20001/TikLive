@@ -92,7 +92,7 @@ WAITW = ('效能調度', '重開過', '硬碟不見')                           
 def fill(win):
     """自動的：該不該再抓一部. 回 ''＝加了一部；不然是現在在等什麼."""
     d = load(win)
-    if any(int(x['k']) <= 1 for x in runs(win)) or (not d.get('bufd') and cur(win)): return ''
+    if any(int(x['k']) <= 1 and not x.get('jj') for x in runs(win)) or (not d.get('bufd') and cur(win)) or sum(1 for x in runs(win) if x.get('jj')) > 1: return ''      # V1.6.33 正在接成一支的（3060 自己在做）不擋下一部；最多兩場同時在接
     w = held_by(win)
     if w: return w + '，放行以後自己接著做'
     if d.get('bufd'):                                                           # V1.6.07 選了 3060 的暫存硬碟：不等 1060，一直抓到那顆剩 150 GB（使用者 12/26：「先把那顆硬碟填滿，一直下載、一直做」）
@@ -230,9 +230,9 @@ def _add(win, g):
 
 
 def _free(win, x):
-    for p in x['ps'] + list(x.get('src') or []):
-        if p.get('jid'):
-            try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
+    for j in [x.get('jj')] + [p.get('jid') for p in x['ps'] + list(x.get('src') or [])]:      # V1.6.33 正在接的那件也叫它停
+        if j:
+            try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': j}, timeout=10)
             except Exception: pass
 
 
@@ -314,8 +314,18 @@ def _kick(win):
 def _gone(win): return G(win)['_app_closing']() or getattr(win, '_handoff', False) or G(win)['_side_module']('oldrun').__dict__ is not globals()      # 關程式、換新版（熱更新後這條線還是舊的）→ 收工，下一分鐘用新的接著做
 
 
+def _again(win):
+    """V1.6.33 以前「接不成一支」停下來的：做法改了，自己再做一次（只做這一次）."""
+    d = load(win)
+    if d.get('jfix'): return
+    L = [x for x in d['items'] if x.get('st') == 'err' and '接不成一支' in str(x.get('msg') or '') and not x.get('sid') and int(x.get('k') or 0) == 1]
+    for x in L: x.pop('jj', None); x.update(st='run', bad=0, jf=0, nt=0, msg='接成一支的做法改好了，再做一次')
+    d['jfix'] = 1; save(win)
+
+
 def _work(win):
     try:
+        _again(win)
         while not _gone(win):
             d = load(win); now = time.time()
             if d.get('auto') and now > float(d.get('nt') or 0):
@@ -421,34 +431,35 @@ def _s1(win, x):
 
 
 def _join(win, x):
-    """V1.6.01 使用者 12/26：「同一場的都下載下來，一併處理，變成一支再傳 YouTube」→ 3060 接成一支（格式一樣直接接、不一樣用顯示卡轉）. V1.6.03 接不起來就停下來講原因，不收成零碎的（他：「不要零碎的，通通做成單支」）."""
-    n = len(x['ps']); x['msg'] = f'{n} 段都抓好了，3060 接成一支'; save(win)
+    """V1.6.01 使用者 12/26：「同一場的都下載下來，一併處理，變成一支再傳 YouTube」→ 3060 接成一支（格式一樣直接接、不一樣用顯示卡轉）. V1.6.03 接不起來就停下來講原因，不收成零碎的（他：「不要零碎的，通通做成單支」）.
+    V1.6.33 接的時候這條線去做別場（以前在這裡等，一接就是一個小時，後面的都不能抓）；同一個原因連續兩次就停下來，不要一直白做. 回幾秒後再看；接好回 None."""
+    n = len(x['ps'])
     try:
         if not x.get('jj'):
-            r = win._hlp_http('helper/oldget', data={'op': 'join', 'ids': [p['jid'] for p in x['ps']], 'label': f"📦 @{x['u']}"[:80], 'who': x['nm']}, timeout=30)
+            x['msg'] = f'{n} 段都抓好了，3060 接成一支'; save(win); r = win._hlp_http('helper/oldget', data={'op': 'join', 'ids': [p['jid'] for p in x['ps']], 'label': f"📦 @{x['u']}"[:80], 'who': x['nm']}, timeout=30)
             if '不認得' in str(r.get('message') or ''): x['msg'] = '等 3060 更新到 V1.6.01 以上才會接成一支'; save(win); return 300
             if not r.get('ok') or not r.get('id'): raise ValueError(str(r.get('message') or '3060 沒有開始接'))
-            x['jj'] = r['id']; save(win)
-        bad = 0
-        while True:
-            _chk(win, x); time.sleep(4)
-            try: r = win._hlp_http('helper/oldget', data={'op': 'stat', 'id': x['jj']}, timeout=20); bad = 0
-            except Exception:
-                bad += 1
-                if bad > 30: raise
-                continue
-            s = r.get('st')
-            if s == 'done': break
-            if s in ('err', 'gone'): raise ValueError(str(r.get('msg') or '3060 重開過'))
-            x['msg'] = f'{n} 段接成一支 ' + str(r.get('step') or '')[:60]; x['pct'] = r.get('pct')
-        S0 = x['ps']; x['src'] = S0; x['ps'] = [{'v': S0[0]['v'], 'w': S0[0]['w'], 'd': sum(float(p['d']) for p in S0), 'z': int(r['size']), 'jid': x.pop('jj'), 'size': int(r['size']), 'un': 1, **({'sc': 1} if x.get('sc') else {})}]; save(win)
+            x['jj'] = r['id']; save(win); return 4
+        _chk(win, x)
+        try: r = win._hlp_http('helper/oldget', data={'op': 'stat', 'id': x['jj']}, timeout=20); x.pop('jn', None)
+        except OSError:                                                         # 剛好沒回：等一下再問（它自己還在接）；連續 30 次才算連不到
+            x['jn'] = int(x.get('jn') or 0) + 1
+            if x['jn'] > 30: x.pop('jn'); raise
+            return 20
+        s = r.get('st')
+        if s in ('err', 'gone'): raise ValueError(str(r.get('msg') or '3060 重開過'))
+        if s != 'done': x['msg'] = f'{n} 段接成一支 ' + str(r.get('step') or '')[:60]; x['pct'] = r.get('pct'); return 15
+        S0 = x['ps']; x['src'] = S0; x['ps'] = [{'v': S0[0]['v'], 'w': S0[0]['w'], 'd': sum(float(p['d']) for p in S0), 'z': int(r['size']), 'jid': x.pop('jj'), 'size': int(r['size']), 'un': 1, **({'sc': 1} if x.get('sc') else {})}]; x.pop('jf', None); save(win)
         for p in S0:
             try: win._hlp_http('helper/oldget', data={'op': 'free', 'id': p['jid']}, timeout=10)
             except Exception: pass
     except ValueError as ex:
-        x.pop('jj', None)
+        x.pop('jj', None); m = f'{n} 段接不成一支：{str(ex)[:90]}'
         if '不齊' in str(ex): _undo(x); x['k'] = 1
-        raise RuntimeError(f'{n} 段接不成一支：{str(ex)[:90]}')
+        elif not any(k in str(ex) for k in (*WAITW, '空間不夠', '取消了')):
+            x['jf'] = int(x.get('jf') or 0) + 1
+            if x['jf'] >= 2: x['jf'] = 0; raise Fatal(m)
+        raise RuntimeError(m)
 
 
 def _undo(x):
@@ -941,47 +952,66 @@ def _h_run(win, jid, x, vid, ff, H):
 
 
 def _h_join(win, jid, x, ids, ff):
-    """好幾段 → 一支. 大小、格式都一樣：直接接（不重新壓），接縫各解 4 秒檢查；不一樣或檢查沒過：用顯示卡轉成最常見的大小（黑邊補滿、不變形）."""
-    import shutil, subprocess
-    g = G(win); C = g['_side_module']('sched'); D = h_dir(win); F = [h_file(win, i) for i in ids]; t = D / f'{jid}.tmp.mp4'; lst = D / f'{jid}.txt'
-    def run(cmd, tot, lab):
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **g['_no_window_kwargs'](low_priority=True)); C.box(win, p)
+    """好幾段 → 一支. 大小、格式都一樣：直接接（不重新壓），接縫各解 4 秒檢查；不一樣或檢查沒過：一段一段用顯示卡轉成最常見的大小（黑邊補滿、不變形），再直接接.
+    V1.6.33 以前是全部一起轉：只要第二段以後有一段中途換過畫面大小，FFmpeg 會整個重來、第一段那麼長的內容就不見了；做完一個小時量長度才發現，又從頭做（12/27 LOG：同一場白做 5 次、4 個半小時）."""
+    import collections, shutil, subprocess
+    g = G(win); C = g['_side_module']('sched'); D = h_dir(win); F = [h_file(win, i) for i in ids]; t = D / f'{jid}.tmp.mp4'; lst = D / f'{jid}.txt'; T_ = []; E = collections.deque(maxlen=4)
+    def run(cmd, tot, lab, b=0.0):
+        E.clear(); p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **g['_no_window_kwargs'](low_priority=True)); C.box(win, p)
+        th = threading.Thread(target=lambda: [E.append(z) for z in p.stderr], name='TikLiveJoinErr', daemon=True); th.start()
         try:
             for l in p.stdout:
                 if x.get('cancel') or g['_app_closing'](): p.kill(); raise RuntimeError('取消了')
                 m = re.match(rb'out_time_(?:us|ms)=(\d+)', l)
-                if m: x['pct'] = round(min(99.0, int(m.group(1)) / 1e4 / max(1.0, tot)), 1); x['step'] = f"{lab} {x['pct']:.0f}%"
-            return p.wait() == 0
+                if m: x['pct'] = round(min(99.0, (b + int(m.group(1)) / 1e6) * 100 / max(1.0, tot)), 1); x['step'] = f"{lab} {x['pct']:.0f}%"
+            r = p.wait() == 0; th.join(3); return r
         finally:
             if p.poll() is None: p.kill()
+    def why():
+        """FFmpeg 最後說的那一句（檔名、路徑拿掉）."""
+        z = (E[-1] if E else b'').decode('utf-8', 'replace').strip(); return re.sub(r"[A-Za-z]:[\\/][^'\"]*|'[^']*'|\[[^\]]*@[^\]]*\]|/\S+", '', z).strip(' :')[:70]
+    ln = lambda f: float(g['ffmpeg_info'](ff, f)[3] or 0) if f.exists() else 0.0
+    near = lambda a_, b_, k=.02: abs(a_ - b_) <= max(5, b_ * k)
+    def real(f):
+        """這一段真正有畫面的長度（只讀不解碼；檔頭寫的不一定準）."""
+        r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-progress', 'pipe:1', '-i', str(f), '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3600, **g['_no_window_kwargs'](low_priority=True)).stdout
+        m = re.findall(rb'out_time_(?:us|ms)=(\d+)', r or b''); return int(m[-1]) / 1e6 if m else 0.0
+    def glue(L, tot, lab):
+        lst.write_text(''.join("file '" + str(f).replace('\\', '/').replace("'", "'\\''") + "'\n" for f in L), encoding='utf-8')
+        return run(base + ['-f', 'concat', '-safe', '0', '-i', str(lst), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', str(t)], tot, lab) and near(ln(t), tot)
     try:
-        x['st'] = 'run'; x['t1'] = time.time(); I = [g['ffmpeg_info'](ff, f) for f in F]; tot = sum(float(i[3] or 0) for i in I); ok = False
+        x['st'] = 'run'; x['t1'] = time.time(); I = [g['ffmpeg_info'](ff, f) for f in F]; tot = sum(float(i[3] or 0) for i in I); ok = False; sz = sum(f.stat().st_size for f in F); fr = lambda k: shutil.disk_usage(str(D)).free >= sz * k + 50e9
         if any(not i[0] or not i[3] for i in I): raise RuntimeError('有一段讀不到畫面')
-        if shutil.disk_usage(str(D)).free < sum(f.stat().st_size for f in F) * 1.3 + 50e9: raise RuntimeError('3060 的暫存硬碟空間不夠')
+        if not fr(1.3): raise RuntimeError('3060 的暫存硬碟空間不夠')
         base = [str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-progress', 'pipe:1']
-        good = lambda: t.exists() and abs(float(g['ffmpeg_info'](ff, t)[3] or 0) - tot) <= max(5, tot * .02)
         def snd(f):
             r = subprocess.run([str(ff), '-hide_banner', '-nostdin', '-i', str(f)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60, **g['_no_window_kwargs']()); return b'Audio:' in (r.stderr or b'')
         A = [snd(f) for f in F]
-        if len({i[:3] for i in I}) == 1 and len(set(A)) == 1:
-            lst.write_text(''.join("file '" + str(f).replace('\\', '/').replace("'", "'\\''") + "'\n" for f in F), encoding='utf-8')
-            if run(base + ['-f', 'concat', '-safe', '0', '-i', str(lst), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', str(t)], tot, '直接接') and good():
-                at = 0.0; ok = True
-                for i in I[:-1]:
-                    at += float(i[3]); r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-ss', f'{max(0.0, at - 2):.2f}', '-i', str(t), '-t', '4', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, **g['_no_window_kwargs'](low_priority=True))
-                    if r.returncode or (r.stderr or b'').strip(): ok = False; break
+        if len({i[:3] for i in I}) == 1 and len(set(A)) == 1 and glue(F, tot, '直接接'):
+            at = 0.0; ok = True
+            for i in I[:-1]:
+                at += float(i[3]); r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-ss', f'{max(0.0, at - 2):.2f}', '-i', str(t), '-t', '4', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, **g['_no_window_kwargs'](low_priority=True))
+                if r.returncode or (r.stderr or b'').strip(): ok = False; break
         if not ok:
+            try: t.unlink(missing_ok=True)
+            except OSError: pass
+            if not fr(2.4): raise RuntimeError('3060 的暫存硬碟空間不夠')
             W = {}
             for i in I: W[i[:2]] = W.get(i[:2], 0) + float(i[3])
-            w, h = max(W, key=W.get); w -= w % 2; h -= h % 2; e = win._video_encoder(ff); cmd = base[:]
-            for f in F: cmd += ['-i', str(f)]
-            n = len(F); fl = ''.join(f'[{k}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v{k}];' + (f'[{k}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{k}];' if A[k] else f'anullsrc=r=48000:cl=stereo,atrim=0:{float(I[k][3]):.3f}[a{k}];') for k in range(n)) + ''.join(f'[v{k}][a{k}]' for k in range(n)) + f'concat=n={n}:v=1:a=1[v][a]'
-            if not (run(cmd + ['-filter_complex', fl, '-map', '[v]', '-map', '[a]', *win._video_encoder_args(e), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', str(t)], tot, '大小不一樣，轉成一支') and good()): raise RuntimeError('接起來的檔案不對')
+            w, h = max(W, key=W.get); w -= w % 2; h -= h % 2; e = win._video_encoder(ff); n = len(F); at = 0.0; got = 0.0
+            for k, f in enumerate(F):
+                o_ = D / f'{jid}.{k}.tmp.mp4'; T_.append(o_); d = float(I[k][3])
+                fl = f'[0:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v];' + ('[0:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[a]' if A[k] else f'anullsrc=r=48000:cl=stereo,atrim=0:{d:.3f}[a]')
+                q = run(base + ['-i', str(f), '-filter_complex', fl, '-map', '[v]', '-map', '[a]', *win._video_encoder_args(e), '-c:a', 'aac', '-b:a', '160k', str(o_)], tot, f'大小不一樣，第 {k + 1}／{n} 段轉成一樣的', at); y = ln(o_)
+                if not q: raise RuntimeError(f'第 {k + 1} 段轉不好：{why() or "FFmpeg 沒說原因"}')
+                if not near(y, d, .03) and not near(y, real(f), .03): raise RuntimeError(f'第 {k + 1} 段轉完長度不對（原本 {d / 60:.0f} 分、轉完 {y / 60:.0f} 分）')
+                at += d; got += y
+            if not glue(T_, got, '轉好了，接成一支'): raise RuntimeError(f'接起來的檔案不對（應該 {got / 60:.0f} 分、接完 {ln(t) / 60:.0f} 分）{why()}')
         os.replace(t, D / f'{jid}.mp4'); x['st'] = 'taken'; x['pct'] = 100; x['step'] = '接好了'
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
     finally:
         x['end'] = time.time(); win._hlp_joblog(x)
-        for f in (t, lst):
+        for f in (t, lst, *T_):
             try: f.unlink()
             except OSError: pass
 
@@ -1028,7 +1058,7 @@ def h_sweep(win):
     for d in h_dirs(win):
         try:
             for f in d.glob('*.mp4'):
-                if time.time() - f.stat().st_mtime > (3 if d == win._hlp_jdir() / 'old' else 60) * 86400: f.unlink()
+                if time.time() - f.stat().st_mtime > (1 if f.name.endswith('.tmp.mp4') else 3 if d == win._hlp_jdir() / 'old' else 60) * 86400: f.unlink()      # V1.6.33 接到一半程式關掉留下的半成品：一天就清
         except Exception: pass
 
 

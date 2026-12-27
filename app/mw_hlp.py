@@ -283,7 +283,7 @@ class MainWindow:
     def _hlp_remote_ai(self, paths, sid, u):
         """把這場的 MP4 一支一支傳給 3060 只跑 AI；回 True（全部有結果）／False（這場不行，跳過）／None（幫手出事，整條線先停）."""
         S = self.__dict__.setdefault('_hlp_s', {}); CH = 16 << 20; tg_ = _side_module('oldrun').tag(sid); S['ai_sid'] = int(sid)
-        try: rng = {nm: (float(ra), float(rb), float(off)) for ra, rb, nm, off in (self._hist_ranges(sid) or [])}
+        try: rng = _side_module('vecs').rmap(self._hist_ranges(sid))            # V1.6.33 一支裡接了好幾段的，每一段都算
         except Exception: rng = {}
         got = 0
         for i, pth in enumerate(paths):
@@ -306,9 +306,10 @@ class MainWindow:
                         off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
-                ra, rb, of = rng[nm]
+                win_ = ','.join(w for w in (self._hlp_ai_win(sid, *r_) for r_ in rng[nm]) if w)
+                if len(win_) > 3900: win_ = win_[:3900].rsplit(',', 1)[0]
                 r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 {tg_} @{u} {i + 1}/{len(paths)}'[:80],
-                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': self._hlp_ai_win(sid, ra, rb, of), 'sing': self._jh_sing_on(u)}, timeout=60)
+                                                         'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': nm[:100], 'sid': str(sid), 'win': win_, 'sing': self._jh_sing_on(u)}, timeout=60)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
                 S['ai_p'] = None; S['ai_cur'] = f'{tg_} @{u} 🤖 3060 的 AI 在看 {i + 1}/{len(paths)}'; tS_ = time.time()
                 res = self._hlp_ai_wait(jid)
@@ -1915,6 +1916,7 @@ class MainWindow:
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         d = self._hlp_jdir(); d.mkdir(parents=True, exist_ok=True); p = d / f'{jid}.part'
         lk = self.__dict__.setdefault('_hlp_wl', threading.Lock())
+        if int(off) == 0 and _side_module('sched').same(self, jid): return {'ok': True, 'got': int(size), 'same': 1}      # V1.6.33 這一支已經在這裡了：不用再傳
         with lk:
             cur = p.stat().st_size if p.exists() else 0
             if int(off) != cur: return {'ok': True, 'got': cur, 'resync': True}
@@ -1942,6 +1944,10 @@ class MainWindow:
         if sg_ and str(sg_).lower() not in ('0', 'false', 'none', ''): meta['sing'] = '1'   # V1.4.88 🎤 大錯：以前這裡把「要聽唱歌」丟掉 → 這台的影片傳過來從來沒聽過唱歌
         if not re.fullmatch(r'[0-9a-f]{8,32}', str(jid or '')): return {'ok': False, 'message': 'id 不對'}
         p = self._hlp_jdir() / f'{jid}.part'
+        if _side_module('sched').same(self, jid, kind):                                           # V1.6.33 同一支已經在排隊、在看、看好了等人拿（上一次的回答斷在路上、1060 重開過）→ 接著等那一份就好
+            try: p.unlink(missing_ok=True)
+            except OSError: pass
+            self.__dict__['_hlp_j'][jid]['ask'] = time.time(); return {'ok': True, 'same': 1}
         if not p.exists() or p.stat().st_size != int(size): return {'ok': False, 'message': '檔案還沒傳完'}
         if kind == 'ffmpeg':                                                    # V1.4.12 1060 把自己的 FFmpeg 傳過來（這台沒有就看不了精華動作）
             if self._experiment_ffmpeg(): p.unlink(); return {'ok': True, 'message': '這台已經有 FFmpeg'}
@@ -1967,7 +1973,7 @@ class MainWindow:
         if kind == 'jh':                                                        # V1.4.03 幫別台的精華看動作（影片傳過來，這裡全速看，回傳動作數字）
             ff = self._experiment_ffmpeg()
             if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
-            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            mp4 = _side_module('sched').mv(self, p, jid, '.mp4')
             J = self.__dict__.setdefault('_hlp_j', {})
             for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
             J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'jh', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}, **meta)
@@ -1976,7 +1982,7 @@ class MainWindow:
         if kind == 'emb':                                                       # V1.4.81 🧠 片段每 2 秒一張 CLIP 圖向量（AI 大腦）
             ff = self._experiment_ffmpeg()
             if not ff or not self._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
-            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            mp4 = _side_module('sched').mv(self, p, jid, '.mp4')
             J = self.__dict__.setdefault('_hlp_j', {})
             J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'emb', 'gb': round(int(size) / 1e9, 3), 'label': str(label or '')[:80]}, **meta)
             threading.Thread(target=self._hlp_run_emb, args=(jid, mp4, ff), name='TikLiveHelperEmb', daemon=True).start()
@@ -1985,13 +1991,13 @@ class MainWindow:
             ff = self._experiment_ffmpeg()
             if not ff: return {'ok': False, 'message': '這台沒有 FFmpeg'}
             if not self._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
-            mp4 = p.with_suffix('.mp4'); os.replace(p, mp4)
+            mp4 = _side_module('sched').mv(self, p, jid, '.mp4')
             J = self.__dict__.setdefault('_hlp_j', {})
             J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'ai', 'gb': round(int(size) / 1e9, 2), 'label': str(label or '')[:80]}, **meta)
             threading.Thread(target=self._hlp_run_ai, args=(jid, mp4, ff), name='TikLiveHelperAi', daemon=True).start()
             return {'ok': True}
         if not self._hlp_info().get('stt'): return {'ok': False, 'message': '這台的語音轉字幕元件還沒裝好（到「語音轉字幕」頁安裝）'}
-        wav = p.with_suffix('.wav'); os.replace(p, wav)
+        wav = _side_module('sched').mv(self, p, jid, '.wav')
         J = self.__dict__.setdefault('_hlp_j', {})
         for k in [k for k, v in J.items() if time.time() - float(v.get('t') or 0) > 6 * 3600]: J.pop(k, None)
         J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'min': round(wav.stat().st_size / 32000 / 60), 'label': str(label or '')[:80]}, **meta)
@@ -2505,8 +2511,7 @@ class MainWindow:
         D_ = self.__dict__
         if D_.get('_ai_fast_v') != APP_VERSION: D_['_ai_fast_v'] = APP_VERSION; D_['_ai_fast_bad'] = 0      # V1.6.30 每次更新再給加速版試一次
         fast = None if x.get('_noai_fast') or int(D_.get('_ai_fast_bad') or 0) >= 3 else self._ai_fast_exe()      # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
-        gl_ = int(D_.get('_ai_fast_gl') or 0)                                   # V1.6.32 1＝顯示卡一次只算一個模型
-        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]), **({'TLM_AI_GL': '1'} if gl_ else {}))); cmd = [str(fast[0]), 'test', str(fast[1])]
+        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]), TLM_AI_GL='1')); cmd = [str(fast[0]), 'test', str(fast[1])]      # V1.6.33 TLM_AI_GL＝顯示卡一次只算一個模型：12/27 LOG 3060 上三個同時算，7 次 7 次出事（當掉 4、顯示卡裝置被重設 2、卡住 20 分鐘 1）；一次一個都順利
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
@@ -2550,13 +2555,11 @@ class MainWindow:
                 if x.get('cancel'): wctl({'cancel': True})
                 if time.time() - t0 > 4 * 3600: p.kill(); x['ai_err'] = 'AI 看太久（4 小時）'; return None
             if p.returncode != 0:
-                try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')[-300:]
+                try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')
                 except Exception: er = ''
-                if fast and not gl_ and p.returncode not in (1, 5) and not x.get('cancel') and not _app_closing():      # V1.6.32 不是程式自己報錯（那是 1），是整個當掉：多半是三個模型同時在顯示卡上算 → 改成一次一個，再試加速版
-                    D_['_ai_fast_gl'] = 1; D_['_ai_fast_why'] = f'三個一起算會當掉（{p.returncode}），改成一次一個'
-                    try: self._wd_log(f'🤖 加速版 AI 當掉（{p.returncode}）→ 改成顯示卡一次只算一個模型，再試')
-                    except Exception: pass
-                    return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+                try: er = str(json.loads(er[er.rindex('{"ok"'):])['err'])       # 程式自己報的錯（一行 JSON）；前面是顯示卡元件印的亂碼，不要
+                except Exception: er = re.sub(r'[\x00-\x1f\ufffd]+', ' ', er)
+                er = er.strip()[-300:]
                 if fast and not x.get('cancel') and not _app_closing():
                     x['_noai_fast'] = 1; el_ = re.sub(r'https?://\S+|[A-Za-z]:[\\/]\S*', '…', (er.strip().splitlines() or [''])[-1])[-70:]
                     try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')
@@ -2659,8 +2662,9 @@ class MainWindow:
         return {'ok': True, 'id': jid}
 
     def _hlp_stat(self, jid):
-        x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or ''))
+        x = (self.__dict__.get('_hlp_j') or {}).get(str(jid or '')); self.__dict__['_hlp_ask'] = time.time()
         if not x: return {'ok': True, 'st': 'gone', 'message': '找不到這個工作（幫手電腦重開過？）'}
+        x['ask'] = time.time()                                                  # V1.6.33 有人在等這一件
         o = {'ok': True, 'st': x.get('st'), 'pct': x.get('pct', 0), 'message': x.get('msg', '')}
         if x.get('pz') and x.get('st') in ('run', 'wait'): o['pz'] = 1          # V1.5.67 🚦 停在原地等：1060 不要算它「看太久」
         if x.get('st') == 'done':

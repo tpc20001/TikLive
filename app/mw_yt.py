@@ -394,13 +394,13 @@ class MainWindow:
                 if sid in busy: continue
                 fs = sorted(vi.get(sid) or [], key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)])
                 if all((sid, p.name) in have for p in fs): continue             # V0.7.42.016 都排過了：不用再查（查檔案長度很慢）
-                try: L0m = {nm: float(a) - float(off) for a, _b, nm, off in self._hist_ranges(sid)}    # V0.7.42.006 這個檔的第 0 秒＝開播第幾秒（MP4 刪掉後用 YouTube 跳到對的時間）
-                except Exception: L0m = {}
+                try: RG_ = _side_module('vecs').rmap(self._hist_ranges(sid)); L0m = {nm: r_[-1][0] - r_[-1][2] for nm, r_ in RG_.items()}    # V0.7.42.006 這個檔的第 0 秒＝開播第幾秒（MP4 刪掉後用 YouTube 跳到對的時間）
+                except Exception: RG_ = {}; L0m = {}
                 for k, p in enumerate(fs):
                     if (sid, p.name) in have: continue
                     try: sz = p.stat().st_size
                     except Exception: continue
-                    q['items'].append({'sid': sid, 'name': p.name, 'path': str(p), 'size': sz, 'k': k + 1, 'n': len(fs), 'state': 'wait', 'sent': 0, 't': time.time(), 'why': why, 'L0': L0m.get(p.name)}); add += 1
+                    q['items'].append({'sid': sid, 'name': p.name, 'path': str(p), 'size': sz, 'k': k + 1, 'n': len(fs), 'state': 'wait', 'sent': 0, 't': time.time(), 'why': why, 'L0': L0m.get(p.name), **({'rg': [list(z) for z in RG_[p.name]]} if len(RG_.get(p.name) or ()) > 1 else {})}); add += 1      # V1.6.33 rg＝中途斷線、接成一支的：每一段各從哪裡開始（時間才不會歪）
             if add: self._yt_save('yt_queue.json', q)
         return {'ok': True, 'message': f'排進 {add} 個 MP4' if add else '沒有新的要排（已經排過／傳過，或沒有 MP4）', 'n': add}
 
@@ -902,11 +902,7 @@ class MainWindow:
     def _ytc_make(self, job, cur):
         sid = int(job['sid']); a = float(job['a']); b = float(job['b']); y, dn = self._ytdlp_paths(); ff = self._experiment_ffmpeg()
         L = sorted((self._yt_linkmap().get(sid) or []), key=lambda x: x[0])
-        pick = None
-        for y_ in L:
-            if float(y_[0]) <= a + 1: pick = y_
-        pick = pick or L[0]; L0, url = float(pick[0]), pick[1]
-        va = max(0.0, a - L0); vb = max(va + 2, b - L0)
+        va, pick = _side_module('vecs').ytpos(self, L, a); url = pick[1]; vb = va + max(2.0, b - a)
         r = self._web_db('SELECT username,live_start_epoch,started_at FROM sessions WHERE id=?', (sid,))
         u = str(r[0][0] or '') if r else ''; nick = self.streamer_names.get(u, u) or u or 'session'
         try: live = float(r[0][1]) if r and r[0][1] else datetime.fromisoformat(str(r[0][2])).timestamp()
@@ -1663,20 +1659,19 @@ class MainWindow:
         """{sid: [(L0, url), ...]}（已經在 YouTube 處理好的）；30 秒快取."""
         c = self.__dict__.setdefault('_yt_lm', {'t': 0, 'm': {}})
         if time.time() - c['t'] < 30: return c['m']
-        m = {}
+        m = {}; g = {}
         for x in self._yt_q()['items']:
-            if x.get('url') and not x.get('pfx'): m.setdefault(int(x['sid']), []).append((float(x.get('L0') if x.get('L0') is not None else 0.0), x['url'], int(x.get('k') or 1)))
+            if x.get('url') and not x.get('pfx'):
+                m.setdefault(int(x['sid']), []).append((float(x.get('L0') if x.get('L0') is not None else 0.0), x['url'], int(x.get('k') or 1)))
+                if x.get('rg'): g[x['url']] = x['rg']
         for v in m.values(): v.sort(key=lambda y: (y[0], y[2]))
-        c.update(t=time.time(), m=m); return m
+        c.update(t=time.time(), m=m, g=g); return m
 
     def _yt_at(self, sid, live_sec):
         """開播第 live_sec 秒在 YouTube 上的網址（找開始時間在它之前、最晚的那一部，加 ?t=秒）."""
         L = self._yt_linkmap().get(int(sid)) or []
         if not L: return ''
-        pick = L[0]
-        for y in L:
-            if y[0] <= float(live_sec) + 1: pick = y
-        t = max(0, int(float(live_sec) - pick[0]))
+        t, pick = _side_module('vecs').ytpos(self, L, live_sec); t = int(t)     # V1.6.33 中途斷線接成一支的：照它落在哪一段算（以前前面幾段會歪掉斷線的那些秒數）
         try: t = _side_module('ytcut').adj(self, pick[1], t)                    # V1.5.54 ✂ 這部在 YouTube 上被剪過 → 扣掉前面剪掉的秒數
         except Exception: pass
         return pick[1] + ('?t=' + str(t) if t else '')
