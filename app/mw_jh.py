@@ -2115,10 +2115,12 @@ class MainWindow:
         return None
 
     def _jh_thumb(self, id_):
-        it = self._jh_load('items', {}).get(str(id_ or '')); p = self._jh_path(id_)
-        if not it or p is None: return None
+        it = self._jh_load('items', {}).get(str(id_ or ''))
+        if not it: return None
         d = self._jh_d() / 'th'; out = d / f"{it['id']}.jpg"
-        if out.is_file(): return out
+        if out.is_file(): return out                                             # V1.6.38 以前先問影片還在不在：影片傳完 YouTube 刪掉，做好的縮圖也跟著不給了（使用者 12/28 00:38：「以前都有縮圖，現在都沒縮圖」）
+        p = self._jh_path(id_)
+        if p is None: return self._jh_thumb_old(it)
         with self.__dict__.setdefault('_jh_thsem', threading.BoundedSemaphore(2)):
             if out.is_file(): return out
             ff = self._experiment_ffmpeg()
@@ -2132,6 +2134,18 @@ class MainWindow:
                 except Exception: pass
                 if tmp.is_file() and tmp.stat().st_size > 500: os.replace(str(tmp), str(out)); return out
         return None
+
+    def _jh_thumb_old(self, it):
+        """V1.6.38 影片已經刪了、也沒做過縮圖：用這一場留下來的截圖（刪影片之前截的那 60 張、預覽圖）裡，時間最近的那一張."""
+        try:
+            sid = int(it['sid']); t = float(it.get('t') or 0) + min(float(it.get('d') or 0) * .35, 30.0); L = []
+            try: L = [(abs(f - off + a - t), p_) for ri, a, off, _d, ok, fs, ps, *_x in self._vg_sheet_meta(sid) if ok for f, p_ in zip(fs, ps) if p_]
+            except Exception: L = []
+            for _g, p_ in sorted(L, key=lambda x: x[0])[:2]:
+                if os.path.isfile(p_): return Path(p_)
+            s0, lse = self._web_db('SELECT started_at,live_start_epoch FROM sessions WHERE id=?', (sid,))[0]; e = (float(lse) if lse else datetime.fromisoformat(str(s0)).timestamp()) + t; S = self._snap_list(sid)
+            return Path(min(S, key=lambda x: abs(x[0] - e))[2]) if S else None
+        except Exception: return None
 
     def _jh_seen_set(self, ids, on):
         S = self._jh_S(); n = 0

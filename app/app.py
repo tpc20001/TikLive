@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.37"
+APP_VERSION = "1.6.38"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -6937,6 +6937,8 @@ class MainWindow(QMainWindow):
     def _jh_path(self, id_): return _lz('mw_jh', '_jh_path')(self, id_)
 
     def _jh_thumb(self, id_): return _lz('mw_jh', '_jh_thumb')(self, id_)
+
+    def _jh_thumb_old(self, it): return _lz('mw_jh', '_jh_thumb_old')(self, it)
 
     def _jh_seen_set(self, ids, on=True): return _lz('mw_jh', '_jh_seen_set')(self, ids, on)
 
@@ -17641,6 +17643,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _stt_cancel(self, sid=0): return _lz('mw_stt', '_stt_cancel')(self, sid)
 
     def _stt_cut_wav(self, wav, base, hour=3600.0, most=4500.0): return _lz('mw_stt', '_stt_cut_wav')(self, wav, base, hour, most)
+
+    def _stt_wav_bad(self, wav, sid, n): return _lz('mw_stt', '_stt_wav_bad')(self, wav, sid, n)
 
     def _stt_unstick(self): return _lz('mw_stt', '_stt_unstick')(self)
 

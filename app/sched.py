@@ -1510,6 +1510,30 @@ def my_report(win):
     return o
 
 
+def _probf(win): return Path(G(win)['PACKAGE_ROOT']) / '_DB_SSD' / 'problems.json'
+
+
+def probs(win, act='', h=0):
+    """有問題、先跳過的 [{t, act 哪個功能, sid, lb 編號, nm, why}]，新的在最後. h＝只要最近幾小時的."""
+    s = win.__dict__.setdefault('_probs', {})
+    if 'L' not in s:
+        try: s['L'] = [x for x in json.loads(_probf(win).read_text(encoding='utf-8')) if isinstance(x, dict)]
+        except Exception: s['L'] = []
+    return [x for x in s['L'] if (not act or x.get('act') == act) and (not h or time.time() - float(x.get('t') or 0) < h * 3600)]
+
+
+def prob(win, act, sid, why, nm=''):
+    """V1.6.38 使用者 12/28 00:36：「以後遇到問題的可以先跳過，不要卡在它；有問題的就回報」. 記一筆、寫紀錄；調度頁上面會出現一天."""
+    L = probs(win); s = win._probs; sid = int(sid)
+    try: lb = str(win._sid_label(sid))
+    except Exception: lb = f'#{sid}'
+    s['L'] = [x for x in L if not (x.get('act') == act and int(x.get('sid') or 0) == sid)][-99:] + [{'t': round(time.time()), 'act': act, 'sid': sid, 'lb': lb, 'nm': str(nm)[:40], 'why': str(why)[:120]}]
+    try: p = _probf(win); t = p.with_suffix('.tmp'); t.write_text(json.dumps(s['L'], ensure_ascii=False), encoding='utf-8'); os.replace(t, p)
+    except Exception: pass
+    try: win._wd_log(f"⏭ 有問題，先跳過：{lb} {nm} {'轉字幕' if act == 'stt' else act}：{why}")
+    except Exception: pass
+
+
 def _act(i, lab, kind, state, prog=None, note='', speed=None, cur=None, work=None, bad=0):
     o = {'id': i, 'label': lab, 'kind': kind, 'state': state}
     if cur: o['cur'] = cur
@@ -1543,6 +1567,8 @@ def main_actions(w):
     except Exception: cur = []
     c_ = cur[0] if cur else None                                                 # V1.6.37 寫得出在做哪一步、多長（以前只有一個 %，卡住也看不出在幹嘛）
     out.append(_act('stt', '轉字幕', 'compute', 'run' if cur else 'idle', prog=c_.get('pct') if c_ else None, note=str(c_.get('stage') or '')[:30] if c_ else '', cur={'what': '聲音', 'n': 1, 'gb': 0.0, 'h': round(float(c_['audio_s']) / 3600, 2)} if c_ and float(c_.get('audio_s') or 0) > 0 else None))
+    pb = probs(w, 'stt', 24)                                                     # V1.6.38 有問題先跳過的：寫在最上面一天
+    if pb: out[-1]['ask'] = f"{pb[-1]['lb']} 聲音有問題，字幕先跳過" + (f'（共 {len(pb)} 場）' if len(pb) > 1 else ''); out[-1]['bad'] = len(pb)
     try: b = bool((w._jh_S() or {}).get('busy'))
     except Exception: b = False
     out.append(_act('highlight', '精華', 'cpu', 'run' if b else 'idle'))

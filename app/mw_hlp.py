@@ -1808,7 +1808,7 @@ class MainWindow:
                     for k in range(len(q) - 1, -1, -1):
                         j_ = q[k]
                         if int(j_['sid']) in busy or (not j_.get('s') and str(j_.get('u') or '').lower() in nc): continue
-                        if str(j_['sid']) in self._jh_S().get('nohlp', set()): continue   # V1.4.30 你在 3060 按了「退回 1060 做」
+                        if int(j_.get('rf') or 0) >= 2 or str(j_['sid']) in self._jh_S().get('nohlp', set()): continue   # V1.4.30 你在 3060 按了「退回 1060 做」
                         job = q.pop(k); break
                 if not job: break
                 sid = int(job['sid'])
@@ -1820,9 +1820,11 @@ class MainWindow:
                     st['hist'].append({'sid': sid, 'name': job.get('name', ''), 'ok': True, 'n': n, 'secs': int(time.time() - ctx['t0']), 't': time.time(), 'lane': 'hlp'})
                 except Exception as ex:
                     if ctx.get('remote_fail'):
+                        job['rf'] = int(job.get('rf') or 0) + 1                  # V1.6.38 交給幫手兩次都不行：不再交，這台自己轉（以前每半小時重傳一次，重來五次）
                         with st['lock']: q.append(job)
                         _stt_log(f'🤝 #{sid:05d} 幫手沒成功，放回排隊；幫手那條線先停'); break
                     _stt_log(f'✖ #{sid:05d}（幫手線）沒有完成：{ex}')
+                    if not ctx.get('cancel'): _side_module('sched').prob(self, 'stt', sid, str(ex)[:120], job.get('name', ''))
                     st['hist'].append({'sid': sid, 'name': job.get('name', ''), 'ok': False, 'msg': str(ex)[:160], 't': time.time(), 'lane': 'hlp'})
                 finally:
                     L[slot] = None

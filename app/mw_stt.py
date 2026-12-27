@@ -524,6 +524,7 @@ class MainWindow:
                 except Exception as ex:
                     msg = '已取消' if ctx.get('cancel') else (str(ex) if isinstance(ex, RuntimeError) else f'{type(ex).__name__}: {ex}')
                     _stt_log(f'✖ #{sid:05d} 沒有完成：{msg}')
+                    if not ctx.get('cancel'): _side_module('sched').prob(self, 'stt', sid, msg, job.get('name', ''))
                     st['hist'].append({'sid': sid, 'name': job.get('name', ''), 'ok': False, 'msg': msg, 't': time.time(), 'lane': lane})
                 finally:
                     L[lane] = None
@@ -576,6 +577,13 @@ class MainWindow:
                 try: res()
                 except Exception: pass
         threading.Thread(target=loop, name='TikLiveSttDuty', daemon=True).start()
+
+    def _stt_wav_bad(self, wav, sid, n):
+        """V1.6.38 聲音比這一場直播還長很多＝檔案的聲音壞了（12/28：Y00013 播 7.5 小時，聲音解出來 20.7 小時）→ 說原因，不要硬轉. 沒問題＝''."""
+        try:
+            a = (Path(wav).stat().st_size - 44) / 32000.0; s0, e1 = self._web_db('SELECT started_at,ended_at FROM sessions WHERE id=?', (int(sid),))[0]; d = datetime.fromisoformat(str(e1)).timestamp() - datetime.fromisoformat(str(s0)).timestamp()
+        except Exception: return ''
+        return f'聲音 {a / 3600:.1f} 小時，比這一場（{d / 3600:.1f} 小時）長太多，檔案的聲音有問題' if n == 1 and d > 60 and a > 1.25 * d + 1200 else ''
 
     def _stt_cut_wav(self, wav, base, hour, most):
         """V1.6.37 很長的聲音切成一小時一塊（切在前後 20 秒裡最安靜的地方，不會切到一句話中間）→ [(檔, 從第幾秒開始, 幾秒)]；75 分鐘以內的不切.
@@ -661,6 +669,8 @@ class MainWindow:
             rc = self._stt_run([ff, '-nostdin', '-hide_banner', '-y', '-i', str(path), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', str(wav)], ffl, ctx=cur)
             if rc != 0 or not wav.exists(): raise RuntimeError(f'FFmpeg 取出聲音失敗（代碼 {rc}）')
             cur['audio_s'] = float(cur.get('audio_s') or 0) + float(dur[0] or 0)
+            bad_ = self._stt_wav_bad(wav, sid, len(src))
+            if bad_: raise RuntimeError(bad_)
             # 2) 語音辨識
             cur['stage'] = f'語音辨識 {i + 1}/{len(src)}'; t0 = time.time(); _stt_log(f'語音辨識開始（{dur[0] / 60:.0f} 分鐘的聲音）')
             def wl(ln):

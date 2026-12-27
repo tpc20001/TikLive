@@ -976,6 +976,19 @@ def _h_join(win, jid, x, ids, ff):
         """這一段真正有畫面的長度（只讀不解碼；檔頭寫的不一定準）."""
         r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-progress', 'pipe:1', '-i', str(f), '-map', '0:v:0', '-c', 'copy', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3600, **g['_no_window_kwargs'](low_priority=True)).stdout
         m = re.findall(rb'out_time_(?:us|ms)=(\d+)', r or b''); return int(m[-1]) / 1e6 if m else 0.0
+    def aud(f, tot):
+        """V1.6.38 聲音真的解開來有多長（檔頭寫的會騙人：幾段聲音的格式不一樣，照抄接起來，長度看起來對，解出來卻亂掉、變好幾倍長）. 對＝True."""
+        p = subprocess.Popen([str(ff), '-hide_banner', '-v', 'quiet', '-nostdin', '-i', str(f), '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **g['_no_window_kwargs'](low_priority=True)); C.box(win, p); n = 0
+        try:
+            while True:
+                b = p.stdout.read(1 << 20)
+                if not b: break
+                n += len(b); x['step'] = f'檢查聲音 {min(100, n / 160 / max(1.0, tot)):.0f}%'
+                if x.get('cancel') or g['_app_closing'](): raise RuntimeError('取消了')
+        finally:
+            if p.poll() is None: p.kill()
+            p.wait()
+        return near(n / 16000, tot, .03)
     def glue(L, tot, lab):
         lst.write_text(''.join("file '" + str(f).replace('\\', '/').replace("'", "'\\''") + "'\n" for f in L), encoding='utf-8')
         return run(base + ['-f', 'concat', '-safe', '0', '-i', str(lst), '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-movflags', '+faststart', str(t)], tot, lab) and near(ln(t), tot)
@@ -992,6 +1005,7 @@ def _h_join(win, jid, x, ids, ff):
             for i in I[:-1]:
                 at += float(i[3]); r = subprocess.run([str(ff), '-hide_banner', '-v', 'error', '-nostdin', '-ss', f'{max(0.0, at - 2):.2f}', '-i', str(t), '-t', '4', '-f', 'null', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300, **g['_no_window_kwargs'](low_priority=True))
                 if r.returncode or (r.stderr or b'').strip(): ok = False; break
+            ok = ok and (not A[0] or aud(t, tot))
         if not ok:
             try: t.unlink(missing_ok=True)
             except OSError: pass
@@ -1001,12 +1015,13 @@ def _h_join(win, jid, x, ids, ff):
             w, h = max(W, key=W.get); w -= w % 2; h -= h % 2; e = win._video_encoder(ff); n = len(F); at = 0.0; got = 0.0
             for k, f in enumerate(F):
                 o_ = D / f'{jid}.{k}.tmp.mp4'; T_.append(o_); d = float(I[k][3])
-                fl = f'[0:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v];' + ('[0:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo[a]' if A[k] else f'anullsrc=r=48000:cl=stereo,atrim=0:{d:.3f}[a]')
-                q = run(base + ['-i', str(f), '-filter_complex', fl, '-map', '[v]', '-map', '[a]', *win._video_encoder_args(e), '-c:a', 'aac', '-b:a', '160k', str(o_)], tot, f'大小不一樣，第 {k + 1}／{n} 段轉成一樣的', at); y = ln(o_)
+                vf = f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p'      # V1.6.38 畫面、聲音一定要分開兩條：寫在同一條裡，影片中途換一次畫面大小（PK）聲音就會從頭補一段空白，7.5 小時的變 20.7 小時（檔頭寫的長度還是對的，看不出來）
+                q = run(base + ['-i', str(f)] + ([] if A[k] else ['-f', 'lavfi', '-t', f'{d:.3f}', '-i', 'anullsrc=r=48000:cl=stereo']) + ['-map', '0:v:0', '-map', '0:a:0' if A[k] else '1:a:0', '-vf', vf, '-af', 'aresample=48000:async=1000,aformat=channel_layouts=stereo', *win._video_encoder_args(e), '-c:a', 'aac', '-b:a', '160k', str(o_)], tot, f'大小不一樣，第 {k + 1}／{n} 段轉成一樣的', at); y = ln(o_)
                 if not q: raise RuntimeError(f'第 {k + 1} 段轉不好：{why() or "FFmpeg 沒說原因"}')
                 if not near(y, d, .03) and not near(y, real(f), .03): raise RuntimeError(f'第 {k + 1} 段轉完長度不對（原本 {d / 60:.0f} 分、轉完 {y / 60:.0f} 分）')
                 at += d; got += y
-            if not glue(T_, got, '轉好了，接成一支'): raise RuntimeError(f'接起來的檔案不對（應該 {got / 60:.0f} 分、接完 {ln(t) / 60:.0f} 分）{why()}')
+            if glue(T_, got, '轉好了，接成一支') and not aud(t, got): raise RuntimeError('接起來的聲音長度不對')
+            elif not near(ln(t), got): raise RuntimeError(f'接起來的檔案不對（應該 {got / 60:.0f} 分、接完 {ln(t) / 60:.0f} 分）{why()}')
         os.replace(t, D / f'{jid}.mp4'); x['st'] = 'taken'; x['pct'] = 100; x['step'] = '接好了'
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]
     finally:

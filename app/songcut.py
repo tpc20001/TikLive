@@ -225,7 +225,13 @@ def jobs(win):
     for p in [p for p in (P(win, i) for i in list(ids(win))[:60]) if p]:
         st, n, er = _pend(p)
         if st or p['id'] in R: L.append({'id': p['id'], 'nm': NM.get(p['u'], p['u']), 'song': p['song'], 'kd': p.get('kd') or 'sing', 'st': st or '收結果', 'n': n, 'err': er, 'off': int(bool(p.get('off'))), 'run': R.get(p['id']) or [], 'x': int(st.startswith('找臉')), 'o': int(st == '輸出成品')})
-    L.sort(key=lambda x: (x['off'], not x['run'], x['x'], not x['o'])); return {'ok': True, 'L': L, 'why': h or ('' if on else '3060 的工人還沒連上，連上就自己開始')}
+    L.sort(key=lambda x: (x['off'], not x['run'], x['x'], not x['o'])); on_ = {x['id'] for x in L}
+    fin = [p for p in (P(win, i) for i in list(ids(win))[:60]) if p and p['id'] not in on_ and now - max([float(p['t'])] + [float(r.get('t') or 0) for r in p.get('R') or []]) < 3 * 86400][:6]      # V1.6.38 做好的也留在上面三天（使用者 12/28 00:37：「剛剛做的都不見了，還是根本沒有開始做？」）
+    def ds(p):
+        e = [str((p['px'].get(k) or {}).get('err') or '') for k in p['K'] if (p['px'].get(k) or {}).get('dead')]; n = len(p['K']) - len(e); s_ = stage(win, p)
+        return ('有成品，點進去看' if s_ == '有成品' else '對好了，點進去選排法、輸出' if len(usable(p)) >= 2 else '沒做成，點進去看原因') + (f'（{len(e)} 段拿不到）' if e and n >= 2 else ''), e[0] if e else ''
+    F = [dict(zip(('st', 'err'), ds(p)), id=p['id'], nm=NM.get(p['u'], p['u']), song=p['song'], kd=p.get('kd') or 'sing', ok=int(len(usable(p)) >= 2)) for p in fin]
+    return {'ok': True, 'L': L, 'F': F, 'why': h or ('' if on else '3060 的工人還沒連上，連上就自己開始')}
 
 
 def cancel(win, p):
