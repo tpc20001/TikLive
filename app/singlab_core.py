@@ -1300,6 +1300,7 @@ def dl_pcm(hub, ff, k, tmp, stop, say):
         say(str(r.get('msg') or '1060 在抽聲音')); time.sleep(0.5)
         if time.time() - t > 240: raise RuntimeError('等 1060 抽聲音等太久')
     cut = []
+    if str(r.get('url') or '').startswith('yt:'): r = dict(r, url=yt_urls(r['url'][3:], True)[-1])
     if r.get('url'): src = str(r['url']); cut = ['-ss', f"{float(r.get('off') or 0):.3f}", '-t', f"{max(2.0, min(1500.0, float(r.get('dur') or 60))):.3f}"]
     else:
         src = os.path.join(tmp, 'a.m4a')
@@ -1534,6 +1535,24 @@ def sg_send(hub, w, k, path, say, stop, v=''):
     raise RuntimeError('傳回 1060 沒成功')
 
 
+def yt_urls(vid, aud=False):
+    """V1.6.36 這台自己跟 YouTube 要影片網址（幫手的 yt-dlp＋Deno 就放在 TikLive 的 tools\\ytdlp，舊帳號、4080 看舊場次用的同一份）."""
+    if not re.fullmatch(r'[\w-]{11}', str(vid)): raise RuntimeError('YouTube 編號不對')
+    x = '.exe' if os.name == 'nt' else ''; d = os.path.dirname(os.path.abspath(sys.executable)); y = dn = ''
+    for _ in range(5):
+        for q in (os.path.join(d, 'ytdlp'), os.path.join(d, 'tools', 'ytdlp')):
+            if os.path.exists(os.path.join(q, 'yt-dlp' + x)) and os.path.exists(os.path.join(q, 'deno' + x)): y, dn = os.path.join(q, 'yt-dlp' + x), os.path.join(q, 'deno' + x)
+        if y: break
+        d = os.path.dirname(d)
+    if not y: raise RuntimeError('這台和 1060 都還沒裝 YouTube 剪輯工具')
+    try: r = subprocess.run([y, '--no-playlist', '--js-runtimes', 'deno:' + dn] + (['-f', 'ba[ext=m4a]/18/b'] if aud else ['-f', 'bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b', '-S', 'res:1080']) + ['-j', 'https://www.youtube.com/watch?v=' + vid], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180, creationflags=NOWIN)
+    except subprocess.TimeoutExpired: raise RuntimeError('YouTube 太久沒有回應')
+    except OSError: raise RuntimeError('YouTube 剪輯工具開不起來')
+    try: j = json.loads(r.stdout.decode('utf-8', 'replace').strip().splitlines()[-1]); return [str(f['url']) for f in j.get('requested_formats') or [j]][:2]
+    except Exception:
+        e = r.stderr.decode('utf-8', 'replace'); raise RuntimeError('被 YouTube 擋下來，晚一點再試' if re.search(r'not a bot|403|429', e) else 'YouTube 上的影片不見了' if re.search(r'Private video|unavailable|removed', e) else 'YouTube 沒有給影片（剛傳的還在處理，或今天擋住了）')
+
+
 def sg_full(hub, ff, data, k, cb, stop):
     """這台有沒有這一段的原畫質 → 沒有就拿：1060 有檔的直接拿；只剩 YouTube 的自己抓那幾分鐘."""
     d = sg_dir(data, k); f = os.path.join(d, 'full.mp4')
@@ -1555,7 +1574,8 @@ def sg_full(hub, ff, data, k, cb, stop):
     if r.get('file'):
         hub.get('sg/vid?k=' + k + '&p=' + str(PID[0]), t, stop, lambda g, n, w: cb(g / max(1, n), f'從 1060 拿影片 {g / 1e6:.0f}／{n / 1e6:.0f} MB' + ('（1060 在忙，等一下會接著拿）' if w else '')))
     else:
-        U = [str(u) for u in r['url']][:2]; du = max(5.0, min(1500.0, float(r['dur']))); a = []
+        if r.get('vid'): cb(0.01, '跟 YouTube 要影片')
+        U = yt_urls(r['vid']) if r.get('vid') else [str(u) for u in r['url']][:2]; du = max(5.0, min(1500.0, float(r['dur']))); a = []
         for u in U: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
         ok, er = sg_ff(ff, a + ['-map', '0:v:0', '-map', f'{len(U) - 1}:a:0', '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"] + sg_enc(ff, cq=19) + ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', t], lambda x: cb(x, f'從 YouTube 拿那一段 {100 * x:.0f}%'), du, stop)
         if not ok or not os.path.exists(t) or os.path.getsize(t) < 50000: raise RuntimeError('YouTube 的影片拿不到')

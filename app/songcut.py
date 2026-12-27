@@ -169,6 +169,7 @@ def stage(win, p):
     K = p['K']; al = p.get('al') or {}
     if any(r.get('st') in ('wait', 'run') for r in p.get('R') or []): return '正在輸出'
     if any(r.get('st') == 'ok' for r in p.get('R') or []): return '有成品'
+    if p.get('off') and _pend(p)[0]: return '停著'
     return '對好了' if K and all(k in al or (p['px'].get(k) or {}).get('dead') for k in K) else '正在對齊'
 
 
@@ -200,8 +201,42 @@ def _live(win):
     L = [p for p in (P(win, i) for i in list(ids(win))[:60]) if p and not p.get('off')]
     for p in L:                                                                  # V1.6.35 以前因為等 1060 逾時就放棄的：自己再做一次
         for x in p['px'].values():
-            if str(x.get('err') or '').startswith('TimeoutError'): x.clear()
+            if str(x.get('err') or '').startswith(('TimeoutError', '1060 還沒裝 yt-dlp')): x.clear()      # V1.6.36 工具改用 3060、4080 自己的
     return L
+
+
+def _pend(p):
+    """這個專案還有什麼沒做完 → (做到哪一步, 還有幾件, 出錯的原因). 沒有＝''."""
+    if any(r['st'] in ('wait', 'run') for r in p.get('R') or []): r = next(r for r in p['R'] if r['st'] in ('wait', 'run')); return '輸出成品', 1, r.get('err') or ''
+    n = _left(p, 9e18)
+    if n: return f"準備影片（{len(p['K']) - len(n)}／{len(p['K'])} 段好了）", len(n), next((str((p['px'].get(k) or {}).get('err') or '') for k in n if (p['px'].get(k) or {}).get('err')), '')
+    K = [k for k in p['K'] if ready(p, k)]
+    if len(K) >= 2 and any(k not in (p.get('al') or {}) for k in K): return '對齊', 1, p.get('aerr') or ''
+    n = sum(len(_extra(p, w, 9e18)) for w in ('lk', 'ly', 'sv')); return ('找臉、聽歌詞（可以先打開看）', n, '') if n else ('', 0, '')
+
+
+def jobs(win):
+    """V1.6.36 剪輯的佇列：正在做的先、再照排隊的順序；取消的列在最後. 使用者 12/27 23:27：「跳出來之後他到底有沒有在做我不知道…也不知道佇列有什麼在跑」."""
+    if win._hlp_role(): return {'ok': True, 'L': []}
+    s = SL(win).L(win); now = time.time(); R = {}; NM = getattr(win, 'streamer_names', {}) or {}; L = []; h = hold(win); on = now - float(s.get('agt') or 0) < 25 or bool(SL(win).lab_on(win)); _live(win)
+    for nm, c in SL(win).lab_runs(win):
+        j = (c or {}).get('job') or {}
+        if j.get('kind') in KINDS: R.setdefault(j.get('pid'), []).append({'pc': nm, 'k': j['kind'], 'f': round(100 * float(c.get('f') or 0)), 'msg': str(c.get('msg') or '')[:60]})
+    for p in [p for p in (P(win, i) for i in list(ids(win))[:60]) if p]:
+        st, n, er = _pend(p)
+        if st or p['id'] in R: L.append({'id': p['id'], 'nm': NM.get(p['u'], p['u']), 'song': p['song'], 'kd': p.get('kd') or 'sing', 'st': st or '收結果', 'n': n, 'err': er, 'off': int(bool(p.get('off'))), 'run': R.get(p['id']) or [], 'x': int(st.startswith('找臉')), 'o': int(st == '輸出成品')})
+    L.sort(key=lambda x: (x['off'], not x['run'], x['x'], not x['o'])); return {'ok': True, 'L': L, 'why': h or ('' if on else '3060 的工人還沒連上，連上就自己開始')}
+
+
+def cancel(win, p):
+    """取消這一支：在輸出的＝不輸出了（排好的留著）；還在對齊的＝整支停下來，之後按「接著做」從停的地方繼續."""
+    W = [r for r in p.get('R') or [] if r['st'] in ('wait', 'run')]
+    with SL(win).L(win)['lk']:
+        for _w, c in SL(win).lab_runs(win):
+            if c['job'].get('pid') == p['id'] and (c['job'].get('kind') == 'sgr' or not W): c['stop'] = 1
+        for r in W: p['R'].remove(r)
+        if not W: p['off'] = 1
+    save(win, p); return {'ok': True, 'message': '不輸出了（排好的還在）' if W else '停下來了，想做再按「接著做」'}
 
 
 def _left(p, now=0):
@@ -375,7 +410,7 @@ def _dsrc(win, p, k, t):
 
 def _yturl(win, y, d, pad=PAD):
     a, dn = win._ytdlp_paths()
-    if not (a and dn): raise RuntimeError('1060 還沒裝 yt-dlp')
+    if not (a and dn): a = max(0.0, y[1] - pad); return {'ok': True, 'vid': y[0], 'off': round(a, 3), 'pre': round(y[1] - a, 3), 'dur': round(y[1] - a + d + pad, 2)}      # V1.6.36 1060 沒裝抓 YouTube 的工具：3060、4080 自己有
     r = subprocess.run([str(a), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', 'bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*+ba/b', '-S', 'res:1080', '-j', f'https://www.youtube.com/watch?v={y[0]}'], capture_output=True, text=True, errors='replace', timeout=180, **G(win)['_no_window_kwargs'](idle=True))
     try: j = json.loads((r.stdout or '').strip().splitlines()[-1]); F = j.get('requested_formats') or [j]; U = [str(f['url']) for f in F][:2]
     except Exception: raise RuntimeError('YouTube 沒有給影片（剛傳的還在處理，或今天擋住了）')
@@ -618,9 +653,9 @@ def info(win, pid):
         z = p['T'][k]; x = p['px'].get(k) or {}; a = al.get(k); o = None if not a or not a['q'] and k not in aj else round(a['o'] + float(aj.get(k) or 0), 4); r = rng(p, k) if o is not None and ready(p, k) else (0, 0)
         L.append({q: z.get(q) for q in ('sid', 'lb', 'w', 'd', 'yt', 'th')} | {'k': k, 'rd': int(ready(p, k)), 'len': x.get('d') or 0, 'err': x.get('err') or '', 'dead': int(bool(x.get('dead'))), 'o': o, 'q': a['q'] if a else -1, 'key': a['key'] if a else 0, 'how': a['how'] if a else '', 'dr': a['dr'] if a else 0, 'aj': float(aj.get(k) or 0), 'vol': int(p['vol'].get(k) or 0), 'ref': int(k == p.get('ref')), 'lk': st3('lk', k), 'sv': st3('sv', k), 'far': int(k in (sq.get('far') or [])), 'use': int(k in (p.get('use') or [])), 'no': int(k in (p.get('no') or [])), 'fx': (p.get('fx') or {}).get(k) or [0, 0, 1], 'mr': int(bool((p.get('mr') or {}).get(k))), 'a': round(r[0], 3), 'b': round(r[1], 3)})
     big = _left(p) or _al_need(p) or any(r['st'] in ('wait', 'run') for r in p['R']); ex = any(_extra(p, w, now) for w in ('lk', 'ly', 'sv')); h = hold(win)
-    why = '' if run or not (big or ex) else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on else SL(win).lab_wait(win) if big else ''
+    why = '' if run or not (big or ex) or p.get('off') else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on else SL(win).lab_wait(win) if big else ''
     a, b_ = span(p); a2, b2 = span(p, 'all'); ly = xg(p, 'ly', p.get('lyk') or p['main']); H = [(r['z'] / 1e6, float(r['sec']), max(1.0, r['spec']['t1'] - r['spec']['t0'])) for q in _live(win) for r in q.get('R') or [] if r['st'] == 'ok' and r.get('z') and r.get('sec')][:20]; tl = sum(h[2] for h in H); E = [sum(h[0] for h in H) / tl, sum(h[1] for h in H) / tl] if H else [1.1, 1.0]
-    return {'ok': True, 'id': p['id'], 'kd': p.get('kd') or 'sing', 'g': p.get('g') or 0, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'cr': p.get('cr') or None, 'run': run, 'why': why, 'ex': int(ex), 'aerr': p.get('aerr') or '', 'st': stage(win, p),
+    return {'ok': True, 'id': p['id'], 'kd': p.get('kd') or 'sing', 'g': p.get('g') or 0, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'cr': p.get('cr') or None, 'run': run, 'why': why, 'ex': int(ex), 'aerr': p.get('aerr') or '', 'st': stage(win, p), 'off': int(bool(p.get('off'))),
             'sep': int(p.get('sep') or 0), 'stem': int(stem(p)), 'bk': int(p.get('bk') if p.get('bk') is not None else 100), 'tn': int(p.get('tn') or 0), 'sub': int(p.get('sub') or 0), 'lys': 1 if ly.get('ok') and ly.get('n') else 2 if ly.get('ok') else -1 if ly.get('dead') else 0, 'lyo': float(p.get('lyo') or 0), 'dsc': desc(win, p), 'fl': int(p.get('fl') or 0), 'vf': int(p.get('vf') or 0), 'gl': int(p.get('gl') or 0), 'ord': int(p.get('ord') or 0), 'sd': int(p.get('sd') or 0), 'sv': [{'n': v.get('n') or 0, 'cut': v.get('cut'), 'lay': v.get('lay')} for v in p.get('sv') or []], 'am': [k for k, v in (p.get('am') or {}).items() if v != 'u' and (p.get('mr') or {}).get(k)], 'est': [round(E[0] * (b_ - a)), round(max(8, E[1] * (b_ - a)))],
             'R': [{q: r.get(q) for q in ('v', 'st', 'err', 'z', 'sec', 't')} | {'lay': r['spec']['lay'], 'd': round(r['spec']['t1'] - r['spec']['t0'])} for r in p['R'][::-1]]}
 
@@ -655,7 +690,7 @@ def do(win, d):
     if op == 'retry':
         for x in list(p['px'].values()) + [z for w in (p.get('xt') or {}).values() for z in w.values()]:
             if not x.get('ok'): x.clear()
-        p.update(atry=0, anx=0); p.pop('aerr', None); return ok('再試一次' + kick(win))
+        p.update(atry=0, anx=0); p.pop('aerr', None); p.pop('off', None); return ok('再試一次' + kick(win))
     if op == 'set':                                                             # 主唱、音量、排法、怎麼切：存起來
         if d.get('main') in p['K']: p['main'] = d['main']
         for q, v in (d.get('vol') or {}).items() if isinstance(d.get('vol'), dict) else []:
@@ -742,7 +777,9 @@ def do(win, d):
         i = str(int(d.get('i') or 0)); E = p.setdefault('lye', {}); x = str(d.get('x') or '').strip()[:80]; E.pop(i, None)
         if d.get('d') or x: E[i] = {'d': 1} if d.get('d') else {'x': x}
         return ok('歌詞改好了')
-    if op == 'out': return out(win, p, d)
+    if op == 'out': p.pop('off', None); return out(win, p, d)
+    if op == 'cancel': return cancel(win, p)
+    if op == 'go': p.pop('off', None); return ok('接著做' + kick(win))
     if op == 'stop':
         r = next((r for r in p['R'] if r['st'] in ('wait', 'run')), None)
         if not r: return no('沒有在輸出')
@@ -789,6 +826,7 @@ def out(win, p, d):
 def get(win, name, q):
     u = str(q.get('u') or '')
     if name == 'hosts': return hosts(win)
+    if name == 'jobs': return jobs(win)
     if name == 'songs': return songs(win, u, str(q.get('q') or '')[:60])
     if name == 'takes': return dtakes(win, int(re.sub(r'\D', '', str(q.get('g') or ''))[:9] or 0)) if q.get('g') else takes(win, u, str(q.get('s') or ''))
     if name == 'info': return info(win, q.get('id'))

@@ -373,7 +373,7 @@ def _yturl(win, vid):
     Y = S(win).setdefault('yt', {}); y = Y.get(vid)
     if y and time.time() - y[0] < 3600: return y[1]
     a, dn = win._ytdlp_paths()
-    if not (a and dn): raise RuntimeError('1060 還沒裝 yt-dlp')
+    if not (a and dn): return 'yt:' + vid                                       # V1.6.36 1060 沒裝：3060、4080 自己問
     r = subprocess.run([str(a), '--no-playlist', '--js-runtimes', f'deno:{dn}', '-f', 'ba[ext=m4a]/18/b', '-j', f'https://www.youtube.com/watch?v={vid}'], capture_output=True, text=True, errors='replace', timeout=180, **G(win)['_no_window_kwargs'](idle=True))
     try: url = json.loads((r.stdout or '').strip().splitlines()[-1])['url']
     except Exception: raise RuntimeError('YouTube 沒有給聲音')
