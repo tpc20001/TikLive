@@ -1698,7 +1698,7 @@ def sg_look(job, hub, ff, cb, stop, log, data):
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     md = str(sg_ctl().get('ai') or '')
     if not md or not all(os.path.exists(os.path.join(md, x)) for x in ('person.onnx', 'pose.onnx')): return {'k': k, 'noai': 1}
-    p = sg_px(hub, data, k); du, W, H, _a = sg_info(ff, p); fps = max(4.0, min(12.0, 900 / max(1.0, du))) if job.get('mo') else 4.0 if du <= 50 else 2.0 if du <= 130 else 1.0; N = int(du * fps); h = 640 if H >= W else 480; wd = int(round(W * h / max(1, H) / 2)) * 2
+    p = sg_px(hub, data, k); du, W, H, _a = sg_info(ff, p); fps = max(4.0, min(12.0, 2400 / max(1.0, du))) if job.get('mo') else 4.0 if du <= 50 else 2.0 if du <= 130 else 1.0; N = int(du * fps); h = 640 if H >= W else 480; wd = int(round(W * h / max(1, H) / 2)) * 2
     if N < 2 or not W: raise RuntimeError('小檔讀不出來')
     M = Look(md); pr = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', p, '-an', '-vf', f'fps={fps}:start_time=0,scale={wd}:{h}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN); R = []; SK = []; LU = []; last = None; age = 9; n = 0
     try:
@@ -1891,6 +1891,28 @@ def sg_follow(ff, F, Q, a, D, out, cb, stop):
             except Exception: pass
 
 
+def sg_tlines(q, nm, W, H, t0, r=1.0):
+    """V1.6.39 畫面跟著臉走：路線 → (先放大到多大, 一開始在哪, sendcmd 的內容). t0＝這一小段第 0 秒是歌的第幾秒. 一格一個位置."""
+    P = q['P']; n = len(P) // 2; SW, SH = int(round(W / q['w'] / 2)) * 2, int(round(H / q['h'] / 2)) * 2
+    def at(t):
+        x = max(0.0, min(n - 1.0, (t - q['t']) * q['hz'])); i = min(max(0, n - 2), int(x)); j = min(n - 1, i + 1); u = x - i; v = [(P[2 * i + d] + (P[2 * j + d] - P[2 * i + d]) * u) / 10000 for d in (0, 1)]; return max(0, min(SW - W, int(round(v[0] * SW)))), max(0, min(SH - H, int(round(v[1] * SH))))
+    return SW, SH, at
+
+
+XF = {'fade': 'fade', 'face': 'fade', 'zoom': 'fade', 'spin': 'fade', 'blur': 'fade', 'left': 'slideleft', 'right': 'slideright', 'up': 'slideup', 'down': 'slidedown', 'wipe': 'wipeleft', 'soft': 'smoothleft', 'circle': 'circleopen', 'open': 'horzopen', 'clock': 'radial', 'squeeze': 'squeezeh', 'shake': 'fade'}      # 兩段疊在一起的過場 → FFmpeg xfade 的名字
+
+
+def sg_trf(kind, d, side, ty):
+    """過場的時候，這一段自己還要怎麼動（前一段 side=0、後一段 1；d 秒）→ 濾鏡. 跟頁面預覽同一個算法（webphone_page 的 trFx）. ty＝臉在畫面多高的地方."""
+    u = f'min(1,t/{d:.4f})'; c = lambda z: f",scale=w='2*trunc(540*({z}))':h='2*trunc(960*({z}))':eval=frame:flags=bilinear,crop=1080:1920:(iw-1080)/2:(ih-1920)*{ty:.3f}"
+    if kind == 'zoom': return c(f'1+0.8*pow({u},2)' if not side else f'1+0.5*pow(1-{u},2)')
+    if kind == 'face': return c(f'1+0.10*sin(PI*{u})')
+    if kind == 'spin': return c(f'1+0.95*pow({u},2)' if not side else f'1+0.95*pow(1-{u},2)') + (f",rotate=a='0.36*pow({u},2)':c=black" if not side else f",rotate=a='-0.36*pow(1-{u},2)':c=black")
+    if kind == 'blur': return ',' + ','.join(f"gblur=sigma={g}:enable='between(t,{a * d / 5:.4f},{(a + 1) * d / 5 - .0005:.4f})'" for a, g in (enumerate((4, 10, 18, 28, 36)) if not side else enumerate((36, 28, 18, 10, 4))))
+    if kind == 'shake': return ",scale=1188:2112,crop=1080:1920:x='54+50*sin(t*95)':y='96+70*sin(t*71)'"
+    return ''
+
+
 def sg_render(job, hub, ff, cb, stop, log, data):
     """輸出成品（V1.6.27 重寫）：畫面一小批一小批做好再接起來（不會有上百個檔同時開）、聲音另外混一條從頭到尾連續的、最後合起來.
     grid：幾格一起（每一格切哪一塊、放在哪，1060 算好了）；cut：照表直接切，每一刀都有自己的放大和位置."""
@@ -1902,6 +1924,19 @@ def sg_render(job, hub, ff, cb, stop, log, data):
     def cr(c, W, H, tone=None, flip=0):
         """切哪一塊 → 放大到這一格 → 膚色."""
         c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic,setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
+    def view_(z, W, H, c, t0, tag):
+        """這一小段的畫面：切哪一塊（或跟著臉走）→ 放到 W×H → 膚色. t0＝第 0 格是歌的第幾秒."""
+        q = z.get('tp')
+        if not q or not q.get('P'): return cr(c, W, H, z.get('tone'), z.get('flip'))
+        SW, SH, at = sg_tlines(q, tag, W, H, t0); x0, y0 = at(t0); f = P(f'_{tag}.cmd'); TMP.append(f); L = []; pv = (x0, y0)
+        for i in range(1, 30 * 1200):
+            t = t0 + i / 30
+            if t > q['t'] + len(q['P']) / 2 / q['hz'] or i > CM_[0]: break
+            v = at(t)
+            if v != pv: L.append(f'{i / 30 - .008:.4f} crop@{tag} x {v[0]}, crop@{tag} y {v[1]};'); pv = v
+        with open(f, 'w', encoding='utf-8') as h: h.write('\n'.join(L) or f'99999 crop@{tag} x 0;')
+        tn = z.get('tone'); return ('hflip,' if z.get('flip') else '') + f'scale={SW}:{SH}:flags=bicubic,setsar=1,format=yuv444p,sendcmd=f={os.path.basename(f)},crop@{tag}={W}:{H}:{x0}:{y0},format=yuv420p' + (f',colorchannelmixer=rr={tn[0]:.3f}:gg={tn[1]:.3f}:bb={tn[2]:.3f}' if tn else '')
+    CM_ = [int(D * 30) + 60]
     sub = ''
     if s.get('ass'):
         with open(P('.ass'), 'w', encoding='utf-8-sig') as h: h.write(str(s['ass']))
@@ -1911,16 +1946,36 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         if s['lay'] == 'grid':
             I = []; F = [f'color=black:s=1080x1920:r=30:d={f3(D)}[b0]']; pv = 'b0'; ce = s['cells']
             for n, (k, x, y, W, H) in enumerate(ce):
-                z = M[k]; ld = max(0.0, z['o'] - a); r_ = float(z.get('r') or 1); I += ['-ss', f3(max(0.0, (a - z['o']) * r_)), '-t', f3(max(0.1, (D - ld) * r_ + (0.2 if r_ != 1 else 0))), '-i', FL[k]]; F.append(f"[{n}:v]{sp_(r_)}fps=30:start_time=0,{cr(z.get('c'), W, H, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=end_frame={N},setpts=PTS-STARTPTS[v{n}]"); F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat[b{n + 1}]'); pv = f'b{n + 1}'
+                z = M[k]; ld = max(0.0, z['o'] - a); r_ = float(z.get('r') or 1); I += ['-ss', f3(max(0.0, (a - z['o']) * r_)), '-t', f3(max(0.1, (D - ld) * r_ + (0.2 if r_ != 1 else 0))), '-i', FL[k]]; F.append(f"[{n}:v]{sp_(r_)}fps=30:start_time=0,{view_(z, W, H, z.get('c'), a + ld, f'g{n}')},tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=end_frame={N},setpts=PTS-STARTPTS[v{n}]"); F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat[b{n + 1}]'); pv = f'b{n + 1}'
             F.append(f'[{pv}]' + (f'ass={sub},' if sub else '') + f'trim=end_frame={N}[vo]'); V = [(I, F, D)]
         else:
-            Q = s['seq']; G = [(Q[i][0], Q[i + 1][0] if i + 1 < len(Q) else b, Q[i][1], Q[i][2]) for i in range(len(Q))]; fr = lambda t: int(round((t - a) * 30))
-            for c0 in range(0, len(G), 36):
-                I = []; F = []; ns = []; t_ = fr(G[c0][0]) / 30
-                for n, (p, q, k, c) in enumerate(G[c0:c0 + 36]):
-                    m = (min(N, fr(q)) - fr(p)); z = M[k]
-                    if m <= 0: continue
-                    r_ = float(z.get('r') or 1); ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]]; F.append(f"[{len(ns)}:v]{sp_(r_)}fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS{',fade=t=in:s=0:n=3:c=white' if s.get('fl') and c0 + n else ''}[v{len(ns)}]"); ns.append(m)
+            Q = s['seq']; TR = s.get('tr') or [['flash', .1] if s.get('fl') and i else None for i in range(len(Q))]; fr = lambda t: int(round((t - a) * 30)); n_ = len(Q); CU = [0] + [min(N, fr(q[0])) for q in Q[1:]] + [N]; IT = []
+            ov = lambda i: XF.get(TR[i][0]) if 0 < i < n_ and TR[i] and TR[i][1] >= .1 else None; hf = lambda i: int(round(TR[i][1] * 15)) if ov(i) else 0      # 疊在一起的過場：前後各拿一半的時間
+            sd = lambda i, k: TR[i][1] if 0 < i < n_ and TR[i] and TR[i][0] in k else 0      # 黑一下、白一下、閃光：不用疊，自己淡出淡入
+            for i in range(n_):
+                p, q = CU[i] + hf(i), CU[i + 1] - hf(i + 1)
+                if ov(i): IT.append(('x', CU[i] - hf(i), p, i))
+                if q > p: IT.append(('s', p, q, i))
+            for c0 in range(0, len(IT), 18):
+                I = []; F = []; ns = []; t_ = IT[c0][1] / 30; ix = 0
+                def src(f0, m, i, tag, more=''):
+                    """第 i 刀的那一段，從第 f0 格開始 m 格."""
+                    nonlocal ix
+                    k = Q[i][1]; z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6
+                    I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]]); o = f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z, 1080, 1920, Q[i][2], a + f0 / 30 + ld, tag)},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m},setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"; ix += 1; return o
+                for n, (ty, f0, f1, i) in enumerate(IT[c0:c0 + 18]):
+                    m = f1 - f0; tag = f'c{c0}n{n}'
+                    if ty == 's':
+                        mo = ''; d = sd(i, ('black', 'white')); e = sd(i + 1, ('black', 'white')); g = sd(i, ('flash',)); cl = lambda j: TR[j][0]
+                        if d: mo += f',fade=t=in:s=0:n={max(1, int(round(d * 15)))}:c={cl(i)}'
+                        if g: mo += f',fade=t=in:s=0:n={max(2, int(round(min(g, .8) * 30)))}:c=white'
+                        if e: h_ = max(1, int(round(e * 15))); mo += f',fade=t=out:s={max(0, m - h_)}:n={h_}:c={cl(i + 1)}'
+                        F.append(src(f0, m, i, tag, mo) + f'[v{len(ns)}]')
+                    else:
+                        d = m / 30; k = TR[i][0]; ty_ = float(s.get('ty') or .36)
+                        if k == 'shake': F.append(src(f0, m // 2, i - 1, tag + 'a', sg_trf(k, d, 0, ty_)) + f'[{tag}a]'); F.append(src(f0 + m // 2, m - m // 2, i, tag + 'b', sg_trf(k, d, 1, ty_)) + f'[{tag}b]'); F.append(f'[{tag}a][{tag}b]concat=n=2:v=1:a=0[v{len(ns)}]')
+                        else: F.append(src(f0, m, i - 1, tag + 'a', sg_trf(k, d, 0, ty_)) + f'[{tag}a]'); F.append(src(f0, m, i, tag + 'b', sg_trf(k, d, 1, ty_)) + f'[{tag}b]'); F.append(f'[{tag}a][{tag}b]xfade=transition={XF[k]}:duration={d:.5f}:offset=0,trim=end_frame={m},setpts=PTS-STARTPTS[v{len(ns)}]')
+                    ns.append(m)
                 F.append(''.join(f'[v{i}]' for i in range(len(ns))) + f'concat=n={len(ns)}:v=1:a=0' + (f',setpts=PTS+{t_:.4f}/TB,ass={sub},setpts=PTS-{t_:.4f}/TB' if sub else '') + '[vo]'); V.append((I, F, sum(ns) / 30))
         done = 0.0; L = []
         for n, (I, F, du) in enumerate(V):

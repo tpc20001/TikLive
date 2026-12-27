@@ -23,7 +23,18 @@ def mirror(lk):
     return dict(lk, P=[r and [v for i in FLIP for v in (1000 - r[3 * i], r[3 * i + 1], r[3 * i + 2])] for r in lk.get('P') or []])
 
 
+_BC = {}
+
+
 def body(lk, tw=1080, th=1920):
+    """（記住算過的：同一份「關節在哪」不重算，按一下就不用等）."""
+    P = lk.get('P') or []; q = (id(P), len(P), tw, th); z = _BC.get(q)
+    if z and z[0] is P: return z[1]
+    if len(_BC) > 60: _BC.clear()
+    _BC[q] = (P, _body(lk, tw, th)); return _BC[q][1]
+
+
+def _body(lk, tw=1080, th=1920):
     """每一格 → {f 臉, s 這個人大概多高（輸出框的高＝1）, j 關節（以肩膀中間為 0、除以身高）} 或 None."""
     Ex, Ey = geo(lk, tw, th); ar = tw / th; O = []
     for r in lk.get('P') or []:
@@ -46,7 +57,7 @@ def med(L): L = sorted(L); return L[len(L) // 2] if L else 0.0
 class Clip:
     """一段：在歌的第幾秒到第幾秒有畫面、那時候臉在哪、姿勢是什麼."""
     def __init__(s, k, o, d, lk, tw=1080, th=1920):
-        s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') and lk.get('P') else None; s.B = body(s.lk, tw, th) if s.lk else []; g = [b for b in s.B if b]
+        s.d = d; s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') and lk.get('P') else None; s.B = body(s.lk, tw, th) if s.lk else []; g = [b for b in s.B if b]
         s.ok = len(g) >= max(4, .25 * len(s.B)); s.fps = float((lk or {}).get('fps') or 1); s.E = geo(lk, tw, th) if lk and lk.get('w') else (.5, .5); s.S = med([b['s'] for b in g]) if s.ok else 0; s.F = (med([b['f'][0] for b in g]), med([b['f'][1] for b in g])) if s.ok else (.5, .35); s.z = 1.0; s.near = 0; s.far = 0; s.c = {}
         s.m = tuple(min(.09, med([abs(b['f'][i] - s.F[i]) for b in g]) * 1.8) for i in (0, 1)) if s.ok else (0, 0)      # 臉平常左右、上下晃多少
 
@@ -118,7 +129,7 @@ def lean(c, d, t):
 def points(a, b, bt, cut, ly=()):
     """可以切的時間，和兩刀之間可以隔多久：[(時間們, 最短, 最長, 想要多長)]（一組＝一種拍子的起點，都試試看）."""
     B = [t for t in bt if a + 1.0 < t < b - 1.2]
-    if cut == 'line' and len(ly) >= 3: T = [t for t in ly if a + 1.5 < t < b - 1.5]; return [(T, 1.6, 14.0, 4.0)]
+    if cut[:4] == 'line' and len(ly) >= 3: T = [t for t in ly if a + 1.5 < t < b - 1.5]; return [(T, 1.6, 14.0, 4.0)]
     if len(B) < 8: T = [a + .5 * i for i in range(2, int((b - a - 1.2) / .5) + 1)]; return [(T, 3.4, 7.6, 5.0)] if cut not in ('beat4', 'beat16') else [(T, 1.6, 3.4, 2.4)] if cut == 'beat4' else [(T, 6.0, 12.0, 8.0)]
     iv = med([q - p for p, q in zip(B, B[1:])])
     if cut in ('beat4', 'beat8', 'beat16'): n = int(cut[4:]); return [(B[p::n], n * iv * .8, n * iv * 2.3, n * iv) for p in range(n)] if len(B) > n * 2 else [(B, n * iv * .6, n * iv * 2.3, n * iv)]
@@ -301,6 +312,76 @@ def motion(A, B, mx=.9):
     for x in sorted(ln, key=lambda x: -x[2]):
         if all(abs(x[0] - t) > .5 for t in T): T.append(x[0])
     return {'d': round(d, 4), 'sl': round(sl, 5), 't0': round(t0, 3), 'c': int(round(100 * min(1.0, r))), 'n': len(T), 'P': [round(a + t, 2) for t in sorted(T[:24])]}
+
+
+# ---------------- 臉一直在中間（V1.6.39）----------------
+# 使用者 12/28 01:49：「把人臉置中，每一支都是人臉置中，一直去 tracking…畫面跟著擺盪…切到下一支的時候，臉跟臉是對在一起的…會犧牲旁邊的裁切，可以接受…讓我選強度」
+THZ = 10                                                                         # 每秒記幾個位置（中間照比例）
+
+
+def track(C, s, T, tw=1080, th=1920):
+    """每一段：畫面跟著臉走的路線. s＝強度 0～1（越強跟得越緊、放得越大）. T＝臉要在畫面的哪裡（大家同一個地方，切的時候臉就對在一起）.
+    → {哪一段: {t: 歌的第幾秒開始, hz, w, h, P: [x, y, x, y…]（0～10000）}}. 先叫過 frame()：放大多少才會一樣大."""
+    O = {}; L = [c for c in C if c.ok]; cap = 1.15 + .95 * s; fo = min(1.0, .25 + s); sg = max(.10, .95 - .85 * s); W = {}
+    for c in L:
+        n = int((c.b - c.a) * THZ) + 2; F = [c.at(c.a + i / THZ, .8) for i in range(n)]; F = [f['f'] if f else None for f in F]; g = [i for i, f in enumerate(F) if f]
+        if len(g) < 3: continue
+        for i in range(n):                                                       # 看不到臉的那幾格：前後連起來
+            if F[i] is None:
+                lo = max((q for q in g if q < i), default=None); hi = min((q for q in g if q > i), default=None)
+                if lo is None or hi is None: F[i] = F[hi if lo is None else lo]
+                else: u = (i - lo) / (hi - lo); F[i] = tuple(F[lo][x] + (F[hi][x] - F[lo][x]) * u for x in (0, 1))
+        r = max(1, int(round(2.2 * sg * THZ))); K = [math.exp(-.5 * (q / THZ / sg) ** 2) for q in range(-r, r + 1)]; m = (med([f[0] for f in F]), med([f[1] for f in F])); G = []
+        for i in range(n):                                                       # 抹平：不會跟著小抖動一直晃
+            a = b = w = 0.0
+            for q, k in zip(range(i - r, i + r + 1), K):
+                j = min(n - 1, max(0, q)); a += F[j][0] * k; b += F[j][1] * k; w += k
+            G.append((m[0] + fo * (a / w - m[0]), m[1] + fo * (b / w - m[1])))
+        Z = sorted(zneed(f, T, c.E) for f in G); W[c.k] = (c, G, Z[min(n - 1, int(.96 * n))])
+    if not W: return O
+    mul = max(1.0, max(min(z, cap) / c.z for c, _g, z in W.values() if not c.far) if any(not c.far for c, _g, _z in W.values()) else 1.0)      # 大家一起放大一樣多：臉還是一樣大
+    for k, (c, G, _z) in W.items():
+        z = max(1.0, min(cap, c.z * mul)); R = [crop(c, f, T, z)[0] for f in G]; O[k] = {'t': round(c.a, 3), 'hz': THZ, 'w': R[0][2], 'h': R[0][3], 'P': [int(round(v * 10000)) for r in R for v in r[:2]]}
+    return O
+
+
+def home(C, main, mid=0):
+    """臉要對在哪裡：照她原本的構圖（使用者 12/28 01:54：「主播唱歌通常在左邊偏上，右邊有麥…不用一定在正中間，稍微彌補他們的位置差」）＝大家平常臉的位置的中間值；mid＝正中間."""
+    L = [c for c in C if c.ok and not c.far] or [c for c in C if c.ok]
+    if not L: return .5, .36
+    x, y = med([c.F[0] for c in L]), med([c.F[1] for c in L]); return (.5 if mid else max(.15, min(.85, x))), max(.14, min(.62, y))
+
+
+def tat(q, t):
+    """路線上歌的第 t 秒：切哪一塊 [x, y, w, h]."""
+    P = q['P']; n = len(P) // 2; x = max(0.0, min(n - 1.0, (t - q['t']) * q['hz'])); i = min(n - 2, int(x)) if n > 1 else 0; u = x - i; j = min(n - 1, i + 1); return [round((P[2 * i + d] + (P[2 * j + d] - P[2 * i + d]) * u) / 10000, 5) for d in (0, 1)] + [q['w'], q['h']]
+
+
+def grid_track(C, main, v, s, mid=0):
+    """幾格一起的時候：每一格的臉也一直在中間."""
+    L = sorted(C, key=lambda c: c.k != main); Z = cells(len(L), v); O = {}
+    for g in {(z[2], z[3]) for z in Z}:
+        A = []
+        for c, z in zip(L, Z):
+            if (z[2], z[3]) == g: d = Clip(c.k, c.o, c.d, c.lk, *g); d.a, d.b = c.a, c.b; A.append(d)
+        wide = g[0] / g[1] > .8; T, _u = frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34); O.update(track(A, s, home(A, main, mid), *g))
+    return O
+
+
+# 過場：(代號, 名字, 兩段要不要疊在一起)
+TRS = (('cut', '直接切', 0), ('fade', '淡出淡入', 1), ('face', '臉接臉', 1), ('black', '黑一下', 0), ('white', '白一下', 0), ('flash', '閃光', 0), ('zoom', '衝進去', 1), ('spin', '轉過去', 1), ('blur', '模糊', 1), ('left', '往左推', 1), ('right', '往右推', 1), ('up', '往上推', 1), ('down', '往下推', 1), ('wipe', '擦過去', 1), ('soft', '柔邊擦', 1), ('circle', '圓圈打開', 1), ('open', '開門', 1), ('clock', '時鐘', 1), ('squeeze', '壓扁', 1), ('shake', '震動', 1))
+TRK = {t[0]: t for t in TRS}
+MIX = ('fade', 'face', 'zoom', 'blur', 'left', 'up', 'circle', 'soft', 'spin', 'open')
+
+
+def trans(S, b, kind, dur, own, seed=0):
+    """每一刀用哪一種過場、多久 → [None, [種類, 秒], …]（跟 S 一樣長）. own＝{'第幾秒': 種類} 你單獨改的；mix＝每一刀不一樣. 太短的那一格自動縮短，前後兩個過場不會疊到."""
+    O = [None]; pv = None
+    for i in range(1, len(S)):
+        k = own.get(f'{S[i][0]:.1f}') or kind
+        if k == 'mix': r = random.Random(f'{seed}:{S[i][0]:.1f}'); k = r.choice([x for x in MIX if x != pv]); pv = k
+        e = S[i + 1][0] if i + 1 < len(S) else b; d = min(float(dur), .8 * (S[i][0] - S[i - 1][0]), .8 * (e - S[i][0])); O.append([k, round(d, 3)] if k in TRK and k != 'cut' and d >= .1 else ['cut', 0])
+    return O
 
 
 ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1, 1, 1]], 5: [[1, 2, 2], [2, 3]], 6: [[2, 2, 2], [3, 3], [1, 2, 3]], 7: [[1, 3, 3], [2, 2, 3]], 8: [[2, 3, 3], [2, 2, 2, 2]]}      # V1.6.30 每一種格數有哪幾種排法（第一種是平常的）
