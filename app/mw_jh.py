@@ -1701,11 +1701,16 @@ class MainWindow:
 
     def _jh_brain_todo(self):
         if _side_module('sched').off(self, 'clip_ai'): return []                # V1.5.67 🚦 「AI 看片段」按了先停
-        I = self._jh_load('items', {}); B = self._jh_brain(); out = []
+        I = self._jh_load('items', {}); B = self._jh_brain(); out = []; c = self._jh_cfg()
+        if int(c.get('brv') or 0) < 1:                                          # V1.6.34 以前排隊排太久、那邊剛好重開，也被記成「這支不行」：全部再給一次機會（檔案真的不在的，馬上又會記回去）
+            n_ = [k for k, v in B.items() if isinstance(v, dict) and v.get('miss')]
+            for k in n_: B.pop(k, None)
+            c['brv'] = 1; self._jh_save('cfg')
+            if n_: self._jh_brain_save()
         for x in I.values():
             if x.get('k') != 'dance' or x.get('hid') or x.get('del') or x['id'] in B: continue
             f = str(x.get('f') or '')
-            if not f or f.startswith('yt:'): continue
+            if not f or f.startswith('yt:') or _side_module('vecs').brwait(self, x['id']): continue
             out.append((float(x.get('made') or 0), x))
         out.sort(key=lambda r: -r[0]); return [x for _m, x in out]
 
@@ -1725,7 +1730,7 @@ class MainWindow:
         res = self._hlp_ai_wait(jid, limit=1800)
         if res is None: return None
         if res.get('E'): self._jh_brain()[x['id']] = {'t': res.get('t'), 'E': res['E'], 'v': res.get('ver')}; self._jh_brain_save(); return True
-        self._jh_brain()[x['id']] = {'miss': 1}; self._jh_brain_save(); return False
+        _side_module('vecs').brbad(self, x['id']); return False                 # V1.6.34 沒成功 3 次才算這支不行
 
     def _jh_vec_build(self, sid): return _side_module('vecs').build(self, sid)
 

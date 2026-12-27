@@ -47,6 +47,15 @@ def at(L, ft):
     return t if t <= r[1] + 2 else None if r is L[-1] else r[1]
 
 
+def brbad(win, k):
+    """V1.6.34 🧠 AI 看片段：這支這次沒成功. 半小時後再試，三次都不行才記成「不行」（以前那邊剛好在重開、排隊排太久，一次就永遠不看了）."""
+    T = win._jh_S().setdefault('brt', {}); n = T[k] = [int((T.get(k) or [0])[0]) + 1, time.time()]
+    if n[0] >= 3: win._jh_brain()[k] = {'miss': 1}; win._jh_brain_save()
+
+
+def brwait(win, k): return time.time() - float((win._jh_S().get('brt') or {}).get(k, [0, 0])[1]) < 1800
+
+
 def ytrg(win, url): return (win.__dict__.get('_yt_lm') or {}).get('g', {}).get(url)      # YouTube 那一部是哪幾段接起來的（只有一段的 → None）
 
 

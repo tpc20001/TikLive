@@ -1316,6 +1316,16 @@ def _again(win, x):
     return False
 
 
+OLDK = ('aiurl', 'pre')                                                         # 都是補以前的：自己頻道上的舊場次、舊 YouTube 帳號
+
+
+def older(x, v, L):
+    """V1.6.34 兩件都是補以前的、有一件已經等超過 20 分鐘 → 等比較久的先（True＝x 先、False＝v 先）；不然 None＝照排的先後.
+    以前先後排在後面的那一種幾乎輪不到（12/27 LOG：4080 七小時看了 75 支舊帳號的，自己頻道上的只看 6 支，每支排一個多小時，下一支也不能先抓）. 使用者按了強制繼續、先做的照他的."""
+    if x.get('kind') not in OLDK or v.get('kind') not in OLDK or x.get('kind') == v.get('kind') or any(a.get('mode') == 'force' for a in L): return None
+    a, b = float(x.get('qt') or 0), float(v.get('qt') or 0); return a < b if a and b and time.time() - min(a, b) > 1200 else None
+
+
 def job_turn(win, x):
     """幫手：輪到這件工作拿顯示卡了嗎——排隊的裡面，有別的功能先後排在它前面就讓它先；調度關著 → 一律 True（跟以前一樣，誰先等到誰先）."""
     if float(x.get('yfree') or 0) > time.time(): return True                    # V1.6.33 先看好的讓了 45 分鐘：這半小時換它（以前這裡又照先後擋掉，等於永遠輪不到）
@@ -1324,8 +1334,8 @@ def job_turn(win, x):
     if not r: return True
     for v in list((real(win).__dict__.get('_hlp_j') or {}).values()):
         if v is x or not (v.get('lkq') or v.get('lkoff')) or v.get('cancel') or v.get('st') not in ('wait', 'run'): continue
-        L_ = job_fn(win, v)
-        if L_ and all(a.get('go', True) for a in L_) and (rk(L_), 0 if v.get('lkoff') else 1) < me_: return False
+        L_ = job_fn(win, v); o_ = older(x, v, L_ + job_fn(win, x))
+        if L_ and all(a.get('go', True) for a in L_) and (o_ is False or o_ is None and (rk(L_), 0 if v.get('lkoff') else 1) < me_): return False
     return True
 
 
@@ -1349,7 +1359,7 @@ class turn:
     def __init__(self, win, x, lk): self.win, self.x, self.lk, self.got = win, x, lk, False
 
     def __enter__(self):
-        x = self.x; x['lkq'] = 1
+        x = self.x; x['lkq'] = 1; x.setdefault('qt', time.time())               # qt＝什麼時候開始排的
         try:
             while not x.get('cancel'):
                 if not job_hold(self.win, x) and not x.get('cancel') and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; x['lk'] = self.lk; break

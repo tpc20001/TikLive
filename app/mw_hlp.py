@@ -202,7 +202,7 @@ class MainWindow:
                     S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"
                     try:
                         if self._jh_brain_one(BT[0]) is None: return
-                    except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
+                    except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); _side_module('vecs').brbad(self, BT[0]['id'])   # V1.4.58 使用者：新下播的 → 這台快過期的舊 AD（最舊先）→ 都做完才看 YouTube
             if True:
                 nb = 0; tchk = time.time(); Csid = {r[2] for r in C}
                 for i_, (local, _t, sid, u, fs) in enumerate(C[:200]):
@@ -228,7 +228,7 @@ class MainWindow:
                                 S['ai_cur'] = f"🧠 AI 大腦看片段（還有 {len(BT)} 支）"; _q(i_); S['ai_now'] = {'brain': 1, 'n': len(BT)}
                                 try:
                                     if self._jh_brain_one(BT[0]) is None: return
-                                except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); self._jh_brain()[BT[0]['id']] = {'miss': 1}
+                                except Exception as ex: self._jh_log(f'🧠 大腦這支沒成功：{ex}'); _side_module('vecs').brbad(self, BT[0]['id'])
                                 continue
                     if Q_.sig(self) != sg0: S['ai_why'] = '🚦 效能調度改了順序，一分鐘內重新排'; return   # V1.5.67
                     if u not in SGU and not sg0[3 if local else 4] and self._hlp_jh_pending(): S['ai_cur'] = S['ai_why'] = '⏸ 先讓新下播的場次看動作（做完再回來補舊的；唱歌主播不用等）'; _q(i_); return   # V1.4.57 新的優先；V1.4.82 唱歌主播插隊不等
@@ -325,7 +325,7 @@ class MainWindow:
 
     def _hlp_ai_wait(self, jid, limit):
         """等 3060 的 AI 做完：回結果 dict／{}（沒結果）／None（幫手不見了）."""
-        t1 = time.time(); miss = 0
+        t1 = t0 = time.time(); miss = 0
         while not _app_closing():
             time.sleep(5)
             try: r = self._hlp_http(f'helper/stt?id={jid}', timeout=60); miss = 0
@@ -334,6 +334,12 @@ class MainWindow:
                 if miss >= 12: return None
                 continue
             st = r.get('st')
+            if st == 'wait':                                                    # V1.6.34 還在排隊、還沒開始看：不算「看太久」（以前排太久就當成這支不行、整支作廢，其實根本沒看過）；排超過 12 小時才收回來，之後再排
+                t1 += 5
+                if time.time() - t0 > 12 * 3600:
+                    try: self._hlp_http('helper/cancel', data={'id': jid}, timeout=10)
+                    except Exception: pass
+                    return None
             if st in ('run', 'wait'):
                 H_ = self.__dict__.setdefault('_hlp_s', {}); H_['ai_p'] = (H_.get('ai_sid'), float(r.get('pct') or 0), time.time(), '停著等' if r.get('pz') else '') if st == 'run' else None      # V1.6.02 進度條
                 if r.get('pz'): t1 += 5                                         # V1.5.67 🚦 停在原地等（調度叫它讓）：這段時間不算「看太久」
