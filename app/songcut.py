@@ -93,7 +93,7 @@ def hosts(win):
 
 def songs(win, u, q=''):
     """這一位唱過的歌：唱最多次的先. 打字＝找歌名或歌手（簡繁都可以、不用打完整）."""
-    q = norm(win, q); A = [(k, z) for k, z in (_all(win).get(u) or {}).items() if not q or q in k or q in norm(win, z['art'])]; A.sort(key=lambda z: (-(len(z[1]['L'])), z[0])); return {'ok': True, 'n': len(A), 'L': [{'k': k, 'nm': z['nm'], 'art': z['art'], 'n': len(z['L'])} for k, z in A[:60]]}
+    q = norm(win, q); A = [(k, z) for k, z in (_all(win).get(u) or {}).items() if not q or q in k or q in norm(win, z['art'])]; A.sort(key=lambda z: (-(len(z[1]['L'])), z[0])); return {'ok': True, 'n': len(A), 'L': [{'k': k, 'nm': z['nm'], 'art': z['art'], 'n': len(z['L'])} for k, z in A[:300]]}
 
 
 def _when(win, sids):
@@ -196,7 +196,12 @@ def hold(win):
     except Exception: return ''
 
 
-def _live(win): return [p for p in (P(win, i) for i in list(ids(win))[:60]) if p and not p.get('off')]
+def _live(win):
+    L = [p for p in (P(win, i) for i in list(ids(win))[:60]) if p and not p.get('off')]
+    for p in L:                                                                  # V1.6.35 以前因為等 1060 逾時就放棄的：自己再做一次
+        for x in p['px'].values():
+            if str(x.get('err') or '').startswith('TimeoutError'): x.clear()
+    return L
 
 
 def _left(p, now=0):
@@ -268,6 +273,7 @@ def _fin(win, j, d):
     if not p: return
     k = j.get('k'); kd = j['kind']; good = d.get('ok') and not res.get('err')
     def bad(o, mx, dead):
+        if '1060 太久沒有回應' in er and int(o.get('bz') or 0) < 30: o.update(bz=int(o.get('bz') or 0) + 1, err=er, nx=now + 60); return      # 1060 在忙：不算失敗，等一分鐘再接著做
         n = int(o.get('try') or 0) + 1; o.update({'try': n, 'err': str(res.get('err') or er or '沒做成')[:120], 'nx': now + 60 * n})
         if n >= mx: o.update(dead)
     if kd == 'sgp':
@@ -333,20 +339,21 @@ def src(win, k, pid=''):
     else:
         x = win._jh_load('items', {}).get(k)
         if not x: return {'err': '這一段不在了'}
-        if win._jh_path(k) is not None: return {'ok': True, 'file': 1}
-        y = _yt(x)
-        if not y: return {'err': '這一段的影片不在了'}
-        job = lambda: _yturl(win, y, float(x['d']))
+        def job():                                                              # V1.6.35 找檔案也在背景：硬碟忙的時候馬上回「在找」，不會讓工人等到逾時
+            if win._jh_path(k) is not None: return {'ok': True, 'file': 1}
+            y = _yt(x)
+            if not y: raise RuntimeError('這一段的影片不在了')
+            return _yturl(win, y, float(x['d']))
     c = s.get(k)
     if c and c.get('ok') and time.time() - c['t'] < 3000 and (not c['ok'].get('file') or not t.get('dk') or pc.get(k) and Path(pc[k]).exists()): return c['ok']
     if c and c.get('err') and time.time() - c['t'] < 30: return {'err': c['err']}
     if c and c.get('th') and c['th'].is_alive(): return {'wait': 1, 'msg': c['msg']}
-    c = s[k] = {'t': time.time(), 'msg': '1060 在切那一小段' if t.get('dk') else '跟 YouTube 要影片'}
+    c = s[k] = {'t': time.time(), 'msg': '1060 在切那一小段' if t.get('dk') else '跟 YouTube 要影片' if _yt(x) else '1060 在找那一段'}
     def run():
         try: c['ok'] = job()
         except Exception as e: c['err'] = str(e)[:100] if isinstance(e, RuntimeError) else type(e).__name__
         c['t'] = time.time()
-    c['th'] = threading.Thread(target=run, name='TikLiveCutSrc', daemon=True); c['th'].start(); return {'wait': 1, 'msg': c['msg']}
+    c['th'] = threading.Thread(target=run, name='TikLiveCutSrc', daemon=True); c['th'].start(); c['th'].join(1.0); return c['ok'] if c.get('ok') else {'err': c['err']} if c.get('err') else {'wait': 1, 'msg': c['msg']}
 
 
 def _dsrc(win, p, k, t):

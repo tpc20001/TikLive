@@ -7,7 +7,7 @@
 每一種工作流＝上面積木的一種組合；每一步都記錄花了幾秒，下次估算會更準。
 只用 numpy＋onnxruntime。
 """
-import base64, gc, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave
+import base64, gc, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave, http.client
 import numpy as np
 
 CORE_VER = '1.4.1'
@@ -1545,7 +1545,7 @@ def sg_full(hub, ff, data, k, cb, stop):
         if tot > 30e9 and q != d: shutil.rmtree(q, ignore_errors=True)
     t0 = time.time()
     while True:
-        r = hub.req('sg/src?k=' + k + '&p=' + str(PID[0]), tmo=30)
+        r = hub.ask('sg/src?k=' + k + '&p=' + str(PID[0]), stop, lambda m: cb(0.01, m))
         if r.get('ok') or r.get('err'): break
         if stop(): raise Cancel()
         cb(0.01, str(r.get('msg') or '等 1060')); time.sleep(1)
@@ -1553,14 +1553,7 @@ def sg_full(hub, ff, data, k, cb, stop):
     if r.get('err'): raise RuntimeError(str(r['err'])[:100])
     t = f + '.part'
     if r.get('file'):
-        with hub.req('sg/vid?k=' + k + '&p=' + str(PID[0]), tmo=60, raw=True) as h, open(t, 'wb') as o:
-            n = int(h.headers.get('Content-Length') or 0); g = 0
-            while True:
-                b = h.read(1 << 19)
-                if not b: break
-                o.write(b); g += len(b); cb(g / max(1, n), f'從 1060 拿影片 {g / 1e6:.0f}／{n / 1e6:.0f} MB')
-                if stop(): raise Cancel()
-            if n and g < n: raise RuntimeError('影片傳到一半斷了')
+        hub.get('sg/vid?k=' + k + '&p=' + str(PID[0]), t, stop, lambda g, n, w: cb(g / max(1, n), f'從 1060 拿影片 {g / 1e6:.0f}／{n / 1e6:.0f} MB' + ('（1060 在忙，等一下會接著拿）' if w else '')))
     else:
         U = [str(u) for u in r['url']][:2]; du = max(5.0, min(1500.0, float(r['dur']))); a = []
         for u in U: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
@@ -1621,7 +1614,7 @@ def sg_align(job, hub, ff, cb, stop, log, data):
         if stop(): raise Cancel()
         cb(0, 0.4 * n / len(K), f'讀第 {n + 1} 段的聲音'); p = os.path.join(sg_dir(data, k), 'a.pcm')
         if not os.path.exists(p):
-            with hub.req('sg/pcm?k=' + k, tmo=60, raw=True) as h, open(p + '.t', 'wb') as o: shutil.copyfileobj(h, o, 1 << 18)
+            hub.get('sg/pcm?k=' + k, p + '.t', stop)
             os.replace(p + '.t', p)
         x = np.fromfile(p, '<i2'); D[k] = sg_prep(x.astype(np.float32) / 32768.0); limit()
     R = {ref: {'o': 0.0, 'q': 100, 'dr': 0.0, 'key': 0, 'how': 'ref'}}; T = [k for k in K if k != ref]; n = 0
@@ -1721,7 +1714,7 @@ def sg_look(job, hub, ff, cb, stop, log, data):
 def sg_px(hub, data, k):
     p = os.path.join(sg_dir(data, k), 'px.mp4')
     if not os.path.exists(p):
-        with hub.req('sg/pxf?k=' + k, tmo=60, raw=True) as h, open(p + '.t', 'wb') as o: shutil.copyfileobj(h, o, 1 << 18)
+        hub.get('sg/pxf?k=' + k, p + '.t')
         os.replace(p + '.t', p)
     return p
 
@@ -1996,6 +1989,47 @@ class Hub:
         op = urllib.request.build_opener(urllib.request.ProxyHandler({})); r = op.open(urllib.request.Request(s.b + '/api/pc/lab/w/' + path, data=b, headers=h, method='POST' if b is not None else 'GET'), timeout=tmo)
         if raw: return r
         with r: return json.loads(r.read().decode('utf-8', 'replace') or '{}')
+    def ask(s, path, stop=None, say=None, tmo=30, wait=600):
+        """V1.6.35 問 1060 一件事；它在忙、沒回就等一下再問（以前逾時一次整段就算失敗、從頭來）."""
+        t0 = time.time()
+        while True:
+            try: return s.req(path, tmo=tmo)
+            except urllib.error.HTTPError: raise RuntimeError('1060 不給這個')
+            except (OSError, ValueError, http.client.HTTPException):
+                if time.time() - t0 > wait: raise RuntimeError(SLOW60)
+                if say: say('1060 在忙，等它回應')
+                for _ in range(6):
+                    if stop and stop(): raise Cancel()
+                    time.sleep(0.5)
+    def get(s, path, dst, stop=None, say=None, tmo=60, wait=600):
+        """V1.6.35 從 1060 拿一個檔：中間停住、斷線就從斷掉的地方接著拿；整整 wait 秒一點都沒進來才放棄. say(拿到幾 bytes, 全部, 在等嗎)."""
+        g = n = 0; t0 = time.time()
+        with open(dst, 'wb') as o:
+            while True:
+                try:
+                    h = urllib.request.Request(s.b + '/api/pc/lab/w/' + path, headers=dict({'X-Lab-Key': s.key, 'User-Agent': 'TikLive-Lab'}, **({'Range': f'bytes={g}-'} if g else {})))
+                    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(h, timeout=tmo) as r:
+                        z = int(r.headers.get('Content-Length') or 0)
+                        if g and r.status != 206: g = 0; o.seek(0); o.truncate()      # 對方不會接著傳：從頭
+                        if n and z and g + z != n: raise RuntimeError('1060 上的檔案換過了，重來')
+                        n = n or g + z
+                        while True:
+                            b = r.read(1 << 18)
+                            if not b: break
+                            o.write(b); g += len(b); t0 = time.time()
+                            if say: say(g, n, 0)
+                            if stop and stop(): raise Cancel()
+                    if g and g >= n: return g
+                except urllib.error.HTTPError as e: raise RuntimeError('1060 上沒有這個檔了' if e.code == 404 else f'1060 不給這個檔（{e.code}）')
+                except (OSError, http.client.HTTPException): pass
+                if time.time() - t0 > wait: raise RuntimeError(SLOW60)
+                if say: say(g, n, 1)
+                for _ in range(4):
+                    if stop and stop(): raise Cancel()
+                    time.sleep(0.5)
+
+
+SLOW60 = '1060 太久沒有回應'
 
 
 def share_gpu(busy):
