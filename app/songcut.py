@@ -141,7 +141,7 @@ def P(win, pid):
     if pid not in s:
         p = _jl(root(win) / 'p' / f'{pid}.json', None)
         if p and int(p.get('v') or 1) < 2: p['v'] = 2; p['px'] = {}              # V1.6.25 做的專案：小檔重做一次（多了預覽的聲音），其他留著
-        s[pid] = p
+        s.setdefault(pid, p)                                                     # V1.6.31 兩條線同時第一次打開：用同一份（不然後面的會蓋掉前面改的）
     return s[pid]
 
 

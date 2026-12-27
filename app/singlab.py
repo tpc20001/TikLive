@@ -47,12 +47,17 @@ def L(win):
     return s
 
 
+_CL = threading.RLock()
+
+
 def cfg(win):
     s = L(win)
     if 'cfg' not in s:
-        c = jl(root(win) / 'cfg.json', {}); c = c if isinstance(c, dict) else {}
-        if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key') or '')): c['key'] = os.urandom(24).hex(); js(root(win) / 'cfg.json', c)
-        s['cfg'] = c
+        with _CL:                                                                # V1.6.31 第一次讀的時候兩條線同時進來，會各讀一份、後面的蓋掉前面的（4080 的鑰匙就對不起來，它就不幫忙）
+            if 'cfg' in s: return s['cfg']
+            c = jl(root(win) / 'cfg.json', {}); c = c if isinstance(c, dict) else {}
+            if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key') or '')): c['key'] = os.urandom(24).hex(); js(root(win) / 'cfg.json', c)
+            s['cfg'] = c
     return s['cfg']
 
 
@@ -97,7 +102,7 @@ def models(win):
 # ---------------- 估時間：每一步記「每 1 秒聲音要幾秒」，用最近幾次的中間值 ----------------
 def rates(win):
     s = L(win)
-    if 'rates' not in s: s['rates'] = jl(root(win) / 'rates.json', {}) or {}
+    if 'rates' not in s: s.setdefault('rates', jl(root(win) / 'rates.json', {}) or {})
     if any(v > 0.15 for v in s['rates'].get('get') or []): s['rates']['get'] = [v for v in s['rates']['get'] if v <= 0.15]
     return s['rates']
 
@@ -256,7 +261,7 @@ def thumb(win, sid, t):
 # ---------------- 結果 ----------------
 def index(win):
     s = L(win)
-    if 'idx' not in s: s['idx'] = jl(root(win) / 'index.json', []) or []
+    if 'idx' not in s: s.setdefault('idx', jl(root(win) / 'index.json', []) or [])
     return s['idx']
 
 
@@ -265,7 +270,7 @@ def idx_save(win): js(root(win) / 'index.json', index(win))
 
 def fbk(win):
     s = L(win)
-    if 'fb' not in s: s['fb'] = jl(root(win) / 'fb.json', {}) or {}
+    if 'fb' not in s: s.setdefault('fb', jl(root(win) / 'fb.json', {}) or {})
     return s['fb']
 
 
@@ -436,7 +441,8 @@ def finish(win, d, who='3060'):
 def key4(win):
     """4080 的工人用另一把鑰匙：1060 才分得出是哪一台來問的."""
     c = cfg(win)
-    if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key4') or '')): c['key4'] = os.urandom(24).hex(); cfg_save(win)
+    with _CL:
+        if not re.fullmatch(r'[0-9a-f]{48}', str(c.get('key4') or '')): c['key4'] = os.urandom(24).hex(); cfg_save(win)
     return c['key4']
 
 

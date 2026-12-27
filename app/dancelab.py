@@ -41,7 +41,7 @@ def S(win): return win.__dict__.setdefault('_dlab', {'aud': {}, 'c': {}, 'd': {}
 
 def cfg(win):
     s = S(win)
-    if 'cfg' not in s: c = _jl(root(win) / 'cfg.json', {}); s['cfg'] = c if isinstance(c, dict) else {}
+    if 'cfg' not in s: c = _jl(root(win) / 'cfg.json', {}); s.setdefault('cfg', c if isinstance(c, dict) else {})
     return s['cfg']
 
 
@@ -52,7 +52,7 @@ def dat(win, u, k):
     """這一位的一份資料（meta／grp／edit／log），讀一次放記憶體."""
     s = S(win)['d'].setdefault(uh(u), {})
     if k not in s:
-        v = _jl(udir(win, u) / f'{k}.json', None); s[k] = v if isinstance(v, list if k == 'log' else dict) else [] if k == 'log' else {}
+        v = _jl(udir(win, u) / f'{k}.json', None); s.setdefault(k, v if isinstance(v, list if k == 'log' else dict) else [] if k == 'log' else {})
     return s[k]
 
 
