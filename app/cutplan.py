@@ -345,11 +345,11 @@ def track(C, s, T, tw=1080, th=1920):
     return O
 
 
-def home(C, main, mid=0):
+def home(C, main, mid=0, top=.14):
     """臉要對在哪裡：照她原本的構圖（使用者 12/28 01:54：「主播唱歌通常在左邊偏上，右邊有麥…不用一定在正中間，稍微彌補他們的位置差」）＝大家平常臉的位置的中間值；mid＝正中間."""
     L = [c for c in C if c.ok and not c.far] or [c for c in C if c.ok]
     if not L: return .5, .36
-    x, y = med([c.F[0] for c in L]), med([c.F[1] for c in L]); return (.5 if mid else max(.15, min(.85, x))), max(.14, min(.62, y))
+    x, y = med([c.F[0] for c in L]), med([c.F[1] for c in L]); return (.5 if mid else max(.15, min(.85, x))), max(top, min(.62, y))
 
 
 def tat(q, t):
@@ -364,7 +364,7 @@ def grid_track(C, main, v, s, mid=0):
         A = []
         for c, z in zip(L, Z):
             if (z[2], z[3]) == g: d = Clip(c.k, c.o, c.d, c.lk, *g); d.a, d.b = c.a, c.b; A.append(d)
-        wide = g[0] / g[1] > .8; T, _u = frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34); O.update(track(A, s, home(A, main, mid), *g))
+        wide = g[0] / g[1] > .8; T, _u = frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34); O.update(track(A, s, home(A, main, mid, .36 if wide else .16), *g))
     return O
 
 
@@ -384,7 +384,45 @@ def trans(S, b, kind, dur, own, seed=0):
     return O
 
 
-ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1, 1, 1]], 5: [[1, 2, 2], [2, 3]], 6: [[2, 2, 2], [3, 3], [1, 2, 3]], 7: [[1, 3, 3], [2, 2, 3]], 8: [[2, 3, 3], [2, 2, 2, 2]]}      # V1.6.30 每一種格數有哪幾種排法（第一種是平常的）
+ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1, 1, 1]], 5: [[1, 2, 2], [2, 3]], 6: [[2, 2, 2], [3, 3], [1, 2, 3]], 7: [[1, 3, 3], [2, 2, 3]], 8: [[2, 3, 3], [2, 2, 2, 2]], 9: [[3, 3, 3]], 10: [[2, 3, 3, 2]], 11: [[3, 3, 3, 2]], 12: [[3, 3, 3, 3]]}      # V1.6.30 每一種格數有哪幾種排法（第一種是平常的）
+
+
+# 混合排列（V1.6.40）：平常一次一支，有時候變兩支並排、田字、2×3 再切回來（使用者 12/28 02:09）
+MXS = (('off', '一次一支（原本的）', (1,)), ('two', '偶爾變兩支', (1, 1, 2)), ('four', '一支、田字輪流', (1, 4)), ('124', '一、二、四輪流', (1, 2, 1, 4)), ('all', '全部混', (1, 2, 1, 4, 1, 3, 1, 6)), ('up', '越來越多', (1, 2, 3, 4, 6)), ('many', '幾乎都是多支', (2, 4, 3, 6, 4, 2, 9)))
+MXD = {m[0]: m for m in MXS}
+
+
+def mixes(S, b, C, mode, own, main, seed=0):
+    """每一格放幾支、放哪幾支、怎麼排 → [None 或 [[哪一段, x, y, 寬, 高]…]…]（跟 S 一樣長）. own＝{'第幾秒': 幾支} 你單獨改的. 原本那一支一定在第一格."""
+    if mode not in MXD or mode == 'off' and not own: return [None] * len(S)
+    M = {c.k: c for c in C}; O = []; use = {c.k: 0 for c in C}; P = MXD[mode][2]; j = 0
+    for i, s in enumerate(S):
+        e = S[i + 1][0] if i + 1 < len(S) else b; ok = [k for k in M if k != s[1] and M[k].a <= s[0] + .03 and M[k].b >= e - .03]; key = f'{s[0]:.1f}'; n = int(own[key]) if key in own else P[j % len(P)]
+        if key not in own: j += 1
+        if i == 0 and key not in own and mode != 'many': n = 1
+        while n > 1 and n > len(ok) + 1: n -= 1
+        if n == 5 or n in (7, 8): n = 4 if n == 5 else 6                       # 排起來不整齊的不用
+        if n < 2: O.append(None); use[s[1]] = use.get(s[1], 0) + 1; continue
+        ok.sort(key=lambda k: (use[k], random.Random(f'{seed}:{i}:{k}').random())); K = [s[1]] + ok[:n - 1]; r = random.Random(f'{seed}:{key}'); v = {2: r.choice((0, 1)), 3: r.choice((0, 1)), 4: 0, 6: r.choice((0, 0, 1)), 9: 0}.get(n, 0)
+        for k in K: use[k] += 1
+        O.append([[k, *z] for k, z in zip(K, cells(n, v))])
+    return O
+
+
+def cell_tracks(C, main, W, s, mid=0):
+    """混合排列用的：每一種格子大小，每一段切哪一塊（跟著臉走；s＝0 就固定不動）. W＝{(寬, 高): {哪幾段}} → {'哪一段|寬x高': 路線}."""
+    O = {}
+    for (w, h), K in W.items():
+        A = []
+        for c in C:
+            if c.k in K or c.k == main: d = Clip(c.k, c.o, c.d, c.lk, w, h); d.a, d.b = c.a, c.b; A.append(d)
+        wide = w / h > .8; frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34); tp_ = .36 if wide else .16; R = track(A, s, home(A, main, mid, tp_), w, h) if s else {}      # 橫的格子：頭頂不要切掉
+        for c in A:
+            if c.k not in K: continue
+            q = R.get(c.k)
+            if not q: F, T = (c.F, home(A, main, mid, tp_)) if c.ok else ((.5, .5 if c.E[1] <= .8 else .38), (.5, .5)); r = crop(c, F, T, c.z)[0]; q = {'t': round(c.a, 3), 'hz': 1, 'w': r[2], 'h': r[3], 'P': [int(round(v * 10000)) for v in r[:2]]}
+            O[f'{c.k}|{w}x{h}'] = q
+    return O
 
 
 def cells(n, v=0):

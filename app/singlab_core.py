@@ -1891,6 +1891,40 @@ def sg_follow(ff, F, Q, a, D, out, cb, stop):
             except Exception: pass
 
 
+def sg_fontk(name):
+    """字型的「行高」是字的幾倍（ASS 的字級是行高，不是字的大小）→ (倍數, 往下修多少). 讀不到就用正黑的."""
+    F = {'Microsoft JhengHei': ('msjhbd.ttc', 'msjh.ttc'), 'DFKai-SB': ('kaiu.ttf',), 'PMingLiU': ('mingliu.ttc',), 'Microsoft YaHei': ('msyhbd.ttc', 'msyh.ttc')}.get(name) or (); d = os.path.join(os.environ.get('WINDIR') or r'C:\Windows', 'Fonts')
+    for f in F:
+        try:
+            with open(os.path.join(d, f), 'rb') as h: b = h.read()
+            o = struct.unpack('>I', b[12:16])[0] if b[:4] == b'ttcf' else 0; n = struct.unpack('>H', b[o + 4:o + 6])[0]; T = {b[o + 12 + 16 * i:o + 16 + 16 * i]: struct.unpack('>I', b[o + 20 + 16 * i:o + 24 + 16 * i])[0] for i in range(n)}; u = struct.unpack('>H', b[T[b'head'] + 18:T[b'head'] + 20])[0]; q = T[b'OS/2']; a_, d_ = struct.unpack('>HH', b[q + 74:q + 78])
+            if not a_ + d_: q = T[b'hhea']; a_, d_ = struct.unpack('>hh', b[q + 4:q + 8]); d_ = -d_
+            if u and .8 < (a_ + d_) / u < 2.5: return (a_ + d_) / u, (a_ - d_) / u / 2 - .38
+        except Exception: continue
+    return 1.33, .025
+
+
+def sg_kass(K, a, b, fk=None):
+    """V1.6.40 動態歌詞 → ASS. K＝{f 字型, L 每一個字（格式在 kinetic.py）}. 進出的動作跟頁面預覽（kdraw）同一套數字."""
+    f = str(K.get('f') or 'Microsoft JhengHei'); k_, dy = fk or sg_fontk(f); bd = -1 if f in ('Microsoft JhengHei', 'Microsoft YaHei') else 0; IN = {'pop': .20, 'fade': .25, 'up': .26, 'drop': .30, 'blur': .38, 'left': .30, 'right': .30, 'zoom': .22}; OUT = {'fade': .18, 'blur': .28}
+    H = f"[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: K,{f},100,&H00FFFFFF,&H00FFFFFF,&H00101010,&H00000000,{bd},0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    ts = lambda t: f'{int(t // 3600)}:{int(t // 60) % 60:02d}:{t % 60:05.2f}'; bg = lambda c: f'&H{c[5:7]}{c[3:5]}{c[1:3]}&'.upper().replace('&HX', '&H'); O = []; lt = lambda c: '#' + ''.join(f'{int(int(c[n:n + 2], 16) * .35 + 166):02x}' for n in (1, 3, 5))      # 霓虹：唱過的字用淡一點的，不跟光暈糊在一起
+    for t0, t1, s, x, y, em, c, i, o, rot, ed, th, cc in K.get('L') or []:
+        t0, t1 = max(t0, a) - a, min(t1, b) - a; D = int(round((t1 - t0) * 1000)); s = re.sub(r'[{}\\\n\r]', '', str(s)); di = int(1000 * IN.get(i, 0)); do = int(1000 * OUT.get(o, 0))
+        if D < 40 or not s: continue
+        di, do = min(di, int(D * .6)), min(do, int(D * .35)); y2 = y - 0 + dy * em; mv = {'up': (0, .6 * em), 'drop': (0, -1.1 * em), 'left': (-170, 0), 'right': (170, 0)}.get(i); P = f'\\an5\\fs{em * k_:.1f}' + (f'\\move({x + mv[0]:.0f},{y2 + mv[1]:.0f},{x:.0f},{y2:.0f},0,{di})' if mv else f'\\pos({x:.0f},{y2:.0f})') + (f'\\frz{-rot:.1f}' if rot else ''); fi = 0 if i in ('type', 'pop') else di
+        P += f'\\fad({fi},{do})'; sc = ''
+        if i == 'pop': sc = f'\\fscx30\\fscy30\\t(0,{int(di * .6)},\\fscx115\\fscy115)\\t({int(di * .6)},{di},\\fscx100\\fscy100)'
+        elif i == 'zoom': sc = f'\\fscx230\\fscy230\\t(0,{di},\\fscx100\\fscy100)'
+        hl = f'\\t({max(0, int((th - a - t0) * 1000) - 20)},{max(1, int((th - a - t0) * 1000) + 120)},\\1c{bg(lt(cc) if ed == 2 else cc)})' if th and cc else ''; bl = (f'\\blur{em * .22:.1f}\\t(0,{di},\\blur0.4)' if i == 'blur' else '\\blur0.4') + (f'\\t({D - do},{D},\\blur{em * .22:.1f})' if o == 'blur' else ''); W = f',{ts(t0)},{ts(t1)},K,,0,0,0,,'
+        if ed == 0: O.append(f'Dialogue: 1{W}{{{P}{sc}\\1c{bg(c)}\\3c&H101010&\\bord{em * .07:.1f}\\blur0.6{hl}}}{s}')
+        else:
+            if ed == 1: O.append(f'Dialogue: 0{W}{{{P}{sc}\\1a&HFF&\\3c&H000000&\\3a&H50&\\bord{em * .10:.1f}\\blur{em * .12:.1f}}}{s}')
+            elif ed == 2: O.append(f'Dialogue: 0{W}{{{P}{sc}\\1a&HFF&\\3c{bg(cc or c)}\\3a&H18&\\bord{em * .09:.1f}\\blur{em * .16:.1f}}}{s}')
+            O.append(f'Dialogue: 1{W}{{{P}{sc}\\1c{bg(c)}\\bord0{bl}{hl}}}{s}')
+    return H + '\n'.join(O) + '\n'
+
+
 def sg_tlines(q, nm, W, H, t0, r=1.0):
     """V1.6.39 畫面跟著臉走：路線 → (先放大到多大, 一開始在哪, sendcmd 的內容). t0＝這一小段第 0 秒是歌的第幾秒. 一格一個位置."""
     P = q['P']; n = len(P) // 2; SW, SH = int(round(W / q['w'] / 2)) * 2, int(round(H / q['h'] / 2)) * 2
@@ -1938,6 +1972,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         tn = z.get('tone'); return ('hflip,' if z.get('flip') else '') + f'scale={SW}:{SH}:flags=bicubic,setsar=1,format=yuv444p,sendcmd=f={os.path.basename(f)},crop@{tag}={W}:{H}:{x0}:{y0},format=yuv420p' + (f',colorchannelmixer=rr={tn[0]:.3f}:gg={tn[1]:.3f}:bb={tn[2]:.3f}' if tn else '')
     CM_ = [int(D * 30) + 60]
     sub = ''
+    if s.get('kit') and s['kit'].get('L'): s['ass'] = sg_kass(s['kit'], a, b)
     if s.get('ass'):
         with open(P('.ass'), 'w', encoding='utf-8-sig') as h: h.write(str(s['ass']))
         sub = os.path.basename(P('.ass'))
@@ -1956,14 +1991,25 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                 p, q = CU[i] + hf(i), CU[i + 1] - hf(i + 1)
                 if ov(i): IT.append(('x', CU[i] - hf(i), p, i))
                 if q > p: IT.append(('s', p, q, i))
-            for c0 in range(0, len(IT), 18):
-                I = []; F = []; ns = []; t_ = IT[c0][1] / 30; ix = 0
+            MX = s.get('mx') or [None] * n_; nin = lambda i: len(MX[i]) if MX[i] else 1; BT = [[]]
+            for z in IT:                                                         # 一批最多開 24 個檔
+                w_ = nin(z[3]) + (nin(z[3] - 1) if z[0] == 'x' else 0)
+                if BT[-1] and sum(q[1] for q in BT[-1]) + w_ > 24: BT.append([])
+                BT[-1].append((z, w_))
+            for c0, Bt in enumerate(BT):
+                I = []; F = []; ns = []; Bt = [z for z, _w in Bt]; t_ = Bt[0][1] / 30; ix = 0
                 def src(f0, m, i, tag, more=''):
                     """第 i 刀的那一段，從第 f0 格開始 m 格."""
                     nonlocal ix
+                    if MX[i]:                                                    # 好幾支排在一起
+                        nm = []
+                        for j, (k, x, y, w, h) in enumerate(MX[i]):
+                            z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6; z2 = dict(z, tp=(s.get('tps') or {}).get(f'{k}|{w}x{h}')); I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]])
+                            F.append(f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z2, w, h, None, a + f0 / 30 + ld, f'{tag}m{j}')},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[{tag}m{j}]"); nm.append(f'[{tag}m{j}]'); ix += 1
+                        return ''.join(nm) + f"xstack=inputs={len(nm)}:layout={'|'.join(f'{z[1]}_{z[2]}' for z in MX[i])}:fill=black,setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"
                     k = Q[i][1]; z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6
                     I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]]); o = f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z, 1080, 1920, Q[i][2], a + f0 / 30 + ld, tag)},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m},setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"; ix += 1; return o
-                for n, (ty, f0, f1, i) in enumerate(IT[c0:c0 + 18]):
+                for n, (ty, f0, f1, i) in enumerate(Bt):
                     m = f1 - f0; tag = f'c{c0}n{n}'
                     if ty == 's':
                         mo = ''; d = sd(i, ('black', 'white')); e = sd(i + 1, ('black', 'white')); g = sd(i, ('flash',)); cl = lambda j: TR[j][0]
