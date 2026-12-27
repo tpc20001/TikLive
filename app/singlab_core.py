@@ -1698,7 +1698,7 @@ def sg_look(job, hub, ff, cb, stop, log, data):
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     md = str(sg_ctl().get('ai') or '')
     if not md or not all(os.path.exists(os.path.join(md, x)) for x in ('person.onnx', 'pose.onnx')): return {'k': k, 'noai': 1}
-    p = sg_px(hub, data, k); du, W, H, _a = sg_info(ff, p); fps = 4.0 if du <= 50 else 2.0 if du <= 130 else 1.0; N = int(du * fps); h = 640 if H >= W else 480; wd = int(round(W * h / max(1, H) / 2)) * 2
+    p = sg_px(hub, data, k); du, W, H, _a = sg_info(ff, p); fps = max(4.0, min(12.0, 900 / max(1.0, du))) if job.get('mo') else 4.0 if du <= 50 else 2.0 if du <= 130 else 1.0; N = int(du * fps); h = 640 if H >= W else 480; wd = int(round(W * h / max(1, H) / 2)) * 2
     if N < 2 or not W: raise RuntimeError('小檔讀不出來')
     M = Look(md); pr = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', p, '-an', '-vf', f'fps={fps}:start_time=0,scale={wd}:{h}', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN); R = []; SK = []; LU = []; last = None; age = 9; n = 0
     try:
@@ -1898,6 +1898,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
     if D < 3: raise RuntimeError('太短了')
     FL = {z['k']: sg_full(hub, ff, data, z['k'], lambda x, m, n=n: cb(0, 0.25 * (n + x) / len(K), m), stop) for n, z in enumerate(K)}; od = os.path.join(data, 'songcut', '_out'); os.makedirs(od, exist_ok=True); nm = f"{re.sub(r'[^0-9a-f]', '', str(job['pid']))}_{int(job['rv'])}"; P = lambda e: os.path.join(od, nm + e); TMP = [P('.mp4'), P('.m4a'), P('.ass'), P('.lst'), P('.f32')]; enc = sg_enc(ff, cq=20) + ['-r', '30', '-g', '60', '-video_track_timescale', '30000']
+    sp_ = lambda r: f'setpts=(PTS-STARTPTS)/{r:.6f},' if abs(r - 1) > 1e-5 else ''      # V1.6.37 這一場的音樂比較快／慢：畫面也快一點／慢一點
     def cr(c, W, H, tone=None, flip=0):
         """切哪一塊 → 放大到這一格 → 膚色."""
         c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic,setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
@@ -1910,7 +1911,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         if s['lay'] == 'grid':
             I = []; F = [f'color=black:s=1080x1920:r=30:d={f3(D)}[b0]']; pv = 'b0'; ce = s['cells']
             for n, (k, x, y, W, H) in enumerate(ce):
-                z = M[k]; ld = max(0.0, z['o'] - a); I += ['-ss', f3(max(0.0, a - z['o'])), '-t', f3(max(0.1, D - ld)), '-i', FL[k]]; F.append(f"[{n}:v]fps=30:start_time=0,{cr(z.get('c'), W, H, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=end_frame={N},setpts=PTS-STARTPTS[v{n}]"); F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat[b{n + 1}]'); pv = f'b{n + 1}'
+                z = M[k]; ld = max(0.0, z['o'] - a); r_ = float(z.get('r') or 1); I += ['-ss', f3(max(0.0, (a - z['o']) * r_)), '-t', f3(max(0.1, (D - ld) * r_ + (0.2 if r_ != 1 else 0))), '-i', FL[k]]; F.append(f"[{n}:v]{sp_(r_)}fps=30:start_time=0,{cr(z.get('c'), W, H, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop=-1:color=black,trim=end_frame={N},setpts=PTS-STARTPTS[v{n}]"); F.append(f'[{pv}][v{n}]overlay={x}:{y}:shortest=0:eof_action=repeat[b{n + 1}]'); pv = f'b{n + 1}'
             F.append(f'[{pv}]' + (f'ass={sub},' if sub else '') + f'trim=end_frame={N}[vo]'); V = [(I, F, D)]
         else:
             Q = s['seq']; G = [(Q[i][0], Q[i + 1][0] if i + 1 < len(Q) else b, Q[i][1], Q[i][2]) for i in range(len(Q))]; fr = lambda t: int(round((t - a) * 30))
@@ -1919,7 +1920,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                 for n, (p, q, k, c) in enumerate(G[c0:c0 + 36]):
                     m = (min(N, fr(q)) - fr(p)); z = M[k]
                     if m <= 0: continue
-                    ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss)), '-t', f3(m / 30 + 0.25), '-i', FL[k]]; F.append(f"[{len(ns)}:v]fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS{',fade=t=in:s=0:n=3:c=white' if s.get('fl') and c0 + n else ''}[v{len(ns)}]"); ns.append(m)
+                    r_ = float(z.get('r') or 1); ss = a + fr(p) / 30 - z['o']; ld = max(0.0, -ss); I += ['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]]; F.append(f"[{len(ns)}:v]{sp_(r_)}fps=30:start_time=0,{cr(c, 1080, 1920, z.get('tone'), z.get('flip'))},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=2,trim=end_frame={m},setpts=PTS-STARTPTS{',fade=t=in:s=0:n=3:c=white' if s.get('fl') and c0 + n else ''}[v{len(ns)}]"); ns.append(m)
                 F.append(''.join(f'[v{i}]' for i in range(len(ns))) + f'concat=n={len(ns)}:v=1:a=0' + (f',setpts=PTS+{t_:.4f}/TB,ass={sub},setpts=PTS-{t_:.4f}/TB' if sub else '') + '[vo]'); V.append((I, F, sum(ns) / 30))
         done = 0.0; L = []
         for n, (I, F, du) in enumerate(V):
@@ -1929,8 +1930,8 @@ def sg_render(job, hub, ff, cb, stop, log, data):
             if not ok: raise RuntimeError('輸出沒成功：' + er)
             done += du
         cb(0, 0.81, '混聲音'); I = []; F = []; au = []
-        def put(f, o, vol):
-            st = max(0.0, a - o); ld = max(0.0, o - a); n = len(au); I.extend(['-ss', f3(st), '-t', f3(max(0.1, D - ld)), '-i', f]); F.append(f'[{n}:a]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={vol:.3f},apad,atrim=duration={f3(D)}[a{n}]'); au.append(f'[a{n}]')
+        def put(f, o, vol, r=1.0):
+            st = max(0.0, a - o) * r; ld = max(0.0, o - a); n = len(au); I.extend(['-ss', f3(st), '-t', f3(max(0.1, (D - ld) * r)), '-i', f]); F.append(f'[{n}:a]aresample=48000:async=1:first_pts=0,' + (f'asetrate={48000 * r:.0f},aresample=48000,' if abs(r - 1) > 1e-5 else '') + f'aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={vol:.3f},apad,atrim=duration={f3(D)}[a{n}]'); au.append(f'[a{n}]')
         fo = bool(s.get('vf') and s['lay'] == 'cut'); FO = []; ON = {q[1] for q in s.get('seq') or []}
         for z in K:
             g_ = 10 ** (float(z.get('gain') or 0) / 20); vol = float(z['vol']) / 100 * g_; bk = float(s.get('bk') if s.get('bk') is not None else 100) / 100
@@ -1947,7 +1948,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                 if z['k'] == s.get('main') and bk > 0: put(os.path.join(d, 'ins.flac'), z['o'], bk)
             elif fo:
                 if vol > 0: FO.append((FL[z['k']], z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
-            elif vol > 0: put(FL[z['k']], z['o'], vol)
+            elif vol > 0: put(FL[z['k']], z['o'], vol, float(z.get('r') or 1))
         if fo: sg_follow(ff, FO, s['seq'], a, D, P('.f32'), lambda x: cb(0, 0.81 + 0.02 * x, '混聲音'), stop); I = ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', P('.f32')]; au = ['[0:a]']
         if not au: raise RuntimeError('全部都沒有聲音')
         F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.12,afade=t=out:st={f3(max(0, D - 0.7))}:d=0.7[ao]')

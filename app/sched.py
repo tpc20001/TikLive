@@ -1541,7 +1541,8 @@ def main_actions(w):
     out.append(o_)
     try: L = w._stt_lanes() or {}; cur = [L[k] for k in ('fg', 'bg') if L.get(k)]
     except Exception: cur = []
-    out.append(_act('stt', '轉字幕', 'compute', 'run' if cur else 'idle', prog=cur[0].get('pct') if cur else None))
+    c_ = cur[0] if cur else None                                                 # V1.6.37 寫得出在做哪一步、多長（以前只有一個 %，卡住也看不出在幹嘛）
+    out.append(_act('stt', '轉字幕', 'compute', 'run' if cur else 'idle', prog=c_.get('pct') if c_ else None, note=str(c_.get('stage') or '')[:30] if c_ else '', cur={'what': '聲音', 'n': 1, 'gb': 0.0, 'h': round(float(c_['audio_s']) / 3600, 2)} if c_ and float(c_.get('audio_s') or 0) > 0 else None))
     try: b = bool((w._jh_S() or {}).get('busy'))
     except Exception: b = False
     out.append(_act('highlight', '精華', 'cpu', 'run' if b else 'idle'))

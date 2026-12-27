@@ -264,6 +264,8 @@ class MainWindow:
         (V0.6.97: up to stt.bg_max waiting in the low-power background lane; candidates that don't fit are counted so the lane speeds up). Only with the graphics-card build unless 「沒有顯示卡加速也自動轉」. Each session is tried once （_DB_SSD 的 stt_auto.json）."""
         if time.time() - getattr(loop, 'stt_auto_t', 0) < 300: return
         loop.stt_auto_t = time.time()
+        try: self._stt_unstick()
+        except Exception: pass
         hl_ = False                                                             # V1.4.12 3060 醒著、有勾分擔轉字幕：排隊多放幾場給它拿（清倉模式也排，這台的線照樣擋著）
         try:
             P_ = self.__dict__.get('_hlp_pc'); hl_ = bool(self._hlp_cfg().get('stt') and P_ and P_[1] and P_[1].get('stt') and time.time() - P_[0] < 300)
@@ -575,6 +577,36 @@ class MainWindow:
                 except Exception: pass
         threading.Thread(target=loop, name='TikLiveSttDuty', daemon=True).start()
 
+    def _stt_cut_wav(self, wav, base, hour, most):
+        """V1.6.37 很長的聲音切成一小時一塊（切在前後 20 秒裡最安靜的地方，不會切到一句話中間）→ [(檔, 從第幾秒開始, 幾秒)]；75 分鐘以內的不切.
+        為什麼：辨識程式會先把整段聽過一遍（找哪裡有人講話），20 小時的要十幾分鐘都不回報；3060 以為卡住就取消，重來五次都一樣，最後丟回 1060 慢慢磨."""
+        import wave, array
+        with wave.open(str(wav), 'rb') as w:
+            sr, N = w.getframerate(), w.getnframes(); T = N / float(sr)
+            if w.getnchannels() != 1 or w.getsampwidth() != 2 or T <= most: return [(Path(wav), 0.0, T)]
+            C = [0]; F = int(sr * 0.25)
+            while N - C[-1] > most * sr:
+                c = C[-1] + int(hour * sr); a = c - 20 * sr; w.setpos(a); b = array.array('h', w.readframes(40 * sr))
+                if sys.byteorder == 'big': b.byteswap()
+                E = [sum(map(abs, b[q:q + F:8])) for q in range(0, len(b) - F, F)]; C.append(a + min(range(len(E)), key=E.__getitem__) * F + F // 2 if E else c)
+            C.append(N); O = []
+            for j in range(len(C) - 1):
+                p = Path(f'{base}_{j}.wav'); w.setpos(C[j]); left = C[j + 1] - C[j]
+                with wave.open(str(p), 'wb') as o:
+                    o.setnchannels(1); o.setsampwidth(2); o.setframerate(sr)
+                    while left > 0: d = w.readframes(min(left, sr * 60)); n = len(d) // 2; o.writeframes(d); left -= n or left
+                O.append((p, C[j] / float(sr), (C[j + 1] - C[j]) / float(sr)))
+            return O
+
+    def _stt_unstick(self):
+        """V1.6.37 更新以前就卡在那裡的那一場（很長、半小時還停在一開始）：停掉放回排隊，用新的做法（切塊）重來. 一場只做一次."""
+        st = _stt_state(); c = self._stt_lanes().get('bg'); done = st.setdefault('unstk', set())
+        if not c or c.get('pt') or c.get('cancel') or c.get('paused') or float(c.get('pct') or 0) > 8.5 or time.time() - float(c.get('t0') or 0) < 1800 or float(c.get('audio_s') or 0) < 4500 or int(c['sid']) in done: return
+        done.add(int(c['sid'])); st['bq2'].append({'sid': int(c['sid']), 'u': c.get('u', ''), 'name': c.get('name', ''), 't': time.time()}); c['cancel'] = True
+        self._wd_log(f"語音轉字幕：#{int(c['sid']):05d} 聲音 {float(c['audio_s']) / 3600:.1f} 小時，停在一開始 {(time.time() - c['t0']) / 60:.0f} 分鐘 → 改成切成一小時一塊重做")
+        try: c['proc'] and c['proc'].kill()
+        except Exception: pass
+
     def _stt_run(self, cmd, on_line, low, ctx):
         """Run a helper with the lowest CPU priority, read its output line by line (stdout+stderr merged)."""
         ctx = ctx if ctx is not None else {'lane': 'fg', 'cancel': False}
@@ -634,63 +666,80 @@ class MainWindow:
             def wl(ln):
                 m = re.search(r'progress\s*=\s*(\d+)%', ln)
                 if m:
-                    p = int(m.group(1)) / 100.0; frac(0.08 + p * 0.92); cur['wp'] = (i + p) / len(src)
+                    p = int(m.group(1)) / 100.0; fr(0.08 + p * 0.92); p = sp_[0] + sp_[1] * p; cur['wp'] = (i + p) / len(src)
                     if p > 0.02: cur['eta'] = int((time.time() - t0) / p * (1 - p) + (len(src) - i - 1) * (time.time() - t0) / p)
                     return
                 m = re.match(r'\s*\[(\d+:\d+:\d+\.\d+)\s*-->\s*(\d+:\d+:\d+\.\d+)\]\s*(.*)', ln)
                 if m: _stt_log(f'[{m.group(1)[:8]}] ' + (_s2tw(m.group(3).strip()) if c['trad'] else m.group(3).strip())); return
                 ln = ln.strip()
                 if ln and not ln.startswith('ggml_') or any(x in ln for x in ('error', 'failed', 'ERROR')): _stt_log(ln)
-            remote_ok = False                                                   # V1.3.94 🤝 有設定幫手電腦：先交給它（全速、這台的顯示卡不用動）；不行再在這台轉
-            if str(cur.get('lane') or '').startswith('hlp') or (not (self._stt_lanes().get('hlp') or self._stt_lanes().get('hlp2')) and len(_stt_state().get('bq2') or []) >= 6):   # V1.4.68 1060 自己的線：排隊不多就自己轉（3060 專心 AI）   # V1.4.03 幫手那條線在跑 → 這台的線自己轉（兩台同時做）
-                try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, lambda p_: frac(p_))
-                except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
-            if cur.get('remote_only') and not remote_ok:
-                cur['remote_fail'] = True; raise RuntimeError('幫手電腦沒成功，這場放回排隊（這台照常轉）')
-            rc = 0
-            if not remote_ok:
-                gx = _stt_exe_cuda() if (c.get('gpu') and not st.get('cuda_bad')) else None
-                vad = _stt_vad_path()
-                if not vad.exists() and not st.get('vad_fail'):                    # V0.6.80 聲音偵測（約 1 MB）：只辨識有人講話的地方，少很多「一直重複同一句」
-                    try:
-                        if not _stt_download(_STT_VAD_URL, vad, {}, '聲音偵測模型'): st['vad_fail'] = time.time()
-                        else: _stt_log('✔ 聲音偵測模型就緒（只辨識有人講話的地方）')
-                    except Exception: st['vad_fail'] = time.time()
-                extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])   # -mc 0：不拿前面的句子當提示（避免一直重複）
-                def wcmd(x, gpu, ex=True): return [str(x), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gpu else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex else [])
-                def run_any(x, gpu):
-                    r_ = self._stt_run(wcmd(x, gpu), wl, low=not gpu, ctx=cur)
-                    if r_ != 0 or not base.with_suffix('.srt').exists():
-                        _stt_log(f'這個辨識程式不支援新的防重複參數（代碼 {r_}），改用一般參數再試一次')
-                        r_ = self._stt_run(wcmd(x, gpu, False), wl, low=not gpu, ctx=cur)
-                    return r_
-                if gx is not None:
-                    _stt_log(f'用顯示卡辨識（{self._stt_gpu_name() or "NVIDIA"}）'); cur['gpu'] = True
-                    rc = run_any(gx, True)
-                    lz = self._stt_lanes()
-                    if (rc != 0 or not base.with_suffix('.srt').exists()) and cur.get('lane') == 'fg' and lz.get('bg') and not st.get('hold_bg') and not cur.get('cancel'):
-                        st['hold_bg'] = True; _stt_log('顯示卡同時跑兩場失敗（可能記憶體不夠），背景那場先暫停，這場再試一次')     # V0.6.97
-                        rc = run_any(gx, True)
-                    if rc != 0 or not base.with_suffix('.srt').exists():
-                        st['cuda_bad'] = f'顯示卡版失敗（代碼 {rc}），這次開程式期間先改用 CPU；常見原因是顯示卡驅動程式太舊，更新 NVIDIA 驅動後重開程式'
-                        _stt_log('✖ ' + st['cuda_bad']); cur['gpu'] = False
-                        try: self._wd_log('語音轉字幕：' + st['cuda_bad'])
-                        except Exception: pass
-                        rc = run_any(exe, False)
-                else:
-                    cur['gpu'] = False; rc = run_any(exe, False)
-            srt = base.with_suffix('.srt')
-            if rc != 0 or not srt.exists(): raise RuntimeError(f'語音辨識失敗（代碼 {rc}）')
-            for a, b, tx in _stt_trim_silence(wav, _stt_dedupe(_stt_parse_srt(srt.read_text(encoding='utf-8', errors='replace')))):     # V0.6.88 結束時間對到真的停止說話
-                st0, off = ss[0]
-                for s_, o_ in ss:                                            # the part of the file this time belongs to
-                    if o_ <= a + 0.01: st0, off = s_, o_
-                all_segs.append([round(st0 + a - off, 2), round(st0 + b - off, 2), _s2tw(tx) if c['trad'] else tx])
-            for f in (wav, srt):
-                try: f.unlink()
+            WAV_, BASE_ = wav, base; A_ = self._stt_cut_wav(wav, base); cur['pt'] = len(A_); sp_ = [0.0, 1.0]; PC = st.setdefault('pcache', {})      # V1.6.37 很長的（使用者 12/27 截圖：20.7 小時的一場卡了 2.6 小時）：切成一小時一塊，一塊一塊認
+            if len(A_) > 1:
+                _stt_log(f'聲音很長（{dur[0] / 3600:.1f} 小時）：切成 {len(A_)} 塊，一塊一塊認')
+                try: WAV_.unlink()
                 except Exception: pass
+            def fr(q): frac(0.08 + 0.92 * (sp_[0] + sp_[1] * max(0.0, min(1.0, (q - 0.08) / 0.92))))      # 這一塊做到幾成 → 整個檔做到幾成
+            for j_, (wav, t_, d_) in enumerate(A_):
+                base = BASE_ if len(A_) == 1 else tmp / f'{sid}_{i}_{j_}'; sp_[:] = [t_ / max(1.0, sum(x[2] for x in A_)), d_ / max(1.0, sum(x[2] for x in A_))]; ck = (sid, i, j_, len(A_), round(t_))
+                if len(A_) > 1: cur['stage'] = f'語音辨識 第 {j_ + 1}／{len(A_)} 塊'
+                if ck in PC: all_segs += PC[ck]; fr(1.0); continue                # 上次做到一半的：做好的那幾塊不用重做
+                remote_ok = False                                                   # V1.3.94 🤝 有設定幫手電腦：先交給它（全速、這台的顯示卡不用動）；不行再在這台轉
+                if str(cur.get('lane') or '').startswith('hlp') or (not (self._stt_lanes().get('hlp') or self._stt_lanes().get('hlp2')) and len(_stt_state().get('bq2') or []) >= 6):   # V1.4.68 1060 自己的線：排隊不多就自己轉（3060 專心 AI）   # V1.4.03 幫手那條線在跑 → 這台的線自己轉（兩台同時做）
+                    try: remote_ok = self._hlp_remote_stt(wav, base.with_suffix('.srt'), cur, fr)
+                    except Exception as ex_: _stt_log(f'🤝 幫手電腦出錯：{ex_}')
+                if cur.get('remote_only') and not remote_ok:
+                    cur['remote_fail'] = True; raise RuntimeError('幫手電腦沒成功，這場放回排隊（這台照常轉）')
+                rc = 0
+                if not remote_ok:
+                    gx = _stt_exe_cuda() if (c.get('gpu') and not st.get('cuda_bad')) else None
+                    vad = _stt_vad_path()
+                    if not vad.exists() and not st.get('vad_fail'):                    # V0.6.80 聲音偵測（約 1 MB）：只辨識有人講話的地方，少很多「一直重複同一句」
+                        try:
+                            if not _stt_download(_STT_VAD_URL, vad, {}, '聲音偵測模型'): st['vad_fail'] = time.time()
+                            else: _stt_log('✔ 聲音偵測模型就緒（只辨識有人講話的地方）')
+                        except Exception: st['vad_fail'] = time.time()
+                    extra = ['-mc', '0', '-sns'] + (['--vad', '-vm', _stt_short(vad)] if vad.exists() else [])   # -mc 0：不拿前面的句子當提示（避免一直重複）
+                    def wcmd(x, gpu, ex=True): return [str(x), '-m', _stt_short(model), '-f', _stt_short(wav), '-l', 'zh', '-t', str(4 if gpu else max(1, int(c['threads']))), '-osrt', '-of', _stt_short(base, dir_only=True), '-pp'] + (extra if ex else [])
+                    def run_any(x, gpu):
+                        r_ = self._stt_run(wcmd(x, gpu), wl, low=not gpu, ctx=cur)
+                        if r_ != 0 or not base.with_suffix('.srt').exists():
+                            _stt_log(f'這個辨識程式不支援新的防重複參數（代碼 {r_}），改用一般參數再試一次')
+                            r_ = self._stt_run(wcmd(x, gpu, False), wl, low=not gpu, ctx=cur)
+                        return r_
+                    if gx is not None:
+                        _stt_log(f'用顯示卡辨識（{self._stt_gpu_name() or "NVIDIA"}）'); cur['gpu'] = True
+                        rc = run_any(gx, True)
+                        lz = self._stt_lanes()
+                        if (rc != 0 or not base.with_suffix('.srt').exists()) and cur.get('lane') == 'fg' and lz.get('bg') and not st.get('hold_bg') and not cur.get('cancel'):
+                            st['hold_bg'] = True; _stt_log('顯示卡同時跑兩場失敗（可能記憶體不夠），背景那場先暫停，這場再試一次')     # V0.6.97
+                            rc = run_any(gx, True)
+                        if rc != 0 or not base.with_suffix('.srt').exists():
+                            st['cuda_bad'] = f'顯示卡版失敗（代碼 {rc}），這次開程式期間先改用 CPU；常見原因是顯示卡驅動程式太舊，更新 NVIDIA 驅動後重開程式'
+                            _stt_log('✖ ' + st['cuda_bad']); cur['gpu'] = False
+                            try: self._wd_log('語音轉字幕：' + st['cuda_bad'])
+                            except Exception: pass
+                            rc = run_any(exe, False)
+                    else:
+                        cur['gpu'] = False; rc = run_any(exe, False)
+                srt = base.with_suffix('.srt')
+                if rc != 0 or not srt.exists(): raise RuntimeError(f'語音辨識失敗（代碼 {rc}）')
+                got = []
+                for a, b, tx in _stt_trim_silence(wav, _stt_dedupe(_stt_parse_srt(srt.read_text(encoding='utf-8', errors='replace')))):     # V0.6.88 結束時間對到真的停止說話
+                    a += t_; b += t_; st0, off = ss[0]
+                    for s_, o_ in ss:                                            # the part of the file this time belongs to
+                        if o_ <= a + 0.01: st0, off = s_, o_
+                    got.append([round(st0 + a - off, 2), round(st0 + b - off, 2), _s2tw(tx) if c['trad'] else tx])
+                all_segs += got
+                if len(A_) > 1:
+                    PC[ck] = got
+                    while len(PC) > 200: PC.pop(next(iter(PC)))
+                for f in (wav, srt):
+                    try: f.unlink()
+                    except Exception: pass
+                fr(1.0)
             frac(1.0); _stt_log(f'✔ 第 {i + 1} 個檔案完成，花 {(time.time() - t0) / 60:.1f} 分鐘')
         all_segs.sort(key=lambda x: x[0])
+        for k_ in [k_ for k_ in (st.get('pcache') or {}) if k_[0] == sid]: st['pcache'].pop(k_, None)
         d = _stt_subs_dir(); d.mkdir(parents=True, exist_ok=True)
         p = _stt_sub_path(sid); t = p.with_suffix('.tmp')
         _stt_archive(sid)                                                       # V0.6.81 舊的字幕留著當另一個版本（回放時可以切換、比較、刪掉）

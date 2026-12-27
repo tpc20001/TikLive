@@ -203,6 +203,106 @@ def simple(C, main, a, b, bt, cut):
     return O
 
 
+# ---------------- 照動作對齊（V1.6.37 跳舞）----------------
+# 使用者 12/27 23:31：「有時候是那個場次的聲音會比較快…左右搖擺，搖到最左邊要回來的那一剎那…舉手舉到最高的那個點，去抓…通常不會差到一秒，大概差了 0.3 秒」
+MHZ = 15.0                                                                       # 每秒看幾點（不到一格的部分用弧線估）
+MCH = [(9, 1, 1.0), (10, 1, 1.0), (9, 0, .9), (10, 0, .9), (7, 1, .8), (8, 1, .8), (7, 0, .7), (8, 0, .7), (13, 1, .7), (14, 1, .7), (13, 0, .5), (14, 0, .5), (11, 0, .6), (12, 0, .6)]      # 手腕、手肘、膝蓋、屁股：左右 0、上下 1
+
+
+def curves(c, a, b):
+    """歌的第 a～b 秒，每個關節怎麼動：[[值或 None]]，已經拿掉「平常在哪」（前後各 1 秒的平均），只剩動的部分. 最後兩條是整個人左右搖、上下動."""
+    n = int((b - a) * MHZ) + 1; ar = 1080 / 1920; Q = [c.at(a + i / MHZ, .2) for i in range(n)]; O = []
+    for i, x, w in MCH + [(-1, 0, 1.0), (-1, 1, .8)]:
+        V = [None if q is None or i >= 0 and i not in q['j'] else (q['j'][i][x] if i >= 0 else q['f'][x] * (ar if x == 0 else 1) / max(.05, q['s'])) for q in Q]
+        S = [0.0]; N = [0]
+        for v in V: S.append(S[-1] + (v or 0.0)); N.append(N[-1] + (v is not None))
+        r = int(MHZ); L = []
+        for t, v in enumerate(V):
+            lo, hi = max(0, t - r), min(n, t + r + 1); m = N[hi] - N[lo]; L.append(None if v is None or m < r else max(-.6, min(.6, (v - (S[hi] - S[lo]) / m))) * w)
+        O.append([None if L[t] is None else sum(q for q in L[max(0, t - 1):t + 2] if q is not None) / sum(1 for q in L[max(0, t - 1):t + 2] if q is not None) for t in range(n)])
+    return O
+
+
+def _corr(X, Y, mx):
+    """Y 往後移幾點的時候跟 X 最像 → {移幾點: 像不像 -1～1}."""
+    R = {}
+    for g in range(-mx, mx + 1):
+        p = q = r = 0.0; m = 0
+        for x, y in zip(X, Y):
+            for t in range(max(0, g), min(len(x), len(y) + g)):
+                u, v = x[t], y[t - g]
+                if u is not None and v is not None: p += u * v; q += u * u; r += v * v; m += 1
+        R[g] = p / math.sqrt(q * r) if m > 40 and q > 1e-6 and r > 1e-6 else 0.0
+    return R
+
+
+def peaks(X):
+    """每一條的「最高點」：舉到最高、放到最低、搖到最邊要回來的那一刻 → {(哪一條, 高或低): [(第幾秒, 多大動作)]}."""
+    O = {}
+    for i, L in enumerate(X):
+        V = [v for v in L if v is not None]
+        if len(V) < 30: continue
+        sd = math.sqrt(sum(v * v for v in V) / len(V)); mn = max(.05, .8 * sd)
+        for s in (1, -1):
+            P = []; w = int(.27 * MHZ)
+            for t in range(1, len(L) - 1):
+                if L[t] is None or L[t - 1] is None or L[t + 1] is None or s * L[t] < mn: continue
+                if any(L[q] is not None and s * L[q] > s * L[t] for q in range(max(0, t - w), min(len(L), t + w + 1))) or L[t - 1] == L[t]: continue
+                d = L[t - 1] - 2 * L[t] + L[t + 1]; P.append(((t + (.5 * (L[t - 1] - L[t + 1]) / d if abs(d) > 1e-9 else 0.0)) / MHZ, abs(L[t])))
+            if P: O[(i, s)] = P
+    return O
+
+
+def _pairs(P, Q, lag, tol):
+    """兩邊的最高點配成對（互相都是最近的那一個）→ [(A 的第幾秒, B 要往後移幾秒才剛好, 多大動作)]."""
+    O = []
+    for k, L in P.items():
+        M = Q.get(k) or []
+        for t, z in L:
+            m = min(M, key=lambda x: abs(x[0] + lag - t), default=None)
+            if m and abs(m[0] + lag - t) <= tol and min(L, key=lambda x: abs(x[0] - lag - m[0]))[0] == t: O.append((t, t - m[0], min(z, m[1])))
+    return O
+
+
+def _wmed(L):
+    """[(值, 份量)] 的中間值."""
+    L = sorted(L); h = sum(w for _v, w in L) / 2; s = 0.0
+    for v, w in L:
+        s += w
+        if s >= h: return v
+    return 0.0
+
+
+def motion(A, B, mx=.9):
+    """A 標準、B 要對的（都用聲音對好了，Clip）→ {d: B 還要往後移幾秒（負的＝往前）, sl: 每一秒再多差幾秒, t0: d 是在歌的第幾秒量的, c: 多像 0～100, n: 對到幾個動作, P: 對到的動作在第幾秒}；看不準 → None.
+    整段的動作一起比（舉到最高、搖到最邊的那一刻動作最大，最算數），再分成幾小段各量一次：前面後面差得不一樣＝那一場比較快或比較慢. P＝兩邊都看得到的最高點，手動對的時候一個一個跳."""
+    a, b = max(A.a, B.a), min(A.b, B.b)
+    if not (A.ok and B.ok) or b - a < 5 or min(A.fps, B.fps) < 6: return None
+    b = min(b, a + 75); X, Y = curves(A, a, b), curves(B, a, b); R = _corr(X, Y, int(mx * MHZ)); sc = {g: r - .12 * abs(g) / MHZ for g, r in R.items()}; g = max(sc, key=sc.get); r = R[g]      # 聲音已經對過：差越多的越要像才算
+    o2 = max([sc[h] for h in sc if abs(h - g) >= .27 * MHZ and sc[h] >= sc.get(h - 1, -1) and sc[h] >= sc.get(h + 1, -1)] or [0.0])
+    if r < .30 or sc[g] - o2 < .04 or abs(g) >= int(mx * MHZ): return None
+    u, v, w = R.get(g - 1, r), r, R.get(g + 1, r); q = u - 2 * v + w; d = (g + (.5 * (u - w) / q if q < -1e-9 else 0.0)) / MHZ; P, Q = peaks(X), peaks(Y); sl = 0.0; t0 = (a + b) / 2
+    n = min(6, int((b - a) / 6)); W = []                                         # 分成幾小段各量一次：前面後面差得不一樣＝這一場的音樂快一點／慢一點
+    if n >= 3:
+        h = len(X[0]) / n; w0 = max(4, int(.36 * MHZ))
+        for i in range(n):
+            lo, hi = int(i * h), int((i + 1) * h); g0 = int(round(d * MHZ)); Z = _corr([x[lo:hi] for x in X], [([None] * max(0, g0 - lo) + y[max(0, lo - g0):max(0, hi - g0 + w0)]) for y in Y], w0) if hi - lo > 45 else {}
+            if not Z: continue
+            k = max(Z, key=Z.get); r1 = Z[k]
+            if r1 < .4 or abs(k) >= w0: continue
+            u, w_ = Z[k - 1], Z[k + 1]; q = u - 2 * r1 + w_; W.append((((lo + hi) / 2) / MHZ, (g0 + k + (.5 * (u - w_) / q if q < -1e-9 else 0.0)) / MHZ, r1))
+    if len(W) >= 3:
+        S = [((y[1] - x[1]) / (y[0] - x[0]), min(x[2], y[2]) * (y[0] - x[0])) for i, x in enumerate(W) for y in W[i + 1:]]; s = _wmed(S); m = _wmed([(x[1] - s * (x[0] - (t0 - a)), x[2]) for x in W]); f = lambda s_, m_: sum(abs(x[1] - m_ - s_ * (x[0] - (t0 - a))) for x in W) / len(W)
+        if .001 <= abs(s) <= .06 and abs(s) * (b - a) >= .06 and f(s, m) < .6 * f(0.0, d) and f(s, m) < .05:
+            ck = [x for x in W if abs(x[1] - m - s * (x[0] - (t0 - a))) < .06]; mx_, my = sum(x[0] for x in ck) / len(ck), sum(x[1] for x in ck) / len(ck); vv = sum((x[0] - mx_) ** 2 for x in ck)
+            if len(ck) >= 3 and vv > 0: sl = sum((x[0] - mx_) * (x[1] - my) for x in ck) / vv; d = my + sl * (t0 - a - mx_)
+    L = _pairs(P, Q, d, .3 if not sl else .5)
+    ln = [x for x in L if abs(x[1] - d - sl * (x[0] - (t0 - a))) <= .1]; T = []
+    for x in sorted(ln, key=lambda x: -x[2]):
+        if all(abs(x[0] - t) > .5 for t in T): T.append(x[0])
+    return {'d': round(d, 4), 'sl': round(sl, 5), 't0': round(t0, 3), 'c': int(round(100 * min(1.0, r))), 'n': len(T), 'P': [round(a + t, 2) for t in sorted(T[:24])]}
+
+
 ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1, 1, 1]], 5: [[1, 2, 2], [2, 3]], 6: [[2, 2, 2], [3, 3], [1, 2, 3]], 7: [[1, 3, 3], [2, 2, 3]], 8: [[2, 3, 3], [2, 2, 2, 2]]}      # V1.6.30 每一種格數有哪幾種排法（第一種是平常的）
 
 
