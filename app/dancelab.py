@@ -79,7 +79,11 @@ def hosts(win):
     for x in list(win._jh_load('items', {}).values()):
         if not _ok(x) or float(x.get('d') or 0) < MINS: continue
         c = C.setdefault(str(x.get('u') or ''), [0, set(), 0.0]); c[0] += 1; c[1].add(int(x['sid'])); c[2] += float(x.get('d') or 0)
-    L = [{'u': u, 'nm': NM.get(u) or oth.get(u) or u, 'n': c[0], 'm': len(c[1]), 'h': round(c[2] / 3600, 1), 'did': int((udir(win, u) / 'grp.json').exists())} for u, c in C.items() if u]
+    W = {}; A = sorted({z for c in C.values() for z in c[1]})                    # V1.6.32 最近一段是哪天
+    try:
+        for i in range(0, len(A), 400): W.update(G(win)['_side_module']('songcut')._when(win, A[i:i + 400]))
+    except Exception: pass
+    L = [{'u': u, 'nm': NM.get(u) or oth.get(u) or u, 'n': c[0], 'm': len(c[1]), 'h': round(c[2] / 3600, 1), 'w': round(max(W.get(z, 0) for z in c[1])), 'did': int((udir(win, u) / 'grp.json').exists())} for u, c in C.items() if u]
     L.sort(key=lambda x: (-x['did'], -x['n'], x['nm'])); return {'ok': True, 'L': L, 'u': cfg(win).get('u') or ''}
 
 

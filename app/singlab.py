@@ -1065,7 +1065,7 @@ def route(win, sock, method, name, q, body, A):
         if n == 'res': sid = int(q.get('sid') or 0); bg(lambda: results(win, sid, rg_of(q))); return True
         if n == 'cards': u = str(q.get('u') or ''); bg(lambda: cards(win, u)); return True
         if n == 'inst': bg(lambda: inst_state(win)); return True
-        if n == 'thumb': sid, t = int(q.get('sid') or 0), float(q.get('t') or 0); A._img_bg(win, sock, lambda: thumb(win, sid, t), 86400 * 30); return True
+        if n == 'thumb': sid, t = int(q.get('sid') or 0), float(q.get('t') or 0); A._img_bg(win, sock, lambda: thumb(win, sid, t), 86400 * 30, lane='vgt', n=8); return True
         J({'ok': False}); return True
     d = A._body(body)
     if not A._pw_ok(win, sock, d): return True

@@ -149,6 +149,17 @@ class Bg:
 
 
 # ---------------- 模型 ----------------
+_GL = threading.Lock()
+
+
+class One:
+    """V1.6.32 顯示卡一次只算一個模型（TLM_AI_GL=1）：有的驅動三個模型同時算會整個當掉；排隊算慢一點點，解影片、準備還是同時做."""
+    def __init__(self, s): self.s = s
+    def __getattr__(self, k): return getattr(self.s, k)
+    def run(self, *a):
+        with _GL: return self.s.run(*a)
+
+
 class Models:
     def __init__(self, cpu=False, only=()):
         import onnxruntime as ort
@@ -160,7 +171,7 @@ class Models:
         def S(name):
             p = os.path.join(MD, name)
             if not os.path.exists(p) or only and name not in only: return None      # 只找臉的不用載聽聲音、CLIP 那兩個大的
-            try: return ort.InferenceSession(p, so, providers=pv)
+            try: z = ort.InferenceSession(p, so, providers=pv); return One(z) if os.environ.get('TLM_AI_GL') else z
             except Exception:
                 return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
         self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx'); self.aud = S('audio.onnx'); self.lmk = S('face106.onnx')   # V1.0.4 🎤 AST；V1.0.5 臉部 106 點

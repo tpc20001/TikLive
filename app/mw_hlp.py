@@ -1263,7 +1263,7 @@ class MainWindow:
                     if st == 'done' and isinstance(r.get('res'), list):
                         out[nm] = [tuple(x[:-1]) + ((base64.b64decode(x[-1]) if x[-1] else b''),) for x in r['res']]
                         if isinstance(r.get('ai'), dict): self._jh_ai_put(sid, nm, r['ai'])   # V1.4.35 🤖
-                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else '（加速版沒用到：' + str(z_['fw'])[:100] + '）' if z_.get('fw') else ''}" + (f"｜AI 沒做：{z_.get('ae')}" if z_.get('ae') else '') + f"｜搬到 C 槽 {t_stg / 60:.1f}、傳過去 {t_up / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
+                        if isinstance(r.get('tsp'), dict): z_ = r['tsp']; self._jh_log(f"@{u} #{sid} 🤝 3060 的時間：影片 {float(z_.get('dur') or 0) / 60:.0f} 分鐘｜排隊 {float(z_.get('q') or 0) / 60:.1f}、看動作 {float(z_.get('s') or 0) / 60:.1f}、AI {float(z_.get('a') or 0) / 60:.1f} 分鐘{'（加速版）' if z_.get('af') else '（加速版沒用到：' + str(z_['fw'])[:100] + '）' if z_.get('fw') else ''}{'（' + '、'.join(f'{str(k)[:24]} {float(v) / 60:.1f}' for k, v in list(z_['sg'].items())[:7]) + '）' if isinstance(z_.get('sg'), dict) and z_['sg'] else ''}" + (f"｜AI 沒做：{z_.get('ae')}" if z_.get('ae') else '') + f"｜搬到 C 槽 {t_stg / 60:.1f}、傳過去 {t_up / 60:.1f} 分鐘")   # V1.5.31 看得到慢在哪
                     else: S['last_err'] = str(r.get('message') or st)[:120]
             if out:
                 S['jh_done'] = int(S.get('jh_done') or 0) + len(out); S['jh_gb'] = round(float(S.get('jh_gb') or 0) + tot / 1e9, 1)
@@ -2344,7 +2344,7 @@ class MainWindow:
                     while yt.is_alive():
                         _side_module('sched').job_hold(self, x, drop=False)
                         x['ai_p'] = y.get('pct') or 0; x['ai_s'] = x['step'] = y.get('step') or '🤖 AI'; x['pct'] = round(6 + float(x['ai_p']) * 0.94, 1); y['cancel'] = bool(y.get('cancel') or x.get('cancel')); yt.join(1)
-                    x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast')
+                    x['ai_res'] = y.get('r'); x['tsp']['a'] = y.get('secs'); x['tsp']['af'] = y.get('ai_fast'); x['tsp']['sg'] = dict(sorted(((k, round(v)) for k, v in (y.get('ai_st') or {}).items() if v >= 20), key=lambda z: -z[1])[:7])
                     if not y.get('ai_fast') and self.__dict__.get('_ai_fast_why'): x['tsp']['fw'] = str(self.__dict__['_ai_fast_why'])[:100]      # V1.6.30 加速版為什麼沒用到（1060 的紀錄看得到）
                     if y.get('ai_err'): x['ai_err'] = y['ai_err']; x['tsp']['ae'] = str(y['ai_err'])[:120]
                 elif hA_: x['tsp']['ae'] = '效能調度按了先停「AI 看跳舞」（之後補）'
@@ -2505,7 +2505,8 @@ class MainWindow:
         D_ = self.__dict__
         if D_.get('_ai_fast_v') != APP_VERSION: D_['_ai_fast_v'] = APP_VERSION; D_['_ai_fast_bad'] = 0      # V1.6.30 每次更新再給加速版試一次
         fast = None if x.get('_noai_fast') or int(D_.get('_ai_fast_bad') or 0) >= 3 else self._ai_fast_exe()      # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
-        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]))); cmd = [str(fast[0]), 'test', str(fast[1])]
+        gl_ = int(D_.get('_ai_fast_gl') or 0)                                   # V1.6.32 1＝顯示卡一次只算一個模型
+        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]), **({'TLM_AI_GL': '1'} if gl_ else {}))); cmd = [str(fast[0]), 'test', str(fast[1])]
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
@@ -2519,7 +2520,7 @@ class MainWindow:
                 return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
             x['ai_err'] = str(e_)[:160]; return None
         _side_module('sched').box(self, p)                                      # V1.5.79 CPU 照調度分的份量，Windows 自己擋
-        t0 = time.time(); tq = 0.0; pz = False; hd = ''
+        t0 = time.time(); tq = 0.0; pz = False; hd = ''; SC_ = x['ai_st'] = {}; l_ = t0
         try:
             while p.poll() is None:
                 time.sleep(1)
@@ -2537,6 +2538,7 @@ class MainWindow:
                     if (pr.get('stage'), pr.get('pct')) != wk_: wk_ = (pr.get('stage'), pr.get('pct')); tw_ = time.time()
                     x['pct'] = max(float(x.get('pct') or 0), _side_module('sched').ai_tot(pr.get('stage'), pr.get('pct'), sg_))      # V1.6.29 整支做到幾 %（以前每一步都從 0 走到 99）
                     x['step'] = f"🤖 AI {pr.get('stage', '')} {round(float(pr.get('pct') or 0))}%" + (f' · 🚦 停在原地：{hd}' if hd else ' · 讓路中（ComfyUI／超過上限）' if pz else '')
+                n_ = time.time(); k_ = '停著（' + hd[:16] + '）' if hd else '停著（超過自己那一份）' if pz else re.sub(r'[^\u4e00-\u9fff]', '', str(pr.get('stage') or '')) or '準備'; SC_[k_] = SC_.get(k_, 0) + n_ - l_; l_ = n_      # V1.6.32 時間花在哪一步（1060 的紀錄看得到）
                 if hd: t0 += 1                                                  # 停在原地的時間不算「看太久」
                 if hd or pz: tw_ = time.time()
                 elif time.time() - tw_ > 1200 and not x.get('cancel'):          # V1.6.29 沒有人叫它停、20 分鐘一步都沒走：真的卡住 → 關掉，這支的 AI 之後再補（連續幾次就換回原本的版本）
@@ -2550,6 +2552,11 @@ class MainWindow:
             if p.returncode != 0:
                 try: er = (p.stderr.read() or b'').decode('utf-8', 'replace')[-300:]
                 except Exception: er = ''
+                if fast and not gl_ and p.returncode not in (1, 5) and not x.get('cancel') and not _app_closing():      # V1.6.32 不是程式自己報錯（那是 1），是整個當掉：多半是三個模型同時在顯示卡上算 → 改成一次一個，再試加速版
+                    D_['_ai_fast_gl'] = 1; D_['_ai_fast_why'] = f'三個一起算會當掉（{p.returncode}），改成一次一個'
+                    try: self._wd_log(f'🤖 加速版 AI 當掉（{p.returncode}）→ 改成顯示卡一次只算一個模型，再試')
+                    except Exception: pass
+                    return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
                 if fast and not x.get('cancel') and not _app_closing():
                     x['_noai_fast'] = 1; el_ = re.sub(r'https?://\S+|[A-Za-z]:[\\/]\S*', '…', (er.strip().splitlines() or [''])[-1])[-70:]
                     try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')

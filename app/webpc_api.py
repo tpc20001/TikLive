@@ -629,7 +629,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'vg/thumb' and method == 'GET':
         sid = int(q.get('sid', '0') or 0); t_ = float(q.get('t', '0') or 0); h_ = int(q.get('h', '360') or 360); p_ = int(q.get('p', '0') or 0); s_ = int(q.get('s', '0') or 0)
         nr_ = max(0, min(60, int(q.get('near', '0') or 0)))                   # TK_V0.8.18.007 精選卡片：附近有做好的就用
-        _img_bg(win, sock, lambda: win._vg_thumb(sid, t_, 720 if h_ >= 720 else 360 if h_ >= 360 else 240, p_, s_, nr_), 60 * 86400); return True
+        _img_bg(win, sock, lambda: win._vg_thumb(sid, t_, 720 if h_ >= 720 else 360 if h_ >= 360 else 240, p_, s_, nr_), 60 * 86400, lane='vgt', n=8); return True      # V1.6.32 要現場從影片抓的比較慢：自己一條隊伍，不擋封面、大頭照
     if name == 'vg/sheetinfo' and method == 'GET':                        # TK_V0.8.88 預覽圖大張（只讀）
         sid_ = int(q.get('sid', '0') or 0); _bg(win, sock, lambda: win._vg_sheet_info(sid_)); return True
     if name == 'feat' and method == 'GET': _bg(win, sock, win._feat); return True     # TK_V0.8.93 精選／審核開關（只讀）
