@@ -2146,7 +2146,9 @@ class MainWindow:
         if c and time.time() - c[0] < 60: return c[1]
         t = None
         try:
-            ex = shutil.which('nvidia-smi') or (r'C:\Windows\System32\nvidia-smi.exe' if os.name == 'nt' else None)
+            rw_ = _nvml_rows()                                                  # V1.6.48 直接問驅動：以前每分鐘開一次 nvidia-smi，關機剛好碰到就跳錯誤
+            if rw_: t = max((int(x[2]) for x in rw_ if str(x[2]).isdigit()), default=None)
+            ex = None if rw_ else shutil.which('nvidia-smi') or (r'C:\Windows\System32\nvidia-smi.exe' if os.name == 'nt' else None)
             if ex and Path(ex).exists():
                 o = subprocess.run([ex, '--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5,
                                    creationflags=0x08000000 if os.name == 'nt' else 0)
