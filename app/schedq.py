@@ -91,21 +91,21 @@ def _rate(win):
         for k, v in list((M(win, 'sched').st(win).get('spl') or {}).items()):
             if k[0] == 'TikLive' and now - v[0] < 86400 and k[1] in ('motion', 'yt_old'): r['new' if k[1] == 'motion' else 'old'] += float(v[1].get('h') or 0)
     except Exception: pass
-    try:
-        for x in M(win, 'oldrun').load(win)['items']:
-            if x.get('up') == 'ready' and now - float(x.get('upt') or 0) < 3 * 86400: r['usc' if x.get('sc') else 'uy'] += len(M(win, 'oldrun').vids(x)) / 3
-    except Exception: pass
     try: r['un'] = float((win._yt_inflow() or {}).get('a7') or 0)
     except Exception: pass
     return r
 
 
-def _eta(p, h24, hw, up, nu):
-    """加上現在幾倍速、還要幾天、慢在哪. h24＝一天看幾小時、hw＝還有幾小時沒看、up＝一天傳好幾支、nu＝還有幾支要傳."""
-    p['x'] = round(h24 / 24, 1); a = hw / h24 if h24 > 0.2 and hw > 0 else None; b = nu / up if up > 0.2 and nu > 0 else None
-    if hw > 0 and a is None: p['slow'] = '最近一天沒有在看這一種'; p['d'] = None; return p
-    if nu > 0 and b is None: p['slow'] = '看片的時間；上傳還算不出來，最近沒有傳好的'; p['d'] = None if a is None else round(a, 2); return p
-    d = max(a or 0, b or 0); p['d'] = round(d, 2) if d else None; p['slow'] = '' if not d else '慢在上傳' if (b or 0) > (a or 0) else '慢在看片'; return p
+def _updays(n, wait, new, cap):
+    """舊的還有 n 支要傳：YouTube 一天只能傳 cap 支，新錄的先用掉 new 支；還積著 wait 支的時候舊的一天只排 20 支，清到 60 以下才放到剩下的名額（最多 60）. 回幾天."""
+    if n <= 0: return 0.0
+    q = max(20.0, min(60.0, cap - new - 5)); sp = cap - new - 20; t1 = 0.0 if wait <= 60 else (wait - 60) / sp if sp > 0 else 1e9
+    return n / 20.0 if n <= 20 * t1 else t1 + (n - 20 * t1) / q
+
+
+def _eta(p, h24, hw):
+    """加上現在幾倍速、AI 還要看幾天. h24＝一天看幾小時、hw＝還有幾小時沒看."""
+    p['x'] = round(h24 / 24, 1); p['hw'] = round(hw); p['d'] = round(hw / h24, 2) if h24 > 0.2 and hw > 0 else None; p['slow'] = '' if hw <= 0 or h24 > 0.2 else '最近一天沒有在看這一種'; return p
 
 
 def parts(win):
@@ -116,7 +116,7 @@ def parts(win):
     RT = _rate(win); P = O.plan_now(win); Q = O.S(win).get('Q') or {}; items = OR.load(win)['items']; PR = M(win, 'oldpre').load(win)['R']
     for sc, nm in ((1, 'SortCut 收過來的'), (0, '舊頻道搬過來的')):
         if P is None: out.append(_line(nm, 0, 0, 0, [], '還在算')); continue
-        s = {k: 0 for k in ('wait', 'who', 'pre', 'see', 'run', 'up', 'sing', 'err')}; h = hw = 0.0; seen = set(); done = 0
+        s = {k: 0 for k in ('wait', 'who', 'pre', 'see', 'run', 'up', 'sing', 'err')}; h = hw = 0.0; seen = set(); done = 0; ran = {v for x in items for v in OR.vids(x)}
         for x in items:
             if bool(x.get('sc')) != bool(sc): continue
             v = OR.vids(x); n = len(v); seen |= set(v); d = sum(float(p.get('d') or 0) for p in x.get('src') or x['ps']) / 3600; k = int(x.get('k') or 0)
@@ -135,7 +135,11 @@ def parts(win):
                 seen.add(r['v']); h += float(r.get('d') or 0) / 3600; see = (PR.get(r['v']) or {}).get('st') in ('ok', 'used') or bool(sc and not r.get('na')); hw += 0 if see else float(r.get('d') or 0) / 3600
                 s['who' if not z['st'] else 'pre' if see else 'wait'] += 1
         left = sum(s.values()); out.append(_line(nm, left + done, left, h, [('等你核對主播', s['who']), ('還沒看' if sc else '還沒抓、還沒看', s['wait']), ('看好了，等收進來', s['pre']), ('正在抓、傳、整理', s['run']), ('等看動作、看跳舞', s['see']), ('等聽唱歌', s['sing']), ('等上傳', s['up']), ('有問題，先跳過', s['err'])]))
-        _eta(out[-1], RT['sc' if sc else 'y'], hw, RT['usc' if sc else 'uy'], left - s['sing'] - s['err'])
+        _eta(out[-1], RT['sc' if sc else 'y'], hw); Z = {z['k']: z for z in P['P']}; g = 0.0      # 要傳幾支：一場接成一支才傳，不是一部傳一支
+        for k_, L_ in Q.items():
+            z = Z.get(k_)
+            if z and z['st'] in ('join', 'new', '') and L_: g += float(z.get('m') or len(L_)) * sum(1 for q in L_ if (q.get('src') == 'sc') == bool(sc) and q['v'] not in ran) / len(L_)
+        out[-1]['nu'] = round(g + sum(1 for x in items if bool(x.get('sc')) == bool(sc) and x.get('st') in ('run', 'done') and x.get('up') != 'ready'))
         time.sleep(0.05)
     # ③ 每天監控錄的：還在這台的
     mo = {int(c[0]) for c in win._jh_cands() or []} - OLs; ai = {int(k) for k in _ais(win, vb, win._jh_load('done', {}) or {})} - OLs; si = (sing & loc) - OLs; up = {int(i.get('sid') or 0) for i in win._yt_q().get('items') or [] if i.get('state') in ('wait', 'up')} - OLs - {0}
@@ -143,12 +147,17 @@ def parts(win):
     except Exception: cv = 0
     U = mo | ai | si | up; D = _secs(win, U); mc = {s for s in mo if s not in loc}; cv = max(0, cv); ex = max(0, cv - len(mc))      # 還在轉檔的，有的已經排在「看動作」裡，不要算兩次
     out.append(_line('每天監控錄的', len(loc - OLs) + len(U - loc) + ex, len(U) + ex, sum(D.values()) / 3600, [('等轉檔', cv), ('等看動作', len(mo - mc) if cv else len(mo)), ('等看跳舞', len(ai)), ('等聽唱歌', len(si)), ('等上傳', len(up))]))
-    _eta(out[-1], RT['new'], sum(D.get(q, 0) for q in mo | ai) / 3600, RT['un'], len(up))
+    _eta(out[-1], RT['new'], sum(D.get(q, 0) for q in mo | ai) / 3600); out[-1]['nu'] = nw = len([i for i in win._yt_q().get('items') or [] if i.get('state') in ('wait', 'up') and int(i.get('sid') or 0) not in OLs])
+    cap = float((win._yt_w24() or {}).get('cap') or 100); nold = sum(p.get('nu') or 0 for p in out[:2]); du = _updays(nold, nw, RT['un'], cap)
+    for p in out[:2]:
+        if p.get('nu'): p['du'] = round(du, 1)                                  # 兩種舊的共用同一份名額
+    if nw and cap > RT['un']: out[-1]['du'] = round(nw / (cap - RT['un']), 1)
+    out[-1]['cap'] = int(cap)
     # ④ 現在頻道以前傳的（這台沒有檔案了）
     c = (win.__dict__.get('_hlp_s') or {}).get('ai_ytc'); c2 = (win.__dict__.get('_hlp2_st') or {}).get('_hlp_s', {}).get('ai_ytc'); c = c2 if c2 and (not c or c2[0] > c[0]) else c
     no = win._noai() | win._jh_pz(); al = {int(s) for s in win._yt_linkmap() or {}} - loc - OLs; si = (sing & al)
     yt = {int(r[1]) for r in c[1] if r[2] not in no and not win._jh_ai_p(r[1]).exists()} - OLs - loc if c else set(); U = yt | si
-    out.append(_line('以前已經上傳的', len(al | U), len(U), sum(_secs(win, U).values()) / 3600, [('等看跳舞', len(yt)), ('等聽唱歌', len(si))], '' if c else '還在算')); _eta(out[-1], RT['old'], sum(_secs(win, yt).values()) / 3600, 0, 0)
+    out.append(_line('以前已經上傳的', len(al | U), len(U), sum(_secs(win, U).values()) / 3600, [('等看跳舞', len(yt)), ('等聽唱歌', len(si))], '' if c else '還在算')); _eta(out[-1], RT['old'], sum(_secs(win, yt).values()) / 3600)
     return out
 
 

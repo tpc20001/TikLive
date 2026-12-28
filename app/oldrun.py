@@ -152,9 +152,14 @@ def roster(win):
     return set()
 
 
+def bads(win):
+    """V1.6.46 沒成功的先跳過：抓不到的（版權被擋、下架）一個月後才再試，其他一個禮拜. 以前失敗了又排回第一個，一直重挑同一部，連三次就把整條線停掉（12/27 18:05 停了一天多）."""
+    n = time.time(); return {v for x in load(win)['items'] if x.get('st') == 'err' and n - float(x.get('et') or x.get('nt') or 0) < (30 if x.get('ms') or '先跳過' in str(x.get('msg')) or '影片不見了' in str(x.get('msg')) else 7) * 86400 for v in vids(x)}
+
+
 def pick_yt(win):
     """照順序的下一場，只要舊 YouTube 的."""
-    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = roster(win)
+    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)} | bads(win); RO = roster(win)
     return next((g for g in groups([r for r in Q if r['to'] in RO or r['to'].startswith('h_')]) if not any(r['v'] in done for r in g)), None)
 
 
@@ -193,6 +198,9 @@ def groups(L):
     return out
 
 
+STOP3 = '連續 3 場沒成功，休息半小時再接著做'
+
+
 def pick(win, vid='', first=False):
     """→ ([那一場的每一段], 不行的原因). 沒指定＝核對過的裡面最短、10 分鐘以上的一場；first＝照排好的順序拿第一場."""
     Q = O(win).queue(win); done = {v for x in load(win)['items'] if x.get('st') != 'err' for v in vids(x)}; RO = roster(win); isn = lambda u: u in RO or u.startswith('h_')
@@ -205,7 +213,7 @@ def pick(win, vid='', first=False):
         if not r['w'] or not r['h']: return None, '檔名看不出開播時間，先換一部'
         g = next((g for g in groups([x for x in Q if x['to'] == r['to']]) if any(x['v'] == vid for x in g)), None)
         return (g, '') if g else (None, '這一部跟同一位的另一部時間重疊，先換一部')
-    A = [g for g in groups([r for r in Q if isn(r['to'])]) if not any(r['v'] in done for r in g) and all(r['s'] == 'processed' for r in g)]
+    done |= bads(win); A = [g for g in groups([r for r in Q if isn(r['to'])]) if not any(r['v'] in done for r in g) and all(r['s'] == 'processed' for r in g)]
     if first and A:                                                             # V1.6.11 SortCut 三場、舊 YouTube 一場
         w = G(win)['_side_module']('oldsc').want(win); return next((g for g in A if all(r.get('src') == 'sc' for r in g) == w), A[0]), ''
     if first: return (A[0], '') if A else (None, '核對過的主播都做完了（檔名看不出時間的先沒做）')
@@ -300,14 +308,17 @@ def brief(win):
     """首頁那一行：(字, 要不要黃色)；沒在用回 None."""
     d = load(win); I = d['items']
     if not I: return None
-    e = sum(1 for x in I if x.get('st') == 'err'); dn = sum(1 for x in I if x.get('st') == 'done'); L0 = left(win); L = L0 or 0; t0 = min([float(x.get('t') or 0) for x in I if x.get('t')] or [time.time()]); r = sum(len(vids(x)) for x in I if x.get('st') == 'done') / max(1.0, (time.time() - t0) / 86400); td = sum(1 for x in I if time.time() - float((x.get('tk') or {}).get('4') or 0) < 86400)
-    bad = e >= 1 or '連續 3 部' in str(d.get('why') or ''); eta = datetime.fromtimestamp(time.time() + L / r * 86400).strftime('%Y/%m') if r >= 1 and L and dn >= 5 else ''
-    return f"今天看完 {td} 場、一共 {dn} 場" + (f'，還有約 {L} 部' if L0 is not None else '') + (f'，照這速度 {eta} 做完' if eta else '') + (f'；⚠ {e} 場沒成功' if e else '') + (f"；{str(d['why'])[:40]}" if d.get('why') else ''), bad
+    e = sum(1 for x in I if x.get('st') == 'err'); dn = sum(1 for x in I if x.get('st') == 'done'); L0 = left(win); L = L0 or 0; td = sum(1 for x in I if time.time() - float((x.get('tk') or {}).get('4') or 0) < 86400)
+    bad = e >= 1 or '連續 3 ' in str(d.get('why') or '')
+    return f"今天看完 {td} 場、一共 {dn} 場" + (f'，還有約 {L} 部' if L0 is not None else '') + (f'；⚠ {e} 場沒成功' if e else '') + (f"；{str(d['why'])[:40]}" if d.get('why') else ''), bad
 
 
 def _kick(win):
     """每分鐘（和按下去的時候）：有還沒跑完的、線沒開 → 開一條. 很輕，畫面執行緒叫也可以."""
-    if win.__dict__.get('_oldrun_on') or win._hlp_role() or not (runs(win) or load(win).get('auto')): return
+    if win._hlp_role(): return
+    d = load(win)
+    if not d.get('auto') and str(d.get('why') or '').startswith('連續 3 部沒成功'): d['auto'] = 1; d['er'] = 0; d['why'] = ''; save(win); win._wd_log('📦 舊 YouTube 帳號：上次是程式自己停的，現在接著做')      # V1.6.46 不是他按的
+    if win.__dict__.get('_oldrun_on') or not (runs(win) or d.get('auto')): return
     win.__dict__['_oldrun_on'] = True; threading.Thread(target=_work, args=(win,), name='TikLiveOldRun', daemon=True).start()
 
 
@@ -352,8 +363,8 @@ def _one(win, x):
         if w_: x['msg'] = w_; x['nt'] = time.time() + 60; save(win); return
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = f'{str(ex)[:150]}'; wait = 60
         if x['bad'] >= 5 or isinstance(ex, Fatal):
-            x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + (0 if isinstance(ex, Miss) else 1)      # 影片本身抓不到的不算，不要因為這樣把自動的停掉
-            if d['er'] >= 3 and d.get('auto'): d['auto'] = 0; d['why'] = '連續 3 部沒成功，先停下來（看下面的原因）'; win._wd_log('📦 舊 YouTube 帳號：連續 3 部沒成功，自動的先停')
+            x['st'] = 'err'; x['et'] = round(time.time()); x['ms'] = int(isinstance(ex, Miss)); win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + (0 if isinstance(ex, Miss) else 1)      # 影片本身抓不到的不算，不要因為這樣把自動的停掉
+            if d['er'] >= 3 and d.get('auto'): d['er'] = 0; d['nt'] = time.time() + 1800; d['why'] = STOP3; win._wd_log('📦 舊 YouTube 帳號：連續 3 場沒成功，休息半小時再接著做下一場')      # V1.6.46 不再整條停掉（規則 5：不准有自己解不開的暫停）
         else: x['msg'] += f"（第 {x['bad']} 次，1 分鐘後再試）"
     else:
         if wait is None:

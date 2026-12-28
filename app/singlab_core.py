@@ -1288,6 +1288,11 @@ def dl_beats(x):
     return round(60 / iv, 1), cf, [round(float(t), 3) for t in T]
 
 
+def os_end():
+    try: import ctypes; return os.name == 'nt' and bool(ctypes.windll.user32.GetSystemMetrics(0x2000))
+    except Exception: return False
+
+
 def dl_why():
     """跳舞實驗室的工作現在要不要先停（只用 CPU：顯示卡太熱、ComfyUI 在跑都不用讓）. 小幫手寫的小檔裡 dl＝原因；小幫手關著＝停（跟自動聽唱歌一樣）."""
     try:
@@ -2300,7 +2305,11 @@ def agent_main(ctx):
     def guard():                                                                # V1.5.80 上限變了 3 秒內就套上去；以前要等到下一次報進度，用 CPU 認字的那一段會拖很久
         while getattr(sys, '_tlm_guard', None) is me: limit(); time.sleep(3)
     threading.Thread(target=guard, name='cap', daemon=True).start()
+    if os.name == 'nt':                                                          # V1.6.46 關機的時候開不起來也不要跳框
+        try: import ctypes; ctypes.windll.kernel32.SetErrorMode(1)
+        except Exception: pass
     while not ctx['quit']():
+        if os_end(): stop['run'] = lstop['run'] = '*'; time.sleep(1); continue      # Windows 正在關機：手上的停下來，不再開新的
         for f in os.listdir(outd):                                              # 做好的結果送回去；沒送成就留著等一下再送
             if not f.endswith('.json'): continue
             try:

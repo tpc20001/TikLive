@@ -1091,6 +1091,8 @@ def _post(url, k, obj, timeout=4):
 
 def step(win):
     """回報一次；回下次幾秒後再報."""
+    try: G(win)['_side_module']('osend').install(real(win))                     # V1.6.46 關機的時候不再開小程式
+    except Exception: pass
     gov_run(win)
     reap(win)                                                                   # V1.5.80 清掉沒人要的 AI 程式（只有幫手、一分鐘一次）
     S = st(win); c = S['cli']; now = time.time(); rep = my_report(win)

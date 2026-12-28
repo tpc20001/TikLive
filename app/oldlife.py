@@ -131,6 +131,7 @@ def _gone(win): return G(win)['_app_closing']() or getattr(win, '_handoff', Fals
 def kick(win):
     if win.__dict__.get('_oldlife_on') or win._hlp_role(): return
     d = load(win)
+    if d.get('off') and str(d.get('why') or '').startswith('連續 3 部沒成功，先停'): d['off'] = 0; d['er'] = 0; d['why'] = ''      # V1.6.46 程式自己停的
     if d.get('dir') and not d.get('on') and not d.get('off'):                   # V1.6.06 預設就是做：選過資料夾、有還沒抓的 → 自己開始
         try: d['on'] = int(any(r['v'] not in d['items'] or d['items'][r['v']].get('st') == 'run' for r in (O(win).S(win).get('life') or []))) if O(win).plan_now(win) else 0      # V1.6.13 這裡是畫面執行緒：核對表還沒算好就下一分鐘再看
         except Exception: pass
@@ -225,7 +226,7 @@ def _get1(win):
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = m
         if x['bad'] < 3: save(win); return 60
         x['st'] = 'err'; d['er'] = int(d.get('er') or 0) + 1
-        if d['er'] >= 3: d['on'] = 0; d['off'] = 1; d['why'] = '連續 3 部沒成功，先停下來：' + m
+        if d['er'] >= 3: d['er'] = 0; d['why'] = '連續 3 部沒成功，休息半小時再接著做：' + m; save(win); return 1800      # V1.6.46 不整條停掉
         save(win); return 0
 
 
