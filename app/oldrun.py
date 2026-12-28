@@ -154,7 +154,9 @@ def roster(win):
 
 def bads(win):
     """V1.6.46 沒成功的先跳過：抓不到的（版權被擋、下架）一個月後才再試，其他一個禮拜. 以前失敗了又排回第一個，一直重挑同一部，連三次就把整條線停掉（12/27 18:05 停了一天多）."""
-    n = time.time(); return {v for x in load(win)['items'] if x.get('st') == 'err' and n - float(x.get('et') or x.get('nt') or 0) < (30 if x.get('ms') or '先跳過' in str(x.get('msg')) or '影片不見了' in str(x.get('msg')) else 7) * 86400 for v in vids(x)}
+    try: B = G(win)['_side_module']('oldblk').bad(win)                          # V1.6.47 還被版權擋著的
+    except Exception: B = set()
+    n = time.time(); return {v for x in load(win)['items'] if x.get('st') == 'err' and n - float(x.get('et') or x.get('nt') or 0) < (30 if x.get('ms') or '先跳過' in str(x.get('msg')) or '影片不見了' in str(x.get('msg')) else 7) * 86400 for v in vids(x)} | B
 
 
 def pick_yt(win):
@@ -265,6 +267,8 @@ def kick(win):
     try: win._hlp_role() or names(win)
     except Exception: pass
     try: G(win)['_side_module']('oldlife').kick(win); lens_kick(win)             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
+    except Exception: pass
+    try: G(win)['_side_module']('oldblk').tick(win)                              # V1.6.47 ⛔ 舊帳號被版權擋的
     except Exception: pass
     try: G(win)['_side_module']('olddel').kick(win); G(win)['_side_module']('oldsc').tick(win); weekly(win)                 # V1.6.08
     except Exception: pass
@@ -434,6 +438,7 @@ def _s1(win, x):
             if s == 'err':
                 p.pop('jid', None); m = str(r.get('msg') or ''); H = G(win)['_side_module']('hlp2')
                 if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = f'{m[:80]} → 休息一下再抓'; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
+                if '影片不見了' in m and G(win)['_side_module']('oldblk').one(win, p['v']): raise Miss(_no(x, i) + '被版權擋住，先跳過這一場。到 YouTube 版權那一區切到 TPC20001 解除，解除了會自己再抓')      # V1.6.47
                 if '影片不見了' in m: raise Miss(_no(x, i) + 'YouTube 不給抓（版權被擋或下架了），先跳過這一場')      # 12/27 LOG：同一部被版權擋的，一個下午抓了 19 次
                 raise RuntimeError(m or '3060 下載沒成功')
             x['msg'] = _no(x, i) + str(r.get('step') or '')[:80]; x['pct'] = r.get('pct')
