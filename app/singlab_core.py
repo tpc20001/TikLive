@@ -1573,7 +1573,86 @@ def yt_urls(vid, aud=False):
         e = r.stderr.decode('utf-8', 'replace'); raise RuntimeError('被 YouTube 擋下來，晚一點再試' if re.search(r'not a bot|403|429', e) else 'YouTube 上的影片不見了' if re.search(r'Private video|unavailable|removed', e) else 'YouTube 沒有給影片（剛傳的還在處理，或今天擋住了）')
 
 
-def sg_full(hub, ff, data, k, cb, stop):
+def sg_get(u, a, b, stop, tmo=30):
+    """拿檔案的第 a～b 個位元組（含 b）；斷線再試三次."""
+    for n in range(4):
+        if stop(): raise Cancel()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u, headers={'Range': f'bytes={a}-{b}', 'User-Agent': 'Mozilla/5.0'}), timeout=tmo) as h:
+                if h.status != 206 and a: raise RuntimeError('不給拿一部分')
+                x = h.read(b - a + 1)
+            if len(x) == b - a + 1 or not a: return x
+            raise OSError('短少')
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 404, 410, 416, 429): raise RuntimeError(f'YouTube 回 {e.code}')
+        except OSError: pass
+        time.sleep(.5 * 2 ** n)
+    raise RuntimeError('一直斷線')
+
+
+def sg_sidx(x):
+    """影片開頭的目錄 → (開頭要留幾個位元組, [(第幾秒, 多久, 從第幾個位元組, 幾個)])；開頭拿得不夠長 → 還要幾個位元組；沒有目錄 → None."""
+    i = 0; n = len(x)
+    while i + 8 <= n:
+        z = int.from_bytes(x[i:i + 4], 'big'); t = x[i + 4:i + 8]; h = 8
+        if z == 1: z = int.from_bytes(x[i + 8:i + 16], 'big'); h = 16
+        if z < h: return None
+        if t == b'sidx':
+            if i + z > n: return i + z
+            q = i + h; v = x[q]; ts = int.from_bytes(x[q + 8:q + 12], 'big'); w = 8 if v else 4; e = int.from_bytes(x[q + 12:q + 12 + w], 'big'); f = int.from_bytes(x[q + 12 + w:q + 12 + 2 * w], 'big'); q += 12 + 2 * w; c = int.from_bytes(x[q + 2:q + 4], 'big'); q += 4; o = i + z + f; L = []
+            for _ in range(c):
+                g = int.from_bytes(x[q:q + 4], 'big'); du = int.from_bytes(x[q + 4:q + 8], 'big'); q += 12
+                if g >> 31 or not ts: return None
+                L.append((e / ts, du / ts, o, g)); o += g; e += du
+            return i, L
+        if t in (b'moof', b'mdat'): return None
+        if i + z > n: return i + z + 65536
+        i += z
+    return n + 262144
+
+
+def sg_part(u, off, dur, out, prog, stop, w=3):
+    """V1.6.51 使用者 12/29 00:35：「去載 YouTube 好像會有點太久」→ 先看影片開頭的目錄，知道要的那幾分鐘在檔案的哪裡，只拿那幾塊、三條一起拿（以前一條線從頭串，YouTube 會壓速度）.
+    → 這個小檔的第 0 秒是整支的第幾秒；這支沒有目錄 → None（照以前的拿法）."""
+    n = 262144; r = None
+    for _ in range(4):
+        x = sg_get(u, 0, n - 1, stop); r = sg_sidx(x)
+        if isinstance(r, tuple) or r is None or r > 12e6: break
+        n = int(r)
+    if not isinstance(r, tuple): return None
+    hd, L = r; L = [z for z in L if z[0] + z[1] > off - .1 and z[0] < off + dur + .1]
+    if not L: return None
+    a, b = L[0][2], L[-1][2] + L[-1][3] - 1; Q = [(p, min(b, p + 4194304 - 1)) for p in range(a, b + 1, 4194304)]; D = [0]; er = []; lk = threading.Lock(); it = iter(Q)
+    with open(out, 'wb') as h:
+        h.write(x[:hd])
+        def run():
+            while not er:
+                with lk: q = next(it, None)
+                if q is None: return
+                try: y = sg_get(u, q[0], q[1], lambda: bool(er) or stop(), 60)
+                except BaseException as e: er.append(e); return
+                with lk: h.seek(hd + q[0] - a); h.write(y); D[0] += len(y); prog(D[0], b - a + 1)
+        T = [threading.Thread(target=run, daemon=True) for _ in range(min(w, len(Q)))]; [t.start() for t in T]; [t.join() for t in T]
+    if er: raise er[0]
+    return L[0][0]
+
+
+def sg_ytpart(ff, U, r, d, cb, stop, log):
+    """影片、聲音各拿需要的那幾塊 → FFmpeg 的輸入參數；不行 → None."""
+    try:
+        t0 = time.time(); P = [0, 0]; N = [1, 1]; A = []; F = []; off, du = float(r['off']), float(r['dur'])
+        for i, u in enumerate(U):
+            f = os.path.join(d, f'yt{i}.mp4'); F.append(f)
+            def pg(g, n, i=i): P[i] = g; N[i] = n; cb(.6 * sum(P) / max(1, sum(N) if i or len(U) < 2 else N[0] * 1.1), f'從 YouTube 拿那一段 {sum(P) / 1e6:.0f} MB')
+            s0 = sg_part(u, off, du, f, pg, stop)
+            if s0 is None: return None, F
+            A += ['-ss', f'{max(0.0, off - s0):.3f}', '-t', f'{du:.3f}', '-i', f]
+        z = sum(os.path.getsize(f) for f in F); log('✂ YouTube 那一段：', round(z / 1e6, 1), 'MB，', round(time.time() - t0, 1), '秒，每秒', round(z / 1e6 / max(.1, time.time() - t0), 1), 'MB'); return A, F
+    except Cancel: raise
+    except Exception as e: log('✂ 一塊一塊拿不行，照以前的拿：', type(e).__name__, str(e)[:60]); return None, F
+
+
+def sg_full(hub, ff, data, k, cb, stop, log=lambda *a: None):
     """這台有沒有這一段的原畫質 → 沒有就拿：1060 有檔的直接拿；只剩 YouTube 的自己抓那幾分鐘."""
     d = sg_dir(data, k); f = os.path.join(d, 'full.mp4')
     if os.path.exists(f): os.utime(f); return f
@@ -1596,8 +1675,12 @@ def sg_full(hub, ff, data, k, cb, stop):
     else:
         if r.get('vid'): cb(0.01, '跟 YouTube 要影片')
         U = yt_urls(r['vid']) if r.get('vid') else [str(u) for u in r['url']][:2]; du = max(5.0, min(1500.0, float(r['dur']))); a = []
-        for u in U: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
-        ok, er = sg_ff(ff, a + ['-map', '0:v:0', '-map', f'{len(U) - 1}:a:0', '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"] + sg_enc(ff, cq=19) + ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', t], lambda x: cb(x, f'從 YouTube 拿那一段 {100 * x:.0f}%'), du, stop)
+        a, tmp_ = sg_ytpart(ff, U, r, d, cb, stop, log); c0 = .6 if a else 0.0; a = a or []
+        for u in U if not a else []: a += ['-ss', f"{float(r['off']):.3f}", '-t', f'{du:.3f}', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', u]
+        ok, er = sg_ff(ff, a + ['-map', '0:v:0', '-map', f'{len(U) - 1}:a:0', '-vf', "scale='min(iw,1920)':'min(ih,1920)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30"] + sg_enc(ff, cq=19) + ['-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', t], lambda x: cb(c0 + (1 - c0) * x, f'整理那一段 {100 * x:.0f}%' if c0 else f'從 YouTube 拿那一段 {100 * x:.0f}%'), du, stop)
+        for q_ in tmp_:
+            try: os.remove(q_)
+            except OSError: pass
         if not ok or not os.path.exists(t) or os.path.getsize(t) < 50000: raise RuntimeError('YouTube 的影片拿不到')
     pre = float(r.get('pre') or 0.0)
     if r.get('at') is not None: pre = max(0.0, float(r['at']) - sg_info4(ff, t)[4])      # 從整場照抄切出來的：會從前面的關鍵格開始，算出多拿了幾秒
@@ -1623,7 +1706,7 @@ def sg_make(job, hub, ff, cb, stop, log, data):
     """準備一段：拿影片 → 做小檔（手機預覽用）→ 抽比對用的聲音 → 傳回 1060."""
     k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why(); PID[0] = str(job.get('pid') or '')
     if w: cb(0, 0, '⏸ 先停著：' + w); time.sleep(3); return {'why': w}
-    f = sg_full(hub, ff, data, k, lambda x, m: cb(0, 0.5 * x, m), stop); du, W, H, au = sg_info(ff, f)
+    f = sg_full(hub, ff, data, k, lambda x, m: cb(0, 0.5 * x, m), stop, log); du, W, H, au = sg_info(ff, f)
     if not au: raise RuntimeError('這一段沒有聲音')
     if du < 5 or not W: raise RuntimeError('這一段的影片壞掉了')
     p, a = os.path.join(d, 'px.mp4'), os.path.join(d, 'a.pcm')
@@ -1888,9 +1971,9 @@ def sg_follow(ff, F, Q, a, D, out, cb, stop):
     SR = 48000; L = []; N = int(D * SR); i = 0
     try:
         for f, o, on, of, k in F:
-            v = lambda n: on if k is None or Q[n][1] == k else of
-            X, Y = [a - 1.0], [v(0)]
-            for n in range(1, len(Q)):
+            if isinstance(on, list): X, Y = [e[0] for e in on], [e[1] * of for e in on]      # V1.6.51 你拉的曲線：[[第幾秒, 幾倍]]
+            else: v = lambda n: on if k is None or Q[n][1] == k else of; X, Y = [a - 1.0], [v(0) if Q else on]
+            for n in range(1, len(Q) if not isinstance(on, list) else 0):
                 if v(n) != v(n - 1): X += [Q[n][0] - .04, Q[n][0] + .04]; Y += [v(n - 1), v(n)]
             if max(Y) <= 0: continue
             ld = max(0.0, o - a); p = subprocess.Popen([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', f'{max(0.0, a - o):.3f}', '-t', f'{max(0.1, D - ld):.3f}', '-i', f, '-vn', '-map', '0:a:0', '-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2', '-ar', str(SR), '-f', 's16le', '-'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NOWIN); L.append((p, int(round(ld * SR)), np.array(X), np.array(Y)))
@@ -2053,24 +2136,25 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         cb(0, 0.81, '混聲音'); I = []; F = []; au = []
         def put(f, o, vol, r=1.0):
             st = max(0.0, a - o) * r; ld = max(0.0, o - a); n = len(au); I.extend(['-ss', f3(st), '-t', f3(max(0.1, (D - ld) * r)), '-i', f]); F.append(f'[{n}:a]aresample=48000:async=1:first_pts=0,' + (f'asetrate={48000 * r:.0f},aresample=48000,' if abs(r - 1) > 1e-5 else '') + f'aformat=channel_layouts=stereo,adelay={int(round(ld * 1000))}:all=1,volume={vol:.3f},apad,atrim=duration={f3(D)}[a{n}]'); au.append(f'[a{n}]')
-        fo = bool(s.get('vf') and s['lay'] == 'cut'); FO = []; ON = {q[1] for q in s.get('seq') or []}
+        ev = any(z.get('ev') for z in K); fo = ev or bool(s.get('vf') and s['lay'] == 'cut'); FO = []; ON = {q[1] for q in s.get('seq') or []}
         for z in K:
             g_ = 10 ** (float(z.get('gain') or 0) / 20); vol = float(z['vol']) / 100 * g_; bk = float(s.get('bk') if s.get('bk') is not None else 100) / 100
-            if fo:                                                               # 畫面換到誰就誰唱
+            if ev: vol = max([e[1] for e in z.get('ev') or []] or [0.0]) * g_
+            elif fo:                                                             # 畫面換到誰就誰唱
                 vol = max(float(z['on']) if z['k'] in ON else 0.0, float(z['of'])) / 100 * g_
             if s.get('stem'):
                 d = sg_dir(data, z['k'])
                 if (vol > 0 or z['k'] == s.get('main')) and not (os.path.exists(os.path.join(d, 'voc.flac')) and os.path.exists(os.path.join(d, 'ins.flac'))): sg_stems({'k': z['k'], 'pid': job.get('pid')}, hub, ff, lambda _k, x, m: cb(0, 0.81, m), stop, log, data)
                 if fo:
-                    if vol > 0: FO.append((os.path.join(d, 'voc.flac'), z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
+                    if vol > 0: FO.append((os.path.join(d, 'voc.flac'), z['o'], z['ev'], g_, z['k']) if ev else (os.path.join(d, 'voc.flac'), z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
                     if z['k'] == s.get('main') and bk > 0: FO.append((os.path.join(d, 'ins.flac'), z['o'], bk, bk, None))
                     continue
                 if vol > 0: put(os.path.join(d, 'voc.flac'), z['o'], vol)
                 if z['k'] == s.get('main') and bk > 0: put(os.path.join(d, 'ins.flac'), z['o'], bk)
             elif fo:
-                if vol > 0: FO.append((FL[z['k']], z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
+                if vol > 0: FO.append((FL[z['k']], z['o'], z['ev'], g_, z['k']) if ev else (FL[z['k']], z['o'], float(z['on']) / 100 * g_, float(z['of']) / 100 * g_, z['k']))
             elif vol > 0: put(FL[z['k']], z['o'], vol, float(z.get('r') or 1))
-        if fo: sg_follow(ff, FO, s['seq'], a, D, P('.f32'), lambda x: cb(0, 0.81 + 0.02 * x, '混聲音'), stop); I = ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', P('.f32')]; au = ['[0:a]']
+        if fo: sg_follow(ff, FO, s.get('seq') or [], a, D, P('.f32'), lambda x: cb(0, 0.81 + 0.02 * x, '混聲音'), stop); I = ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', P('.f32')]; au = ['[0:a]']
         if not au: raise RuntimeError('全部都沒有聲音')
         F.append((''.join(au) + f'amix=inputs={len(au)}:normalize=0:duration=longest,' if len(au) > 1 else au[0]) + f'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.12,afade=t=out:st={f3(max(0, D - 0.7))}:d=0.7[ao]')
         ok, er = sg_ff(ff, I + ['-filter_complex', ';'.join(F), '-map', '[ao]', '-c:a', 'aac', '-b:a', '192k', '-f', 'mp4', P('.m4a')], lambda x: cb(0, 0.81 + 0.04 * x, '混聲音'), D, stop, 1200)

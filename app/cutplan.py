@@ -138,7 +138,7 @@ def points(a, b, bt, cut, ly=()):
 
 def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=(), order=()):
     """→ {S:[[開始秒, 哪一段, 切的那一塊, 這一刀多像 0～100]], T 臉的位置, use 能切的}. lock＝[(開始, 結束, 哪一段)]：你鎖住的，照你的. order＝照這個順序輪流（例如照日期）；沒給＝挑最像的，最後盡量回到第一段（重複播的時候接得起來）."""
-    T0, pool = frame(C, main, room=1, use=use); M = {c.k: c for c in C}; K = [k for k in pool if k in M]; K = K if len(K) >= 2 else [c.k for c in C]; ld = next((k for k in order if k in K and M[k].a <= a + .03), None) if order else main; main = ld if ld else main; K = [main] + [k for k in K if k != main] if main in M else K; O_ = [k for k in order if k in K]; ix = {k: i for i, k in enumerate(O_)}; sq = lambda i, k: 0.0 if len(O_) < 2 or i not in ix or k not in ix else 1.1 * ((ix[k] - ix[i]) % len(O_) - 1); bg = {}
+    T0, pool = frame(C, main, room=1, use=use); M = {c.k: c for c in C}; K = [k for k in pool if k in M]; K = K if len(K) >= 2 else [c.k for c in C]; ld = next((k for k in order if k in K and M[k].a <= a + .03), None) if order else main; main = ld if ld else main; main = next((k for k in sorted(K, key=lambda k: M[k].a) if M[k].a <= a + .03), main) if main in M and M[main].a > a + .03 else main; K = [main] + [k for k in K if k != main] if main in M else K; O_ = [k for k in order if k in K]; ix = {k: i for i, k in enumerate(O_)}; sq = lambda i, k: 0.0 if len(O_) < 2 or i not in ix or k not in ix else 1.1 * ((ix[k] - ix[i]) % len(O_) - 1); bg = {}
     un = lambda t, i, j: bg[(t, i, j)] if (t, i, j) in bg else bg.setdefault((t, i, j), .7 * unlike(M[i].at(t), M[j].at(t), M[i].z, M[j].z) + .3 * lean(M[i], M[j], t) if M[i].ok and M[j].ok else .55); best = None; rn = random.Random(seed); nz = {}
     def noise(t, k): return 0.0 if not seed else nz.setdefault((t, k), rn.random() * .55)
     cov = lambda k, p, q: M[k].a <= p + .03 and M[k].b >= q - .03
@@ -181,13 +181,21 @@ def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=
             while n is not None: v, m, i = D[n][k]; S.append((T[n], k)); n, k = m, i
             S.append((a, main)); S.reverse(); U = {k: 0.0 for k in K}
             for n, (t, k) in enumerate(S): U[k] += (S[n + 1][0] if n + 1 < len(S) else b) - t
-            raw = sum(un(S[n][0], S[n - 1][1], S[n][1]) for n in range(1, len(S))) / max(1, len(S) - 1); av = [max(.1, sum(max(0.0, min(M[k].b, b) - max(M[k].a, a)) for _ in (0,))) for k in K]; tg = {k: (b - a) * q / sum(av) for k, q in zip(K, av)}; miss = sum(1 for k in K if U[k] <= 0 and tg[k] > want * .5); sp = sum(abs(U[k] - tg[k]) for k in K) / max(1.0, b - a)
+            raw = sum(un(S[n][0], S[n - 1][1], S[n][1]) for n in range(1, len(S))) / max(1, len(S) - 1); av = [max(.1, sum(max(0.0, min(M[k].b, b) - max(M[k].a, a)) for _ in (0,))) for k in K]; tg = share(K, av, b - a) if any(getattr(M[k], 'eq', 0) for k in K) else {k: (b - a) * q / sum(av) for k, q in zip(K, av)}; miss = sum(1 for k in K if U[k] <= 0 and tg[k] > want * .5); sp = sum(abs(U[k] - tg[k]) for k in K) / max(1.0, b - a)
             sc = raw + .6 * miss + .5 * sp
             if keep is None or sc < keep[0]: keep = (sc, S)
             for k in K: bias[k] += .28 * (U[k] - tg[k]) / max(want, tg[k])
         if keep and (best is None or keep[0] < best[0]): best = keep
     if not best: best = (9, simple(C, main, a, b, bt, cut))
     return {'S': place(M, best[1], T0, b, un), 'T': [round(v, 3) for v in T0], 'use': K, 'sc': round(best[0], 3)}
+
+
+def share(K, av, D):
+    """V1.6.51 有設出場區間的（使用者 12/29：「後半段的分配也儘量讓他在整支影片多一點，平均分配」）：每一支在整支影片裡一樣多；只出來一小截的，最多佔那一截的七成，剩的給別人."""
+    O = {}; L = sorted(zip(av, K)); left = D
+    for i, (q, k) in enumerate(L): O[k] = min(.7 * q if len(L) > 1 else q, left / (len(L) - i)); left -= O[k]
+    if left > .01: s = sum(av); O = {k: O[k] + left * q / s for q, k in L}
+    return O
 
 
 def place(M, S, T0, b, un=None):
