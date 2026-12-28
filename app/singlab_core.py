@@ -2025,7 +2025,7 @@ def sg_follow(ff, F, Q, a, D, out, cb, stop):
 
 def sg_fontk(name):
     """字型的「行高」是字的幾倍（ASS 的字級是行高，不是字的大小）→ (倍數, 往下修多少). 讀不到就用正黑的."""
-    F = {'Microsoft JhengHei': ('msjhbd.ttc', 'msjh.ttc'), 'DFKai-SB': ('kaiu.ttf',), 'PMingLiU': ('mingliu.ttc',), 'Microsoft YaHei': ('msyhbd.ttc', 'msyh.ttc')}.get(name) or (); d = os.path.join(os.environ.get('WINDIR') or r'C:\Windows', 'Fonts')
+    F = {'Microsoft JhengHei': ('msjhbd.ttc', 'msjh.ttc'), 'DFKai-SB': ('kaiu.ttf',), 'PMingLiU': ('mingliu.ttc',), 'Consolas': ('consolab.ttf', 'consola.ttf'), 'Microsoft YaHei': ('msyhbd.ttc', 'msyh.ttc')}.get(name) or (); d = os.path.join(os.environ.get('WINDIR') or r'C:\Windows', 'Fonts')
     for f in F:
         try:
             with open(os.path.join(d, f), 'rb') as h: b = h.read()
@@ -2055,6 +2055,23 @@ def sg_kass(K, a, b, fk=None):
             elif ed == 2: O.append(f'Dialogue: 0{W}{{{P}{sc}\\1a&HFF&\\3c{bg(cc or c)}\\3a&H18&\\bord{em * .09:.1f}\\blur{em * .16:.1f}}}{s}')
             O.append(f'Dialogue: 1{W}{{{P}{sc}\\1c{bg(c)}\\bord0{bl}{hl}}}{s}')
     return H + '\n'.join(O) + '\n'
+
+
+def sg_dass(ass, dt, a, b):
+    """V1.6.57 日期跟著畫面：加進字幕檔（沒有字幕就做一份）. 每一個 [開始, 結束, x, y, 字多大, 字]；樣子跟頁面的 .sgDt 同一套."""
+    ass = ass or sg_kass({'L': []}, a, b); st = int(dt.get('st') or 1); f = 'Consolas' if st == 3 else 'Microsoft JhengHei'; k_, dy = sg_fontk(f); box = st in (2, 5); i = ass.index('[Events]'); O = []
+    ass = ass[:i].rstrip('\n') + f"\nStyle: DT,{f},60,&H00FFFFFF,&H00FFFFFF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,{3 if box else 1},0,0,5,0,0,0,1\n\n" + ass[i:]
+    ts = lambda t: f'{int(t // 3600)}:{int(t // 60) % 60:02d}:{t % 60:05.2f}'
+    for t0, t1, x, y, em, s in dt.get('L') or []:
+        t0, t1 = max(t0, a) - a, min(t1, b) - a; s = re.sub(r'[{}\\\n\r]', '', str(s))
+        if t1 - t0 < .05 or not s: continue
+        W = f',{ts(t0)},{ts(t1)},DT,,0,0,0,,'; P = f'\\an5\\fs{em * k_:.1f}\\pos({x:.0f},{y + dy * em:.0f})\\fad({120 if t0 > .05 else 0},0)'
+        if st == 2: O.append(f'Dialogue: 6{W}{{{P}\\3c&H000000&\\3a&H70&\\bord{em * .20:.1f}\\shad0}}{s}')
+        elif st == 5: O.append(f'Dialogue: 6{W}{{{P}\\3c&HAE5FFF&\\3a&H10&\\bord{em * .20:.1f}\\shad0}}{s}')
+        elif st == 3: O.append(f'Dialogue: 6{W}{{{P}\\1a&HFF&\\3c&H1450FF&\\3a&H50&\\bord{em * .06:.1f}\\blur{em * .14:.1f}}}{s}'); O.append(f'Dialogue: 7{W}{{{P}\\1c&H46A0FF&\\bord0\\blur0.6}}{s}')
+        elif st == 4: O.append(f'Dialogue: 6{W}{{{P}\\1a&HFF&\\3c&H000000&\\3a&H50&\\bord{em * .08:.1f}\\blur{em * .12:.1f}}}{s}'); O.append(f'Dialogue: 7{W}{{{P}\\b0\\bord0\\blur0.4}}{s}')
+        else: O.append(f'Dialogue: 6{W}{{{P}\\3c&H101010&\\bord{em * .07:.1f}\\blur0.6}}{s}')
+    return ass.rstrip('\n') + '\n' + '\n'.join(O) + '\n'
 
 
 def sg_tlines(q, nm, W, H, t0, r=1.0):
@@ -2105,6 +2122,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
     CM_ = [int(D * 30) + 60]
     sub = ''
     if s.get('kit') and s['kit'].get('L'): s['ass'] = sg_kass(s['kit'], a, b)
+    if (s.get('dt') or {}).get('L'): s['ass'] = sg_dass(s.get('ass'), s['dt'], a, b)
     if s.get('ass'):
         with open(P('.ass'), 'w', encoding='utf-8-sig') as h: h.write(str(s['ass']))
         sub = os.path.basename(P('.ass'))
