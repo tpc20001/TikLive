@@ -224,14 +224,14 @@ class MainWindow:
         """The last keyframe at or before a (seconds in the source), found by decoding only keyframes of the 15 s before it."""
         s0 = max(0.0, a - 15.0)
         rc, err = self._clip_run([ff, '-hide_banner', '-nostdin', '-skip_frame', 'nokey', '-ss', f'{s0:.3f}', '-t', f'{a - s0 + 0.6:.3f}', '-copyts', '-i', src,
-                                  '-map', '0:v:0', '-vf', 'showinfo', '-vsync', '0', '-f', 'null', '-'], kw, 60)
+                                  '-map', '0:v:0', '-vf', 'showinfo', '-fps_mode', 'passthrough', '-f', 'null', '-'], kw, 60)
         ks = [float(x) for x in re.findall(r'pts_time:\s*([0-9.]+)', err)]
         ks = [k for k in ks if k <= a + 0.05]
         return max(ks) if ks else None
 
     def _clip_video_ok(self, ff, path, kw):
         """True when the clip's video decodes from its start (first picture within 1 s); a clip without video counts as ok."""
-        rc, err = self._clip_run([ff, '-hide_banner', '-nostdin', '-i', str(path), '-map', '0:v:0?', '-t', '3', '-vf', 'showinfo', '-vsync', '0', '-f', 'null', '-'], kw, 60)
+        rc, err = self._clip_run([ff, '-hide_banner', '-nostdin', '-i', str(path), '-map', '0:v:0?', '-t', '3', '-vf', 'showinfo', '-fps_mode', 'passthrough', '-f', 'null', '-'], kw, 60)
         if 'Video:' not in err: return True
         ts = [float(x) for x in re.findall(r'pts_time:\s*([0-9.]+)', err)]
         return bool(ts) and min(ts) <= 1.0 and len(ts) >= 3

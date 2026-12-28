@@ -502,7 +502,7 @@ class MainWindow:
         try:
             tmpd.mkdir(parents=True, exist_ok=True)
             rc, err = self._shot_run([ff, '-hide_banner', '-nostdin', '-skip_frame', 'nokey', '-i', str(src), '-map', '0:v:0',
-                                      '-vf', f"select='{sel}',{self._SHOT_VF},showinfo", '-vsync', '0', '-threads', '1', '-q:v', '3', '-f', 'image2', str(tmpd / '%02d.jpg')], 3600)
+                                      '-vf', f"select='{sel}',{self._SHOT_VF},showinfo", '-fps_mode', 'passthrough', '-threads', '1', '-q:v', '3', '-f', 'image2', str(tmpd / '%02d.jpg')], 3600)
             times = [float(x) for x in re.findall(r'pts_time:\s*(-?[0-9.]+)', err)]
             n = 0; j = 0
             for i, ft in enumerate(times):

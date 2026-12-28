@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.51"
+APP_VERSION = "1.6.52"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -4099,7 +4099,9 @@ class MainWindow(QMainWindow):
                 for f_ in L_: seq.append(lab[f_][used[f_]]); used[f_] += 1
                 fc.append(''.join(f'[{x}]' for x in seq) + f'concat=n={len(seq)}:v=1:a=0,tile={c}x{r}[o]')
                 lst.write_text(';\n'.join(fc), encoding='utf-8')
-                self._htb_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + args + ['-filter_complex_script', str(lst.resolve()), '-map', '[o]', '-frames:v', '1', '-q:v', '3', str(tmp)], 600)
+                for fo_ in ('-/filter_complex', '-filter_complex_script'):      # V1.6.52 FFmpeg 9 拿掉了舊的那個名字；7 以前沒有新的
+                    self._htb_run([ff, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y'] + args + [fo_, str(lst.resolve()), '-map', '[o]', '-frames:v', '1', '-q:v', '3', str(tmp)], 600)
+                    if tmp.exists() and tmp.stat().st_size > 0: break
                 if tmp.exists() and tmp.stat().st_size > 0:
                     os.replace(tmp, out)
                     try: d2 = self._htb_load(u); d2['rsig'] = self._htb_sig(items); self._htb_store(u, d2)   # 記住這張大圖是用哪些格做的

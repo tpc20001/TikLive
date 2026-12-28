@@ -744,7 +744,7 @@ class MainWindow:
             shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True, exist_ok=True)
             cmd = [ff, '-hide_banner', '-nostdin', '-loglevel', 'info', '-y'] + (['-hwaccel', 'cuda'] if gpu else []) + \
                   ['-threads', '2', '-skip_frame', 'nokey', '-i', str(p), '-filter_complex', fc,
-                   '-map', '[A]', '-vsync', '0', '-q:v', '6', str(tmp / '%06d.jpg'), '-map', '[B]', '-vsync', '0', '-f', 'rawvideo', str(tmp / 'gray.bin')]
+                   '-map', '[A]', '-fps_mode', 'passthrough', '-q:v', '6', str(tmp / '%06d.jpg'), '-map', '[B]', '-fps_mode', 'passthrough', '-f', 'rawvideo', str(tmp / 'gray.bin')]
             gov = _IoGovernor.get(); pr = None; pts = []; rc = -1
             try:
                 gov.wait()

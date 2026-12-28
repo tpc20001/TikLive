@@ -1527,6 +1527,18 @@ def sg_ff(ff, a, cb, dur, stop, tmo=1800, cwd=None):
         if p.poll() is None: p.kill(); p.wait(10)
 
 
+_SGF = {}
+def sg_fco(ff):
+    """V1.6.52 濾鏡寫在檔案裡的那個選項：FFmpeg 9 拿掉了 -filter_complex_script，7 以後改叫 -/filter_complex（使用者 12/29 01:26：輸出沒成功，Option not found）."""
+    if ff not in _SGF:
+        v = 9
+        try:
+            m = re.search(rb'ffmpeg version n?(\d+)\.', subprocess.run([ff, '-hide_banner', '-version'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, creationflags=NOWIN).stdout or b''); v = int(m.group(1)) if m else 9
+        except Exception: pass
+        _SGF[ff] = '-/filter_complex' if v >= 7 else '-filter_complex_script'
+    return _SGF[ff]
+
+
 _SGE = {}
 def sg_enc(ff, br=0, cq=20):
     """用顯示卡壓；沒有就用 CPU."""
@@ -2130,7 +2142,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
         for n, (I, F, du) in enumerate(V):
             sc = P(f'_{n}.txt'); o = P(f'_{n}.mp4'); TMP += [sc, o]; L.append(o)
             with open(sc, 'w', encoding='utf-8') as h: h.write(';\n'.join(F))
-            ok, er = sg_ff(ff, I + ['-filter_complex_script', sc, '-map', '[vo]', '-an'] + enc + ['-f', 'mp4', o], lambda x, d0=done, du=du: cb(0, 0.25 + 0.55 * (d0 + x * du) / D, f'做畫面 {100 * (d0 + x * du) / D:.0f}%'), du, stop, 3600, od)
+            ok, er = sg_ff(ff, I + [sg_fco(ff), sc, '-map', '[vo]', '-an'] + enc + ['-f', 'mp4', o], lambda x, d0=done, du=du: cb(0, 0.25 + 0.55 * (d0 + x * du) / D, f'做畫面 {100 * (d0 + x * du) / D:.0f}%'), du, stop, 3600, od)
             if not ok: raise RuntimeError('輸出沒成功：' + er)
             done += du
         cb(0, 0.81, '混聲音'); I = []; F = []; au = []
