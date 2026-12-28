@@ -1664,15 +1664,32 @@ def sg_ytpart(ff, U, r, d, cb, stop, log):
     except Exception as e: log('✂ 一塊一塊拿不行，照以前的拿：', type(e).__name__, str(e)[:60]); return None, F
 
 
+SG_KEEP, SG_HOME, SG_FREE = 500e9, 30e9, 60e9
+def sg_room(data, d, log=lambda *a: None, free=None):
+    """V1.6.53 使用者 12/29 01:49：「去 YouTube 下載的高畫質片段盡可能保留下來…超過五百 G 開始從最舊的刪」. 從 YouTube 抓的留到 500 GB（照抓的日期，最舊的先刪）；1060 家裡就有原檔的只是暫存，留 30 GB.
+    硬碟剩不到 60 GB 也先清最舊的（先清暫存的），不然別的工作會停掉."""
+    root_ = os.path.join(data, 'songcut'); L = []
+    for x in os.listdir(root_):
+        q = os.path.join(root_, x)
+        if not re.fullmatch(r'[0-9a-f]{4,12}', x) or not os.path.isdir(q): continue
+        z = sum(e.stat().st_size for e in os.scandir(q) if e.is_file()); f = os.path.join(q, 'full.mp4'); m = jload(os.path.join(q, 'from.json'), {}) or {}; L.append((float(m.get('t') or (os.path.getmtime(f) if os.path.exists(f) else 0)), z, q, bool(m.get('home')), os.path.exists(f)))
+    L.sort(reverse=True); fr = shutil.disk_usage(data).free if free is None else free; n = g = 0
+    for home, cap in ((True, SG_HOME), (False, SG_KEEP)):
+        G = [y for y in L if y[3] == home]; tot = sum(y[1] for y in G)
+        while G and (tot > cap or fr < SG_FREE):
+            t, z, q, _h, _f = G.pop()
+            if q == d or time.time() - max(t, os.path.getmtime(os.path.join(q, 'full.mp4')) if _f else 0) < 6 * 3600: continue                    # 剛抓的（正在用的）不清
+            shutil.rmtree(q, ignore_errors=True); tot -= z; fr += z; n += 1; g += z
+    if n: log('✂ 片段清掉最舊的', n, '支，', round(g / 1e9, 1), 'GB')
+    return n
+
+
 def sg_full(hub, ff, data, k, cb, stop, log=lambda *a: None):
     """這台有沒有這一段的原畫質 → 沒有就拿：1060 有檔的直接拿；只剩 YouTube 的自己抓那幾分鐘."""
     d = sg_dir(data, k); f = os.path.join(d, 'full.mp4')
     if os.path.exists(f): os.utime(f); return f
     if shutil.disk_usage(data).free < 8e9: raise RuntimeError('這台的硬碟快滿了')
-    root_ = os.path.join(data, 'songcut'); L = sorted((os.path.getmtime(os.path.join(root_, x)), os.path.join(root_, x)) for x in os.listdir(root_)); tot = 0      # 最多留 30 GB，滿了清最舊的
-    for t, q in L[::-1]:
-        tot += sum(e.stat().st_size for e in os.scandir(q)) if os.path.isdir(q) else 0
-        if tot > 30e9 and q != d: shutil.rmtree(q, ignore_errors=True)
+    sg_room(data, d, log)
     t0 = time.time()
     while True:
         r = hub.ask('sg/src?k=' + k + '&p=' + str(PID[0]), stop, lambda m: cb(0.01, m))
@@ -1696,7 +1713,7 @@ def sg_full(hub, ff, data, k, cb, stop, log=lambda *a: None):
         if not ok or not os.path.exists(t) or os.path.getsize(t) < 50000: raise RuntimeError('YouTube 的影片拿不到')
     pre = float(r.get('pre') or 0.0)
     if r.get('at') is not None: pre = max(0.0, float(r['at']) - sg_info4(ff, t)[4])      # 從整場照抄切出來的：會從前面的關鍵格開始，算出多拿了幾秒
-    jdump(os.path.join(d, 'pre.json'), {'pre': round(pre, 3)}); os.replace(t, f); return f
+    jdump(os.path.join(d, 'pre.json'), {'pre': round(pre, 3)}); jdump(os.path.join(d, 'from.json'), {'t': round(time.time()), 'home': int(bool(r.get('file')))}); os.replace(t, f); return f
 
 
 PID = ['']                                                                      # 現在做的是哪個專案（跳舞的片段要從專案裡才知道是整場的哪裡）
