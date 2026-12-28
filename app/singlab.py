@@ -685,11 +685,13 @@ def a_state(win):
 
 def a_hold(win, sec):
     """1060 說實驗室要用這台：正在跑的精華／AI／字幕丟掉（1060 之後會重排），這段時間不收新的."""
-    H = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0}); H['hold'] = time.time() + max(0, min(3600, int(sec or 0))) if sec else 0; n = 0
+    H = win.__dict__.setdefault('_slab_a', {'inst': '', 'msg': '', 'pct': 0}); GP = G(win)['_side_module']('gpus'); ut = time.time() + max(0, min(3600, int(sec or 0))) if sec else 0; n = 0
+    H['g2'] = ut if sec and GP.two(win) and any(c['nm'] != win._hlp_nm() and GP.raw(win, c['nm']) > 0 for c in GP.good(win)) else 0      # V1.6.43 兩張卡：原本那張整張給實驗室，看跳舞的 AI 換到另一張接著做，不用全部丟掉
+    H['hold'] = 0 if H['g2'] else ut
     if sec:
         Jx = win.__dict__.get('_hlp_j') or {}
         for k, x in list(Jx.items()):
-            if x.get('st') in ('run', 'wait'):
+            if x.get('st') in ('run', 'wait') and (not H['g2'] or x.get('kind') == 'emb'):
                 win._hlp_cancel(k); x['st'] = 'err'; x['msg'] = '讓給唱歌實驗室（之後重跑）'; Jx.pop(k, None); n += 1
         if n:
             try: win._wd_log(f'🎤 唱歌實驗室要用顯示卡：停掉 {n} 件（1060 之後會重排）')
@@ -953,7 +955,8 @@ def a_ctl(win):
     def run():
         w = ''
         try:
-            if win._hlp_game(): w = '有全螢幕遊戲'
+            GP = G(win)['_side_module']('gpus'); sl_ = time.time() < float((win.__dict__.get('_slab_a') or {}).get('g2') or 0); dv, off = GP.dev(win, sl_); oth = dv is not None and dv != GP.dev(win, True)[0]      # V1.6.43 兩張卡：平常聽唱歌、實驗室用哪張
+            if win._hlp_game() and not oth: w = '有全螢幕遊戲'
             elif (win._hlp_gtemp() or 0) >= 83: w = '顯示卡太熱'
             elif not G(win)['_side_module']('sched').ruled(win, 'ComfyRemote') and (win._hlp_comfy_q() or 0) > 0: w = 'ComfyUI 在跑'
             elif [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'sing'}) if not a.get('go', True)]: w = '效能調度：聽唱歌先停'   # V1.5.67 🚦 每個功能分開
@@ -969,7 +972,7 @@ def a_ctl(win):
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
             dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
-            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {'ai': str(Path(win._ai_exe()).parent / 'models') if win._ai_exe() else '', 'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
+            p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {**({'dev': dv, 'off': off} if dv is not None else {}), 'ai': str(Path(win._ai_exe()).parent / 'models') if win._ai_exe() else '', 'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
 

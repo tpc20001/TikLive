@@ -619,7 +619,16 @@ class MainWindow:
         """Run a helper with the lowest CPU priority, read its output line by line (stdout+stderr merged)."""
         ctx = ctx if ctx is not None else {'lane': 'fg', 'cancel': False}
         kw = _no_window_kwargs(idle=True) if os.name == 'nt' else {}
+        GP_ = _side_module('gpus'); ev_, gc_ = GP_.cuda(self) if 'whisper' in Path(str(cmd[0])).name.lower() else ({}, None)      # V1.6.43 一台兩張卡：轉字幕用哪張
+        ctx['gc'] = gc_['nm'] if gc_ else ''
+        if ev_: kw = dict(kw, env=dict(os.environ, **ev_))
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, **kw)
+        if gc_:                                                                 # 做到一半這張卡要讓出來（實驗室、調成 0%）→ 關掉，換另一張從這一塊重做
+            def mv_():
+                while p.poll() is None:
+                    time.sleep(3)
+                    if GP_.move(self, gc_) == 'go' and not ctx.get('cancel') and p.poll() is None: ctx['mv'] = 1; p.kill(); return
+            threading.Thread(target=mv_, name='TikLiveSttCard', daemon=True).start()
         ctx['proc'] = p; t0 = time.time(); whisper = 'whisper' in Path(str(cmd[0])).name.lower()
         if whisper: _rl_burst(15, '語音轉字幕')                                   # TK_V1.0.84
         if low: _io_low_proc(p)
@@ -641,6 +650,8 @@ class MainWindow:
         rc = p.wait(); ctx['proc'] = None
         if whisper and ctx.get('lane') != 'bg': ctx['run_s'] = float(ctx.get('run_s') or 0) + (time.time() - t0)
         if ctx.get('cancel'): raise RuntimeError('已取消')
+        if ctx.pop('mv', 0) and not ctx.get('cancel') and int(ctx.get('mvn') or 0) < 6:       # V1.6.43 這張卡讓出來了 → 換另一張重做（1060、幫手兩條路都走這裡）
+            ctx['mvn'] = int(ctx.get('mvn') or 0) + 1; return self._stt_run(cmd, on_line, low, ctx)
         return rc
 
     def _stt_job(self, sid, ctx):

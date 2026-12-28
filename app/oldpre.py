@@ -168,7 +168,7 @@ def _stop(win, m):
     w = C.off(h, 'old_acct')
     if w: return w
     if time.time() < float(S(win)['rest'].get(m) or 0): return '連著 5 支沒成功，歇半小時再試'
-    if m == '3060' and time.time() < float((win.__dict__.get('_slab') or {}).get('hold') or 0): return '3060 現在讓給唱歌實驗室'
+    if m == '3060' and M(win, 'sched').labhold(win): return '3060 現在讓給唱歌實驗室'
     try:
         if shutil.disk_usage(str(Path(G(win)['PACKAGE_ROOT']))).free < KEEP_1060: return '1060 放結果的硬碟快滿了，先不看'
     except OSError: pass

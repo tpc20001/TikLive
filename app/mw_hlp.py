@@ -1075,7 +1075,7 @@ class MainWindow:
         import urllib.request
         b = self._hlp_base()
         if not b: raise RuntimeError('還沒設定幫手電腦的網址')
-        if time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0) and str(path).split('?')[0] in ('helper/up', 'helper/start', 'helper/aiurl'): raise RuntimeError('3060 現在讓給唱歌實驗室')   # V1.5.28
+        if _side_module('sched').labhold(self) and str(path).split('?')[0] in ('helper/up', 'helper/start', 'helper/aiurl'): raise RuntimeError('3060 現在讓給唱歌實驗室')   # V1.5.28
         if data is not None and str(path) in ('helper/start', 'helper/aiyt', 'helper/aiurl'):   # V1.5.67 🚦 最後一道：效能調度按了「先停」的功能，這裡不送（各條線自己開始前也會看；更新前就在跑的舊線靠這裡）
             S_ = _side_module('sched'); k_ = str(data.get('kind') or 'stt') if str(path) == 'helper/start' else 'pre' if data.get('pre') else 'aiurl'; w_ = S_.off(self, S_.KIND[k_]) if k_ in S_.KIND else ''
             if w_: raise RuntimeError(w_)
@@ -1121,7 +1121,7 @@ class MainWindow:
     def _hlp_ping(self, fresh):
         """幫手電腦在不在、能不能轉字幕（30 秒快取）. 回 info dict 或 None."""
         c = self.__dict__.get('_hlp_pc')
-        if not fresh and time.time() < float((self.__dict__.get('_slab') or {}).get('hold') or 0): self.__dict__.setdefault('_hlp_s', {})['last_err'] = '3060 現在讓給唱歌實驗室'; return None   # V1.5.28 🎤 實驗室在用：當作 3060 不在
+        if not fresh and _side_module('sched').labhold(self): self.__dict__.setdefault('_hlp_s', {})['last_err'] = '3060 現在讓給唱歌實驗室'; return None   # V1.5.28 🎤 實驗室在用：當作 3060 不在
         if c and not fresh and time.time() - c[0] < 30: return c[1]
         t0_ = time.time()
         try: r = self._hlp_http('helper/info', timeout=5)
@@ -2320,7 +2320,7 @@ class MainWindow:
             while got is None and not x.get('cancel'):                          # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
                 if Q_.job_hold(self, x) or not Q_.job_turn(self, x): time.sleep(2); continue   # V1.5.67 🚦 被叫停、或有排在前面的功能在等：先不拿
                 if lk.acquire(False): got = lk; break
-                try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), _side_module('gpus').load(self, u_)) < min(60.0, self._hlp_cap() * 0.7)
+                try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), _side_module('gpus').load(self, u_, _side_module('gpus').want(self, 'ai'))) < min(60.0, self._hlp_cap() * 0.7)
                 except Exception: spare = False
                 if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
                 time.sleep(2)
@@ -2526,7 +2526,7 @@ class MainWindow:
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
-        GP_ = _side_module('gpus'); gc_ = GP_.take(self, self._hlp_nm(), x.get('_nogc') or ()) if fast else None; gk_ = None      # V1.6.42 兩張顯示卡：這一支給哪一張（一張卡＝None，跟以前一樣）
+        GP_ = _side_module('gpus'); gc_ = GP_.take(self, self._hlp_nm(), x.get('_nogc') or (), GP_.want(self, str(x.get('kind') or ''))) if fast else None; gk_ = None      # V1.6.42 兩張顯示卡：這一支給哪一張（一張卡＝None，跟以前一樣）
         if gc_: kw['env']['TLM_AI_DEV'] = str(gc_['i'])
         x['gc'] = gc_['nm'] if gc_ else ''
         if isinstance(x.get('up'), dict): x['up']['gc'] = x['gc']
@@ -2551,6 +2551,13 @@ class MainWindow:
                     try: cq = 0 if _side_module('sched').ruled(self, 'ComfyRemote') else self._hlp_comfy_q() or 0      # V1.5.70 中央在管：ComfyUI 要不要讓由中央決定
                     except Exception: cq = 0
                     hd = _side_module('sched').job_hold(self, x)                # V1.5.67 🚦 這個功能被叫停
+                    gm_ = GP_.move(self, gc_) if gc_ and not x.get('cancel') else ''      # V1.6.43 這張卡調成 0%、或實驗室要用：換到另一張重做；沒有另一張就停在原地
+                    if gm_ == 'go' and not hd:
+                        p.kill(); p.wait(20); GP_.give(self, gc_); g0_ = gc_['nm']; gc_ = None
+                        try: self._wd_log(f'🤖 {g0_} 讓出來（實驗室要用，或你調成 0%）→ 這支換另一張卡重做')
+                        except Exception: pass
+                        return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+                    if gm_ and gm_ != 'go' and not hd: hd = gm_
                     pz = bool(hd or _side_module('sched').over(self, x, p.pid) > 0 or cq > 0)      # V1.6.29 只看 AI 自己那一份：以前轉字幕用滿了，AI 就一直停著等
                     wctl({'pause': pz, 'cancel': bool(x.get('cancel'))})
                 try: pr = json.loads(prog.read_text(encoding='utf-8'))

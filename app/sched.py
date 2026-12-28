@@ -314,7 +314,7 @@ def ingest(win, d):
         seen.add(i)
         acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
                      'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
-                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40), 'sp': _spd(a.get('speed')), 'ab': _txt(a.get('about'), 60), 'cur': _wk(a.get('cur')), 'wk': _wks(a.get('work')), 'left': _n(a.get('left_s'), 0, 1e9), 'sm': _n(a.get('still'), 0, 1e5), 'bad': round(_n(a.get('bad'), 0, 1e6, 0)), 'ask': _say(a.get('ask'), 40), 'all': _allp(a.get('all')), 'got': _say(a.get('got'), 24)})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40), 'sp': _spd(a.get('speed')), 'ab': _txt(a.get('about'), 60), 'cur': _wk(a.get('cur')), 'wk': _wks(a.get('work')), 'left': _n(a.get('left_s'), 0, 1e9), 'sm': _n(a.get('still'), 0, 1e5), 'bad': round(_n(a.get('bad'), 0, 1e6, 0)), 'ask': _say(a.get('ask'), 40), 'all': _allp(a.get('all')), 'got': _say(a.get('got'), 24), 'gc': [str(z) for z in (a.get('gc') if isinstance(a.get('gc'), list) else [])[:4] if re.fullmatch(r'\d{4}', str(z))]})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
     use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16); LS_ = S.setdefault('spl', {})
     for a in acts:
         sm_ = a.pop('sm', None); own = _still(S, frm, app, a, now); a['still'] = own if sm_ is None else round(sm_) if a['state'] == 'run' else 0      # V1.6.29 它自己說幾分鐘沒動靜的，馬上寫紅字，不用等半小時
@@ -348,9 +348,10 @@ def ingest(win, d):
     Mf = A['M'].get(frm) or {}; CL = cfg(win)
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
+            **({'cards': Mf['cards'], 'lab': int(Mf.get('lab') or 0)} if Mf.get('cards') else {}),      # V1.6.43 一台兩張卡：每張可以用幾 %（0＝不要用）
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
-            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')} | ({'pin': 1} if g.get('pin') else {}) | {'mode': 'hold' if g.get('hold') else 'force' if int((CL.get('forces') or {}).get(f"{app}/{a['id']}@{a['machine']}") or 0) else 'normal'})(A['act'].get((frm, app, a['id'])) or DA) | {'force': _force(win, CL, f"{app}/{a['id']}@{a['machine']}")} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
+            'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')} | ({'now': 1} if g.get('now') else {}) | ({'card': g['card']} if g.get('card') else {}) | ({'pin': 1} if g.get('pin') else {}) | {'mode': 'hold' if g.get('hold') else 'force' if int((CL.get('forces') or {}).get(f"{app}/{a['id']}@{a['machine']}") or 0) else 'normal'})(A['act'].get((frm, app, a['id'])) or DA) | {'force': _force(win, CL, f"{app}/{a['id']}@{a['machine']}")} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
 
 
 def _busy(win):
@@ -502,6 +503,9 @@ def calc(win, keep=0.5):
         if PF and on and not bapp:
             q = {a: CPU[(m, a)] * PF.get(a, 1.0) for a in work}; k_ = min(1.0, avo / max(1.0, sum(q.values())))
             for a in q: CPU[(m, a)] = max(round(fl), round(q[a] * k_))
+        M[m]['cards'], M[m]['lab'] = _cards(win, C, m, X, M[m]['sys'], ACT, NXT, on)
+        if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
+            for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
     by = {}                                                                     # V1.5.66 先後（rank）：每一套自己的功能排一排——⚡ 先做的最前面、再照順位高到低、同順位照它自己列的順序；按了先停的排最後
     for xs in L.values():
         for x in xs: by.setdefault((x['frm'], x['app']), []).append(x)
@@ -528,10 +532,45 @@ def waitn(win, app, a, m):
     return q
 
 
+def spare_card(win, m='3060'):
+    """V1.6.43 那台有沒有另一張好的、沒有調成 0% 的顯示卡（實驗室用原本那張的時候，背景的 AI 可以過去）."""
+    v = st(win).get('rep', {}).get((m, 'TikLive')); P = (cfg(win).get('cards') or {}).get(m) or {}
+    return bool(v and time.time() - v['t'] < DEAD and any(g['n'] != m and not g['bad'] and P.get(g['n'], 100) > 0 for g in ((v.get('sys') or {}).get('gpus') or [])))
+
+
+def labhold(win):
+    """1060：3060 整台讓給唱歌實驗室了嗎？兩張卡的話不用整台讓，另一張接著做."""
+    w = real(win); return time.time() < float((w.__dict__.get('_slab') or {}).get('hold') or 0) and not spare_card(w)
+
+
+def _cards(win, C, m, X, sy, ACT, NXT, on):
+    """V1.6.43 使用者 12/28 21:30：「3060 百分之九十、1080 百分之二十，讓我自由調整；玩遊戲就 3060 零、1080 一百；用實驗室的時候 3060 優先、全力、當下直接跑，別的能暫停就暫停，不能就停掉下次重跑，能轉給 1080 更好」.
+    只管顯示卡的工作；TikLive 看跳舞那幾個自己會換到另一張，不在這裡停. 回 (每張卡可以用的 %, 實驗室在不在)."""
+    S = st(win); now = time.time(); G2 = (sy or {}).get('gpus') or []; P = (C.get('cards') or {}).get(m) or {}; cp = {g['n']: int(P.get(g['n'], 100)) for g in G2}
+    sl = m == '3060' and now < float((real(win).__dict__.get('_slab') or {}).get('hold') or 0)
+    dl = any(x['app'] == 'TikLive' and x['a']['id'] == 'dance_lab' and x['a']['state'] == 'run' and not x['hold'] for x in X) or any(g['lab'] for g in G2)
+    if (sl or dl) and m != '1060': S.setdefault('labt', {})[m] = now
+    lab = m != '1060' and now - S.get('labt', {}).get(m, 0) < 20                 # 兩個實驗室工作中間的幾秒不要一停一放
+    for x in X:
+        q = (C.get('gpin') or {}).get(f"{x['a']['id']}@{m}") if G2 and x['app'] == 'TikLive' else ''
+        if q in cp: ACT[x['k']]['card'] = q                                     # 你指定這個功能用哪張
+    if not on: return cp, False
+    ot = any(g['n'] != m and not g['bad'] and cp[g['n']] > 0 for g in G2); z0 = bool(G2) and cp.get(m, 100) <= 0
+    for x in X:
+        i = x['a']['id']; r = ACT[x['k']]
+        if x['lock'] or x['a']['kind'] not in ('compute', 'encode') or x['app'] == 'TikLive' and (i in ('motion', 'ai_dance', 'yt_old', 'old_acct', 'stt') and ot or i == 'sing' and (sl or ot)): continue
+        if lab or z0:
+            if r['hold']: continue
+            r.update(go=False, share=0, unload=True, now=1, why='實驗室先用，做完接著做' if lab else f'{m} 這張顯示卡你調成 0%')
+            if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
+        elif G2 and x['a']['kind'] == 'compute': r['share'] = min(r['share'], cp.get(m, 100))
+    return cp, lab
+
+
 def blocked(win, app, a, m):
     """被誰、為什麼停著：它自己報的；TikLive 的幫手被唱歌實驗室占著時，1060 這邊才知道."""
     if a.get('blk'): return a['blk']
-    if app == 'TikLive' and m == '3060' and a['id'] != 'sing' and time.time() < float((real(win).__dict__.get('_slab') or {}).get('hold') or 0): return '唱歌實驗室在用這台'
+    if app == 'TikLive' and m == '3060' and a['id'] != 'sing' and labhold(win) and not (a.get('state') == 'run'): return '唱歌實驗室在用這台'
     return ''
 
 
@@ -570,7 +609,7 @@ def state(win, can=False):
     with S['lk']: rep = dict(S['rep'])
     def mach(m):
         x = A['M'].get(m) or {'active': False, 'idle_s': None, 'reserve_now': 5, 'sys': None, 'seen': 0}
-        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'avo': x.get('avo'), 'pin': int(bool(_pins(C, m)[0])), 'sys': x['sys'], 'apps': []}
+        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'avo': x.get('avo'), 'pin': int(bool(_pins(C, m)[0])), 'sys': x['sys'], 'cards': x.get('cards') or None, 'lab': int(x.get('lab') or 0), 'apps': []}
     out = {m: mach(m) for m in A['M']}
     for (frm, app) in sorted(set(cat) | set(rep)):
         v = rep.get((frm, app)); onl = bool(v and now - v['t'] < DEAD); cv = cat.get((frm, app)) or {}
@@ -584,7 +623,7 @@ def state(win, can=False):
                 g = A['act'].get((frm, app, a['id'])) if onl else None
                 sp = (a.get('sp') or (singsp(win) if app == 'TikLive' and a['id'] == 'sing' and m == '3060' else None)) if onl else None
                 pl = _pool(win, app, a['id'], m, onl); et = _eta(S, app, a['id'], m, sp, (pl or {}).get('L') or a.get('wk'), a.get('left')) if onl else None
-                rows.append({'bad': a.get('bad') or 0 if onl else 0, 'ask': a.get('ask') or '' if onl else '', 'all': a.get('all') if onl else None, 'got': a.get('got') or '' if onl else '', 'cur': a.get('cur') if onl else None, 'wk': a.get('wk') or [] if onl else [], 'pool': pl, 'eta': et, 'still': a.get('still') or 0 if onl else 0, 'rel': int((C.get('rels') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'sp': dict(sp, p=spshare(S, app, a['id'], m)) if sp else None, 'ab': a.get('ab') or '', 'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
+                rows.append({'gc': a.get('gc') or [] if onl else [], 'gp': (C.get('gpin') or {}).get(f"{a['id']}@{m}") or '' if app == 'TikLive' else '', 'gs': int(app == 'TikLive' and a['id'] in CARDF), 'bad': a.get('bad') or 0 if onl else 0, 'ask': a.get('ask') or '' if onl else '', 'all': a.get('all') if onl else None, 'got': a.get('got') or '' if onl else '', 'cur': a.get('cur') if onl else None, 'wk': a.get('wk') or [] if onl else [], 'pool': pl, 'eta': et, 'still': a.get('still') or 0 if onl else 0, 'rel': int((C.get('rels') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'sp': dict(sp, p=spshare(S, app, a['id'], m)) if sp else None, 'ab': a.get('ab') or '', 'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
                              'tier': g['tier'] if g else _tier(C, app, a['id'], m), 'lock': g['lock'] if g else (f'{app}@{m}' in (C.get('locked_top') or [])),
                              'hold': g.get('hold', False) if g else _held(C, app, a['id'], m), 'boost': bool(g and g.get('boost')), 'pin': bool(g and g.get('pin')), 'rank': g.get('rank', 99) if g else 99, 'q': waitn(win, app, a, m) if onl else None, 'blk': blocked(win, app, a, m) if onl else '', 'fc': int((C.get('forces') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'hp': a.get('hp') or ('1060' if app == 'TikLive' and m != '1060' else '')})
@@ -654,6 +693,16 @@ def set_cfg(win, d):
         V = {str(k): int(round(float(x))) for k, x in v.items()}; t_ = sum(V.values())
         if t_ > cap: return {'ok': False, 'message': f'加起來 {t_}%，現在最多只能分 {cap}%：先把別的降下來'}
         PC[m] = {'v': dict(list({**_pins(C, m)[0], **V}.items())[-60:]), 'free': cap - t_, 'cap': cap}; n += 1
+    for k, v in (d.get('gpin') if isinstance(d.get('gpin'), dict) else {}).items():        # 這個功能用哪張卡：'ai_dance@3060' → '1080'；空的＝自動
+        i, _, m = str(k).partition('@'); K_ = C.setdefault('gpin', {})
+        if i not in CARDF or not re.fullmatch(r'\d{4}', m) or v and not re.fullmatch(r'\d{4}', str(v)): return {'ok': False, 'message': '不認得'}
+        if v and len(K_) < 40: K_[str(k)] = str(v)
+        else: K_.pop(str(k), None)
+        n += 1
+    for m, v in (d.get('cards') if isinstance(d.get('cards'), dict) else {}).items():       # V1.6.43 兩張顯示卡各用幾 %
+        m = _id(m, 16); K_ = C.setdefault('cards', {})
+        if not isinstance(v, dict) or not re.fullmatch(r'\d{4}', m) or m == '1060' or not 1 <= len(v) <= 4 or not all(re.fullmatch(r'\d{4}', str(k)) and _n(x, 0, 100) is not None and 0 <= float(x) <= 100 for k, x in v.items()): return {'ok': False, 'message': '數字不對：每張卡 0 到 100'}
+        if m in K_ or len(K_) < 8: K_[m] = {str(k): int(round(float(x))) for k, x in v.items()}; n += 1
     if not n: return {'ok': False, 'message': '沒有可以改的東西'}
     cfg_save(win); st(win)['calc'] = None
     return {'ok': True}
@@ -1258,6 +1307,10 @@ def job_hold(win, x, drop=True):
         try: y_ = G(win)['_side_module']('oldpre').yld(win, x)
         except Exception: y_ = ''
         if y_: L_ = [{'go': False, 'why': y_}]
+    if not L_ and x.get('kind') in ('jh', 'ai', 'aiurl', 'pre'):                # V1.6.43 兩張卡都不能用（實驗室在用、你調成 0%）
+        try: y_ = G(win)['_side_module']('gpus').why(real(win))
+        except Exception: y_ = ''
+        if y_: L_ = [{'go': False, 'why': y_}]
     if not L_:
         if x.get('lkoff'):
             x['lkq'] = 1
@@ -1304,9 +1357,12 @@ def lost(win, x):
     x['why'] = '1060 沒有在等這一件了，放掉'; x['cancel'] = True; return True
 
 
-def spare(win):
+CARDF = ('ai_dance', 'yt_old', 'old_acct', 'sing', 'stt')                       # V1.6.43 一台兩張卡：這幾個可以指定用哪張
+
+
+def spare(win, pin=''):
     """這台現在很閒：可以同時看第二支（跟一開始拿第二條線同一個標準）."""
-    try: w = real(win); u = w._hlp_usage() or {}; return max(float(u.get('cpu') or 0), G(w)['_side_module']('gpus').load(w, u)) < min(60.0, float(w._hlp_cap()) * 0.7)
+    try: w = real(win); u = w._hlp_usage() or {}; return max(float(u.get('cpu') or 0), G(w)['_side_module']('gpus').load(w, u, pin)) < min(60.0, float(w._hlp_cap()) * 0.7)
     except Exception: return False
 
 
@@ -1376,7 +1432,7 @@ class turn:
     def lane2(self, x):
         """V1.6.42 兩張顯示卡、有一張空著、這台也不忙 → 用第二條線同時做."""
         w = real(self.win)
-        if self.lk is not w.__dict__.get('_hlp_jl') or not G(w)['_side_module']('gpus').room(w) or job_hold(self.win, x) or x.get('cancel') or not job_turn(self.win, x) or not spare(self.win): return False
+        if self.lk is not w.__dict__.get('_hlp_jl') or not G(w)['_side_module']('gpus').room(w, G(w)['_side_module']('gpus').want(w, x.get('kind'))) or job_hold(self.win, x) or x.get('cancel') or not job_turn(self.win, x) or not spare(self.win, G(w)['_side_module']('gpus').want(w, x.get('kind'))): return False
         k2 = w.__dict__.setdefault('_hlp_jl2', threading.Lock())
         if not k2.acquire(False): return False
         self.lk = k2; self.got = True; x['lk'] = k2; x['lane2'] = 1; return True
@@ -1427,6 +1483,9 @@ def over(win, x, pid=0):
         c0 = cap(win); k = min(1.0, float(w._hlp_cap_eff()[0]) / max(1.0, float(c0[0]))) if c0 else 1.0      # 在玩遊戲、顯示卡太熱：大家一起往下降
         u = w._hlp_usage() or {}; av = 100.0 - float(_n(r.get('reserve_now'), 0, 90, 5)); ga = (G(w)['_side_module']('gpus').use(w, x['gc']) if x.get('gc') else None); ga = u.get('gpu_all') if ga is None else ga; o = 0.0      # V1.6.42 兩張卡：只看它自己用的那張忙不忙
         if pid and (ga is None or float(ga) >= (av - 10) * k or any(a.get('pin') for a in A)): o = float(w._hlp_gpu_mine(tree(win, pid)) or 0) / max(5.0, min(100.0, sh) * k) - 1.0
+        if pid and x.get('gc'):                                                 # V1.6.43 這張卡你給它幾 %
+            pc = G(w)['_side_module']('gpus').pct(w, x['gc'])
+            if 0 < pc < 100: o = max(o, float(w._hlp_gpu_mine(tree(win, pid)) or 0) / pc - 1.0)
         if float(u.get('cpu_all') or 0) >= 90 and u.get('cpu') is not None: o = max(o, float(u['cpu']) / max(5.0, float(_n(r.get('cpu_share'), 1, 100, 100)) * k) - 1.0)
         return max(0.0, o)
     except Exception: return float(w._hlp_over())
@@ -1693,6 +1752,12 @@ def helper_actions(w):
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)
         out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=nt, speed=SP.get(i), cur=CU.get(i), work=[WK[i]] if i in WK else None, bad=FE.get(i, 0)))
         if i == 'sing' and _sing_low(w): out[-1]['ask'] = _sing_low(w)
+        try:                                                                    # V1.6.43 現在用哪張卡
+            GP = G(w)['_side_module']('gpus')
+            if GP.two(w) and s == 'run':
+                gc = {GP.nm(w, GP.dev(w)[0])} if i == 'sing' else {str((x.get('ctx') or {}).get('gc') or '') for x in J_.values() if x.get('kind', 'stt') == 'stt'} if i == 'stt' else {str(x.get('gc') or '') for x in J_.values() if x.get('st') == 'run' and i in (KIND.get(str(x.get('kind'))), KIND.get(str(x.get('kind2'))))} if i in CARDF else set()
+                if gc - {''}: out[-1]['gc'] = sorted(gc - {''})
+        except Exception: pass
     return out
 
 

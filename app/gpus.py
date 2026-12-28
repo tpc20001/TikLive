@@ -67,10 +67,73 @@ def good(win):
     s = st(win); n = time.time(); return [c for c in cards(win) if n >= s['bad'].get(c['nm'], 0)]
 
 
-def take(win, me='', no=()):
+def SC(win): return sys.modules[type(win).__module__].__dict__['_side_module']('sched')
+
+
+def lab(win):
+    """這台現在有沒有在跑實驗室（唱歌實驗室、✂ 剪輯、B03）：有 → 原本那張整張讓給它，背景的 AI 換到另一張."""
+    try: return time.time() < float((win.__dict__.get('_slab_a') or {}).get('g2') or 0) or SC(win)._dl_busy(win)
+    except Exception: return False
+
+
+def raw(win, nm):
+    """你在效能調度給這張卡的 %（0＝不要用、沒調過＝100）."""
+    try: v = ((SC(win).resp(win) or {}).get('cards') or {}).get(nm); return 100 if v is None else max(0, min(100, int(v)))
+    except Exception: return 100
+
+
+def pct(win, nm):
+    """背景的 AI 現在可以用這張卡多少 %."""
+    return 0 if nm == win._hlp_nm() and lab(win) else raw(win, nm)
+
+
+def want(win, kind):
+    """你在效能調度指定這個功能用哪張（自動＝''）. kind＝工作種類."""
+    try: S_ = SC(win); v = str((((S_.resp(win) or {}).get('actions') or {}).get(S_.KIND.get(kind, '')) or {}).get('card') or ''); return v if any(c['nm'] == v for c in cards(win)) else ''
+    except Exception: return ''
+
+
+def can(win): return [c for c in good(win) if pct(win, c['nm']) > 0]
+
+
+def why(win):
+    """兩張卡的電腦：現在一張都不能用 → 原因；'' ＝可以."""
+    if not two(win) or can(win): return ''
+    return '實驗室在用，做完接著做' if lab(win) else '兩張顯示卡都調成 0%' if all(not raw(win, c['nm']) for c in cards(win)) else '能用的那張顯示卡調成 0%'
+
+
+def move(win, c):
+    """正在這張卡上跑的 AI 該怎麼辦：'' 照跑、'go' 換到另一張重做、其他＝停在原地的原因."""
+    if pct(win, c['nm']) > 0: return ''
+    return 'go' if any(x['nm'] != c['nm'] for x in can(win)) else '實驗室在用這張卡' if lab(win) else f"{c['nm']} 調成 0%"
+
+
+def nm(win, i):
+    return next((c['nm'] for c in cards(win) if c['i'] == i), '')
+
+
+def dev(win, main_first=False):
+    """聽唱歌、實驗室的工人用哪張：(卡號, 不能用的卡號)；一張卡 → (None, [])."""
+    if not two(win): return None, []
+    m = win._hlp_nm(); w = want(win, 'sing') or m; G = sorted(good(win) or cards(win), key=lambda c: c['nm'] != w); L = [c for c in G if raw(win, c['nm']) > 0] or G
+    if main_first: return next((c['i'] for c in cards(win) if c['nm'] == m), L[0]['i']), []
+    if lab(win) and len(L) > 1: L = [c for c in L if c['nm'] != m]
+    return L[0]['i'], [c['i'] for c in cards(win) if raw(win, c['nm']) <= 0]
+
+
+def cuda(win):
+    """轉字幕（CUDA）用哪張：你指定的 → 原本那張；那張不能用（調成 0%、實驗室要用）就換另一張. 回 (要加的環境變數, 哪張)，不用指定就 ({}, None)."""
+    try:
+        R = sys.modules[type(win).__module__].__dict__['_nvml_rows']() or []; C = {c['nm']: c for c in cards(win)}; ok = [c['nm'] for c in can(win)]; m = next((x for x in (want(win, 'stt'), win._hlp_nm(), *ok) if x in ok), win._hlp_nm()); k = [i for i, r in enumerate(R) if num(r[0]) == m]
+        return ({'CUDA_DEVICE_ORDER': 'PCI_BUS_ID', 'CUDA_VISIBLE_DEVICES': str(k[0])}, C[m]) if two(win) and len(R) == len(C) and len(k) == 1 else ({}, None)
+    except Exception: return {}, None
+
+
+def take(win, me='', no=(), pin=''):
     """要跑一支 AI：挑手上最少的那張，一樣多就先用原本那張 → 卡；只有一張卡 → None（照原本的）. 用完一定要 give."""
     if not two(win): return None
-    s = st(win); L = [c for c in good(win) if c['nm'] not in no]
+    s = st(win); L = [c for c in can(win) if c['nm'] not in no] or [c for c in good(win) if c['nm'] not in no]
+    L = [c for c in L if c['nm'] == pin] or L
     if not L: return None
     with s['lk']: c = min(L, key=lambda c: (s['n'].get(c['nm'], 0), c['nm'] != me)); s['n'][c['nm']] = s['n'].get(c['nm'], 0) + 1
     return c
@@ -91,23 +154,23 @@ def use(win, nm=''):
     U = {num(g.get('name')): float(g.get('use') or 0) for g in G if num(g.get('name'))}; return U.get(nm) if nm else U
 
 
-def room(win):
+def room(win, pin=''):
     """有兩張好的卡，而且有一張手上沒有 AI → 可以同時看第二支."""
     if not two(win): return False
-    s = st(win); L = good(win); return len(L) > 1 and any(not s['n'].get(c['nm']) for c in L)
+    s = st(win); L = can(win); L = [c for c in L if c['nm'] == pin] or L; return len(good(win)) > 1 and any(not s['n'].get(c['nm']) for c in L)
 
 
-def load(win, u):
+def load(win, u, pin=''):
     """這台顯示卡忙不忙（決定要不要同時看第二支）：有一張空著就看那一張，不然跟以前一樣看 TikLive 自己用多少."""
-    if not room(win): return float((u or {}).get('gpu') or 0)
-    U = use(win); s = st(win); L = [U[c['nm']] for c in good(win) if not s['n'].get(c['nm']) and c['nm'] in U]; return min(L) if L else 0.0
+    if not room(win, pin): return float((u or {}).get('gpu') or 0)
+    U = use(win); s = st(win); L = [U[c['nm']] for c in can(win) if not s['n'].get(c['nm']) and c['nm'] in U and (not pin or c['nm'] == pin or pct(win, pin) <= 0)]; return min(L) if L else 0.0
 
 
 def rep(win, vr):
     """回報給調度：每張卡一格 [{n, use, vram, ai, bad}]；一張卡 → None. vr＝{名字: [用掉, 總共]}."""
     if not two(win): return None
     U = use(win); s = st(win); n = time.time()
-    return [{'n': c['nm'], 'use': U.get(c['nm']), 'vram': vr.get(c['nm']), 'ai': s['n'].get(c['nm'], 0), 'bad': int(n < s['bad'].get(c['nm'], 0))} for c in cards(win)][:4]
+    return [{'n': c['nm'], 'lab': int(c['nm'] == win._hlp_nm() and lab(win)), 'use': U.get(c['nm']), 'vram': vr.get(c['nm']), 'ai': s['n'].get(c['nm'], 0), 'bad': int(n < s['bad'].get(c['nm'], 0))} for c in cards(win)][:4]
 
 
 def clean(L):
@@ -117,7 +180,7 @@ def clean(L):
         if not isinstance(x, dict) or not re.fullmatch(r'\d{4}', str(x.get('n') or '')): continue
         f = lambda v, hi: round(float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= hi else None
         v = x.get('vram'); v = [f(v[0], 512), f(v[1], 512)] if isinstance(v, (list, tuple)) and len(v) == 2 else None
-        o.append({'n': str(x['n']), 'use': f(x.get('use'), 100), 'vram': v if v and None not in v and v[1] else None, 'ai': int(f(x.get('ai'), 9) or 0), 'bad': int(bool(x.get('bad')))})
+        o.append({'n': str(x['n']), 'use': f(x.get('use'), 100), 'vram': v if v and None not in v and v[1] else None, 'ai': int(f(x.get('ai'), 9) or 0), 'bad': int(bool(x.get('bad'))), 'lab': int(bool(x.get('lab')))})
     return o if len(o) > 1 else None
 
 

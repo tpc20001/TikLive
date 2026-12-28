@@ -83,6 +83,7 @@ def yield_why():
     """這台現在該不該讓路：小幫手開著就看它寫的小檔；沒開就自己看 ComfyUI 有沒有在跑. 回原因（空＝不用）."""
     try:
         z = json.load(open(os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData', 'TikLive', 'sing_ctl.json'), encoding='utf-8'))
+        if DEV['i'] is not None and DEV['i'] in (z.get('off') or []): return '這張顯示卡調成 0%，等你調回來'      # V1.6.43 一台兩張卡
         if time.time() - float(z.get('t') or 0) < 40: return str(z.get('why') or '先等') if z.get('pause') else ''
         return 'TikLive 小幫手關著'                                                # V1.5.80 使用者 12/25：「我已經關掉 3060 的程式，為什麼還有在跑」→ 小幫手關掉，自動的就停；打開自己接著做
     except Exception: pass
@@ -90,6 +91,15 @@ def yield_why():
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8188/queue', timeout=1) as r: q = json.loads(r.read().decode('utf-8', 'replace') or '{}')
         return 'ComfyUI 在跑' if (q.get('queue_running') or q.get('queue_pending')) else ''
     except Exception: return ''
+
+
+DEV = {'i': None}                                                                # V1.6.43 一台兩張卡：現在的模型開在哪張（None＝只有一張，照原本的）
+
+
+def dev_pick():
+    try: v = sg_ctl().get('dev'); DEV['i'] = int(v) if v is not None else None
+    except Exception: DEV['i'] = None
+    return DEV['i']
 
 
 LIM = {'t': 0.0, 'cap': 100, 'job': None, 'ok': None}
@@ -174,7 +184,8 @@ def make_sess(path, cpu=False, th=0):
     if gp and not cpu:
         try:
             if gp.startswith('Dml'): so.enable_mem_pattern = False; so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            s = ort.InferenceSession(path, so, providers=[gp, 'CPUExecutionProvider'])
+            dv = dev_pick() if gp.startswith('Dml') else None
+            s = ort.InferenceSession(path, so, providers=[(gp, {'device_id': dv}) if dv is not None else gp, 'CPUExecutionProvider'])
             if s.get_providers()[0] == gp: return s, 'GPU'
         except Exception: pass
     so = ort.SessionOptions(); so.log_severity_level = 3; so.intra_op_num_threads = th or max(1, min(12, (os.cpu_count() or 4) - 2))
