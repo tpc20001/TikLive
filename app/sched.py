@@ -1335,6 +1335,7 @@ def job_turn(win, x):
     for v in list((real(win).__dict__.get('_hlp_j') or {}).values()):
         if v is x or not (v.get('lkq') or v.get('lkoff')) or v.get('cancel') or v.get('st') not in ('wait', 'run'): continue
         L_ = job_fn(win, v); o_ = older(x, v, L_ + job_fn(win, x))
+        if v.get('yw') and not x.get('yw') and all(a.get('go', True) for a in L_) and not any(a.get('mode') == 'force' for a in job_fn(win, x)): return False      # V1.6.41 讓了 45 分鐘的那一支：下一個位子一定給它
         if L_ and all(a.get('go', True) for a in L_) and (o_ is False or o_ is None and (rk(L_), 0 if v.get('lkoff') else 1) < me_): return False
     return True
 

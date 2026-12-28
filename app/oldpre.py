@@ -486,9 +486,11 @@ def yld(win, x):
     """調度那邊問：排隊拿顯示卡、正在看的時候，要不要先讓新下播的（看動作、AI 看跳舞、看片段）. 連著讓 45 分鐘以後，換它跑至少半小時."""
     if not (x.get('lk') is not None or x.get('lkq') or x.get('lkoff')): return ''      # 還在複製：用不到顯示卡，不用讓
     now = time.time()
+    if x.get('yw') and not (x.get('lkoff') or x.get('lkq')): x.pop('yw'); x['yfree'] = now + 1800      # V1.6.41 真的拿到位子才開始算半小時（以前在等位子就算掉了，10 分鐘的影片等了兩個多小時）
+    if x.get('yw'): x['yfree'] = now + 1800; return ''
     if now < float(x.get('yfree') or 0): return ''
     if not any(v is not x and v.get('kind') in ('jh', 'ai', 'emb') and v.get('st') in ('wait', 'run') and not v.get('cancel') and (v.get('lkq') or v.get('lkoff') or v.get('lk') is not None) for v in list((win.__dict__.get('_hlp_j') or {}).values())): x.pop('yt0', None); return ''
-    if now - x.setdefault('yt0', now) > YIELD: x.pop('yt0', None); x['yfree'] = now + 1800; return ''
+    if now - x.setdefault('yt0', now) > YIELD: x.pop('yt0', None); x['yw'] = 1; x['yfree'] = now + 1800; return ''
     return '先讓新下播的'
 
 

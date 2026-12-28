@@ -352,7 +352,7 @@ def _one(win, x):
         if w_: x['msg'] = w_; x['nt'] = time.time() + 60; save(win); return
         x['bad'] = int(x.get('bad') or 0) + 1; x['msg'] = f'{str(ex)[:150]}'; wait = 60
         if x['bad'] >= 5 or isinstance(ex, Fatal):
-            x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + 1
+            x['st'] = 'err'; win._wd_log(f"📦 舊 YouTube 帳號：第 {k0 + 1} 步「{STEP[k0]}」沒成功：{str(ex)[:120]}"); d['er'] = int(d.get('er') or 0) + (0 if isinstance(ex, Miss) else 1)      # 影片本身抓不到的不算，不要因為這樣把自動的停掉
             if d['er'] >= 3 and d.get('auto'): d['auto'] = 0; d['why'] = '連續 3 部沒成功，先停下來（看下面的原因）'; win._wd_log('📦 舊 YouTube 帳號：連續 3 部沒成功，自動的先停')
         else: x['msg'] += f"（第 {x['bad']} 次，1 分鐘後再試）"
     else:
@@ -364,6 +364,7 @@ def _one(win, x):
 
 
 class Fatal(Exception): pass
+class Miss(Fatal): pass                                                           # V1.6.41 影片在 YouTube 上就是抓不到（版權被擋、下架）：再試也一樣，跳過、換下一場
 class Stop(Exception): pass
 
 
@@ -422,6 +423,7 @@ def _s1(win, x):
             if s == 'err':
                 p.pop('jid', None); m = str(r.get('msg') or ''); H = G(win)['_side_module']('hlp2')
                 if any(b in m for b in H.YT_BLK): x['blk'] = int(x.get('blk') or 0) + 1; x['msg'] = f'{m[:80]} → 休息一下再抓'; save(win); return H.YT_REST[min(x['blk'], 4) - 1]
+                if '影片不見了' in m: raise Miss(_no(x, i) + 'YouTube 不給抓（版權被擋或下架了），先跳過這一場')      # 12/27 LOG：同一部被版權擋的，一個下午抓了 19 次
                 raise RuntimeError(m or '3060 下載沒成功')
             x['msg'] = _no(x, i) + str(r.get('step') or '')[:80]; x['pct'] = r.get('pct')
     if len(x['ps']) > 1 and not x.get('nojoin'):

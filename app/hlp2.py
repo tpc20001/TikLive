@@ -375,6 +375,8 @@ def _yt_bad(h, sid, u):
         # V1.5.63 被 YouTube 擋（要它證明不是機器人、太頻繁）：馬上停，不再接著試下一部。以前要連試 4 部才休息（LOG 12/25 05:55：10 秒內連撞 3 次），越撞越像機器人。
         # 休息多久看連續第幾次：30 分 → 1 小時 → 2 小時 → 4 小時；中間有抓成功就從頭算。
         now_ = time.time(); S['yt_fl'].pop(sid, None)                           # 不是這一部的問題：休息完再試
+        B_ = S.setdefault('yt_bs', {}); B_[sid] = int(B_.get(sid) or 0) + 1
+        if B_[sid] >= 2: B_.pop(sid, None); S['yt_fl'][sid] = now_ + 86400      # V1.6.41 同一場連著被擋兩次：排到兩天後，先看別場（12/28 LOG：同一場撞三次，每次整台陪著休息半小時以上）
         if now_ < float(S.get('yt_off') or 0): return False                     # 已經在休息了（另一條線手上那一部也被擋）：不重複算
         n_ = S['yt_blk'] = int(S.get('yt_blk') or 0) + 1; rest_ = YT_REST[min(n_, len(YT_REST)) - 1]
         S['yt_bad'] = 0; S['yt_off'] = now_ + rest_
