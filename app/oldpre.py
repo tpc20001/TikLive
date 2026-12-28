@@ -6,7 +6,8 @@
   大硬碟上的一支 → 慢慢複製一份到 SSD → 在 SSD 上給 AI 看 → 結果交給 1060 存好 → 刪掉 SSD 那一份 → 原檔在大硬碟等上傳.
   輪到上傳的時候（oldrun 第 4 步）直接用這份結果，不用再看一次.
 誰做：3060 和 4080 各兩條線（一支在看、下一支先複製好）. 新下播的場次永遠優先：有新的在排隊，這邊停在原地讓它先（最多讓 45 分鐘，不會永遠輪不到）.
-4080：在家裡的網路 → 直接跟 3060 拿原檔；帶出門 → SortCut 那批由 3060 先轉成 480p 再拿（慢慢傳，家裡的上傳留給 YouTube），舊 YouTube 的自己從 YouTube 抓 480p.
+4080（V1.6.49，使用者 12/28 23:41）：先做 TPC20001 還沒看的——自己從 YouTube 抓 360p 來看，結果傳回 1060，原檔一律 3060 抓、1060 傳；20001 沒得做（被 YouTube 擋、做完了）才做別的：
+  在家 → 跟 3060 拿 SortCut 的原檔；在外面 → 不拿家裡的檔（省公司的流量），休息或看 20003 的舊場次.
 開關：效能調度的「舊 YouTube 帳號」（3060、4080 各一格）；這裡另外有「先看好」和「4080 一起幫忙」.
 """
 import gzip, hashlib, ipaddress, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
@@ -15,6 +16,7 @@ from pathlib import Path
 STF, RESD, WORK = 'yt_old_pre.json', 'pre_ai', 'TikLive 工作暫存'
 KEEP_SSD, KEEP_1060, YIELD = 40e9, 15e9, 2700
 NEW = 'V1.6.20'
+UNL = 60                                                                        # 4080 先看用的：一天最多把幾部「私人」改成「不公開」（一部 51 點額度，不搶上傳的；本來抓原檔前就要改，只是提早）
 _LK = threading.RLock()
 
 
@@ -78,7 +80,7 @@ def cands(win, far=False):
         if int(x['k']) >= 3 or x.get('xf'): busy |= set(o.vids(x)); continue      # 已經在 1060、正在傳過去的：照原本的做
         if x.get('sc') or not x['ps'] or not hdd: continue                        # SortCut 的在下面；沒選大硬碟＝抓好馬上傳走，不在這裡先看
         P = x.get('src') or x['ps']; w = key(x); one = {'k': w, 'x': x['v'], 'nm': x['nm'], 'src': 'y', 'd': round(sum(float(p['d']) for p in P))}
-        if not _ok(win, w, now): continue
+        if not _ok(win, w, now) or len(P) > 1 and all((load(win)['R'].get(p['v']) or {}).get('st') == 'ok' for p in P): continue      # V1.6.49 一段一段都看好了：不用再看接好的
         if far:
             for p in P:
                 if p.get('un') and _ok(win, p['v'], now): L.append({'k': p['v'], 'x': x['v'], 'nm': x['nm'], 'src': 'y', 'd': round(float(p['d'])), 'yt': p['v']})
@@ -97,6 +99,41 @@ def cands(win, far=False):
     return L, n
 
 
+def ahead(win):
+    """V1.6.49 TPC20001 還沒輪到抓原檔的：照排好的順序，一段一段給 4080 先看（10 分鐘整理一次）."""
+    s = S(win); c = s.get('y1')
+    if c and time.time() - c[0] < 600: return c[1]
+    o = R(win)
+    if O(win).plan_now(win) is None: return c[1] if c else []
+    Q = [r for r in O(win).queue(win) if r.get('src') != 'sc']; no = {v for x in o.load(win)['items'] if x.get('st') != 'err' for v in o.vids(x)} | o.bads(win); RO = o.roster(win)
+    L = [{'k': r['v'], 'x': g[0]['v'], 'nm': g[0].get('tn') or g[0]['to'], 'src': 'y', 'd': round(float(r['d'])), 'yt': r['v'], 'pv': int(r.get('p') == 'private')}
+         for g in o.groups([r for r in Q if r['to'] in RO or r['to'].startswith('h_')]) if all(r['s'] == 'processed' and r['v'] not in no for r in g) for r in g]
+    s['y1'] = (time.time(), L); return L
+
+
+def _day(win):
+    d = load(win); t = time.strftime('%Y%m%d')
+    if (d.get('unl') or [''])[0] != t: d['unl'] = [t, 0]
+    return d['unl']
+
+
+def y1(win):
+    """4080 現在可以自己抓的 TPC20001：(清單, 為什麼沒有)."""
+    s = S(win); now = time.time(); z = float((H(win, '4080').__dict__.get('_hlp_s') or {}).get('yt_off') or 0)
+    if now < z: return [], f"YouTube 在擋，休息到 {time.strftime('%H:%M', time.localtime(z))}"
+    A = [u for u in cands(win, True)[0] if u.get('yt')] + [u for u in ahead(win) if _ok(win, u['k'], now)]; full = _day(win)[1] >= UNL or now < float(s.get('unl') or 0)
+    L = [u for u in A if not (full and u.get('pv'))]; return L, '' if L or not A else '今天改不公開的額度用完了，明天接著'
+
+
+def first(win, h):
+    """4080 的「YouTube 舊場次」（20003）要不要先讓：20001 還有得做就讓. 回原因；'' ＝不用讓."""
+    try:
+        s = S(win); c = s.get('y1n')
+        if not c or not c[1] or time.time() - c[0] > 5400 or M(win, 'sched').boosted(h, 'yt_old'): return ''
+        return '先做 TPC20001 的'
+    except Exception: return ''
+
+
 def _busy(win):
     """3060 現在專心看新下播的（看動作、AI 有在排），而且沒有正在跑舊的."""
     try: J = (win._hlp_ping() or {}).get('jobs') or []; return any(j.get('k') in ('jh', 'ai', 'emb') for j in J) and not any(j.get('k') == 'pre' and j.get('st') == 'run' and '停在原地' not in str(j.get('step')) for j in J)
@@ -105,7 +142,11 @@ def _busy(win):
 
 def _take(win, m, far, w=None):
     """拿一支：另一台正在做的那一場不碰. w＝剛剛斷掉的那一支（1060 換新版、連線斷一下）：那台還在做它，排第一個接著等."""
-    L, _n = cands(win, far); s = S(win)
+    s = S(win)
+    if m == '4080':
+        L, y = y1(win); s['y1n'] = (time.time(), len(L)); s['y1w'] = y
+        if not far: L = L + cands(win)[0]                                       # 在家、20001 沒得做：跟 3060 拿 SortCut 的
+    else: L, _n = cands(win, far)
     if w: L.sort(key=lambda u: u['k'] != w)
     with _LK:
         for u in L:
@@ -250,6 +291,24 @@ def _urls(win):
     return list(dict.fromkeys('{0.scheme}://{0.netloc}'.format(urllib.parse.urlsplit(u)) for u in [*L, t[1]] if u))
 
 
+def _unl(win, u):
+    """私人的先改成不公開，4080 才抓得到（抓原檔之前本來就要改的）."""
+    o = O(win); v = u['yt']
+    try:
+        a = o._state(win, v)
+        if not a: raise RuntimeError('YouTube 上找不到這一部')
+        if a.get('privacyStatus') == 'private':
+            e = o._priv(win, v, 'unlisted')
+            if e: raise RuntimeError('改不公開沒成功：' + e)
+            _day(win)[1] += 1; save(win)
+    except RuntimeError as ex:
+        if '額度' in str(ex) or '授權' in str(ex): S(win)['unl'] = time.time() + 6 * 3600; raise Off(str(ex)[:120])
+        raise
+    r = next((r for r in o.rows(win) if r['v'] == v), None)
+    if r and r['p'] == 'private': r['p'] = 'unlisted'
+    u['pv'] = 0
+
+
 def _one(win, m, u, now):
     """一支：交給那台 → 等 → 結果."""
     h = H(win, m); lb = {'label': f"🗄 {u['nm']}"[:80], 'who': str(u['nm'])[:60], 'dur': u['d'], 'key': u['k']}
@@ -259,13 +318,15 @@ def _one(win, m, u, now):
         now['step'] = '複製到 SSD、看'; return _wait(win, h, r['id'], now)
     if u.get('yt'):                                                             # 在外面：自己從 YouTube 抓 480p
         HL = M(win, 'hlp2')
-        try: r = h._hlp_http('helper/aiyt', data={'vid': u['yt'], 'rate': 1, 'gap': HL.YT_GAP, 'pre': 1, **{k: lb[k] for k in ('label', 'who')}, 'fn': '先看好'}, timeout=60)
+        if u.get('pv'): now['step'] = '改成不公開'; _unl(win, u)
+        try: r = h._hlp_http('helper/aiyt', data={'vid': u['yt'], 'lo': 1, 'rate': 1 if _far(win) else 5, 'gap': HL.YT_GAP, 'pre': 1, **{k: lb[k] for k in ('label', 'who')}, 'fn': '先看好'}, timeout=60)
         except RuntimeError as ex: raise Off(str(ex)[:120])
         if not r.get('ok') or not r.get('id'): raise _bad(r.get('message') or '4080 沒有開始')
-        now['step'] = '從 YouTube 抓 480p、看'
+        now['step'] = '從 YouTube 抓 360p、看'
         try: a = _wait(win, h, r['id'], now); h.__dict__['_hlp_s']['yt_blk'] = 0; return a
         except RuntimeError as ex:
             if any(b in str(ex) for b in HL.YT_BLK): z = h.__dict__['_hlp_s']; n = z['yt_blk'] = int(z.get('yt_blk') or 0) + 1; z['yt_off'] = time.time() + HL.YT_REST[min(n, 4) - 1]; raise Off('YouTube 在擋，休息一下')
+            if '影片不見了' in str(ex): M(win, 'oldblk').one(win, u['yt'])              # 是版權的話記進清單，讓他去解除
             raise
     far = _far(win); jid, size, px = u['jid'], u['size'], ''
     try:
@@ -301,11 +362,14 @@ def _loop(win, k):
     try:
         while not _gone(win):
             w = _stop(win, m); far = m == '4080' and not w and _far(win); s['far'] = far if m == '4080' else s.get('far')
-            if w: s['why'][m] = w; return
+            if w:
+                s['why'][m] = w
+                if m == '4080': s['y1n'] = None
+                return
             kp = s.setdefault('kp', {}).pop(k, None)
             if m == '3060' and _busy(win) and not _stop(win, '4080'): s['why'][m] = '3060 先看新下播的，舊的先由 4080 看'; return      # V1.6.33 以前兩支舊的一直掛在 3060 上等，等 4 個小時也輪不到；4080 一支只要幾分鐘
             u = _take(win, m, far, kp)
-            if not u: s['why'][m] = '' if s['cl'].get('=') else '目前沒有要先看的'; return
+            if not u: s['why'][m] = (s.get('y1w') if m == '4080' else '') or ('' if s['cl'].get('=') else '目前沒有要先看的'); return
             t0 = time.time(); now = s['now'][k] = {'u': u, 't': t0, 'step': '交給 ' + m, 'pct': None}; r = None; er = ''
             try:
                 s['why'][m] = ''

@@ -297,7 +297,8 @@ def _sys(d):
         if isinstance(x, dict):
             nm = re.sub(r'[^A-Za-z0-9]', '', str(x.get('n') or ''))[:4]; b = _n(x.get('busy'), 0, 100)
             if nm and b is not None: dk.append({'n': nm, 'busy': round(b)})
-    o['disk'] = dk
+    o['disk'] = dk; v = d.get('net')                                            # V1.6.49 [下載, 上傳] 每秒幾 MB
+    if isinstance(v, (list, tuple)) and len(v) == 2 and None not in (_n(v[0], 0, 1e5), _n(v[1], 0, 1e5)): o['net'] = [round(_n(v[0], 0, 1e5), 1), round(_n(v[1], 0, 1e5), 1)]
     return o
 
 
@@ -426,6 +427,9 @@ def calc(win, keep=0.5):
         if sy and not (sy['sys'] or {}).get('gpus'):                            # V1.6.44 同一台的 SortCut 也在回報，它不知道有兩張卡：以前輪流蓋掉，1080 一下有一下沒有
             g_ = next((v['sys']['gpus'] for v in sorted(R, key=lambda v: -v['t']) if (v.get('sys') or {}).get('gpus')), None)
             if g_: sy = dict(sy, sys=dict(sy['sys'], gpus=g_))
+        if sy and not (sy['sys'] or {}).get('net'):                             # V1.6.49 網路只有 TikLive 會報，不要被同一台別的軟體蓋掉
+            n_ = next((v['sys']['net'] for v in sorted(R, key=lambda v: -v['t']) if (v.get('sys') or {}).get('net')), None)
+            if n_: sy = dict(sy, sys=dict(sy['sys'], net=n_))
         M[m] = {'avo': round(100 - res), 'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
     L = {}
     for (frm, app), v in live.items():
@@ -661,6 +665,7 @@ def state(win, can=False):
             out.setdefault(m, mach(m))['apps'].append({'rev': int((v or {}).get('rev') or 0) if onl else 0, 'app': app, 'from': frm, 'ver': (v or cv).get('ver') or '', 'seen': round(v['t']) if v else round(cv.get('t') or 0), 'on': onl, 'actions': rows,
                                                        'cu': (v or {}).get('use', {}).get('cpu') if onl and frm == m else None, 'cs': A['cpu'].get((m, app)) if onl and A['on'] else None, 'wk': bool(onl and any(a['state'] == 'run' for a in la)),   # V1.5.79 實際用多少 CPU、分到多少
                                                        'hp24': helped(S, m) if app == 'TikLive' and onl else None, 'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
+    for m in [m for m, v in out.items() if m not in MACH and not any(a['on'] for a in v['apps'])]: out.pop(m)      # V1.6.49 使用者 12/28 23:42：1080 拔掉了，那一欄拿掉（三欄）
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
     try: pt = (G(win)['_side_module']('schedq').get(real(win)) or {}).get('_parts') if central_on(win) else None
@@ -1597,6 +1602,16 @@ def _vram(win):
     S['vram'] = (time.time(), v); return v
 
 
+def net_rate(win):
+    """這台現在每秒 [下載, 上傳] 幾 MB（實體網路卡，家裡互傳的也算）；還沒量到 None."""
+    S = st(win); now = time.monotonic(); c = S.get('net0')
+    if c and now - c[0] < 3: return S.get('net')
+    try: r = G(win)['net_octets']()
+    except Exception: r = None
+    if not r: S['net0'] = S['net'] = None; return None
+    S['net'] = [round(max(0, r[i] - c[1][i]) / (now - c[0]) / 1e6, 2) for i in (0, 1)] if c and now - c[0] < 60 else None; S['net0'] = (now, r); return S['net']
+
+
 def my_sys(win):
     w = real(win)
     try: sm = (w.sysmon.data or {}) if getattr(w, 'sysmon', None) else {}
@@ -1605,6 +1620,8 @@ def my_sys(win):
     o = {'cpu': sm.get('cpu'), 'ram': sm.get('ram'), 'gpu': max(g) if g else None, 'disk': [{'n': str(k)[:1], 'busy': round(float(v))} for k, v in sorted((sm.get('disk_busy') or {}).items())][:12]}
     v = _vram(w)
     if v: o['vram'] = v
+    v = net_rate(w)
+    if v: o['net'] = v
     try: g2 = G(w)['_side_module']('gpus').rep(w, st(w).get('vrs') or {})
     except Exception: g2 = None
     if g2: o['gpus'] = g2

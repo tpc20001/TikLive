@@ -134,6 +134,7 @@ class P:
             c = self._jh_cfg()
             y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else f"YouTube 擋下載或連續讀不到：休息到 {time.strftime('%H:%M', time.localtime(float(S.get('yt_off') or 0)))}，到時候自己接著做" if time.time() < float(S.get('yt_off') or 0) else ''
             y = y or G(d['_w'])['_side_module']('sched').off(self, 'yt_old')     # V1.5.67 🚦
+            y = y or G(d['_w'])['_side_module']('oldpre').first(d['_w'], self)          # V1.6.49 4080 先做 TPC20001
             if y: S['yt_why'] = y; return
             for k in ('_y1', '_y2'):
                 if not d.get(k): d[k] = True; threading.Thread(target=self._ai_lane, args=(False, k), name='TikLiveHlp2Yt', daemon=True).start(); time.sleep(3)
@@ -184,6 +185,7 @@ class P:
                 if loc and w._jh_sing_hold(): return                            # 專注某一場：別的先停（YouTube 舊場次不搶 3060，不用停）
                 if loc and self._hlp_cfg().get('jh', True) is False: return
                 if not loc and (self.raw().get('yt', True) is False or time.time() < float(S.get('yt_off') or 0)): return
+                if not loc and self is not w and G(w)['_side_module']('oldpre').first(w, self): return      # V1.6.49
                 if loc and w._hlp_jh_pending() and self.__dict__.get('_hlp_jl_run'): cur[flag] = '⏸ 舊場次先等新下播的'; time.sleep(60); continue
                 if G(w)['_side_module']('sched').off(self, 'ai_dance' if loc else 'yt_old'): return   # V1.5.67 🚦 這台的這個功能在效能調度按了先停
                 i = self._hlp_ping()
@@ -226,7 +228,7 @@ def yt_start(win, d):
         j_ = next((j for j, v in list(J.items()) if v.get('prk') == vid + 'yt' and v.get('st') in ('wait', 'run', 'done') and not v.get('cancel')), '')
         if j_: return {'ok': True, 'id': j_}
     jid = os.urandom(8).hex()
-    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'pre' if pre else 'aiurl', **({'prk': vid + 'yt'} if pre else {}), 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載'}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
+    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'pre' if pre else 'aiurl', **({'prk': vid + 'yt'} if pre else {}), 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載', **({'lo': 1} if d.get('lo') else {})}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
     threading.Thread(target=_yt_run, args=(win, jid, x, vid, ff, rate, gap), name='TikLiveHelperYt', daemon=True).start()
     return {'ok': True, 'id': jid}
 
@@ -287,7 +289,8 @@ def _yt_get(win, jid, x, vid, ff, rate, tool):
     if shutil.disk_usage(str(D)).free < (60 if x.get('best') else 20) * 1024 ** 3: raise RuntimeError(f"這台的硬碟剩不到 {60 if x.get('best') else 20} GB，先不下載")
     # -S res:480＝短邊 480（直的影片是 480×854，不會變成 270×480）；H.264 優先，顯示卡解得最快
     soft = not win.__dict__.get('_yt_nosoft')                                    # V1.5.63 放慢的參數；這台的下載工具不認得的話（見下面）就照以前的
-    cmd = [str(y), '--ignore-config', '--no-playlist', '--newline', '--js-runtimes', f'deno:{dn}', '--ffmpeg-location', str(Path(ff).parent), '-f', 'bv*+ba/b', '-S', 'res,fps,vcodec:h264,acodec:aac' if x.get('best') else 'res:480,vcodec:h264,acodec:aac', '--merge-output-format', 'mp4',
+    lo = bool(x.get('lo'))                                                      # V1.6.49 使用者 12/28 23:41：4080 在公司的網路「只用最低畫質」；AI 看的是 288×512，360p 就夠了
+    cmd = [str(y), '--ignore-config', '--no-playlist', '--newline', '--js-runtimes', f'deno:{dn}', '--ffmpeg-location', str(Path(ff).parent), '-f', 'bv*+wa[acodec^=mp4a]/bv*+ba/b' if lo else 'bv*+ba/b', '-S', 'res,fps,vcodec:h264,acodec:aac' if x.get('best') else 'res:360,vcodec:h264,+br,acodec:aac' if lo else 'res:480,vcodec:h264,acodec:aac', '--merge-output-format', 'mp4',
            '--limit-rate', f'{int(rate * 1000)}K', '--retries', '10' if soft else '20', '--fragment-retries', '10' if soft else '20', '--socket-timeout', '30'] + (YT_SOFT if soft else []) + ['-o', str(D / f'{jid}.yt.%(ext)s'), f'https://www.youtube.com/watch?v={vid}']
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **G(win)['_no_window_kwargs'](idle=True)); tail = []
     try:
@@ -352,7 +355,7 @@ def yt_one(h, w, sid, u, yr):
         m = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
         if not m: continue
         try:
-            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'gap': YT_GAP, 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
+            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'gap': YT_GAP, **({'lo': 1} if h is not w and h.far() else {}), 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
             if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
         except Exception as ex: S['last_err'] = str(ex)[:120]; S['yt_why'] = f'交給它沒成功：{str(ex)[:100]}'; return None
         t0 = time.time(); res = h._hlp_ai_wait(r['id'], limit=8 * 3600)
