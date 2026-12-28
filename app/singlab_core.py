@@ -2089,7 +2089,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
     sp_ = lambda r: f'setpts=(PTS-STARTPTS)/{r:.6f},' if abs(r - 1) > 1e-5 else ''      # V1.6.37 這一場的音樂比較快／慢：畫面也快一點／慢一點
     def cr(c, W, H, tone=None, flip=0):
         """切哪一塊 → 放大到這一格 → 膚色."""
-        c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic,setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
+        c = c or [0, 0, 1, 1]; o = ('hflip,' if flip else '') + f"crop=w='max(16,trunc(iw*{c[2]:.4f}/2)*2)':h='max(16,trunc(ih*{c[3]:.4f}/2)*2)':x='iw*{c[0]:.4f}':y='ih*{c[1]:.4f}',scale={W}:{H}:flags=bicubic:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"; return o + (f',colorchannelmixer=rr={tone[0]:.3f}:gg={tone[1]:.3f}:bb={tone[2]:.3f}' if tone else '')
     def view_(z, W, H, c, t0, tag):
         """這一小段的畫面：切哪一塊（或跟著臉走）→ 放到 W×H → 膚色. t0＝第 0 格是歌的第幾秒."""
         q = z.get('tp')
@@ -2101,7 +2101,7 @@ def sg_render(job, hub, ff, cb, stop, log, data):
             v = at(t)
             if v != pv: L.append(f'{i / 30 - .008:.4f} crop@{tag} x {v[0]}, crop@{tag} y {v[1]};'); pv = v
         with open(f, 'w', encoding='utf-8') as h: h.write('\n'.join(L) or f'99999 crop@{tag} x 0;')
-        tn = z.get('tone'); return ('hflip,' if z.get('flip') else '') + f'scale={SW}:{SH}:flags=bicubic,setsar=1,format=yuv444p,sendcmd=f={os.path.basename(f)},crop@{tag}={W}:{H}:{x0}:{y0},format=yuv420p' + (f',colorchannelmixer=rr={tn[0]:.3f}:gg={tn[1]:.3f}:bb={tn[2]:.3f}' if tn else '')
+        tn = z.get('tone'); return ('hflip,' if z.get('flip') else '') + f'scale={SW}:{SH}:flags=bicubic:force_original_aspect_ratio=increase,crop={SW}:{SH},setsar=1,format=yuv444p,sendcmd=f={os.path.basename(f)},crop@{tag}={W}:{H}:{x0}:{y0},format=yuv420p' + (f',colorchannelmixer=rr={tn[0]:.3f}:gg={tn[1]:.3f}:bb={tn[2]:.3f}' if tn else '')
     CM_ = [int(D * 30) + 60]
     sub = ''
     if s.get('kit') and s['kit'].get('L'): s['ass'] = sg_kass(s['kit'], a, b)

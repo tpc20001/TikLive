@@ -57,7 +57,8 @@ def med(L): L = sorted(L); return L[len(L) // 2] if L else 0.0
 class Clip:
     """一段：在歌的第幾秒到第幾秒有畫面、那時候臉在哪、姿勢是什麼."""
     def __init__(s, k, o, d, lk, tw=1080, th=1920):
-        s.d = d; s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') and lk.get('P') else None; s.B = body(s.lk, tw, th) if s.lk else []; g = [b for b in s.B if b]
+        s.d = d; s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') else None; s.B = body(s.lk, tw, th) if s.lk and s.lk.get('P') else []      # V1.6.56 臉還沒找好也要記得影片多寬多高：不然換一種格子的時候整個畫面硬塞進去，人會被壓扁
+        g = [b for b in s.B if b]
         s.ok = len(g) >= max(4, .25 * len(s.B)); s.fps = float((lk or {}).get('fps') or 1); s.E = geo(lk, tw, th) if lk and lk.get('w') else (.5, .5); s.S = med([b['s'] for b in g]) if s.ok else 0; s.F = (med([b['f'][0] for b in g]), med([b['f'][1] for b in g])) if s.ok else (.5, .35); s.z = 1.0; s.near = 0; s.far = 0; s.c = {}
         s.m = tuple(min(.09, med([abs(b['f'][i] - s.F[i]) for b in g]) * 1.8) for i in (0, 1)) if s.ok else (0, 0)      # 臉平常左右、上下晃多少
 

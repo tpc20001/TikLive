@@ -221,6 +221,9 @@ def _stop(win, m):
 
 
 def _far(win): return bool(H(win, '4080').far())
+def _save(win):                                                                 # 公司、還沒說過的網路才省；手機熱點全速
+    try: return bool(H(win, '4080').save())
+    except Exception: return _far(win)
 
 
 def _call(win, h, d, tmo=30):
@@ -319,7 +322,7 @@ def _one(win, m, u, now):
     if u.get('yt'):                                                             # 在外面：自己從 YouTube 抓 480p
         HL = M(win, 'hlp2')
         if u.get('pv'): now['step'] = '改成不公開'; _unl(win, u)
-        try: r = h._hlp_http('helper/aiyt', data={'vid': u['yt'], 'lo': 1, 'rate': 1 if _far(win) else 5, 'gap': HL.YT_GAP, 'pre': 1, **{k: lb[k] for k in ('label', 'who')}, 'fn': '先看好'}, timeout=60)
+        try: r = h._hlp_http('helper/aiyt', data={'vid': u['yt'], 'lo': 1, 'rate': 1 if _save(win) else 5, 'gap': HL.YT_GAP, 'pre': 1, **{k: lb[k] for k in ('label', 'who')}, 'fn': '先看好'}, timeout=60)
         except RuntimeError as ex: raise Off(str(ex)[:120])
         if not r.get('ok') or not r.get('id'): raise _bad(r.get('message') or '4080 沒有開始')
         now['step'] = '從 YouTube 抓 360p、看'
@@ -338,7 +341,7 @@ def _one(win, m, u, now):
         except Exception: bw = 20.0
         tk = _call(win, win, {'op': 'prtk', 'id': jid})
         if not tk.get('ok'): raise _bad(tk.get('message'))
-        r = _call(win, h, dict(lb, op='prnet', id=jid, size=size, urls=_urls(win), tk=tk['tk'], rate=min(bw, 2.0) if far else bw))
+        r = _call(win, h, dict(lb, op='prnet', id=jid, size=size, urls=_urls(win), tk=tk['tk'], rate=min(bw, 2.0) if far and _save(win) else bw))
         if not r.get('ok'): raise _bad(r.get('message') or '4080 沒有開始')
         now['step'] = '跟 3060 拿檔（480p）、看' if far else '跟 3060 拿檔、看'; return _wait(win, h, r['id'], now)
     finally:
@@ -447,7 +450,7 @@ def info(win):
         run = [{'nm': q['u']['nm'], 'd': q['u']['d'], 'src': q['u']['src'], 'step': q.get('step') or '', 'pct': q.get('pct'), 'pz': q.get('pz') or 0} for k, q in sorted(s['now'].items()) if k[:4] == m]
         ms.append({'nm': m, 'now': run, 'why': '' if run else s['why'].get(m) or '', 'n24': len(A), 'h24': round(h, 1)}); v += h
     lh = sum(u['d'] for u in L) / 3600; t24 = [z['t'] for z in ok if now - z['t'] < 86400]; sp = (now - min(t24)) / 3600 if t24 else 0
-    return {'on': int(d.get('on') or 0), 'b': int(d.get('b') or 0), 'far': int(bool(s.get('far'))), 'hdd': R(win).load(win).get('bufd') or '', 'hi': {k: hi.get(k) for k in ('ssd', 'def', 'sfree', 'stot', 'hdd', 'hfree', 'htot', 'n', 'b', 'src', 'er', 'off')} if hi else None,
+    return {'on': int(d.get('on') or 0), 'b': int(d.get('b') or 0), 'far': int(bool(s.get('far'))), 'save': int(bool(s.get('far')) and _save(win)), 'hdd': R(win).load(win).get('bufd') or '', 'hi': {k: hi.get(k) for k in ('ssd', 'def', 'sfree', 'stot', 'hdd', 'hfree', 'htot', 'n', 'b', 'src', 'er', 'off')} if hi else None,
             'm': ms, 'ok': sum(1 for z in Z if z.get('st') == 'ok'), 'okh': round(sum(z['d'] for z in Z if z.get('st') == 'ok') / 3600), 'used': sum(1 for z in Z if z.get('st') == 'used'), 'left': len(L), 'lh': round(lh), 'calc': int(n is None),
             'err': sum(1 for z in Z if z.get('st') == 'err'), 'er': next((z['er'] for z in sorted((z for z in Z if z.get('st') == 'err'), key=lambda z: -z['t'])), ''), 'eta': round(lh / (v / sp) / 24, 1) if sp >= 3 and v > 1 else None, 'sc': sc_state(win)}
 

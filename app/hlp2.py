@@ -51,10 +51,21 @@ class P:
 
     def raw(self): c = self.__dict__['_w']._hlp_cfg().get('h2'); return c if isinstance(c, dict) else {}
 
+    def kind(self):
+        """V1.6.56 使用者 12/29 03:44 說對：「只有公司的 Wi-Fi 要省流量，家裡和手機熱點都可以全速」→ home 家裡、co 公司、ok 你說可以全速的、new 還沒說過的（先省著）、'' 不知道."""
+        d = self.__dict__; n = d.get('_net') or {}; T = self.raw().get('nets') or {}; me = net_id(d['_w'])
+        if n.get('g') and n['g'] == me.get('g'): return 'home'
+        t = T.get(n.get('n') or '-') or T.get(n.get('g') or '-')
+        return t if t in ('co', 'ok') else 'new' if d.get('_far') or n.get('g') and me.get('g') else 'home'      # 路由器不一樣：公司跟家裡的區網位址剛好一樣也分得開
+
+    def save(self):
+        """要不要省流量：公司，或還沒說過是哪裡的新網路."""
+        return self.kind() in ('co', 'new')
+
     def far(self):
         """第二台不在家裡的網路（帶去公司、用手機網路）：區網位址不是同一段，或剛量到傳檔每秒不到 3 MB."""
         d = self.__dict__
-        return bool(d.get('_far')) or time.time() < float(d.get('_slow') or 0)
+        return bool(d.get('_far')) or time.time() < float(d.get('_slow') or 0) or self.kind() == 'co'
 
     def _hlp_why(self):
         if self.mode() == 'yt': return ('只做 YouTube 舊場次',) * 2
@@ -75,6 +86,7 @@ class P:
             if r is None: d['_alt'] = not d['_alt']
         S = self.__dict__['_hlp_s']
         if r and r.get('nm'): self.__dict__['_nm'] = str(r['nm'])[:24]
+        if r: self.__dict__['_net'] = r['net'] if isinstance(r.get('net'), dict) else {}
         if r and r.get('lan') is not None:
             n24 = lambda L: {str(x).rsplit('.', 1)[0] for x in L or []}
             try: a, b = n24(self.__dict__['_w']._hlp_lan_ips()), n24(r['lan']); self.__dict__['_far'] = bool(a and b and not a & b)
@@ -145,7 +157,7 @@ class P:
         """V1.5.51 使用者 12/25：「4080 沒有裝字幕，不知道怎麼裝」→ 勾了轉字幕、在家裡的網路 → 1060 叫它自己裝（辨識程式＋模型約 0.6 GB，再裝顯示卡加速約 0.7 GB）；一步一小時最多叫一次."""
         S = self.__dict__['_hlp_s']
         if self.mode() == 'yt' or self.raw().get('stt', True) is False or (i.get('stt') and i.get('gpu') != 'CPU'): S['stt_why'] = ''; return
-        if self.far(): S['stt_why'] = '在外面的網路，回家再裝'; return
+        if self.save(): S['stt_why'] = '在公司（或還沒說是哪裡）的網路，先不裝'; return
         k = 'cuda' if i.get('stt') else 'install'; S['stt_why'] = '正在裝顯示卡加速（約 670 MB）' if i.get('stt') else '正在裝轉字幕（約 600 MB）'
         if time.time() - float(S.get('stt_t_' + k) or 0) < 3600: return
         S['stt_t_' + k] = time.time()
@@ -176,7 +188,7 @@ class P:
             if not got: Z['yt_why'] = f'YouTube 上沒看過 AI 的舊場次：{len(C)} 場' + (f'，其中 {len(C) - n} 場已經看完、或那位主播不給 AI 看、或今天沒成功' if C else '（都看完了）')
         return got
 
-    def _hlp_ai_yt(self, sid, u): return yt_one(self, self.__dict__['_w'], sid, u, self.raw().get('yr') or (1 if self.far() else 5))
+    def _hlp_ai_yt(self, sid, u): return yt_one(self, self.__dict__['_w'], sid, u, self.raw().get('yr') or (1 if self.save() else 5))
 
     def _ai_lane(self, loc, flag='_hlp_al_run'):
         w = self.__dict__['_w']; S = self.__dict__['_hlp_s']; seen = set(); closing = G(w)['_app_closing']; cur = S.setdefault('cur2', {})
@@ -357,7 +369,7 @@ def yt_one(h, w, sid, u, yr):
         m = re.search(r'(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})', url)
         if not m: continue
         try:
-            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'gap': YT_GAP, **({'lo': 1} if h is not w and h.far() else {}), 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
+            r = h._hlp_http('helper/aiyt', data={'vid': m.group(1), 'rate': yr, 'gap': YT_GAP, **({'lo': 1} if h is not w and h.save() else {}), 'label': f'#{sid} @{u} {i + 1}/{len(L)}'[:80], 'who': str((getattr(w, 'streamer_names', None) or {}).get(u) or u), 'fn': f'YouTube {i + 1}/{len(L)}', 'sid': str(sid)}, timeout=60)
             if not r.get('ok') or not r.get('id'): raise RuntimeError(r.get('message') or '幫手沒有開始')
         except Exception as ex: S['last_err'] = str(ex)[:120]; S['yt_why'] = f'交給它沒成功：{str(ex)[:100]}'; return None
         t0 = time.time(); res = h._hlp_ai_wait(r['id'], limit=8 * 3600)
@@ -465,6 +477,46 @@ def tick(win):
     if not p.__dict__.get('_yt_ck'): p.__dict__['_yt_ck'] = True; threading.Thread(target=p._yt_tick, name='TikLiveHlp2Ck', daemon=True).start()
 
 
+GEN = r'^(網路|網絡|未識別的網路|識別中.*|network|unidentified network|identifying.*|乙太網路|ethernet)\s*\d*$'
+
+
+def _net_now():
+    """這台現在接在哪個網路 → {g 路由器的代碼, n Wi-Fi 名字的代碼}. 只有代碼，看不出原本是什麼. 不開小程式，直接問 Windows；問不到就空的."""
+    if os.name != 'nt': return {}
+    import ctypes, hashlib
+    ip = ctypes.windll.iphlpapi; row = (ctypes.c_ulong * 14)(); h = lambda s: hashlib.sha1(('tlnet:' + s).encode('utf-8')).hexdigest()[:14]
+    if ip.GetBestRoute(0x08080808, 0, ctypes.byref(row)) or not row[3]: return {}
+    mac = (ctypes.c_ubyte * 8)(); n = ctypes.c_ulong(6)
+    if ip.SendARP(ctypes.c_ulong(row[3]), 0, ctypes.byref(mac), ctypes.byref(n)) or n.value != 6: return {}
+    m = bytes(mac[:6]); o = {'g': h(m.hex()), 'n': ''}
+    try:                                                                         # 手機熱點的位址會變，名字不會：Windows 記得每個路由器是哪個 Wi-Fi
+        R = __import__('winreg')                                                 # Windows 的 Python 內建就有（不是另外的檔）
+        for sub in ('Unmanaged', 'Managed'):
+            with R.OpenKey(R.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures' + '\\' + sub, 0, R.KEY_READ | R.KEY_WOW64_64KEY) as k:
+                for i in range(R.QueryInfoKey(k)[0]):
+                    with R.OpenKey(k, R.EnumKey(k, i)) as q:
+                        try:
+                            if bytes(R.QueryValueEx(q, 'DefaultGatewayMac')[0] or b'') == m:
+                                s = str(R.QueryValueEx(q, 'FirstNetwork')[0] or '').strip()
+                                if s and not re.match(GEN, s, re.I): o['n'] = h('n:' + s)
+                        except OSError: pass
+    except Exception: pass
+    return o
+
+
+def net_id(win):
+    """上次問到的（背景五分鐘問一次；問的人不用等）."""
+    s = win.__dict__.setdefault('_net_me', {'t': 0, 'v': {}, 'on': 0})
+    if time.time() - s['t'] > 300 and not s['on']:
+        s['on'] = 1
+        def go():
+            try: s['v'] = _net_now()
+            except Exception: s['v'] = {}
+            finally: s['t'] = time.time(); s['on'] = 0
+        threading.Thread(target=go, name='TikLiveNetId', daemon=True).start()
+    return s['v']
+
+
 def cfg_set(win, d, own=False):
     c = dict(win._hlp_cfg()); o = c.get('h2') if isinstance(c.get('h2'), dict) else {}; h = dict(o)
     if 'url' in d:
@@ -475,6 +527,13 @@ def cfg_set(win, d, own=False):
     if str(d.get('hpw') or ''): h['pw'] = str(d['hpw'])[:200]
     for k in ('on', 'stt', 'jh', 'yt'):
         if k in d: h[k] = bool(d[k])
+    if d.get('net') in ('co', 'ok', 'no'):                                       # 現在這個網路是哪裡：co 公司、ok 可以全速、no 忘掉
+        n = state(win).get('_net') or {}; T = dict(h.get('nets') or {}); I = [x for x in (n.get('n'), n.get('g')) if x]
+        if not I: return {'ok': False, 'message': '現在連不到 4080，或它還沒更新到這一版，等一下再按'}
+        if n.get('g') == net_id(win).get('g') and d['net'] == 'co': return {'ok': False, 'message': '它現在在家裡的網路'}
+        for x in I: T.pop(x, None)
+        if d['net'] != 'no': T.update({x: d['net'] for x in I})
+        h['nets'] = dict(list(T.items())[-60:])
     if 'mode' in d: h['mode'] = str(d['mode']) if d['mode'] in ('auto', 'all') else 'yt'
     if 'yr' in d:
         try: h['yr'] = max(0, min(100, int(float(d['yr']))))
@@ -492,6 +551,7 @@ def cfg_set(win, d, own=False):
     except Exception as ex: return {'ok': False, 'message': f'存檔失敗：{ex}'}
     win.__dict__['_hlp_c'] = c
     if own: return {'ok': True}
+    if d.get('net') in ('co', 'ok', 'no') and len(d) == 1: return {'ok': True, 'message': {'co': '記住了：這裡是公司，省著用', 'ok': '記住了：這個網路可以全速', 'no': '忘掉了'}[d['net']]}
     state(win).pop('_hlp_pc', None)
     return {'ok': True, 'message': '第二台幫手存好了' + ('，一分鐘內開始分工作' if h.get('url') and h.get('on', True) else '')}
 
@@ -520,7 +580,7 @@ def pub(win):
     """給畫面看的（密碼不回傳、不連線，只看上次問到的）."""
     c = win._hlp_cfg().get('h2'); c = c if isinstance(c, dict) else {}; d = win.__dict__.get('_hlp2_st') or {}; S = d.get('_hlp_s') or {}; q = d.get('_hlp_pc')
     i = q[1] if q and time.time() - q[0] < 180 else None
-    return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'yt': c.get('yt', True), 'mode': c.get('mode') or 'yt', 'yr': c.get('yr', 0), 'far': P(win).far() if d else False, 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
+    return {'name': nm(win), 'url': c.get('url', ''), 'has_pw': bool(c.get('pw')), 'on': c.get('on', True), 'stt': c.get('stt', True), 'jh': c.get('jh', True), 'yt': c.get('yt', True), 'mode': c.get('mode') or 'yt', 'yr': c.get('yr', 0), 'far': P(win).far() if d else False, 'net': P(win).kind() if d else '', 'neti': int(bool((d.get('_net') or {}).get('g'))), 'pre': c.get('pre', 2), 'bw': c.get('bw', 20),
             'awake': bool(i), 'gpu': (i or {}).get('gpu', ''), 'ver': (i or {}).get('ver', ''), 'ai': (i or {}).get('ai') or {}, 'jobs': (i or {}).get('jobs') or [],
             'use': _use(i), 'cur': S.get('cur') or '', 'ai_cur': '；'.join((S.get('cur2') or {}).values()), 'stat': {k: S.get(k) for k in ('yt_done', 'yt_seg', 'ytq', 'yt_why', 'yt_err', 'stt_why', 'yt_off', 'done', 'fail', 'jh_done', 'jh_fail', 'jh_gb', 'ai_done', 'last_ok', 'last_err', 'warn')}}
 
