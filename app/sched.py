@@ -331,6 +331,9 @@ def ingest(win, d):
                                 'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None},
                                 'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0)), 'rev': int(_n(d.get('rev'), 0, 999, 0))}
         sy_ = S['rep'][(frm, app)]['sys']
+        try: g2 = G(win)['_side_module']('gpus').clean((d.get('sys') or {}).get('gpus'))
+        except Exception: g2 = None
+        if sy_ and g2: sy_['gpus'] = g2                                          # V1.6.42 一台兩張卡
         if sy_ and sy_.get('gpu') is not None:                                   # V1.6.06 顯示卡最近幾分鐘平均用多少（一下高一下低，不能只看一瞬間）
             g_ = S.setdefault('gavg', {}).get(frm); k_ = 1.0 if not g_ or now - g_[0] > 120 else min(1.0, (now - g_[0]) / 180); S['gavg'][frm] = (now, sy_['gpu'] if not g_ else g_[1] + (sy_['gpu'] - g_[1]) * k_, now if not g_ or now - g_[0] > 120 else g_[2])
         oth = any(k != (frm, app) and k[0] == frm and v.get('sys') and now - v['t'] < 10 for k, v in S['rep'].items())
@@ -571,6 +574,7 @@ def state(win, can=False):
     out = {m: mach(m) for m in A['M']}
     for (frm, app) in sorted(set(cat) | set(rep)):
         v = rep.get((frm, app)); onl = bool(v and now - v['t'] < DEAD); cv = cat.get((frm, app)) or {}
+        if not onl and frm not in MACH and frm in {q['n'] for z in rep.values() for q in (z.get('sys') or {}).get('gpus') or []}: continue      # V1.6.42 認錯的那台「1080」：其實是別台裡面的一張卡，不要一直留一格
         acts = v['acts'] if onl else [dict(a, state='idle', prog=None, note='') for a in (cv.get('acts') or (v or {}).get('acts') or [])]
         by = {}
         for a in acts: by.setdefault(a.get('machine') or frm, []).append(a)
@@ -1302,7 +1306,7 @@ def lost(win, x):
 
 def spare(win):
     """這台現在很閒：可以同時看第二支（跟一開始拿第二條線同一個標準）."""
-    try: w = real(win); u = w._hlp_usage() or {}; return max(float(u.get('cpu') or 0), float(u.get('gpu') or 0)) < min(60.0, float(w._hlp_cap()) * 0.7)
+    try: w = real(win); u = w._hlp_usage() or {}; return max(float(u.get('cpu') or 0), G(w)['_side_module']('gpus').load(w, u)) < min(60.0, float(w._hlp_cap()) * 0.7)
     except Exception: return False
 
 
@@ -1364,9 +1368,18 @@ class turn:
         try:
             while not x.get('cancel'):
                 if not job_hold(self.win, x) and not x.get('cancel') and job_turn(self.win, x) and self.lk.acquire(False): self.got = True; x['lk'] = self.lk; break
+                if self.lane2(x): break
                 time.sleep(0.5)
         finally: x.pop('lkq', None)
         return self
+
+    def lane2(self, x):
+        """V1.6.42 兩張顯示卡、有一張空著、這台也不忙 → 用第二條線同時做."""
+        w = real(self.win)
+        if self.lk is not w.__dict__.get('_hlp_jl') or not G(w)['_side_module']('gpus').room(w) or job_hold(self.win, x) or x.get('cancel') or not job_turn(self.win, x) or not spare(self.win): return False
+        k2 = w.__dict__.setdefault('_hlp_jl2', threading.Lock())
+        if not k2.acquire(False): return False
+        self.lk = k2; self.got = True; x['lk'] = k2; x['lane2'] = 1; return True
 
     def __exit__(self, *a):
         if self.got: self.got = False; _give(self.x, self.lk)
@@ -1412,7 +1425,7 @@ def over(win, x, pid=0):
         A = [a for a in job_fn(win, x) if a.get('go', True)]; sh = sum(float(a.get('share') or 0) for a in A)
         if not sh: return float(w._hlp_over())
         c0 = cap(win); k = min(1.0, float(w._hlp_cap_eff()[0]) / max(1.0, float(c0[0]))) if c0 else 1.0      # 在玩遊戲、顯示卡太熱：大家一起往下降
-        u = w._hlp_usage() or {}; av = 100.0 - float(_n(r.get('reserve_now'), 0, 90, 5)); ga = u.get('gpu_all'); o = 0.0
+        u = w._hlp_usage() or {}; av = 100.0 - float(_n(r.get('reserve_now'), 0, 90, 5)); ga = (G(w)['_side_module']('gpus').use(w, x['gc']) if x.get('gc') else None); ga = u.get('gpu_all') if ga is None else ga; o = 0.0      # V1.6.42 兩張卡：只看它自己用的那張忙不忙
         if pid and (ga is None or float(ga) >= (av - 10) * k or any(a.get('pin') for a in A)): o = float(w._hlp_gpu_mine(tree(win, pid)) or 0) / max(5.0, min(100.0, sh) * k) - 1.0
         if float(u.get('cpu_all') or 0) >= 90 and u.get('cpu') is not None: o = max(o, float(u['cpu']) / max(5.0, float(_n(r.get('cpu_share'), 1, 100, 100)) * k) - 1.0)
         return max(0.0, o)
@@ -1446,8 +1459,12 @@ def _vram(win):
         d = (G(win).get('_NVML') or {}).get('dll')
         if d is None: G(win)['_nvml_rows'](); d = (G(win).get('_NVML') or {}).get('dll')
         if d is not None:
-            h = ctypes.c_void_p(); m = _MEM()
-            if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(0), ctypes.byref(h)) == 0 and d.nvmlDeviceGetMemoryInfo(h, ctypes.byref(m)) == 0 and m.total: v = [round(m.used / 2 ** 30, 1), round(m.total / 2 ** 30, 1)]
+            n = ctypes.c_uint(0); d.nvmlDeviceGetCount_v2(ctypes.byref(n)); R = {}; nm = ctypes.create_string_buffer(128); num = G(win)['_side_module']('gpus').num
+            for i in range(min(8, n.value)):                                    # V1.6.42 每張卡都問，讀不到的跳過
+                h = ctypes.c_void_p(); m = _MEM()
+                if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(i), ctypes.byref(h)) == 0 and d.nvmlDeviceGetMemoryInfo(h, ctypes.byref(m)) == 0 and m.total:
+                    d.nvmlDeviceGetName(h, nm, ctypes.c_uint(128)); R[num(nm.value.decode('utf-8', 'ignore')) or str(i)] = [round(m.used / 2 ** 30, 1), round(m.total / 2 ** 30, 1)]
+            S['vrs'] = R; v = R.get(me(win)) or next(iter(R.values()), None)
     except Exception: v = None
     S['vram'] = (time.time(), v); return v
 
@@ -1460,6 +1477,9 @@ def my_sys(win):
     o = {'cpu': sm.get('cpu'), 'ram': sm.get('ram'), 'gpu': max(g) if g else None, 'disk': [{'n': str(k)[:1], 'busy': round(float(v))} for k, v in sorted((sm.get('disk_busy') or {}).items())][:12]}
     v = _vram(w)
     if v: o['vram'] = v
+    try: g2 = G(w)['_side_module']('gpus').rep(w, st(w).get('vrs') or {})
+    except Exception: g2 = None
+    if g2: o['gpus'] = g2
     return o
 
 

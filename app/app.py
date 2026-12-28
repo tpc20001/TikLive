@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.41"
+APP_VERSION = "1.6.42"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -23118,15 +23118,16 @@ def _nvml_rows():
             d = ctypes.CDLL(p) if p else None
             if d is None or d.nvmlInit_v2() != 0: N['bad'] = time.time() + 3600; return None
             N['dll'] = d
-        n = ctypes.c_uint(0); out = []
+        n = ctypes.c_uint(0); out = []; er = 0                           # V1.6.42 兩張卡：有一張讀不到就跳過，不要整台都讀不到
         if d.nvmlDeviceGetCount_v2(ctypes.byref(n)) != 0: raise OSError('count')
         for i in range(n.value):
             h = ctypes.c_void_p(); nm = ctypes.create_string_buffer(128); u = (ctypes.c_uint * 2)(); t = ctypes.c_uint(0); w = ctypes.c_uint(0)
-            if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(i), ctypes.byref(h)) != 0: raise OSError('handle')
+            if d.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(i), ctypes.byref(h)) != 0: er += 1; continue
             d.nvmlDeviceGetName(h, nm, ctypes.c_uint(128))
             a = d.nvmlDeviceGetUtilizationRates(h, ctypes.byref(u)); b = d.nvmlDeviceGetTemperature(h, ctypes.c_uint(0), ctypes.byref(t)); c = d.nvmlDeviceGetPowerUsage(h, ctypes.byref(w))
-            if a and b: raise OSError('read')
+            if a and b: er += 1; continue
             out.append([nm.value.decode('utf-8', 'ignore'), str(u[0]) if a == 0 else '[N/A]', str(t.value) if b == 0 else '[N/A]', f'{w.value / 1000:.2f}' if c == 0 else '[N/A]'])
+        if er and not out: raise OSError('read')
         return out
     except Exception:
         N.pop('dll', None); N['bad'] = time.time() + 600                 # 驅動剛更新之類：10 分鐘後再試，這段時間用 nvidia-smi
@@ -26185,6 +26186,7 @@ class SysMonitor:
                 if now >= self._nv_next:
                     self._nv_next = now + 4; nv = self._nvidia(); gpus = self.data.get('gpus') or []
                     nvg = [g for g in gpus if g.get('vendor') == 0x10DE]
+                    if len({r_[0] for r_ in nv}) > 1: nvg = [next((g for g in nvg if str(r_[0]).lower().replace('nvidia ', '') in str(g.get('name')).lower()), {}) for r_ in nv]      # V1.6.42 兩張卡：照名字對，不照順序
                     for g, row in zip(nvg, nv):
                         try: g['power'] = float(row[3])                 # V0.5.71 real board power (W)
                         except Exception: pass

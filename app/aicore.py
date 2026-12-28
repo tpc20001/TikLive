@@ -166,13 +166,19 @@ class Models:
         self.ort = ort
         av = ort.get_available_providers()
         pv = (['DmlExecutionProvider'] if 'DmlExecutionProvider' in av and not cpu else []) + (['CUDAExecutionProvider'] if 'CUDAExecutionProvider' in av and not cpu else []) + ['CPUExecutionProvider']
+        dv_ = os.environ.get('TLM_AI_DEV') or ''                                # V1.6.42 兩張顯示卡：指定用哪一張；那張跑不起來要講出來，不要偷偷改用 CPU
+        if dv_ and pv[0] == 'DmlExecutionProvider': pv[0] = ('DmlExecutionProvider', {'device_id': int(dv_)})
         so = ort.SessionOptions(); so.log_severity_level = 3
         if only: so.intra_op_num_threads = 2                                    # 大頭照不急：最多用兩條，不跟別的搶
         def S(name):
             p = os.path.join(MD, name)
             if not os.path.exists(p) or only and name not in only: return None      # 只找臉的不用載聽聲音、CLIP 那兩個大的
-            try: z = ort.InferenceSession(p, so, providers=pv); return One(z) if os.environ.get('TLM_AI_GL') else z
+            try:
+                z = ort.InferenceSession(p, so, providers=pv)
+                if isinstance(pv[0], tuple) and z.get_providers()[0] != 'DmlExecutionProvider': raise RuntimeError('這張顯示卡跑不起來')
+                return One(z) if os.environ.get('TLM_AI_GL') else z
             except Exception:
+                if isinstance(pv[0], tuple): raise
                 return ort.InferenceSession(p, so, providers=['CPUExecutionProvider'])
         self.det = S('person.onnx'); self.pose = S('pose.onnx'); self.clip = S('clip.onnx'); self.aud = S('audio.onnx'); self.lmk = S('face106.onnx')   # V1.0.4 🎤 AST；V1.0.5 臉部 106 點
         try:

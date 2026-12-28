@@ -893,14 +893,17 @@ class MainWindow:
 
     def _hlp_nm(self):
         """V1.5.47 這台幫手叫什麼：看自己的顯示卡（RTX 3060 → 3060、RTX 4080 Laptop → 4080）；問不到就用電腦名稱. 每台自己認，不用設定."""
-        n = self.__dict__.get('_hlp_nm_v')
+        n = self.__dict__.get('_hlp_nm_w')
         if n: return n
+        n = _side_module('gpus').host()                                         # V1.6.42 認得的電腦名稱最準：加了別張卡還是同一台（12/28 1080 裝進 3060 那台，被當成新的一台「1080」）
+        if n: self.__dict__['_hlp_nm_w'] = n; return n
         try: g = ' '.join(str(r[0]) for r in (_nvml_rows() or []))
         except Exception: g = ''
-        try: g = g or str(self._stt_gpu_name() or '')
+        try: g += ' ' + ' '.join(str(q.get('name') or '') for q in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or []))      # 全部的卡都看，不是只看第一張
         except Exception: pass
         L_ = re.findall(r'(?:RTX|GTX)\s*(\d{4})', g, re.I); n_ = next((x for x in L_ if x in ('1060', '3060', '4080')), L_[0] if L_ else '')   # V1.5.60 一台裝兩張卡（3060 之後可能加 1080 Ti）：先認這三台的代號，3060 不會變成「1080」
-        if n_: self.__dict__['_hlp_nm_v'] = n_; return n_
+        if n_ in ('1060', '3060', '4080'): self.__dict__['_hlp_nm_w'] = n_      # 不認得的不要記住，下次再認一次
+        if n_: return n_
         import socket as _sk
         return re.sub(r'[^0-9A-Za-z_\-]+', '', _sk.gethostname())[:24] or '這台'
 
@@ -2317,7 +2320,7 @@ class MainWindow:
             while got is None and not x.get('cancel'):                          # V1.4.13 第二條：TikLive 自己用不到一半（也沒超過上限）就同時看第二支
                 if Q_.job_hold(self, x) or not Q_.job_turn(self, x): time.sleep(2); continue   # V1.5.67 🚦 被叫停、或有排在前面的功能在等：先不拿
                 if lk.acquire(False): got = lk; break
-                try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), float(u_.get('gpu') or 0)) < min(60.0, self._hlp_cap() * 0.7)
+                try: u_ = self._hlp_usage(); spare = max(float(u_.get('cpu') or 0), _side_module('gpus').load(self, u_)) < min(60.0, self._hlp_cap() * 0.7)
                 except Exception: spare = False
                 if spare and lk2.acquire(False): got = lk2; x['lane2'] = 1; break
                 time.sleep(2)
@@ -2341,7 +2344,7 @@ class MainWindow:
                 y = None; t_ai = time.time()
                 hA_ = any(a.get('hold') for a in _side_module('sched').job_fn(self, {'kind': 'ai'}))   # V1.5.67 🚦 「AI 看跳舞」正按著先停：這支只看動作，AI 之後補
                 if str(x.get('ai') or '') == '1' and self._ai_exe() and not hA_:  # V1.5.34 🤖 AI 跟看動作同時做（以前看完動作才開始）
-                    y = {'cancel': False, 'sing': x.get('sing'), 'kind': 'ai', 'kind2': 'jh'}   # V1.5.67 🚦 AI 那一半：「AI 看跳舞」或「看動作」其中一個被叫停就停
+                    y = {'cancel': False, 'sing': x.get('sing'), 'kind': 'ai', 'kind2': 'jh', 'up': x}   # V1.5.67 🚦 AI 那一半：「AI 看跳舞」或「看動作」其中一個被叫停就停
                     def ai_run_(y=y):
                         try: y['r'] = self._hlp_ai_scan(y, mp4, ff, auto=True, dur=float(x.get('dur') or 0))
                         except Exception as e_: y['ai_err'] = str(e_)[:160]
@@ -2523,9 +2526,14 @@ class MainWindow:
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
+        GP_ = _side_module('gpus'); gc_ = GP_.take(self, self._hlp_nm(), x.get('_nogc') or ()) if fast else None; gk_ = None      # V1.6.42 兩張顯示卡：這一支給哪一張（一張卡＝None，跟以前一樣）
+        if gc_: kw['env']['TLM_AI_DEV'] = str(gc_['i'])
+        x['gc'] = gc_['nm'] if gc_ else ''
+        if isinstance(x.get('up'), dict): x['up']['gc'] = x['gc']
         x['step'] = '🤖 AI 準備中'; x['pct'] = 0; sg_ = '--sing' in (cmd if not fast else json.loads(kw['env']['TLM_AI_ARGS'])); wk_ = None; tw_ = time.time()
         try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **kw)
         except Exception as e_:
+            if gc_: GP_.give(self, gc_)
             if fast:                                                            # V1.5.40 加速版連開都開不起來（被防毒擋之類）→ 一樣換回原本的
                 self.__dict__['_ai_fast_bad'] = int(self.__dict__.get('_ai_fast_bad') or 0) + 1; x['_noai_fast'] = 1; D_['_ai_fast_why'] = f"打不開（{type(e_).__name__} {getattr(e_, 'winerror', None) or getattr(e_, 'errno', None) or ''}）"
                 try: self._wd_log(f'🤖 加速版 AI 打不開（{str(e_)[:120]}）→ 這次用原本的')
@@ -2568,6 +2576,15 @@ class MainWindow:
                 try: er = str(json.loads(er[er.rindex('{"ok"'):])['err'])       # 程式自己報的錯（一行 JSON）；前面是顯示卡元件印的亂碼，不要
                 except Exception: er = re.sub(r'[\x00-\x1f\ufffd]+', ' ', er)
                 er = er.strip()[-300:]
+                if gc_ and not x.get('cancel') and not _app_closing() and len(x.get('_nogc') or ()) < 1:      # V1.6.42 這張卡跑不起來：換另一張再做一次；另一張可以＝真的是這張卡的問題，先不用它
+                    x['_nogc'] = (gc_['nm'],); GP_.give(self, gc_); g0_ = gc_; gc_ = None
+                    try: self._wd_log(f"🤖 {g0_['nm']} 跑 AI 出錯（{p.returncode}）→ 這支換另一張卡")
+                    except Exception: pass
+                    r_ = self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
+                    if r_ is not None and x.get('gc') and x['gc'] != g0_['nm']:
+                        with GP_.st(self)['lk']: GP_.st(self)['n'][g0_['nm']] = GP_.st(self)['n'].get(g0_['nm'], 0) + 1
+                        GP_.give(self, g0_, False, f'跑不起來（{p.returncode}）')
+                    return r_
                 if fast and not x.get('cancel') and not _app_closing():
                     x['_noai_fast'] = 1; el_ = re.sub(r'https?://\S+|[A-Za-z]:[\\/]\S*', '…', (er.strip().splitlines() or [''])[-1])[-70:]
                     try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')
@@ -2576,11 +2593,12 @@ class MainWindow:
                     if r_ is not None: D_['_ai_fast_bad'] = int(D_.get('_ai_fast_bad') or 0) + 1; D_['_ai_fast_why'] = f'沒跑起來（{p.returncode}）{el_}'      # V1.6.30 原本的可以、它不行才算它壞；兩個都不行＝那支影片的問題（被 YouTube 擋、檔壞掉），以前這種也算，三次就永遠不用加速版了
                     return r_
                 x['ai_err'] = f'AI 沒跑完（{p.returncode}）{er}'[:200]; return None
-            try: r_ = json.loads(out.read_text(encoding='utf-8')); x['ai_secs'] = r_.get('secs'); x['ai_fast'] = 1 if r_.get('fast') else 0
+            try: r_ = json.loads(out.read_text(encoding='utf-8')); gk_ = True; x['ai_secs'] = r_.get('secs'); x['ai_fast'] = 1 if r_.get('fast') else 0
             except Exception as e_: x['ai_err'] = f'AI 結果讀不到：{e_}'[:160]; return None
             if fast and x['ai_fast']: D_['_ai_fast_bad'] = 0; D_.pop('_ai_fast_why', None)      # 成功一次就重新算
             return r_
         finally:
+            if gc_: GP_.give(self, gc_, gk_)
             try: p.kill()
             except Exception: pass
             for f in (out, ctl, prog, Path(str(out) + '.tmp'), Path(str(prog) + '.tmp')):
