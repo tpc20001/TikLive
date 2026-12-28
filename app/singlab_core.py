@@ -43,6 +43,8 @@ FLOWS = [
     # 使用者 12/23：以「三種一起看」為核心的加速版（判斷方法一樣，做的方式不同）
     {'id': 'f1', 'nm': '⚡ 三種同時做', 'd': '現在用的這組：拆人聲後，音高、AI、字拖多長三種判斷同時跑，再對歌詞查歌名、比聲紋。精彩的 🎤 唱歌也是用它。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
     {'id': 'f2', 'old': 1, 'nm': '⚡ 歌詞改用顯示卡聽', 'd': '08 再把聽歌詞從 CPU 換到顯示卡（第一次要下載 1 GB 的模型）。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_2024', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f7', 'nm': '🎮 歌詞用顯示卡聽（Whisper）', 'd': '跟現在用的一樣三種同時做，只是聽歌詞改用顯示卡的 Whisper。CPU 會輕很多；看歌名和開頭結尾有沒有一樣準。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'whisper', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
+    {'id': 'f8', 'nm': '🍃 省 CPU（一次只聽一段）', 'd': '跟現在用的完全一樣的判斷，聽歌詞從同時四份改成一份。比較慢，但是 CPU 不會衝高，結果一樣。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'lite': 1},
     {'id': 'f3', 'old': 1, 'nm': '⚡ 先丟掉純聊天', 'd': '先快速聽一遍，純聊天的部分不拆人聲、也不聽歌詞。聊天越多越省。', 'sep': 'mdx_fast', 'pre': 'ced_mini', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1},
     {'id': 'f4', 'old': 1, 'nm': '⚡ 聲音加速 1.5 倍', 'd': '聲音先加速 1.5 倍再拆人聲、聽歌詞，時間再換算回來。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 1.5},
     {'id': 'f5', 'old': 1, 'nm': '⚡ 聲音加速 2 倍', 'd': '更快，但字會糊，歌名可能對不到。用來看加速到哪裡會開始不準。', 'sep': 'mdx_fast', 'tagm': '', 'tagv': 'ced_small', 'pitch': 1, 'asr': 'sv_yue', 'whole': 1, 'lyr': 1, 'who': 1, 'par': 1, 'spd': 2.0},
@@ -756,6 +758,7 @@ class Runner:
         n, m, u = s.steps[s.k]; sec = time.time() - s.t0 - s.t_dl; s.tm.append({'s': n, 'm': m, 'u': u, 'n': round(float(units), 1), 'sec': round(sec, 2), 'full': round(float(cached if cached is not None else sec), 2), 'c': int(cached is not None), 'dev': dev}); s.prog(1, STEP_NM[n] + ' ✔')
 
     def run(s):
+        c0_ = time.process_time(); t0_ = time.time(); s.cpu = lambda: round(100 * (time.process_time() - c0_) / max(1, time.time() - t0_) / (os.cpu_count() or 1))      # V1.6.45 這一次平均用了整台幾 % 的 CPU（B01 比較用）
         w = s.w; dur = s.dur; n2 = int(dur * 2) + 2; n10 = int(dur * 10) + 10; o = s.o
         # ① 拿聲音（1060 把聲音抽出來，不用傳整支影片）→ 16k 單聲道
         s.step('get'); cs = 0.0; allc = True
@@ -848,7 +851,7 @@ class Runner:
             def snd(k): q, x, y = k; z = f32(WM[q['i']], int(x / sp * 16000), int(y / sp * 16000)); return z if len(z) and np.sqrt((z ** 2).mean()) > 0.0015 else z[:0]
             if ext: A = [WhisperExe(s.wh.get('exe'), s.wh.get('model'), s.tmp)]; dv = A[0].dev
             else:
-                n = max(1, min(4, nc // 4)) if par and M.get('cpu') else 1; A = [SenseVoice(mp, M, th=max(2, (nc - 2) // n) if n > 1 else 0) for _ in range(n)]; dv = A[0].net.dev
+                n = max(1, min(4, nc // 4)) if par and M.get('cpu') and not w.get('lite') else 1; A = [SenseVoice(mp, M, th=max(2, (nc - 2) // n) if n > 1 else 3 if w.get('lite') else 0) for _ in range(n)]; dv = A[0].net.dev
             s.dev['asr'] = dv; bs = 4 if par and dv == 'GPU' and not ext else 1; J = [K[i:i + bs] for i in range(0, len(K), bs)]
             def one(i, ks):
                 X = [snd(k) for k in ks]; r = A[i].run_b(X, bs) if bs > 1 else [A[i].run(X[0]) if len(X[0]) else []]; dn[0] += sum(k[2] - k[1] for k in ks); pg(dn[0] / max(1, al), f'聽歌詞（{dv}）')
@@ -946,6 +949,7 @@ class Runner:
         for g in G:
             f = g.get('f') or {}; S.append({'a': g['a'], 'b': g['b'], 'v': g['v'], 'sg': g['sg'], 'p': g['p'], 'nm': f.get('nm', ''), 'art': f.get('art', ''), 'ok': f.get('ok', 0), 'n': f.get('n', 0), 'm': f.get('m', 0), 'src': f.get('src', ''), 'off': f.get('off'), 'who': g.get('who'), 'bg': g.get('bg', 0), 'tx': [[t, ''.join(ZT.get(c, c) for c in x)] for t, x in lines_of(g.get('w') or [])]})
         z = lambda a: [int(round(100 * float(np.nanmean(a[i:i + 8]))) if np.isfinite(a[i:i + 8]).any() else -1) for i in range(0, n2, 8)]
+        s.ctx['cpu'] = s.cpu()
         return {'songs': S, 'tm': s.tm, 'cur': {'p': z(P), **{k: z(v) for k, v in cur.items()}}, 'hz': 0.25, 'dev': s.dev, 'ctx': s.ctx, 'ver': CORE_VER, 'dur': round(dur, 1), 'aud': round(tot, 1)}
 
     def lyrics(s):

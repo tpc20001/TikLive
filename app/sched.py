@@ -266,16 +266,16 @@ def helped(S, m):
     s = sum(T.values()); return {'h': round(T[m], 1), 'p': round(100 * T[m] / s) if len(T) > 1 else None} if T.get(m) else None
 
 
-def singsp(win):
+def singsp(win, m='3060'):
     """聽唱歌：是 3060 上另外一個程式做的，時間記在 1060 這邊 → 這裡算."""
-    S = st(win); c = S.get('sgsp')
+    S = st(win).setdefault('sgs', {}); c = S.get(m)
     if c and time.time() - c[0] < 60: return c[1]
     v = None
     try:
-        L = [x for x in list((real(win)._jh_load('sg2done', {}) or {}).values()) if isinstance(x, dict) and x.get('sec') and x.get('dur') and time.time() - float(x.get('t') or 0) < 86400]; s = sum(float(x['sec']) for x in L); d = sum(float(x['dur']) for x in L)
+        L = [x for x in list((real(win)._jh_load('sg2done', {}) or {}).values()) if isinstance(x, dict) and x.get('sec') and x.get('dur') and str(x.get('m') or '3060') == m and time.time() - float(x.get('t') or 0) < 86400]; s = sum(float(x['sec']) for x in L); d = sum(float(x['dur']) for x in L)
         if s: v = _spd({'avg': d / s, 'n': len(L), 'h': d / 3600})
     except Exception: v = None
-    S['sgsp'] = (time.time(), v); return v
+    S[m] = (time.time(), v); return v
 
 
 def _limit(C, app, aid, m):
@@ -507,11 +507,20 @@ def calc(win, keep=0.5):
             q = {a: CPU[(m, a)] * PF.get(a, 1.0) for a in work}; k_ = min(1.0, avo / max(1.0, sum(q.values())))
             for a in q: CPU[(m, a)] = max(round(fl), round(q[a] * k_))
         M[m]['cards'], M[m]['lab'] = _cards(win, C, m, X, M[m]['sys'], ACT, NXT, on)
-        kc = _cpuk(S, m, M[m]['sys'], M[m]['avo'], live, now) if on and not lk else 1.0      # V1.6.44 留給你的那一份不要被衝破
+        kc = _cpuk(S, m, M[m]['sys'], M[m]['avo'], live, now) if on and not lk else _cpuk(S, m, M[m]['sys'], 100 - M[m]['reserve_now'] - 10, live, now) if on else 1.0      # V1.6.44 留給你的那一份不要被衝破
         if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
         if kc < 1:
-            for app in {x['app'] for x in X}: CPU[(m, app)] = max(3, round(CPU[(m, app)] * kc))
+            for app in {x['app'] for x in X} - lapp: CPU[(m, app)] = max(2, round(CPU[(m, app)] * kc))      # 鎖定最高的（1060 的錄影）永遠不收
+        c_ = (M[m]['sys'] or {}).get('cpu')
+        if on and lk and c_ is not None:                                        # V1.6.45 使用者 12/28 22:09：「一零六零要更嚴格，TikLive 是主要的功能，其他功能不准去影響到它」→ 一忙就叫別的整個停，鬆下來一分鐘才放
+            hb = S.setdefault('strict', {}); top_ = 100 - M[m]['reserve_now'] - 10
+            if c_ >= top_: hb[m] = now
+            if now - hb.get(m, 0) < 60:
+                for x in X:
+                    if x['app'] not in lapp and not ACT[x['k']]['hold']:
+                        ACT[x['k']].update(go=False, share=0, unload=True, now=1, why='1060 在忙，先讓錄影')
+                        if x['a']['state'] == 'run': NXT[(x['frm'], x['app'])] = 2
         M[m]['cpuk'] = round(kc, 2)
     by = {}                                                                     # V1.5.66 先後（rank）：每一套自己的功能排一排——⚡ 先做的最前面、再照順位高到低、同順位照它自己列的順序；按了先停的排最後
     for xs in L.values():
@@ -552,7 +561,7 @@ def labhold(win):
 
 def _cpuk(S, m, sy, avo, live, now):
     """V1.6.44 使用者 12/28 21:50：「明明設二十趴，還是會衝破…一樣讓我設二十趴，但是更保守的往下抓」「後台在跑，我電腦還是要用順順的」.
-    看整台真的用了多少（含沒接調度的程式），目標比你設的再低 8%：超過就馬上收，低於就慢慢放. 回 0.25～1（大家的份量一起乘）."""
+    看整台真的用了多少（含沒接調度的程式），目標比你設的再低 8%：超過就馬上收，低於就慢慢放. 回 0.05～1（大家的份量一起乘）."""
     D = S.setdefault('cpuk', {}); k, t, c0 = D.get(m, (0.9, 0.0, None)); c = (sy or {}).get('cpu')
     if c is None: return min(k, 0.9) if t and now - t < 120 else 0.9
     if now - t >= 4:
@@ -560,7 +569,7 @@ def _cpuk(S, m, sy, avo, live, now):
         if c >= 97: k *= 0.8                                                     # 滿了：馬上收兩成
         elif a > goal: k *= max(0.75, 1 - (a - goal) / 100.0 * 1.2)
         elif a < goal - 6: k += 0.03 if c < 90 else 0
-        k = max(0.25, min(1.0, k)); D[m] = (k, now, a)
+        k = max(0.05, min(1.0, k)); D[m] = (k, now, a)
     return k
 
 
@@ -642,7 +651,7 @@ def state(win, can=False):
             rows = []
             for a in la:
                 g = A['act'].get((frm, app, a['id'])) if onl else None
-                sp = (a.get('sp') or (singsp(win) if app == 'TikLive' and a['id'] == 'sing' and m == '3060' else None)) if onl else None
+                sp = (a.get('sp') or (singsp(win, m) if app == 'TikLive' and a['id'] == 'sing' and m in ('3060', '4080') else None)) if onl else None
                 pl = _pool(win, app, a['id'], m, onl); et = _eta(S, app, a['id'], m, sp, (pl or {}).get('L') or a.get('wk'), a.get('left')) if onl else None
                 rows.append({'gc': a.get('gc') or [] if onl else [], 'gp': (C.get('gpin') or {}).get(f"{a['id']}@{m}") or '' if app == 'TikLive' else '', 'gs': int(app == 'TikLive' and a['id'] in CARDF), 'bad': a.get('bad') or 0 if onl else 0, 'ask': a.get('ask') or '' if onl else '', 'all': a.get('all') if onl else None, 'got': a.get('got') or '' if onl else '', 'cur': a.get('cur') if onl else None, 'wk': a.get('wk') or [] if onl else [], 'pool': pl, 'eta': et, 'still': a.get('still') or 0 if onl else 0, 'rel': int((C.get('rels') or {}).get(f"{app}/{a['id']}@{m}") or 0), 'sp': dict(sp, p=spshare(S, app, a['id'], m)) if sp else None, 'ab': a.get('ab') or '', 'id': a['id'], 'label': a.get('label') or a['id'], 'kind': a.get('kind'), 'exclusive': bool(a.get('exclusive')), 'state': a.get('state'), 'prog': a.get('prog'), 'note': a.get('note') or '', 'limit': a.get('limit'), 'lim': _limit(C, app, a['id'], m),
                              'go': g['go'] if g else True, 'share': g['share'] if g else None, 'unload': g['unload'] if g else False, 'why': g['why'] if g else '',
@@ -1082,6 +1091,7 @@ def _post(url, k, obj, timeout=4):
 
 def step(win):
     """回報一次；回下次幾秒後再報."""
+    gov_run(win)
     reap(win)                                                                   # V1.5.80 清掉沒人要的 AI 程式（只有幫手、一分鐘一次）
     S = st(win); c = S['cli']; now = time.time(); rep = my_report(win)
     S['mine'] = {a['id']: (a['kind'], a['state']) for a in rep['actions']}
@@ -1136,6 +1146,38 @@ def cap(win):
     return max(5, int(v)), f'🚦 調度中心現在給這台的 TikLive {int(v)}%'
 
 
+def gov(win):
+    """V1.6.45 使用者 12/28 22:08：「我留二十趴，不管我怎麼玩電腦，工作管理員還是得看到八十趴；我打遊戲花四十，你就只能吃四十」「帮手的职责不是一定要跑满，是利用这台电脑的额外效能」.
+    中央五秒才分一次，遊戲一暴衝來不及 → 幫手自己每 1.5 秒看整台的 CPU，超過馬上收、空出來才慢慢放. 回 0～1（TikLive 的份量再乘這個）."""
+    S = st(win); return float(S.get('gk') if S.get('gk') is not None else 1.0)
+
+
+def gov_next(k, c, top):
+    """k＝現在的倍數、c＝整台用了幾 %、top＝最多可以到幾 %（100－你留的）→ 新的倍數."""
+    if c > top: return max(0.0, k - max(0.12, (c - top) / 100.0 * 1.8))
+    if c > top - 5: return max(0.0, k - 0.03)
+    return min(1.0, k + (0.05 if c < top - 15 else 0.02)) if c < top - 9 else k
+
+
+def gov_run(win):
+    """幫手：一直看著的那條線（換新版、關程式就結束）."""
+    w = real(win); S = st(w)
+    if central_on(w) or S.get('gov_on') is globals(): return
+    S['gov_on'] = globals()
+    def run():
+        t0 = 0.0
+        while not G(w)['_app_closing']() and S.get('gov_on') is globals() and G(w)['_side_module']('sched').__dict__ is globals():
+            time.sleep(1.5)
+            try:
+                r = resp(w); d = w.sysmon.data or {}; c = d.get('cpu')
+                if not r or c is None: S['gk'] = 1.0; continue
+                if d.get('t') == t0: continue                                    # 同一個數字不要收兩次
+                t0 = d.get('t'); k0 = gov(w); k = gov_next(k0, float(c), 100.0 - float(_n(r.get('reserve_now'), 0, 90, 5))); S['gk'] = k
+                if abs(k - k0) >= 0.02: box(w)
+            except Exception: pass
+    threading.Thread(target=run, name='TikLiveCpuGov', daemon=True).start()
+
+
 def part(win, sing):
     """V1.5.79 幫手：中央給 TikLive 的那一份，聽唱歌（另外一個程式）和其他工作（看動作、AI 看跳舞…）要一起分。
     以前兩邊各自照整份跑，加起來會超過（使用者 12/25：3060 開了調度 CPU 還是 100%）. 回 0～1；只有一邊在做＝1."""
@@ -1154,7 +1196,7 @@ def box(win, p=None):
     """V1.5.80 也綁在主程式上：TikLive 關掉（含當掉），它們跟著結束。
     V1.5.79 幫手的 AI（和它開的解影片程式）放進 Windows 的「CPU 上限」：Windows 自己擋，不會超過這一份. p＝剛開的程式；沒給＝只更新數字. 出錯就算了（照舊用暫停的方式）."""
     try:
-        w = real(win); c = float(w._hlp_cap_eff()[0]); v = 100 if c >= 100 else max(5, int(c * part(w, False) * 0.92))
+        w = real(win); c = float(w._hlp_cap_eff()[0]); v = 100 if c >= 100 and gov(w) >= 1 else max(2, int(c * part(w, False) * 0.92 * gov(w)))      # V1.6.45 整台快滿了：再往下收
         if os.name != 'nt': return v
         J = getattr(sys, '_tlm_hcpu', None)
         if J is None:
@@ -1502,6 +1544,7 @@ def over(win, x, pid=0):
     try:
         if not r or central_on(win): return float(w._hlp_over())               # 中央沒在管：照原本的
         if paused(win): return 9.0
+        if gov(win) < 0.12: return 9.0                                           # V1.6.45 你正在用、整台沒有空了：先停著，空出來再接著跑
         A = [a for a in job_fn(win, x) if a.get('go', True)]; sh = sum(float(a.get('share') or 0) for a in A)
         if not sh: return float(w._hlp_over())
         c0 = cap(win); k = min(1.0, float(w._hlp_cap_eff()[0]) / max(1.0, float(c0[0]))) if c0 else 1.0      # 在玩遊戲、顯示卡太熱：大家一起往下降
@@ -1658,6 +1701,11 @@ def main_actions(w):
     try: c = (w._yt_state() or {}).get('cur')
     except Exception: c = None
     out.append(_act('upload', '上傳 YouTube', 'cpu', 'run' if c else 'idle', prog=(100.0 * float(c.get('sent') or 0) / float(c['size'])) if c and c.get('size') else None, speed={'now': float((w._yt_state() or {}).get('speed') or 0) / 1e6, 'unit': 'MB/s'} if c else None))
+    try:
+        W_ = [i for i in (w._yt_q() or {}).get('items') or [] if i.get('state') == 'wait']
+        if W_: out[-1]['work'] = [{'what': '等上傳', 'n': len(W_), 'gb': sum(float(i.get('size') or 0) for i in W_) / 1e9}]; out[-1]['q'] = len(W_)
+        if c and c.get('size'): out[-1]['cur'] = {'what': '影片', 'n': 1, 'gb': float(c['size']) / 1e9}
+    except Exception: pass
     try: q = G(w)['_merge_queue'](); a = any(q.get(k) for k in ('active', 'active2', 'active3', 'active4')); nw = len(q.get('waiting') or [])      # V1.6.29 四條線都算（以前只看第一條，慢的那條在重新壓縮也寫成「在等」）
     except Exception: a = False; nw = 0
     try: I_ = list((w._merge_estimates_cached(120.0) or {}).get('items') or []) if a or nw else []
@@ -1676,6 +1724,10 @@ def main_actions(w):
     try: b = bool((w._jh_S() or {}).get('busy'))
     except Exception: b = False
     out.append(_act('highlight', '精華', 'cpu', 'run' if b else 'idle'))
+    try:
+        n = int((w._jh_S() or {}).get('qn') or 0)
+        if n: out[-1]['work'] = [{'what': '等看的場次', 'n': n}]; out[-1]['q'] = n
+    except Exception: pass
     return out
 
 

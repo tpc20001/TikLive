@@ -403,7 +403,14 @@ def finish(win, d, who='3060'):
         if c and c['job']['run'] == run:
             if s.get('dl_fin') and s['dl_fin'].is_alive(): return {'ok': False}  # 另一台的結果正在存：等一下再送一次
             wy = str((d.get('res') or {}).get('why') or ''); b['cur'] = None; b['nx'] = time.time() + 45 if who == '4080' and wy and wy != 'stop' else 0; _lab_fin(win, s, c['job'], d); return {'ok': True}      # 4080 說手上還有工作：45 秒後再問
-    if who == '4080': return {'ok': True}
+    if who == '4080':                                                           # V1.6.45 4080 聽完的
+        q = s4(s); c = q['cur']
+        if not c or c['job']['run'] != run: return {'ok': True}
+        q['cur'] = None
+        if d.get('ok') or d.get('stopped'): q['bad'] = 0; auto_finish(win, c['job'], d, '4080'); return {'ok': True}
+        q['bad'] += 1; er = str(d.get('err') or '')[:120]; a_mark(win, c['job']['sid'], st='wait', u=c['job']['u'], nx=time.time() + 600)      # 不算這一場失敗：換 3060 再聽一次
+        if q['bad'] >= 2: q['bad'] = 0; q['off'] = time.time() + 6 * 3600
+        win._jh_log(f"🎤 4080 聽唱歌沒成功：{er}" + ('；連續兩次，六小時內先由 3060 聽' if q['off'] > time.time() else '')); return {'ok': True}
     with s['lk']:
         c = s['cur']; j = c['job'] if c and c['job']['run'] == run else None
         if any(r['run'] == run for r in index(win)): s['cur'] = None if j else c; q_save(win); return {'ok': True}
@@ -534,13 +541,40 @@ def poll_lab(win, d, who):
     return o
 
 
+def s4(s): return s.setdefault('sg4', {'cur': None, 'bad': 0, 'off': 0.0})
+
+
+def s4_ok(win):
+    """V1.6.45 4080 可以幫忙聽唱歌嗎（使用者 12/28：「四零八零 CPU 永遠都是五趴十趴，它能不能多轉一點」「看四零八零沒什麼在跑」）. 只拿聲音檔（很小），在公司也傳得過去."""
+    s = L(win); H = G(win)['_side_module']('hlp2')
+    try: return time.time() >= s4(s)['off'] and H.on(win) and not G(win)['_side_module']('sched').off(H.P(win), 'sing') and H.P(win)._hlp_ping() is not None
+    except Exception: return False
+
+
+def s4_live(win):
+    """4080 的工人連著、而且可以聽 → 這台還有檔案的都給它，3060 省下 CPU."""
+    s = L(win); return time.time() - float(slot(s, '4080').get('agt') or 0) < 60 and s4_ok(win)
+
+
 def poll4(win, d):
-    """4080 的工人主線來問：它不聽唱歌，這條只用來換新版、收結果."""
-    s = L(win); C = core(); now = time.time(); b = slot(s, '4080')
+    """4080 的工人主線來問：換新版、收結果；V1.6.45 沒有實驗室要用的時候，聽唱歌."""
+    s = L(win); C = core(); now = time.time(); b = slot(s, '4080'); q = s4(s); st = d.get('st') or {}; o4 = {}; ok4 = s4_ok(win)
+    with s['lk']:
+        c = q['cur']
+        if c:
+            if st.get('run') == c['job']['run']:
+                c.update(seen=now, k=int(st.get('k') or 0), f=st.get('f'), msg=st.get('msg'))
+                if d.get('sha') and d['sha'] != C['sha'] or not ok4 and not G(win)['_side_module']('hlp2').on(win): c['stop'] = 1
+                if c.get('stop'): o4['stop'] = c['job']['run']
+            elif st.get('idle') and now - c['seen'] > 40: q['cur'] = None
+    if not d.get('bye') and not q['cur'] and ok4 and st.get('idle') and d.get('sha') == C['sha'] and not lab_need(win) and not b.get('cur'):
+        try: j = auto_next(win, {int(s['cur']['job']['sid'])} if s['cur'] else set(), 'lo', '4080')
+        except Exception as e: j = None; s['aerr'] = f'{type(e).__name__}: {e}'[:160]
+        if j: q['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0}; o4['job'] = dict(j, models=cfg(win).get('models') or {})
     with s['lk']:
         if d.get('bye'): b['agt'] = 0; return {'ok': True}
         b['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'log')}; b['agt'] = now
-        return {'ok': True, 'core': C['sha'], 'sig': hmac.new(key4(win).encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60)}
+        return {'ok': True, 'core': C['sha'], 'sig': hmac.new(key4(win).encode(), C['b'], hashlib.sha256).hexdigest(), 'fast': int(now - s.get('seen', 0) < 60), **o4}
 
 
 def start4(win):
@@ -598,7 +632,9 @@ def _turn(win, s):
     if '3060' not in lab_on(win):
         j = lab_nxt(win, s, '3060')
         if j: return j
-    return auto_next(win)
+    q = s4(s)['cur']; sk = {int(q['job']['sid'])} if q else set()
+    if s4_live(win) and not G(win)['_side_module']('sched')._force(win, G(win)['_side_module']('sched').cfg(win), 'TikLive/sing@3060'): return auto_next(win, sk, 'yt')      # V1.6.45 4080 在聽：這台有檔案的都給它；只剩 YouTube 上的 3060 自己來（那個網址只有家裡能用）
+    return auto_next(win, sk)
 
 
 def state(win):
@@ -810,14 +846,14 @@ def a_mark(win, sid, **k):
     win._jh_save('sg2done')
 
 
-def auto_next(win):
+def auto_next(win, skip=(), only='', who='3060'):
     """3060 閒著 → 下一場的工作（沒有回 None）."""
     c = win._jh_cfg()
     if c.get('on', True) is False or c.get('ai', True) is False: return None
-    if G(win)['_side_module']('sched').off(win, 'sing'): return None              # V1.5.67 🚦 「聽唱歌」在效能調度按了先停：不派新的，手上那場停在原地
+    if who == '3060' and G(win)['_side_module']('sched').off(win, 'sing'): return None              # V1.5.67 🚦 「聽唱歌」在效能調度按了先停：不派新的，手上那場停在原地
     from datetime import datetime
     f = next(x for x in core()['ns']['FLOWS'] if x['id'] == AUTO_WF); f = dict(f, steps=[[a, b, u] for a, b, u in core()['ns']['flow_steps'](f)]); w = {k: v for k, v in f.items() if k not in ('steps', 'sys', 'old')}
-    for sid, u, src, te in auto_cands(win)[:20]:
+    for sid, u, src, te in [x for x in auto_cands(win) if x[0] not in skip and (not only or x[2] == only)][:20]:
         try: rng = win._hist_ranges(sid) or []
         except Exception: rng = []
         if src == 'lo' and time.time() - te < 3 * 86400 and any(not str(r[2]).lower().endswith('.mp4') for r in rng): a_mark(win, sid, st='wait', u=u, nx=time.time() + 1800); continue     # 還有一段沒轉成 MP4：等
@@ -831,7 +867,7 @@ def auto_next(win):
     return None
 
 
-def auto_finish(win, j, d):
+def auto_finish(win, j, d, who='3060'):
     sid, u = j['sid'], j['u']; res = d.get('res') or {}; tm = res.get('tm') or d.get('tm') or []; s = L(win)
     if j.get('yl') and d.get('stopped'): return                                  # 🧪 V1.6.25 讓給實驗室的：不記、抽好的聲音留著，實驗室做完馬上接著聽這一場
     for p in j['parts']:                                                          # 這場的聲音用完就刪（不佔 1060 的 SSD）
@@ -850,10 +886,10 @@ def auto_finish(win, j, d):
         win._jh_log(f'🎤 @{u} #{sid} 聽唱歌沒成功（第 {n0 + 1} 次）：{er}'); return
     if j.get('src') == 'yt': s['ytbad'] = 0
     S = res.get('songs') or []; p = win._jh_d() / 'sg2'; p.mkdir(parents=True, exist_ok=True); js(p / f'{sid}.json', {'songs': S, 'dur': res.get('dur'), 'ver': res.get('ver'), 't': round(time.time())})
-    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), dur=round(res.get('aud') or j['dur']), src=j.get('src'), cv=str(res.get('ver') or '1'))      # V1.6.22 dur＝聽了多長（算倍速）
-    if tm: learn(win, tm, res.get('aud') or j['dur'], S)
+    sc = res.get('sec') or 0; a_mark(win, sid, st='cut' if S else 'done', u=u, n=len(S), sec=round(sc), dur=round(res.get('aud') or j['dur']), src=j.get('src'), cv=str(res.get('ver') or '1'), m=who)      # V1.6.22 dur＝聽了多長（算倍速）
+    if tm and who == '3060': learn(win, tm, res.get('aud') or j['dur'], S)
     d1 = '、'.join(f"{core()['ns']['STEP_NM'].get(x['s'], x['s'])} {x['sec']:.0f}" for x in tm if x['sec'] >= 1)
-    win._jh_log(f"🎤 @{u} #{sid} 聽完 {(res.get('aud') or 0) / 60:.0f} 分鐘：{len(S)} 首，花 {sc / 60:.1f} 分鐘（{d1} 秒）" + ('｜等 1060 剪' if S else ''))
+    win._jh_log(f"🎤 @{u} #{sid} 聽完 {(res.get('aud') or 0) / 60:.0f} 分鐘：{len(S)} 首，{who} 花 {sc / 60:.1f} 分鐘（{d1} 秒）" + ('｜等 1060 剪' if S else ''))
 
 
 def auto_cut(win, S, t_end):
@@ -895,14 +931,25 @@ def auto_cut(win, S, t_end):
 def auto_start(win):
     """1060 每一輪：有要聽的、3060 的工人沒在跑 → 請小幫手把它開起來（沒裝會自己裝）."""
     s = L(win); now = time.time(); dl = lab_need(win)                            # 💃 B03、✂ 唱歌剪輯
-    if dl:
-        try: start4(win)
-        except Exception: pass
+    try:
+        if dl or win._sg2_users() and s4_ok(win) and any(x[2] == 'lo' for x in auto_cands(win)): start4(win)
+    except Exception: pass
+    try: bench(win)
+    except Exception: pass
     if now - s['agt'] < 60 or now - float(s.get('as_t') or 0) < 600 or now - float(s.get('quit_t') or 0) < 6 * 3600: return
     if not dl and (not win._sg2_users() or (not s['cur'] and not auto_cands(win))): return
     s['as_t'] = now; r = agent_op(win, {'op': 'start', 'stuck': bool(s['agt']) and now - s['agt'] > 900})
     try: win._jh_log(('🧪 實驗室要用' if dl else '🎤 有唱歌要聽') + ' → 開 3060 的工人：' + str(r.get('message') or '')[:120])
     except Exception: pass
+
+
+def bench(win):
+    """V1.6.45 使用者 12/28 21:56：「B01 去跑三零六零，讓它跑看看，能不能讓 CPU 鬆下來」→ 用他上次測的那一段，三種各跑一次（只自動排這一次）."""
+    s = L(win); c = cfg(win)
+    if c.get('b1228') or time.time() - s['agt'] > 30 or s['q']: return
+    r = next((x for x in sorted(index(win), key=lambda x: -x['t']) if x.get('ok') and x['wf'] == AUTO_WF and rec_rg(x)), None); c['b1228'] = 1; cfg_save(win)
+    if not r: return
+    rg = rec_rg(r); z = start(win, {'sid': r['sid'], 'wfs': [AUTO_WF, 'f7', 'f8'], 'ta': rg[0], 'tb': rg[1]}); win._jh_log('🧪 B01：自動排一次「歌詞用顯示卡」和「省 CPU」的比較：' + str(z.get('message') or '')[:80])
 
 
 def auto_status(win):
@@ -963,13 +1010,16 @@ def a_ctl(win):
             elif sys.modules[type(win).__module__].__dict__['_side_module']('sched').paused(win): w = '調度中心叫這台先等'   # V1.5.53 🚦
             else:                                                                 # V1.5.42 跳舞和唱歌輪流用顯示卡：一起跑時加起來超過上限，跳舞一直被暫停（4～8 分鐘變 90 分鐘）
                 on = time.time() - float(win.__dict__.get('_hlp_ai_on') or 0) < 15 and not G(win)['_side_module']('sched').my_before(win, 'sing', 'ai_dance'); t_ = time.time()      # V1.5.68 🚦 使用者把「聽唱歌」排到「AI 看跳舞」前面：不用先讓跳舞
-                if not on: s['dz'] = 0
+                if not on or a_two(win): s['dz'] = 0                                # V1.6.45 4080 很強、CPU 很閒：看跳舞和聽唱歌一起跑
                 elif t_ >= s.get('sing_t', 0):                                      # 跳舞連續超過 25 分鐘 → 換唱歌跑 10 分鐘
                     if not s.get('dz'): s['dz'] = t_
                     if t_ - s['dz'] < 1500: w = '先讓跳舞看完'
                     else: s['dz'] = 0; s['sing_t'] = t_ + 600
             cs = int(win._hlp_cap()); ce = int(win._hlp_cap_eff()[0]); sc = (win.__dict__.get('_sb') or {}).get('sc') or {}
             if ce == cs and not G(win)['_side_module']('sched').ruled(win) and sc.get('want') and time.time() - float(sc.get('t') or 0) < 60 and not sys.modules[type(win).__module__].__dict__['_side_module']('sched').peer(win, 'SortCut'): ce = max(10, cs // 2)      # SortCut 也在跑：一人一半
+            gk_ = G(win)['_side_module']('sched').gov(win)                       # V1.6.45 整台快滿了：聽唱歌也一起收
+            if gk_ < 0.12 and not w: w = '你正在用電腦，先讓出來'
+            if gk_ < 1: ce = max(5, int(ce * gk_))
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
             dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {**({'dev': dv, 'off': off} if dv is not None else {}), 'ai': str(Path(win._ai_exe()).parent / 'models') if win._ai_exe() else '', 'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
