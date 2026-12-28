@@ -172,6 +172,9 @@ class Models:
         if only: so.intra_op_num_threads = 2                                    # 大頭照不急：最多用兩條，不跟別的搶
         def S(name):
             p = os.path.join(MD, name)
+            if os.path.exists(p) and not only:
+                try: p = variant(name)
+                except Exception as e: self.opt_err = f'{name}：{type(e).__name__} {e}'[:120]      # V1.6.50 做不出省電版：用原本的
             if not os.path.exists(p) or only and name not in only: return None      # 只找臉的不用載聽聲音、CLIP 那兩個大的
             try:
                 z = ort.InferenceSession(p, so, providers=pv)
@@ -526,6 +529,189 @@ def mouth_feat(M, ff, src, sg, ctl, url=False, thr=0.35, maxs=60.0, fps=2.0):
     return out
 
 
+# ---------------- V1.6.50 半精度：把 ONNX 的 FP32 換成 FP16（只用標準函式庫＋numpy；工人的執行環境沒有 onnx 套件） ----------------
+def _rv(b, i):
+    s = r = 0
+    while True:
+        c = b[i]; i += 1; r |= (c & 127) << s; s += 7
+        if c < 128: return r, i
+
+
+def _wv(n):
+    o = bytearray()
+    while True:
+        c = n & 127; n >>= 7
+        if n: o.append(c | 128)
+        else: o.append(c); return bytes(o)
+
+
+def _pp(b):
+    i = 0; o = []; n = len(b)
+    while i < n:
+        k, i = _rv(b, i); f, w = k >> 3, k & 7
+        if w == 0: v, i = _rv(b, i)
+        elif w == 1: v = b[i:i + 8]; i += 8
+        elif w == 2: l, i = _rv(b, i); v = b[i:i + l]; i += l
+        elif w == 5: v = b[i:i + 4]; i += 4
+        else: raise ValueError('ONNX 格式看不懂')
+        o.append((f, w, v))
+    return o
+
+
+def _pw(L):
+    o = []
+    for f, w, v in L:
+        o.append(_wv(f << 3 | w))
+        if w == 0: o.append(_wv(v))
+        else:
+            if w == 2: o.append(_wv(len(v)))
+            o.append(bytes(v))
+    return b''.join(o)
+
+
+def _s(v): return bytes(v).decode()
+
+
+def _t16(b):
+    """一個 TensorProto：FP32 → FP16（太大的夾住、太小的不要變成 0）."""
+    T = _pp(b)
+    if next((v for f, w, v in T if f == 2), 0) != 1: return None
+    raw = next((v for f, w, v in T if f == 9), None)
+    if raw is not None: a = np.frombuffer(raw, '<f4')
+    else: a = np.concatenate([np.frombuffer(v, '<f4') for f, w, v in T if f == 4] or [np.zeros(0, '<f4')])
+    if any(f in (13, 14) for f, w, v in T): raise ValueError('權重放在別的檔')
+    b_ = np.clip(a, -65504, 65504); m = np.abs(b_); b_ = np.where((m > 0) & (m < 1e-7), np.sign(b_) * 1e-7, b_).astype('<f2')
+    return _pw([(f, w, 10 if f == 2 else v) for f, w, v in T if f not in (4, 9)] + [(9, 2, b_.tobytes())])
+
+
+def to16(src, dst, keep=('Exp',)):
+    """keep＝這幾種運算和它後面的都留 FP32（算框的座標、挑框）. 進出的格式也變 FP16（程式本來就會看格式）."""
+    M = _pp(memoryview(open(src, 'rb').read())); G = _pp(next(v for f, w, v in M if f == 7)); N = []; TY = {}; INI = {}
+    for f, w, v in G:
+        if f == 5: t = _pp(v); nm = next(_s(x) for a, _, x in t if a == 8); TY[nm] = next(x for a, _, x in t if a == 2); INI[nm] = v
+        if f == 11:
+            t = _pp(v); nm = next(_s(x) for a, _, x in t if a == 1)
+            if nm not in TY: TY[nm] = next(x for a, _, x in _pp(next(x for a, _, x in _pp(next(x for a, _, x in t if a == 2)) if a == 1)) if a == 1)
+    for f, w, v in G:
+        if f == 1:
+            n = _pp(v); N.append({'i': [_s(x) for a, _, x in n if a == 1], 'o': [_s(x) for a, _, x in n if a == 2], 'op': next(_s(x) for a, _, x in n if a == 4), 'at': {next(_s(y) for q, _, y in _pp(x) if q == 1): x for a, _, x in n if a == 5}, 'r': n})
+    low = set()                                                                 # 留 FP32 的運算（連後面的）
+    f32 = set()                                                                 # 留 FP32 的資料
+    for k, n in enumerate(N):
+        op, I, O = n['op'], n['i'], n['o']; t = TY.get(I[0], 1) if I else 1
+        if op == 'Shape': t = 7
+        elif op in ('Less', 'Equal', 'Greater', 'Not', 'And', 'Or'): t = 9
+        elif op == 'Where': t = TY.get(I[1], 1)
+        elif op == 'NonMaxSuppression': t = 7
+        elif op == 'Cast': t = next(x for a, _, x in _pp(n['at']['to']) if a == 3)
+        elif op in ('Constant', 'ConstantOfShape'): t = next(x for a, _, x in _pp(next(x for a, _, x in _pp(n['at']['value']) if a == 5)) if a == 2) if 'value' in n['at'] else 1
+        for j, o in enumerate(O): TY[o] = 7 if op == 'TopK' and j else t
+        if op in keep or op == 'NonMaxSuppression' or any(i in f32 for i in I):
+            low.add(k); f32.update(o for o in O if TY[o] == 1)
+    CO = {o for n in N if n['op'] == 'Constant' for o in n['o'] if TY[o] == 1}; need = set(); out = []; C = {}; new = []
+    def cast(nm, to):                                                           # 兩邊格式不同的地方補一個轉換
+        k = (nm, to)
+        if k not in C:
+            C[k] = nm + ('__f32' if to == 1 else '__f16')
+            new.append((1, 2, _pw([(1, 2, nm.encode()), (2, 2, C[k].encode()), (3, 2, C[k].encode() + b'_c'), (4, 2, b'Cast'), (5, 2, _pw([(1, 2, b'to'), (3, 0, to), (20, 0, 2)]))])))
+        return C[k]
+    for k, n in enumerate(N):
+        new.clear(); I = []
+        for j, i in enumerate(n['i']):
+            fl = bool(i) and TY.get(i, 1) == 1; w32 = k in low or n['op'] == 'Resize' and j in (1, 2)
+            if fl and w32:
+                if i in INI: need.add(i); i = i + '__k32'
+                elif i not in f32: i = cast(i, 1)
+            elif fl and i in f32: i = cast(i, 10)
+            I.append(i)
+        r = []; ii = iter(I)
+        for a, w, x in n['r']:
+            if a == 1: x = next(ii).encode()
+            elif a == 5 and n['op'] in ('Constant', 'ConstantOfShape') and k not in low:
+                A = _pp(x); x = _pw([(q, z, (_t16(y) or y) if q == 5 else y) for q, z, y in A])
+            elif a == 5 and n['op'] == 'Cast' and k not in low: A = _pp(x); x = _pw([(q, z, 10 if q == 3 and y == 1 else y) for q, z, y in A])
+            r.append((a, w, x))
+        out += new; out.append((1, 2, _pw(r)))
+    H = []
+    for f, w, v in G:
+        if f in (1, 13): continue
+        if f == 5:
+            nm = next(_s(x) for a, _, x in _pp(v) if a == 8)
+            if nm in need: H.append((5, 2, _pw([(a, z, (nm + '__k32').encode() if a == 8 else x) for a, z, x in _pp(v)])))
+            v = _t16(v) or v
+        elif f in (11, 12):
+            t = _pp(v); nm = next(_s(x) for a, _, x in t if a == 1)
+            if not (f == 12 and nm in f32) and TY.get(nm) == 1:
+                q = lambda b, F: _pw([(a, z, F(x) if a == 1 else x) for a, z, x in _pp(b)])
+                v = _pw([(a, z, q(x, lambda y: q(y, lambda e: 10)) if a == 2 else x) for a, z, x in t])
+        H.append((f, w, v))
+    g = _pw(out + H); tp = f'{dst}.{os.getpid()}.tmp'
+    with open(tp, 'wb') as h: h.write(_pw([(f, w, g if f == 7 else v) for f, w, v in M]))
+    os.replace(tp, dst); return dst
+
+
+def narrow(src, dst, W=384):
+    """找人的模型固定看 640×640；直的影片縮好只有 360×640，右邊 280 格都是補的灰邊 → 裁成 640×384（位置、比例都不變，少算四成）."""
+    M = _pp(memoryview(open(src, 'rb').read())); G = _pp(next(v for f, w, v in M if f == 7)); A = {}; hit = 0
+    for f, w, v in G:
+        if f == 5:
+            t = _pp(v); nm = next(_s(x) for a, _, x in t if a == 8); raw = next((x for a, _, x in t if a == 9), None); d = [x for a, _, x in t if a == 1]
+            if raw is not None and d in ([8400, 2], [4], [6]): A[nm] = (d, raw, next(x for a, _, x in t if a == 2))
+    P = {n: np.frombuffer(r, '<f4').reshape(8400, 2) for n, (d, r, ty) in A.items() if d == [8400, 2] and ty == 1}
+    if len(P) != 2: raise ValueError('找人的模型跟想的不一樣')
+    st = next(p for p in P.values() if (p > 0).all()); xy = next(p for p in P.values() if not (p > 0).all()); ok = xy[:, 0] < W
+    H = []
+    for f, w, v in G:
+        if f == 13: continue
+        if f == 5:
+            t = _pp(v); nm = next(_s(x) for a, _, x in t if a == 8)
+            if nm in P: r = P[nm][ok]; v = _pw([(8, 2, nm.encode()), (2, 0, 1), (1, 0, len(r)), (1, 0, 2), (9, 2, r.tobytes())]); hit += 1
+            elif nm in A and A[nm][2] == 7 and list(np.frombuffer(A[nm][1], '<i8')) == [1, 12, 320, 320]: v = _pw([(8, 2, nm.encode()), (2, 0, 7), (1, 0, 4), (9, 2, np.asarray([1, 12, 320, W // 2], '<i8').tobytes())]); hit += 1
+        elif f == 11:
+            k = [0]
+            def dim(x):
+                k[0] += 1; return _pw([(1, 0, W)]) if k[0] == 4 else x
+            q = lambda b, i, F: _pw([(a, z, F(x) if a == i else x) for a, z, x in _pp(b)]); v = q(v, 2, lambda y: q(y, 1, lambda e: q(e, 2, lambda s: q(s, 1, dim))))
+        H.append((f, w, v))
+    if hit != 3 or not len(st): raise ValueError('找人的模型跟想的不一樣')
+    g = _pw(H); tp = f'{dst}.{os.getpid()}.tmp'
+    with open(tp, 'wb') as h: h.write(_pw([(f, w, g if f == 7 else v) for f, w, v in M]))
+    os.replace(tp, dst); return dst
+
+
+OPT = set((os.environ.get('TLM_AI_OPT') or '').split(',')) - {''}               # f16 半精度、nw 不算灰邊、half 找人隔一張
+
+
+def variant(name):
+    """照 OPT 要用哪個檔；沒有就現場做一份（幾秒，做一次就好），做不出來＝用原本的."""
+    p = os.path.join(MD, name); tg = [t for t in (('nw',) if name == 'person.onnx' else ()) + (('f16',) if name in ('person.onnx', 'pose.onnx', 'clip.onnx') else ()) if t in OPT]
+    if not tg or not os.path.exists(p): return p
+    z = p
+    for i, t in enumerate(tg):
+        q = os.path.join(MD, 'opt', f"{name[:-5]}.{'.'.join(tg[:i + 1])}.v1.onnx"); os.makedirs(os.path.dirname(q), exist_ok=True)
+        if not os.path.exists(q) or os.path.getmtime(q) < os.path.getmtime(p): (narrow if t == 'nw' else to16)(z, q)
+        z = q
+    return z
+
+
+def half(it, M):
+    """找人隔一張找：中間那張用前後兩張的框平均（人數一樣、兩個框重疊夠多才用；不然照樣找）.  it＝(…, 畫面, 準備好的). 每一段換段的時候重來."""
+    def iou(a, b):
+        w = min(a[2], b[2]) - max(a[0], b[0]); h = min(a[3], b[3]) - max(a[1], b[1]); i = max(0.0, w) * max(0.0, h); return i / max(1e-6, (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i)
+    A = None; mid = None
+    for z in it:
+        if A is not None and z[0] != A[0][0]:                                   # 換一段
+            if mid is not None: yield mid[:-1] + (M.persons(mid[-2], mid[-1]),); mid = None
+            A = None
+        if A is None: b = M.persons(z[-2], z[-1]); A = (z, b); yield z[:-1] + (b,); continue
+        if mid is None: mid = z; continue
+        b = M.persons(z[-2], z[-1]); a = A[1]
+        if len(a) == len(b) and all(iou(p, q) > 0.6 for p, q in zip(a, b)): m = [tuple((p + q) / 2 for p, q in zip(x, y)) for x, y in zip(a, b)]
+        else: m = M.persons(mid[-2], mid[-1])
+        yield mid[:-1] + (m,); yield z[:-1] + (b,); A = (z, b); mid = None
+    if mid is not None: yield mid[:-1] + (M.persons(mid[-2], mid[-1]),)
+
+
 # ---------------- 主流程 ----------------
 def scan(a):
     ctl = Ctl(a.ctl, a.prog); t0 = time.time()
@@ -561,8 +747,9 @@ def scan(a):
             else: break
             if t - last < a.kf_step * 0.8: continue                             # 關鍵格太密（有的 1 秒一個）就跳過一些
             last = t; yield t, img
-    def line(it):                                                               # 解影片 → 準備 → 找人，各自一條線；這邊接著做關節
+    def line(it, hf=False):                                                               # 解影片 → 準備 → 找人，各自一條線；這邊接著做關節
         x = stage(it, lambda z: z + (M.det_prep(z[-1]),), 12)
+        if hf: return stage(half(x, M), None, 12)                               # V1.6.50
         return stage(x, lambda z: z[:-1] + (M.persons(z[-2], z[-1]),), 12)
     for t, img, B in line(src_kf()):
         pf = pose_feat(M, img, B)
@@ -602,7 +789,7 @@ def scan(a):
     DN = [{'a': wa, 'b': wb, 't': [], 'mv': [], 'st': [], 'np': [], 'ml': [], 'mt': []} for wa, wb in W]; DO = [0.0]
     for wa, wb in W: DO.append(DO[-1] + wb - wa)
     prev = None; cw = -1
-    for w, k, img, B in line(src_dn()):
+    for w, k, img, B in line(src_dn(), 'half' in OPT):
         if w != cw: cw = w; prev = None
         o = DN[w]; t = k / a.dense
         pf = pose_feat(M, img, B); mv = motion(prev, pf); ml, mt = limb_motion(prev, pf); prev = pf if pf.get('kp') is not None else prev
@@ -638,7 +825,8 @@ def scan(a):
                 P = [b'\xff\xd8\xff' + x for x in r_.stdout.split(b'\xff\xd8\xff')[1:]]
                 if P: out['pv'] = {'s': 30, 'd': [base64.b64encode(x).decode() for x in P]}
             except Exception: pass
-    out['secs'] = round(time.time() - t0, 1); out['fast'] = FAST
+    out['secs'] = round(time.time() - t0, 1); out['fast'] = FAST; out['opt'] = '' if getattr(M, 'opt_err', '') else ','.join(sorted(OPT))
+    if getattr(M, 'opt_err', ''): out['opt_err'] = M.opt_err
     jdump(a.out, out); ctl.say('做完', 100)
     return 0
 

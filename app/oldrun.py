@@ -268,6 +268,8 @@ def kick(win):
     except Exception: pass
     try: G(win)['_side_module']('oldlife').kick(win); lens_kick(win)             # V1.6.05 🏠 生活影片：抓到一半、刪到一半的接著做
     except Exception: pass
+    try: G(win)['_side_module']('ailab').tick(win)                               # V1.6.50 🧪 AI 省電比較
+    except Exception: pass
     try: G(win)['_side_module']('oldblk').tick(win)                              # V1.6.47 ⛔ 舊帳號被版權擋的
     except Exception: pass
     try: G(win)['_side_module']('olddel').kick(win); G(win)['_side_module']('oldsc').tick(win); weekly(win)                 # V1.6.08

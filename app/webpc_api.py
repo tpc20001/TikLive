@@ -975,6 +975,7 @@ def route(win, sock, method, rest, q, body):
     if name in ('sg/px', 'sg/out', 'sg/au') and method == 'GET': G['_side_module']('songcut').media(win, sock, name[3:], q); return True   # V1.6.25 ✂ 唱歌剪輯：預覽的小檔、成品
     if name.startswith('sg/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('songcut').get(win, n_, q)); return True   # ✂（只讀）
     if name == 'dl/wav' and method == 'GET': G['_side_module']('dancelab').media(win, sock, q); return True   # V1.6.28 💃 抽好的聲音（只讀）
+    if name == 'ab/info' and method == 'GET': _bg(win, sock, lambda: G['_side_module']('ailab').info(win)); return True   # V1.6.50 🧪 B05（只讀）
     if name.startswith('dl/') and method == 'GET': n_ = name[3:]; _bg(win, sock, lambda: G['_side_module']('dancelab').get(win, n_, q)); return True   # 💃 B03 跳舞實驗室（只讀）
     if name == 'oldyt/face' and method == 'GET': J(G['_side_module']('oldface').info(win, str(q.get('u', ''))[:20])); return True      # V1.6.24 🖼 H 級大頭照找到沒（只讀）
     if name == 'oldyt/th' and method == 'GET':                                 # V1.6.17 🖼 D15 的小圖（只讀）
@@ -1416,6 +1417,7 @@ def route(win, sock, method, rest, q, body):
         threading.Thread(target=win._emg_gpu_diag, name='TikLiveGpuDiag', daemon=True).start(); J({'ok': True, 'message': '開始檢查顯示卡（約 10～30 秒）'}); return True
     if name == 'changelog/seen': J(win._chv_mark()); return True          # V0.7.42.042 版本說明看過了
     if name == 'sg/do': _bg(win, sock, lambda: G['_side_module']('songcut').do(win, d)); return True   # V1.6.25 ✂ 唱歌剪輯（要密碼）
+    if name == 'ab/do': _bg(win, sock, lambda: G['_side_module']('ailab').do(win, d)); return True   # V1.6.50 🧪 B05（要密碼）
     if name == 'dl/do': _bg(win, sock, lambda: G['_side_module']('dancelab').do(win, d)); return True   # 💃 B03（要密碼）
     if name == 'oldyt/do': op_ = str(d.get('op') or ''); _bg(win, sock, lambda: G['_side_module']('oldyt').do(win, op_, d)); return True   # V1.5.77 📦（要密碼）
     if name == 'yt/client': J(win._yt_client_set(d.get('id'), d.get('secret'))); return True       # V0.7.42.005 YouTube（要網頁密碼）

@@ -215,6 +215,7 @@ def yt_start(win, d):
     """POST helper/aiyt：{vid, rate, …} → 下載 480P 到收檔資料夾 → AI 看 → 刪掉. 只收影片編號，不收網址."""
     vid = str(d.get('vid') or '')
     if not win._hlp_role(): return {'ok': False, 'message': '這台不是幫手版'}
+    if 'opt' in d and not vid: return G(win)['_side_module']('ailab').h_opt(win, d['opt'])      # V1.6.50 平常看跳舞用哪一種
     if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid): return {'ok': False, 'message': '影片編號不對'}
     if not win._ai_exe(): return {'ok': False, 'message': '這台還沒裝 AI 判斷元件'}
     ff = win._experiment_ffmpeg()
@@ -228,7 +229,7 @@ def yt_start(win, d):
         j_ = next((j for j, v in list(J.items()) if v.get('prk') == vid + 'yt' and v.get('st') in ('wait', 'run', 'done') and not v.get('cancel')), '')
         if j_: return {'ok': True, 'id': j_}
     jid = os.urandom(8).hex()
-    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'pre' if pre else 'aiurl', **({'prk': vid + 'yt'} if pre else {}), 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載', **({'lo': 1} if d.get('lo') else {})}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
+    x = J[jid] = dict({'st': 'wait', 'pct': 0, 't': time.time(), 'cancel': False, 'kind': 'pre' if pre else 'aiurl', **({'prk': vid + 'yt'} if pre else {}), 'label': str(d.get('label') or '')[:80], 'step': '▶ 等著下載', **({'lo': 1} if d.get('lo') else {}), **({'kind': 'ai', 'ab': G(win)['_side_module']('ailab').ways(d['ab']), 'cut': [float(q) for q in (d.get('cut') or [0, 900])[:2]]} if d.get('ab') else {})}, **{k: str(d.get(k))[:120] for k in ('who', 'fn', 'sid') if d.get(k)})
     threading.Thread(target=_yt_run, args=(win, jid, x, vid, ff, rate, gap), name='TikLiveHelperYt', daemon=True).start()
     return {'ok': True, 'id': jid}
 
@@ -341,6 +342,7 @@ def _yt_run(win, jid, x, vid, ff, rate, gap=None):
         x['st'] = 'wait'; x['pct'] = 0
         try: x['dur'] = float(G(win)['ffmpeg_info'](ff, f, timeout=30)[3] or 0); x['gb'] = round(f.stat().st_size / 1e9, 2)      # V1.6.22 調度寫得出多長、幾倍速
         except Exception: pass
+        if x.get('ab'): G(win)['_side_module']('ailab').h_run(win, x, f, ff); return      # V1.6.50 🧪
         win._hlp_run_ai(jid, str(f), ff, True)                                  # True：自己挑封面小圖（跟以前看 YouTube 一樣）
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(ex)[:160]; x['end'] = time.time(); win._hlp_joblog(x)
     finally:

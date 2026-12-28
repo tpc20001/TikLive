@@ -2524,7 +2524,7 @@ class MainWindow:
         D_ = self.__dict__
         if D_.get('_ai_fast_v') != APP_VERSION: D_['_ai_fast_v'] = APP_VERSION; D_['_ai_fast_bad'] = 0      # V1.6.30 每次更新再給加速版試一次
         fast = None if x.get('_noai_fast') or int(D_.get('_ai_fast_bad') or 0) >= 3 else self._ai_fast_exe()      # V1.5.34 加速版：解影片、找人、關節、聽節拍同時做（數字一樣）；跑不起來自動用原本的
-        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]), TLM_AI_GL='1')); cmd = [str(fast[0]), 'test', str(fast[1])]      # V1.6.33 TLM_AI_GL＝顯示卡一次只算一個模型：12/27 LOG 3060 上三個同時算，7 次 7 次出事（當掉 4、顯示卡裝置被重設 2、卡住 20 分鐘 1）；一次一個都順利
+        if fast: kw = dict(kw, env=dict(os.environ, TLM_AI_HOME=str(ex.parent), TLM_AI_ARGS=json.dumps(cmd[1:]), TLM_AI_GL='1', TLM_AI_OPT=str(x['opt']) if x.get('opt') is not None else _side_module('ailab').opt(self))); cmd = [str(fast[0]), 'test', str(fast[1])]      # V1.6.33 TLM_AI_GL＝顯示卡一次只算一個模型：12/27 LOG 3060 上三個同時算，7 次 7 次出事（當掉 4、顯示卡裝置被重設 2、卡住 20 分鐘 1）；一次一個都順利
         def wctl(o_):
             try: tp_ = Path(str(ctl) + '.w'); tp_.write_text(json.dumps(o_), encoding='utf-8'); os.replace(tp_, ctl)
             except Exception: pass
@@ -2594,7 +2594,7 @@ class MainWindow:
                         with GP_.st(self)['lk']: GP_.st(self)['n'][g0_['nm']] = GP_.st(self)['n'].get(g0_['nm'], 0) + 1
                         GP_.give(self, g0_, False, f'跑不起來（{p.returncode}）')
                     return r_
-                if fast and not x.get('cancel') and not _app_closing():
+                if fast and x.get('opt') is None and not x.get('cancel') and not _app_closing():      # V1.6.50 🧪 比較用的：跑不起來就記失敗，不要影響平常的
                     x['_noai_fast'] = 1; el_ = re.sub(r'https?://\S+|[A-Za-z]:[\\/]\S*', '…', (er.strip().splitlines() or [''])[-1])[-70:]
                     try: self._wd_log(f'🤖 加速版 AI 沒跑起來（{p.returncode}）{er[-160:]} → 這次用原本的')
                     except Exception: pass
