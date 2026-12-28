@@ -38,6 +38,14 @@ def _sess(win, sids, vb, sz, what='場次'):
     return [_row(what, len(S), b / 1e9, sum(t) / 3600 * (len(S) / len(t)) if t else None)]
 
 
+def _ais(win, vb, done):
+    """影片還在這台、還沒給 AI 看的場次（只看索引，不去問影片硬碟）."""
+    try: have = {f.split('.')[0].lstrip('#') for f in os.listdir(win._jh_ai_p(1).parent)}
+    except OSError: have = set()
+    old = set(M(win, 'oldrun').olds(win)); sg = win._jh_sgu(); no = {str(s) for s in (win._jh_S() or {}).get('nohlp') or ()}; noai = win._noai()
+    return [k for k, v in done.items() if isinstance(v, dict) and str(k).isdigit() and v.get('st') in ('done', 'none') and k not in no and str(int(k)) not in have and str(v.get('u') or '') not in noai and (v.get('g') in ('S', 'A', 'AD') or str(v.get('u') or '') in sg or int(k) in old) and any(str(p).lower().endswith('.mp4') for p in vb.get(int(k)) or ())]
+
+
 def calc(win):
     """→ {功能: [一行一種]}. 一種算不出來就跳過，不影響別的."""
     o = {}; vb = win._vb_index() or {}; sz = (win.__dict__.get('_vb_idx') or {}).get('sz') or {}; done = win._jh_load('done', {}) or {}
@@ -48,12 +56,7 @@ def calc(win):
         except Exception as ex: o.setdefault('_err', []).append(f'{k}:{type(ex).__name__}')
         time.sleep(0.05)
     t('motion', lambda: _sess(win, [c[0] for c in win._jh_cands() or []], vb, sz))
-    def ai():
-        try: have = {f.split('.')[0].lstrip('#') for f in os.listdir(win._jh_ai_p(1).parent)}
-        except OSError: have = set()
-        old = set(M(win, 'oldrun').olds(win)); sg = win._jh_sgu(); no = {str(s) for s in (win._jh_S() or {}).get('nohlp') or ()}; noai = win._noai()
-        return _sess(win, [k for k, v in done.items() if isinstance(v, dict) and str(k).isdigit() and v.get('st') in ('done', 'none') and k not in no and str(int(k)) not in have and str(v.get('u') or '') not in noai and (v.get('g') in ('S', 'A', 'AD') or str(v.get('u') or '') in sg or int(k) in old) and any(str(p).lower().endswith('.mp4') for p in vb.get(int(k)) or ())], vb, sz)
-    t('ai_dance', ai)
+    t('ai_dance', lambda: _sess(win, _ais(win, vb, done), vb, sz))
     def yt():
         c = (win.__dict__.get('_hlp_s') or {}).get('ai_ytc'); c2 = (win.__dict__.get('_hlp2_st') or {}).get('_hlp_s', {}).get('ai_ytc'); c = c2 if c2 and (not c or c2[0] > c[0]) else c
         if not c: return None
@@ -69,7 +72,53 @@ def calc(win):
         if R: r.append(_row('還沒抓的', len(R), sum(float(q.get('z') or 0) for q in R) / 1e9, sum(float(q.get('d') or 0) for q in R) / 3600))
         return r
     t('old_acct', old)
+    try: o['_parts'] = parts(win)
+    except Exception as ex: o.setdefault('_err', []).append(f'parts:{type(ex).__name__}')
     return o
+
+
+def _line(nm, tot, left, h, st, note=''): return {'nm': nm, 'tot': int(max(tot, left)), 'left': int(left), 'h': round(h) if h else 0, 'st': [[k, int(n)] for k, n in st if n], 'note': note}
+
+
+def parts(win):
+    """V1.6.44 使用者 12/28 21:48：「分四個 part，還有幾支沒處理；五、六個步驟只要沒有全部走完就算一支」. 回 [{nm, tot 總共, left 還沒走完, h 小時, st [[卡在哪一步, 幾支]]}]."""
+    OR = M(win, 'oldrun'); O = M(win, 'oldyt'); out = []; vb = win._vb_index() or {}; OL = {int(k): x for k, x in OR.olds(win, False).items()}; OLs = set(OL)
+    loc = {int(s) for s, L in vb.items() if any(str(p).lower().endswith('.mp4') for p in L or ())}; sing = {int(x[0]) for x in M(win, 'singlab').auto_cands(win)}
+    # ①② SortCut 收過來的、舊頻道：一部影片算一支
+    P = O.plan_now(win); Q = O.S(win).get('Q') or {}; items = OR.load(win)['items']; PR = M(win, 'oldpre').load(win)['R']
+    for sc, nm in ((1, 'SortCut 收過來的'), (0, '舊頻道搬過來的')):
+        if P is None: out.append(_line(nm, 0, 0, 0, [], '還在算')); continue
+        s = {k: 0 for k in ('wait', 'who', 'pre', 'see', 'run', 'up', 'sing', 'err')}; h = 0.0; seen = set(); done = 0
+        for x in items:
+            if bool(x.get('sc')) != bool(sc): continue
+            v = OR.vids(x); n = len(v); seen |= set(v); d = sum(float(p.get('d') or 0) for p in x.get('src') or x['ps']) / 3600; k = int(x.get('k') or 0)
+            if x.get('st') == 'err': s['err'] += n
+            elif x.get('st') == 'run' and k < 4: s['run'] += n
+            elif x.get('st') == 'run' and k == 4: s['see'] += n
+            elif x.get('up') != 'ready': s['up'] += n
+            elif int(x.get('sid') or 0) in sing: s['sing'] += n
+            else: done += n; d = 0
+            h += d
+        for z in P['P']:
+            if z['st'] not in ('join', 'new', ''): continue
+            for r in Q.get(z['k'], ()):
+                if (r.get('src') == 'sc') != bool(sc) or r['v'] in seen: continue
+                seen.add(r['v']); h += float(r.get('d') or 0) / 3600
+                s['who' if not z['st'] else 'pre' if (PR.get(r['v']) or {}).get('st') in ('ok', 'used') or sc and not r.get('na') else 'wait'] += 1
+        left = sum(s.values()); out.append(_line(nm, left + done, left, h, [('等你核對主播', s['who']), ('還沒看' if sc else '還沒抓、還沒看', s['wait']), ('看好了，等收進來', s['pre']), ('正在抓、傳、整理', s['run']), ('等看動作、看跳舞', s['see']), ('等聽唱歌', s['sing']), ('等上傳', s['up']), ('有問題，先跳過', s['err'])]))
+        time.sleep(0.05)
+    # ③ 每天監控錄的：還在這台的
+    mo = {int(c[0]) for c in win._jh_cands() or []} - OLs; ai = {int(k) for k in _ais(win, vb, win._jh_load('done', {}) or {})} - OLs; si = (sing & loc) - OLs; up = {int(i.get('sid') or 0) for i in win._yt_q().get('items') or [] if i.get('state') in ('wait', 'up')} - OLs - {0}
+    try: q = G(win)['_merge_queue'](); cv = sum(1 for k in ('active', 'active2', 'active3', 'active4') if q.get(k)) + len(q.get('waiting') or [])
+    except Exception: cv = 0
+    U = mo | ai | si | up; D = _secs(win, U); mc = {s for s in mo if s not in loc}; cv = max(0, cv); ex = max(0, cv - len(mc))      # 還在轉檔的，有的已經排在「看動作」裡，不要算兩次
+    out.append(_line('每天監控錄的', len(loc - OLs) + len(U - loc) + ex, len(U) + ex, sum(D.values()) / 3600, [('等轉檔', cv), ('等看動作', len(mo - mc) if cv else len(mo)), ('等看跳舞', len(ai)), ('等聽唱歌', len(si)), ('等上傳', len(up))]))
+    # ④ 現在頻道以前傳的（這台沒有檔案了）
+    c = (win.__dict__.get('_hlp_s') or {}).get('ai_ytc'); c2 = (win.__dict__.get('_hlp2_st') or {}).get('_hlp_s', {}).get('ai_ytc'); c = c2 if c2 and (not c or c2[0] > c[0]) else c
+    no = win._noai() | win._jh_pz(); al = {int(s) for s in win._yt_linkmap() or {}} - loc - OLs; si = (sing & al)
+    yt = {int(r[1]) for r in c[1] if r[2] not in no and not win._jh_ai_p(r[1]).exists()} - OLs - loc if c else set(); U = yt | si
+    out.append(_line('以前已經上傳的', len(al | U), len(U), sum(_secs(win, U).values()) / 3600, [('等看跳舞', len(yt)), ('等聽唱歌', len(si))], '' if c else '還在算'))
+    return out
 
 
 def get(win):

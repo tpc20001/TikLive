@@ -170,7 +170,9 @@ def rep(win, vr):
     """回報給調度：每張卡一格 [{n, use, vram, ai, bad}]；一張卡 → None. vr＝{名字: [用掉, 總共]}."""
     if not two(win): return None
     U = use(win); s = st(win); n = time.time()
-    return [{'n': c['nm'], 'lab': int(c['nm'] == win._hlp_nm() and lab(win)), 'use': U.get(c['nm']), 'vram': vr.get(c['nm']), 'ai': s['n'].get(c['nm'], 0), 'bad': int(n < s['bad'].get(c['nm'], 0))} for c in cards(win)][:4]
+    try: JB = jobs(win, dict(win.__dict__.get('_hlp_j') or {}))
+    except Exception: JB = {}
+    return [{'n': c['nm'], 'jobs': JB.get(c['nm'], [])[:6], 'lab': int(c['nm'] == win._hlp_nm() and lab(win)), 'use': U.get(c['nm']), 'vram': vr.get(c['nm']), 'ai': s['n'].get(c['nm'], 0), 'bad': int(n < s['bad'].get(c['nm'], 0))} for c in cards(win)][:4]
 
 
 def clean(L):
@@ -181,7 +183,23 @@ def clean(L):
         f = lambda v, hi: round(float(v), 1) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= hi else None
         v = x.get('vram'); v = [f(v[0], 512), f(v[1], 512)] if isinstance(v, (list, tuple)) and len(v) == 2 else None
         o.append({'n': str(x['n']), 'use': f(x.get('use'), 100), 'vram': v if v and None not in v and v[1] else None, 'ai': int(f(x.get('ai'), 9) or 0), 'bad': int(bool(x.get('bad'))), 'lab': int(bool(x.get('lab')))})
+        o[-1]['jobs'] = [{'i': re.sub(r'[^a-z_]', '', str(q.get('i')))[:20], 'p': f(q.get('p'), 100), 'gb': f(q.get('gb'), 1e5), 'h': f(q.get('h'), 1e4), 'lb': re.sub(r'[^0-9SYD]', '', str(q.get('lb') or ''))[:9], 'pz': int(bool(q.get('pz')))} for q in (x.get('jobs') if isinstance(x.get('jobs'), list) else [])[:6] if isinstance(q, dict)]
     return o if len(o) > 1 else None
+
+
+def jobs(win, J):
+    """每張卡手上正在跑的：{3060: [{i 功能, p 幾 %, gb, h, lb 場次編號, pz}]}（使用者：「一零八零就是纯粹让我去看它的分支到底在做什么」）."""
+    o = {}; K = SC(win).KIND
+    for x in list(J.values()):
+        if x.get('st') != 'run': continue
+        k = str(x.get('kind') or 'stt'); g = str((x.get('ctx') or {}).get('gc') or '') if k == 'stt' else str(x.get('gc') or '')
+        if not g: continue
+        m = re.search(r'#?([SYD]?\d{3,8})\b', str(x.get('label') or '')); f = lambda v: round(float(v), 1) if isinstance(v, (int, float)) else None
+        o.setdefault(g, []).append({'i': K['ai'] if k == 'jh' else K.get(k, k), 'p': f(x.get('ai_p') if k == 'jh' and x.get('ai_p') is not None else x.get('pct')), 'gb': f(x.get('gb')), 'h': round(float(x.get('dur') or 0) / 3600 or float(x.get('min') or 0) / 60, 1), 'lb': m.group(1) if m else '', 'pz': int(bool(x.get('pz')))})
+    if SC(win)._sing_busy(win):
+        g = nm(win, dev(win)[0])
+        if g: o.setdefault(g, []).append({'i': 'sing', 'p': None, 'gb': None, 'h': 0, 'lb': '', 'pz': 0})
+    return o
 
 
 def text(win):

@@ -423,6 +423,9 @@ def calc(win, keep=0.5):
         active = idle_s is not None and idle_s < _n(mc.get('idle_after_min'), 1, 600, 10) * 60
         res = _n(mc.get('reserve_active'), 0, 90, 20) if active else max(_n(mc.get('reserve_idle'), 0, 90, 5), fl)
         sy = max((v for v in R if v.get('sys')), key=lambda v: v['t'], default=None)
+        if sy and not (sy['sys'] or {}).get('gpus'):                            # V1.6.44 同一台的 SortCut 也在回報，它不知道有兩張卡：以前輪流蓋掉，1080 一下有一下沒有
+            g_ = next((v['sys']['gpus'] for v in sorted(R, key=lambda v: -v['t']) if (v.get('sys') or {}).get('gpus')), None)
+            if g_: sy = dict(sy, sys=dict(sy['sys'], gpus=g_))
         M[m] = {'avo': round(100 - res), 'active': active, 'idle_s': None if idle_s is None else round(idle_s), 'reserve_now': round(res), 'avail': round(100 - res), 'sys': sy['sys'] if sy else None, 'seen': round(max([v['t'] for v in R] or [0]))}
     L = {}
     for (frm, app), v in live.items():
@@ -504,8 +507,12 @@ def calc(win, keep=0.5):
             q = {a: CPU[(m, a)] * PF.get(a, 1.0) for a in work}; k_ = min(1.0, avo / max(1.0, sum(q.values())))
             for a in q: CPU[(m, a)] = max(round(fl), round(q[a] * k_))
         M[m]['cards'], M[m]['lab'] = _cards(win, C, m, X, M[m]['sys'], ACT, NXT, on)
+        kc = _cpuk(S, m, M[m]['sys'], M[m]['avo'], live, now) if on and not lk else 1.0      # V1.6.44 留給你的那一份不要被衝破
         if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
+        if kc < 1:
+            for app in {x['app'] for x in X}: CPU[(m, app)] = max(3, round(CPU[(m, app)] * kc))
+        M[m]['cpuk'] = round(kc, 2)
     by = {}                                                                     # V1.5.66 先後（rank）：每一套自己的功能排一排——⚡ 先做的最前面、再照順位高到低、同順位照它自己列的順序；按了先停的排最後
     for xs in L.values():
         for x in xs: by.setdefault((x['frm'], x['app']), []).append(x)
@@ -541,6 +548,20 @@ def spare_card(win, m='3060'):
 def labhold(win):
     """1060：3060 整台讓給唱歌實驗室了嗎？兩張卡的話不用整台讓，另一張接著做."""
     w = real(win); return time.time() < float((w.__dict__.get('_slab') or {}).get('hold') or 0) and not spare_card(w)
+
+
+def _cpuk(S, m, sy, avo, live, now):
+    """V1.6.44 使用者 12/28 21:50：「明明設二十趴，還是會衝破…一樣讓我設二十趴，但是更保守的往下抓」「後台在跑，我電腦還是要用順順的」.
+    看整台真的用了多少（含沒接調度的程式），目標比你設的再低 8%：超過就馬上收，低於就慢慢放. 回 0.25～1（大家的份量一起乘）."""
+    D = S.setdefault('cpuk', {}); k, t, c0 = D.get(m, (0.9, 0.0, None)); c = (sy or {}).get('cpu')
+    if c is None: return min(k, 0.9) if t and now - t < 120 else 0.9
+    if now - t >= 4:
+        goal = max(20.0, avo - 8.0); a = c if c0 is None else c * 0.6 + c0 * 0.4      # 稍微平均一下，不要跟著一瞬間跳
+        if c >= 97: k *= 0.8                                                     # 滿了：馬上收兩成
+        elif a > goal: k *= max(0.75, 1 - (a - goal) / 100.0 * 1.2)
+        elif a < goal - 6: k += 0.03 if c < 90 else 0
+        k = max(0.25, min(1.0, k)); D[m] = (k, now, a)
+    return k
 
 
 def _cards(win, C, m, X, sy, ACT, NXT, on):
@@ -633,6 +654,9 @@ def state(win, can=False):
                                                        'hp24': helped(S, m) if app == 'TikLive' and onl else None, 'obey': (v or {}).get('obey') if onl else None, 'ui': int((v or {}).get('ui') or 0) if onl else 0})
     for m, v in list((S.get('hnote') or {}).items()):                           # V1.5.58 幫手自己說「還沒連上中央」：寫在那台的格子裡，不用跑去那台看
         if now - v['t'] < 90 and not v['ok'] and m in out and not any(a['on'] for a in out[m]['apps']): out[m]['hint'] = f"這台的 TikLive（V{v['ver']}）還沒連上中央：{v['why']}"
+    try: pt = (G(win)['_side_module']('schedq').get(real(win)) or {}).get('_parts') if central_on(win) else None
+    except Exception: pt = None
+    if pt and '1060' in out: out['1060']['parts'] = pt                           # V1.6.44 還欠幾支（四個來源）
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'boost': A['boost'], 'alerts': alerts(win, out), 'machines': out, 'settings': copy.deepcopy(C), 'me': me(win), 'can': bool(can), 'ver': str(G(win).get('APP_VERSION') or ''), 'spec': SPEC}
 
 
