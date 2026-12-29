@@ -10,13 +10,14 @@ from pathlib import Path
 VER, MAXK, MAXD, PAD = 2, 20, 20, 5.0      # V1.6.55 12 → 20：1060 排一次 20 段最多十幾秒、30 段要二十幾秒；手機改成只開快要用到的那幾支影片
 _LK = threading.RLock()
 KINDS = ('sgp', 'sga', 'sgr', 'sgl', 'sgw', 'sgv')
-SVK = ('rg', 'ld', 'du', 'cv', 'cx', 'fixd', 'lay', 'cut', 'sd', 'lk', 'main', 'vol', 'mr', 'fx', 'no', 'use', 'cr', 'ord', 'fl', 'sep', 'bk', 'tn', 'sub', 'vf', 'gl', 'tr', 'td', 'tx', 'tk', 'tc', 'mx', 'mw', 'sc', 'sz', 'sy', 'sf', 'hm', 'dts', 'dtx', 'dty', 'dtz', 'dtf')      # 「記住這個排法」存哪些
+SVK = ('rg', 'ld', 'du', 'cv', 'cx', 'fixd', 'lay', 'cut', 'sd', 'lk', 'main', 'vol', 'mr', 'fx', 'no', 'use', 'cr', 'ord', 'fl', 'sep', 'bk', 'tn', 'sub', 'vf', 'gl', 'tr', 'td', 'tx', 'tk', 'tc', 'mx', 'mw', 'sc', 'sz', 'sy', 'sf', 'hm', 'dts', 'dtx', 'dty', 'dtz', 'dtf', 'ls', 'stg', 'gf', 'gfb', 'gd', 'lgp', 'lgc', 'lbg', 'cy', 'sr', 'fv', 'kam', 'kc')      # 「記住這個排法」存哪些
 
 
 def G(win): return sys.modules[type(win).__module__].__dict__
 def M(win, n): return G(win)['_side_module'](n)
 def SL(win): return M(win, 'singlab')
 def CP(win): return M(win, 'cutplan')
+def CL(win): return M(win, 'cutlay')
 
 
 def S(win):
@@ -179,7 +180,7 @@ def new(win, u, sk, K, g=0):
     A = {x['k']: x for x in z['L']}; K = [k for k in K if k in A]
     if not 2 <= len(K) <= mx: return {'ok': False, 'message': f'勾 2 到 {mx} 段'}
     if g: u = z['u']; K.sort(key=lambda k: -A[k]['ref'])
-    pid = os.urandom(5).hex(); p = {'v': VER, 'id': pid, 'kd': 'dance' if g else 'sing', 'u': u, 'sk': sk, 'g': int(g or 0), 'song': z['nm'], 'art': z['art'], 't': round(time.time()), 'K': K, 'T': {k: {q: A[k][q] for q in ('sid', 'lb', 'w', 'd', 'yt', 'dk', 't', 'o', 'th', 'so') if q in A[k]} for k in K}, 'px': {}, 'al': {}, 'ref': '', 'main': K[0], 'vol': {k: 100 if k == K[0] else 0 for k in K}, 'aj': {}, 'lay': 'cut' if g else 'grid', 'cut': 'beat8' if g else 'lineh', 'sep': 0 if g else 1, 'tn': 1, 'sub': 0 if g else 1, 'R': []}
+    pid = os.urandom(5).hex(); p = {'v': VER, 'id': pid, 'kd': 'dance' if g else 'sing', 'u': u, 'sk': sk, 'g': int(g or 0), 'song': z['nm'], 'art': z['art'], 't': round(time.time()), 'K': K, 'T': {k: {q: A[k][q] for q in ('sid', 'lb', 'w', 'd', 'yt', 'dk', 't', 'o', 'th', 'so') if q in A[k]} for k in K}, 'px': {}, 'al': {}, 'ref': '', 'main': K[0], 'vol': {k: 100 if k == K[0] else 0 for k in K}, 'aj': {}, 'lay': 'cut' if g else 'grid', 'cut': 'beat8' if g else 'lineh', 'sep': 0 if g else 1, 'tn': 1, 'sub': 0 if g else 1, 'R': []} | ({'ls': 'all', 'lgp': 8} if g else {'ls': 'all', 'stg': 1, 'gf': 99, 'gfb': 500, 'gd': 1, 'lgp': 8, 'kam': 50})
     S(win)['P'][pid] = p; ids(win).insert(0, pid); save(win, p); return {'ok': True, 'id': pid, 'message': '開始對齊' + kick(win)}
 
 
@@ -355,7 +356,9 @@ def _fin(win, j, d):
             elif w == 'ly':
                 L = [_line(win, z) for z in (res.get('L') or [])[:400]]; _js(root(win) / 'ly' / f'{k}.json', {'lib': int(res.get('lib') or 0), 'L': L}); S(win)['ly'].pop(k, None); o['n'] = len(L)
                 if L: p['lyk'] = k
-            else: o['lv'] = res.get('lv')
+            else:
+                o['lv'] = res.get('lv')
+                if isinstance(res.get('ve'), list): _js(root(win) / 'ft' / f'{k}.v.json', [max(0, min(100, int(v))) for v in res['ve'][:8000]]); S(win).get('ft', {}).pop(k, None)
             o['ok'] = 1; o.pop('na', None)
             if w == 'lk' and automir(win, p): win._wd_log('✂ 剪輯：有一段左右相反，自動翻過來了')
             if w == 'lk': o['v'] = 3 if int(j.get('mo') or 0) >= 2 else 2 if dance(p) else 1
@@ -531,6 +534,8 @@ def clips(win, p, K, raw=0):
         r = spd(p, k); lk = dict(lk, fps=float(lk.get('fps') or 1) * r) if lk and r != 1 else lk
         c = C.Clip(k, off(p, k), x['d'] / r, lk or {'w': x['w'] or 1080, 'h': x['h'] or 1920, 'P': []}); c.a, c.b = rng(p, k); g = (p.get('rg') or {}).get(k); O.append(c)
         if p.get('rg'): c.eq = 1
+        if k in (p.get('sr') or []): c.wt = STAR
+        c.sw = min(int(x.get('w') or 0) or 720, int(x.get('h') or 0) or 1280)
         if g and not raw: c.a, c.b = max(c.a, g[0]), max(max(c.a, g[0]) + .1, min(c.b, g[1]))      # V1.6.51 你設的出場區間
     return O
 
@@ -634,7 +639,7 @@ def ass(p, L, a, b):
 
 
 # ---------------- 怎麼切、怎麼擺 ----------------
-def _sig(win, p): return hashlib.sha1(json.dumps([p['cut'], int(p.get('sd') or 0), p['main'], [[k, round(off(p, k), 2), int(bool(look(win, k).get('P')))] + ([round(spd(p, k), 4)] if spd(p, k) != 1 else []) for k in sorted(show(p))], span(p), sorted(p.get('use') or []), p.get('mr') or {}, bool(p['cut'][:4] in ('line', 'roun') and p.get('lyk')) and 2, int(p.get('ord') or 0)] + ([p['rg']] if p.get('rg') else []) + ([p['hd']['R'], p['hd']['S']] if hdn(p) else []), sort_keys=True).encode()).hexdigest()[:12]
+def _sig(win, p): return hashlib.sha1(json.dumps([p['cut'], int(p.get('sd') or 0), p['main'], [[k, round(off(p, k), 2), int(bool(look(win, k).get('P')))] + ([round(spd(p, k), 4)] if spd(p, k) != 1 else []) for k in sorted(show(p))], span(p), sorted(p.get('use') or []), p.get('mr') or {}, bool(p['cut'][:4] in ('line', 'roun') and p.get('lyk')) and 2, int(p.get('ord') or 0)] + ([p['rg']] if p.get('rg') else []) + ([p['hd']['R'], p['hd']['S']] if hdn(p) else []) + ([[int(p.get('stg') or 0), int(p.get('gf') or 0), int(p.get('gfb') or 0), int(p.get('gd') or 0), p.get('fv') or [], (p.get('mx') or 'off') != 'off', ftr(win, p)]] if extra(p) else []), sort_keys=True).encode()).hexdigest()[:12]
 
 
 def fx(p, k, c):
@@ -678,7 +683,9 @@ def plan(win, p, fresh=False):
             S_ += [(q_[0], q_[2]) for q_ in HL if x - .05 <= q_[0] < y - .05 and not (q_[0] in sy and S_ and S_[-1][1] == q_[2])]; t = max(t, y)
         if S_: S_[0] = (a, S_[0][1])
         T0, _u = C.frame(A, p['main'], room=1, use=use); un = lambda t, i, j: C.unlike(M_[i].at(t), M_[j].at(t), M_[i].z, M_[j].z); r = dict(r, S=C.place(M_, S_, T0, b, un))
-    p['sq'] = {'sig': sg, 'S': r['S'], 'use': r['use'], 'far': [c.k for c in A if c.ok and (c.far or c.near) and c.k not in use], 'mn': mn}; save(win, p); return p['sq']
+    hv = [t for t in q.get('hv') or [] if any(abs(t - s[0]) < .02 for s in r['S'])]
+    if gen and r['S'] and extra(p): r, hv = polish(win, p, A, a, b, r, KR, [t for t in H.get('hv') or [] if inr(KR, t)], use)
+    p['sq'] = {'sig': sg, 'hv': hv, 'S': r['S'], 'use': r['use'], 'far': [c.k for c in A if c.ok and (c.far or c.near) and c.k not in use], 'mn': mn}; save(win, p); return p['sq']
 
 
 # V1.6.57 使用者 12/29 03:59：「有一個日期，影像在切換的時候日期就跟著影像出現，有點像回顧的影片，放在哪裡讓我自己調」「十四支就切十四次或二十八次，照日期切，輪到那一支他是主唱，其他變成同樣聲音的和音，一起調」
@@ -712,7 +719,7 @@ def dates(win, p, S_, MX, b):
     O = []
     for i, s in enumerate(S_):
         e = S_[i + 1][0] if i + 1 < len(S_) else b
-        for k, x, y, w, h in MX[i] or [[s[1], 0, 0, 1080, 1920]]:
+        for k, x, y, w, h in [[c_[0], *CL(win).inbox(c_)] for c_ in MX[i]] if MX[i] else [[s[1], 0, 0, 1080, 1920]]:
             if tx(k): O.append([round(s[0], 3), round(e, 3), x, y, w, h, tx(k)])
     return O
 
@@ -770,6 +777,7 @@ def segs(win, p, tp=None):
 
 def mixes(win, p, S_, b):
     """V1.6.40 混合排列 → (每一格放哪幾支, 每一種格子切哪一塊)."""
+    if newm(p): return mixes2(win, p, S_, b)[:2]
     m = p.get('mx') or 'off'; own = p.get('mw') or {}; HD = hdn(p); HM = {t: z for t, z in (HD.get('mx') or {}).items() if z}
     if m == 'off' and not own and not HM or not S_: return [None] * len(S_), {}
     q = json.dumps([m, own, S_, b, tkv(p), int(p.get('tc') or 0), int(p.get('sd') or 0), p['main'], p.get('mr') or {}, p.get('fx') or {}, p.get('rg') or {}, p.get('cx') or {}, HD.get('R'), HD.get('mx'), [[k, round(off(p, k), 3), round(spd(p, k), 5), len(look(win, k).get('P') or [])] for k in show(p)]]); c = S(win).setdefault('mxc', {})
@@ -783,7 +791,7 @@ def mixes(win, p, S_, b):
             z = fat(HD, s[0]) if inr(HD.get('R'), s[0]) else None; t_ = f'{z[0]:.2f}' if z else ''
             if z and t_ in (HD.get('mx') or {}) and z[1] == s[1]: z = HD['mx'][t_]; M_[i_] = [list(c_) for c_ in z] if z and {c_[0] for c_ in z} <= OK_ else None
         for z in M_:
-            for k, x, y, w, h in z or []: W.setdefault((w, h), set()).add(k)
+            for k, x, y, w, h in (c_[:5] for c_ in z or []): W.setdefault((w, h), set()).add(k)
         TP = C.cell_tracks(clips(win, p, show(p), 1), p['main'], W, tkv(p), int(p.get('tc') or 0))
         if len(c) > 20: c.clear()
         c[p['id']] = (q, M_, TP)
@@ -794,16 +802,18 @@ def kit(win, p):
     """V1.6.40 動態歌詞：每一個字放哪裡、怎麼動（頁面預覽和輸出吃同一份）. 原本那三種字幕不走這裡 → None."""
     st = int(p.get('sub') or 0); KN = M(win, 'kinetic')
     if dance(p) or st < 4 or st >= len(KN.STY): return None
-    A = clips(win, p, show(p)); f = CP(win).home(A, p['main'], int(p.get('tc') or 0)) if A else (.4, .36); L = lyric(win, p); q = json.dumps([st, p.get('sc'), p.get('sz'), p.get('sy'), f, L], ensure_ascii=False); c = S(win).setdefault('kit', {})
+    A = clips(win, p, show(p)); f = CP(win).home(A, p['main'], int(p.get('tc') or 0)) if A else (.4, .36); L = lyric(win, p); am = max(0, min(100, int(p['kam'] if p.get('kam') is not None else 100))) / 100; kc = int(p.get('kc') if p.get('kc') is not None else 1); q = json.dumps([st, p.get('sc'), p.get('sz'), p.get('sy'), f, L, am, kc], ensure_ascii=False); c = S(win).setdefault('kit', {})
     if (c.get(p['id']) or ('',))[0] != q:
         if len(c) > 20: c.clear()
-        c[p['id']] = (q, KN.lay(L, st, int(p.get('sc') or 0), float(p.get('sz') or 100) / 100, float(p['sy']) / 100 if p.get('sy') else None, f))
-    return {'L': c[p['id']][1], 'f': KN.FONT[int(p.get('sf') or 0) % len(KN.FONT)][1], 'n': st}
+        c[p['id']] = (q, KN.lay(L, st, int(p.get('sc') or 0), float(p.get('sz') or 100) / 100, float(p['sy']) / 100 if p.get('sy') else None, f, amt=am, key=kc))
+    return {'L': c[p['id']][1], 'f': KN.FONT[int(p.get('sf') or 0) % len(KN.FONT)][1], 'n': st, 'm': am}
 
 
 def trs(win, p, S_, b):
     O = CP(win).trans(S_, b, trk(p), float(p.get('td') or .6), p.get('tx') or {}, int(p.get('sd') or 0)); H = hdn(p)
     ks = {f'{z[0]:.2f}' for z in H.get('S') or []}; T = H.get('tr') or {}      # 補的那一刀（同一格切成兩半）不要有過場
+    if S_ and newm(p):                                                           # V1.6.61 只換幾格的那一刀：直接換，留著的那幾格不要跟著過場
+        MX, _t = mixes(win, p, S_, b); X_ = p.get('tx') or {}; sm = lambda i: bool({tuple(c[:5]) for c in MX[i - 1]} & {tuple(c[:5]) for c in MX[i]}) if MX[i - 1] and MX[i] else not MX[i - 1] and not MX[i] and S_[i - 1][1] == S_[i][1]; O = [['cut', 0] if i and o and f'{S_[i][0]:.1f}' not in X_ and sm(i) else o for i, o in enumerate(O)]
     return [list(T[f'{s[0]:.2f}']) if i and inr(H.get('R'), s[0]) and f'{s[0]:.2f}' in T else ['cut', 0] if i and inr(H.get('R'), s[0]) and f'{s[0]:.2f}' not in ks and S_[i - 1][1] == s[1] else o for i, (s, o) in enumerate(zip(S_, O))]
 
 
@@ -890,16 +900,287 @@ def prune(p, w):
     if h: h[w] = {t: z for t, z in (h.get(w) or {}).items() if inr(h.get('L'), float(t))}
 
 
-def unp(p): (p.get('sq') or {}).pop('mn', None); (p.get('sq') or {}).pop('sig', None); p.pop('cx', None); p.pop('fixd', None)
+# ---------------- 造型版面、錯開換場、禮物、星號、一定要用（V1.6.61）----------------
+# 使用者 12/30：「不一定每次都大家一起換，保留兩支、換另外兩支，下兩支歌詞唱到一半再換」「九十九塊以上的禮物抓出來秀，那一部留久一點，特別好的直接單獨秀」
+# 「不要再增加 AI 的算力」「我按星星，那幾支的分量就多一點」「這一段一定要用」「類似導播台，永遠顯示十二個主播的畫面，點五個，這個片段就用那五個」
+# cy＝{第幾秒: [版面代號, [放誰，主角在前]]}：定案的. 按 🎲、換設定才會重排；別的動作只改你點的那一格.
+STAR = 2.2                                                                       # ⭐ 的份量是別支的幾倍
+PINS = ('dice', 'no', 'set', 'rg', 'retro', 'style', 'load', 'fix')
+def op_(d): return str(d.get('op') or '')
+def extra(p): return bool(p.get('stg') or p.get('gf') or p.get('gd') or p.get('fv'))
+def newm(p): return bool(p['lay'] == 'cut' and (p.get('cy') or (p.get('mx') or 'off') != 'off' and ((p.get('ls') or 'old') != 'old' or extra(p) or hdn(p).get('cy'))))
+
+
+def layc(win):
+    """哪些版面你喜歡（fav）、不要再出現（hid）：每一支影片共用."""
+    c = S(win)
+    if 'layc' not in c: z = _jl(root(win) / 'lay.json', None) or {}; c['layc'] = {'fav': [int(v) for v in z.get('fav') or []], 'hid': [int(v) for v in z.get('hid') or []]}
+    return c['layc']
+
+
+def ft(win, k):
+    """以前算好的：每 5 秒唱歌／講話、嘴巴張多開、禮物在第幾秒、人聲大小. 還沒整理 → None."""
+    c = S(win).setdefault('ft', {})
+    if k not in c:
+        z = _jl(root(win) / 'ft' / f'{k}.json', None)
+        if z is None: return None
+        if len(c) > 80: c.clear()
+        v = _jl(root(win) / 'ft' / f'{k}.v.json', None); c[k] = dict(z, ve=v if isinstance(v, list) else [])
+    return c[k]
+
+
+def ftr(win, p): return sum(1 for k in usable(p) if ft(win, k) is not None) * 1000 + sum(1 for k in usable(p) if (ft(win, k) or {}).get('ve'))
+
+
+def ftgo(win, p):
+    """在背景把這幾段的整理出來（只讀資料庫和 AI 以前的結果，不動影片、不用顯示卡）."""
+    s = S(win); T = s.setdefault('ftt', {}); K = [k for k in p['K'] if ready(p, k) and time.time() > T.get(k, 0) and ft(win, k) is None]
+    if not K or s.get('fth') and s['fth'].is_alive(): return
+    J = [(k, int(p['T'][k]['sid']), p['T'][k].get('t'), float(p['px'][k].get('pre') or 0), float(p['px'][k]['d'])) for k in K]
+    def run():
+        for k, sid, t, pre, du in J:
+            T[k] = time.time() + 600                                             # 沒整理成：十分鐘後再試
+            try: _js(root(win) / 'ft' / f'{k}.json', ftone(win, k, sid, t, pre, du))
+            except Exception as e: win._wd_log(f'✂ 剪輯：整理禮物、唱歌的時間沒成功 {type(e).__name__}')
+            time.sleep(.3)
+    s['fth'] = threading.Thread(target=run, name='TikLiveCutFt', daemon=True); s['fth'].start()
+
+
+def ftone(win, k, sid, t, pre, du):
+    if t is None: t = (win._jh_load('items', {}).get(k) or {}).get('t')
+    if t is None: return {'v': 1, 'sg': [], 'mo': [], 'gf': []}
+    a = float(t) - pre; b = a + du; R = win._web_db('SELECT live_sec, COALESCE(diamond_each,0), COALESCE(diamonds,0), COALESCE(count,1) FROM gifts WHERE session_id=? AND live_sec BETWEEN ? AND ? ORDER BY live_sec LIMIT 5000', (sid, a - 1, b)) or []; O = {'v': 1, 'sg': [], 'mo': [], 'gf': []}
+    for z in R:
+        if len(z) == 4 and z[0] is not None: e = int(z[1] or 0) or int(z[2] or 0) // max(1, int(z[3] or 1)); e >= 30 and O['gf'].append([round(float(z[0]) - a, 1), e])
+    A = win._jh_ai_load(sid) if hasattr(win, '_jh_ai_load') else None
+    if A and A.get('files'):
+        V = M(win, 'vecs')
+        try: RM = V.rmap(win._hist_ranges(sid) or [])
+        except Exception: RM = {}
+        for nm, F in A['files'].items():
+            sg = (F.get('sg') or {}).get('p') or []
+            if not sg: continue
+            L = [(float(F['yt'].get('ra') or 0), float(F['yt'].get('ra') or 0) + float(F.get('dur') or 0), 0.0)] if F.get('yt') else RM.get(nm)
+            if not L: continue
+            for q in sg:
+                x = V.at(L, q[0])
+                if x is not None and a - 10.3 < x < b: O['sg'].append([round(x - a, 1)] + [round(float(v), 3) for v in q[1:4]])
+            for q in F.get('mo') or []:
+                x = V.at(L, q[0])
+                if x is not None and a <= x <= b: O['mo'].append([round(x - a, 1), round(float(q[1]), 4)])
+    O['sg'].sort(); O['mo'].sort(); return O
+
+
+def gifts(win, p):
+    """99 以上的禮物在歌的哪裡 → [[誰, 起, 迄, 多少金幣, 要不要單獨秀]]，大的先. 全部加起來最多佔半首."""
+    g = int(p.get('gf') or 0)
+    if not g: return []
+    a, b = span(p); one = (p.get('mx') or 'off') == 'off'; big = int(p.get('gfb') or 0); O = []
+    for k in show(p):
+        o, r, (x0, x1) = off(p, k), spd(p, k), rng(p, k)
+        for t0, t1, d in CL(win).gifts((ft(win, k) or {}).get('gf') or [], g):
+            t0, t1 = max(a, x0, o + t0 / r), min(b, x1, o + t1 / r)
+            if t1 - t0 >= 1.5: O.append([k, round(t0, 2), round(t1, 2), d, int(one or big and d >= big)])
+    O.sort(key=lambda z: -z[3]); s = 0.0; R = []
+    for z in O:
+        if s + z[2] - z[1] <= .5 * (b - a): R.append(z); s += z[2] - z[1]
+    return R
+
+
+def sco(win, p, A):
+    """(誰, 起, 迄) → 這時候好不好看 0～1；收到禮物那幾秒一定好看."""
+    C = {c.k: c for c in A}; Gf = gifts(win, p); c_ = {}; on = p.get('gd')
+    def f(k, t0, t1):
+        q = (k, round(t0, 2), round(t1, 2))
+        if q not in c_: c_[q] = 1.0 if any(z[0] == k and min(t1, z[2]) - max(t0, z[1]) > .5 for z in Gf) else CL(win).score(C[k], ft(win, k), t0, t1, off(p, k)) if on else 1.0
+        return c_[q]
+    return f
+
+
+def polish(win, p, A, a, b, r, KR, hv0, use):
+    """排好以後再修：沒在唱的換掉、一定要用的和大禮物放進去、太長的一句唱到一半再換一批. KR＝照舊不動的範圍."""
+    C = CP(win); L = CL(win); M_ = {c.k: c for c in A}; S_ = [(s[0], s[1]) for s in r['S']]; kp = lambda t0, t1: any(min(t1, y) - max(t0, x) > .05 for x, y in KR); cov = lambda k, t0, t1: k in M_ and M_[k].a <= t0 + .05 and M_[k].b >= t1 - .05; end = lambda i: S_[i + 1][0] if i + 1 < len(S_) else b; f = sco(win, p, A); U = {}; WT_ = {k: STAR if k in (p.get('sr') or []) else 1.0 for k in M_}
+    for i, s in enumerate(S_): U[s[1]] = U.get(s[1], 0) + end(i) - s[0]
+    if p.get('gd') and p['cut'][:5] != 'round':
+        for i, (t, k) in enumerate(S_):
+            e = end(i)
+            if kp(t, e) or f(k, t, e) >= .4: continue
+            nb = {S_[i - 1][1] if i else None, S_[i + 1][1] if i + 1 < len(S_) else None}; Q = [(U.get(q, 0) / WT_[q] / 6 + 1.5 * (1 - f(q, t, e)), q) for q in M_ if q != k and q not in nb and cov(q, t, e) and f(q, t, e) >= .55]
+            if Q: q = min(Q)[1]; S_[i] = (t, q); U[q] = U.get(q, 0) + e - t; U[k] -= e - t
+    IT = [(z[0], z[1], z[2]) for z in p.get('fv') or [] if z[0] in M_] + [(z[0], z[1], z[2]) for z in gifts(win, p) if z[4]]; IT = [z for z in IT if not kp(z[1], z[2])]
+    if IT: ot = sorted(M_, key=lambda k: U.get(k, 0) / WT_[k]); S_ = L.force(S_, b, IT, cov, ot, [x for z in KR for x in z] + hv0)
+    hv = list(hv0)
+    if p.get('stg') and (p.get('mx') or 'off') != 'off' and p['cut'][:5] != 'round': S_, h2 = halves(win, p, S_, b, [z for z in KR] + [[z[1], z[2]] for z in gifts(win, p) if z[4]]); hv += h2
+    T0, _u = C.frame(A, p['main'], room=1, use=use); un = lambda t, i, j: C.unlike(M_[i].at(t), M_[j].at(t), M_[i].z, M_[j].z); return dict(r, S=C.place(M_, S_, T0, b, un)), sorted(hv)
+
+
+def halves(win, p, S_, b, NO):
+    """一句唱到一半再換另外幾支：在那一句中間的一個字（沒有歌詞就拍子）多切一刀，主角不變."""
+    W = sorted(t for z in lyric(win, p) for t in z[3]); B = p.get('bt') or []; O = []; hv = []
+    for i, (t, k) in enumerate(S_):
+        O.append((t, k)); e = S_[i + 1][0] if i + 1 < len(S_) else b; d = e - t
+        if d < 2.2 or any(min(e, y) - max(t, x) > .05 for x, y in NO): continue
+        m = t + d / 2; Q = [x - .04 for x in W if abs(x - m) < .17 * d] or [x for x in B if abs(x - m) < .17 * d]; h = round(min(Q, key=lambda x: abs(x - m)) if Q else m, 3); O.append((h, k)); hv.append(h)
+    return O, hv
+
+
+def mixes2(win, p, S_, b):
+    """→ (每一格, 每一種格子切哪一塊, 每一段的 [代號, 放誰])."""
+    HD = hdn(p); cy = p.get('cy') or {}; lc = layc(win); hv = (p.get('sq') or {}).get('hv') or []
+    q = json.dumps(['n', cy, S_, b, hv, [p.get(z) for z in ('mx', 'ls', 'stg', 'gf', 'gfb', 'gd', 'lgp', 'fv', 'sr', 'sd', 'main', 'mr', 'rg')], tkv(p), int(p.get('tc') or 0), HD.get('R'), HD.get('cy'), [] if cy else lc, 0 if len(cy) >= len(S_) else ftr(win, p), [[k, round(off(p, k), 3), round(spd(p, k), 5), len(look(win, k).get('P') or [])] for k in show(p)]]); c = S(win).setdefault('mxc', {})
+    if (c.get(p['id']) or ('',))[0] != q:
+        C = CP(win); L = CL(win); K = show(p); A = clips(win, p, K, 1); own = {}; mo_ = p.get('mx') or 'off'
+        for s in S_:
+            z = cy.get(f'{s[0]:.1f}')
+            if not z and HD.get('cy') and inr(HD.get('R'), s[0]): x = fat(HD, s[0]); z = HD['cy'].get(f'{x[0]:.2f}') if x and x[1] == s[1] else None
+            if z and all(k in K for k in z[1]): own[f'{s[0]:.1f}'] = z
+        G_ = gifts(win, p); F_ = [[z[0], z[1], z[2], 0] for z in p.get('fv') or []] + [[z[0], z[1], z[2], z[4]] for z in G_]; B_ = clips(win, p, K)
+        D = L.mixes(C, S_, b, B_, p['main'], {'pat': C.MXD.get(mo_, C.MXD['off'])[2], 'st': p.get('ls') or 'old', 'stg': int(p.get('stg') or 0), 'seed': int(p.get('sd') or 0), 'own': own, 'wt': {k: STAR for k in p.get('sr') or []}, 'sc': sco(win, p, B_), 'pin': F_, 'hv': hv, 'fav': lc['fav'], 'hid': lc['hid']}); MX = [L.cells(C, v, K_, int(p.get('lgp') or 0)) for v, K_ in D]; TP = L.tracks(C, A, p['main'], MX, S_, b, tkv(p), int(p.get('tc') or 0))
+        if len(c) > 20: c.clear()
+        c[p['id']] = (q, MX, TP, D)
+    return c[p['id']][1:]
+
+
+def codes(win, p, S_, b):
+    """現在每一段的 [代號, 放誰]（以前那種排法也換成代號）."""
+    if newm(p): return [[v, list(K)] for v, K in mixes2(win, p, S_, b)[2]]
+    MX, _t = mixes(win, p, S_, b); L = CL(win); O = []
+    for s, z in zip(S_, MX): v = L.find(CP(win), z); O.append([v, L.order(v, z)] if v else [0, [s[1]]])
+    return O
+
+
+def pin(win, p):
+    """定案：每一段是誰、用哪個版面，全部記下來."""
+    plan(win, p); S_ = segs(win, p); b = span(p)[1]; Z = codes(win, p, S_, b); hv = p['sq'].get('hv') or []; N = []; O = {}
+    for i, (s, z) in enumerate(zip(S_, Z)):                                      # 只有一支的，半句那一刀沒有用：拿掉（鎖住的不動）
+        if i and not z[0] and not Z[i - 1][0] and s[1] == S_[i - 1][1] and any(abs(s[0] - t) < .02 for t in hv) and not held(p, s[0]): hv = [t for t in hv if abs(s[0] - t) >= .02]; continue
+        N.append(list(s)); O[f'{s[0]:.1f}'] = z
+    p['cy'] = O; p.pop('cx', None); p['mw'] = {}; p['sq'] = dict(p['sq'], S=N, hv=hv, mn=1, sig=''); plan(win, p)
+
+
+def back(win, p, MX):
+    """每一段要墊什麼背景：0 不用、1 黑、2 白、3 主角那支放大模糊."""
+    L = CL(win); v = int(p.get('lbg') or 0); return [(v or 3) if z and not L.full(z) else (2 if p.get('lgc') else 1) if z and p.get('lgp') and any(len(c) > 5 for c in z) else 0 for z in MX]
+
+
+def extras(win, p, S_, MX):
+    """頁面多要的：每一段的代號、背景、禮物在哪裡、每一支這時候好不好看."""
+    b = span(p)[1]; f = sco(win, dict(p, gd=1), clips(win, p, show(p), 1)); E = lambda i: S_[i + 1][0] if i + 1 < len(S_) else b
+    return {'nw': int(newm(p)), 'cd': codes(win, p, S_, b), 'mb': back(win, p, MX), 'gi': gifts(win, p), 'hv': (p.get('sq') or {}).get('hv') or [], 'gs': {k: [round(100 * f(k, s[0], E(i))) for i, s in enumerate(S_)] for k in show(p)} if len(S_) <= 90 else {}}
+
+
+def recon(win, p, q, L, i, op):
+    """換人、切一刀、拿掉、移一拍以後：每一段的「放誰」跟著對好 → 新的 S."""
+    cy = p.get('cy') or {}; old = [s[0] for s in q['S']]; O = {}; m = []; hv = q.get('hv') or []
+    for n, s in enumerate(L):
+        z = cy.get(f'{s[0]:.1f}') or (cy.get(f'{old[i]:.1f}') if op == 'mv' and n == i else None); z = [z[0], list(z[1])] if z else [0, [s[1]]]
+        if not z[0]: z[1] = [s[1]]
+        elif z[1][0] != s[1]:
+            if s[1] in z[1]: j = z[1].index(s[1]); z[1][j] = z[1][0]
+            z[1][0] = s[1]
+        if m and m[-1][1] == s[1] and not z[0] and not O[f'{m[-1][0]:.1f}'][0]: continue
+        m.append(s); O[f'{s[0]:.1f}'] = z
+    p['cy'] = O
+    if op == 'mv' and any(abs(t - old[i]) < .02 for t in hv): q['hv'] = [L[i][0] if abs(t - old[i]) < .02 else t for t in hv]
+    return m
+
+
+def layop(win, p, op, d, k):
+    """V1.6.61 的按鈕；不是這裡的 → None."""
+    no = lambda m: {'ok': False, 'message': m}; ok = lambda m: {'ok': True, 'message': m}; L = CL(win); C = CP(win)
+    if op == 'star':
+        if k not in p['K']: return no('沒有這一段')
+        if p['lay'] == 'cut' and newm(p) and not p.get('cy') and len(show(p)) > 1: pin(win, p)
+        X = p.setdefault('sr', []); k in X and X.remove(k); d.get('on') and X.append(k); return ok('⭐ 標好了，按 🎲 重排就會多出現' if d.get('on') else '拿掉星星了')
+    if op in ('lfav', 'lhid'):
+        y = int(d.get('y') or 0); X = layc(win); w = op[1:]
+        if not L.get(y): return no('沒有這個版面')
+        for q in ('fav', 'hid'): y in X[q] and X[q].remove(y)
+        if d.get('on'): X[w].append(y)
+        _js(root(win) / 'lay.json', X); return ok({'fav': f'❤ V{y:03d} 記住了，會多用它', 'hid': f'V{y:03d} 以後不會自動出現'}[w] if d.get('on') else f'V{y:03d} 照平常的')
+    if op == 'style':                                                            # 一鍵造型
+        if len(show(p)) < 2: return no('至少要有兩段對好')
+        p.update(lay='cut', ls='all', stg=1, gd=0 if dance(p) else 1, gf=0 if dance(p) else int(p.get('gf') or 99), gfb=int(p.get('gfb') or 500), lgp=int(p.get('lgp') or 8), mw={}); p['mx'] = p.get('mx') if (p.get('mx') or 'off') != 'off' else 'many'
+        if p['cut'][:5] == 'round': p['cut'] = 'beat8' if dance(p) else 'lineh'
+        if int(p.get('sub') or 0) > 3 and p.get('kam') is None: p['kam'] = 50
+        replan(p); return ok('🎨 排好了，不喜歡按 🎲 換一種')
+    if op == 'set' and any(z in d for z in ('ls', 'stg', 'gf', 'gfb', 'gd')):
+        if 'ls' in d:
+            v = str(d['ls']); S__ = [z for z in v.split(',') if z in L.FAN]; p['ls'] = v if v in ('old', 'all', 'fav') else ','.join(S__) or 'all'; p.pop('cy', None); prune(p, 'cy'); p['mw'] = {}
+            if (p.get('mx') or 'off') == 'off' and p['ls'] != 'old': p['mx'] = 'all'; replan(p)
+            if (p.get('mx') or 'off') != 'off' and newm(p) and not extra(p): (p.get('sq') or {}).get('S') and p['sq'].update(mn=1, sig='')
+        O = {z: p.get(z) for z in ('stg', 'gf', 'gfb', 'gd')}
+        for z, hi in (('stg', 2), ('gf', 99999), ('gfb', 99999), ('gd', 1)):
+            if d.get(z) is not None: p[z] = max(0, min(hi, int(d[z])))
+        if any(int(O[z] or 0) != int(p.get(z) or 0) for z in O): replan(p)
+        return None
+    if op not in ('segk', 'fav', 'whole') and not (op == 'cell' and newm(p)): return None
+    if p['lay'] != 'cut' or len(show(p)) < 2: return no('要先按「瞬間換裝」')
+    K0 = show(p)
+    if op == 'whole':                                                            # 整首都用這一個版面，不切
+        z = L.get(d.get('y')); a, b = span(p); A = {c.k: c for c in clips(win, p, K0)}; Q = [q for q in ([p['main']] + (p.get('sr') or []) + K0) if q in A and A[q].b - A[q].a > .5 * (b - a)]; Q = list(dict.fromkeys(Q))
+        if not z: return no('沒有這個版面')
+        if len(Q) < z['n']: return no(f"這個版面要 {z['n']} 支，現在只有 {len(Q)} 支夠長")
+        p.pop('hd', None); p.pop('sx', None); p.update(sq={'S': [[a, Q[0], [0, 0, 1, 1], 100]], 'use': K0, 'mn': 1, 'sig': '', 'hv': []}, cy={f'{a:.1f}': [z['v'], Q[:z['n']]]}, mw={}); p.pop('cx', None); plan(win, p); return ok(f"整首都用 V{z['v']:03d}")
+    t = float(d.get('t') or 0); q = plan(win, p); S_ = q.get('S') or []; b = span(p)[1]
+    if not S_: return no('還沒排好')
+    i = max([n for n, s in enumerate(S_) if s[0] <= t + .06] or [0]); t0 = S_[i][0]; t1 = S_[i + 1][0] if i + 1 < len(S_) else b; key = f'{t0:.1f}'; A = {c.k: c for c in clips(win, p, K0, 1)}; cov = lambda x: x in A and A[x].a <= t0 + .15 and A[x].b >= t1 - .15
+    if op == 'fav':
+        if k not in K0: return no('沒有這一段')
+        X = p.setdefault('fv', []); h = [z for z in X if z[0] == k and min(z[2], t1) - max(z[1], t0) > .5 * min(z[2] - z[1], t1 - t0)]
+        if not d.get('on', 1) or h and d.get('on') is None:
+            for z in h: X.remove(z)
+            X or p.pop('fv', None); newm(p) and not p.get('cy') and pin(win, p); return ok('不一定要用了')
+        if not cov(k): return no('這時候她沒有畫面')
+    if held(p, t0): return no('這裡鎖住了，要改先解開')
+    if not p.get('cy'): pin(win, p); S_ = p['sq']['S']; i = max([n for n, s in enumerate(S_) if s[0] <= t + .06] or [0]); key = f'{S_[i][0]:.1f}'
+    v, K = p['cy'].get(key) or [0, [S_[i][1]]]; K = list(K)
+    if op == 'fav':
+        h or p['fv'].append([k, round(t0, 2), round(t1, 2)])
+        if k not in K: K = [k] + K[1:]
+        elif not v: pass
+    elif op == 'cell':
+        G_ = L.cells(C, v, K, 0); j = int(d.get('i') or 0)
+        if k not in K0: return no('這一段不能用')
+        if not G_ or not 0 <= j < len(G_): return no('沒有這一格了')
+        x = K.index(G_[j][0])
+        if k in K: y = K.index(k); K[x], K[y] = K[y], K[x]
+        else: K[x] = k
+    else:
+        y = d.get('y'); z = None
+        if isinstance(d.get('K'), list):
+            K = [x for x in dict.fromkeys(str(x) for x in d['K']) if cov(x)][:12]
+            if not K: return no('至少要選一支這時候有畫面的')
+        if y is not None and str(y)[:1] == 'c' and re.fullmatch(r'c\d+\.\d+', str(y)): n = int(str(y)[1:].split('.')[0]); z = str(y)
+        elif y: z = L.get(y); n = z['n'] if z else 0; z = z and z['v']
+        else: n = int(d.get('n') or 0) or len(K)
+        if y and not z: return no('沒有這個版面')
+        n = max(1, min(12, n))
+        if len(K) > n: K = K[:n]
+        if len(K) < n:                                                           # 不夠：從別支補（這時候好看的、出現比較少的先）
+            f = sco(win, dict(p, gd=1), list(A.values())); U = {}
+            for x in p['cy'].values():
+                for q_ in x[1]: U[q_] = U.get(q_, 0) + 1
+            K += sorted((x for x in A if x not in K and cov(x)), key=lambda x: (f(x, t0, t1) < .4, U.get(x, 0) / (STAR if x in (p.get('sr') or []) else 1), K0.index(x)))[:n - len(K)]
+        if len(K) < n: return no(f'這個版面要 {n} 支，這時候有畫面的只有 {len(K)} 支')
+        lc = layc(win); nv = (L.get(v) or {}).get('n') if str(v)[:1] != 'c' else int(str(v)[1:].split('.')[0]); v = 0 if n < 2 else z or (v if v and nv == n else L.choose(C, n, p.get('ls') or 'all', f"{p.get('sd') or 0}:{key}:{n}", (), lc['fav'], lc['hid']))
+        if d.get('n') == 0 and not y and 'K' not in d: return no('不認得')
+    p['cy'][key] = [v, K]; S2 = [list(s) for s in S_]
+    if S2[i][1] != K[0]: S2[i][1] = K[0]
+    p['sq'] = dict(p['sq'], S=S2, mn=1, sig=''); plan(win, p); return ok('❤ 記住了，重排也一定會有這一段' if op == 'fav' else '換好了' if op == 'cell' else f'這一段放 {len(K)} 支')
+
+
+def unp(p): (p.get('sq') or {}).pop('mn', None); (p.get('sq') or {}).pop('sig', None); p.pop('cx', None); p.pop('cy', None); p.pop('fixd', None)
 
 
 def replan(p):
     if hdn(p): p['hd']['R'] = [list(z) for z in p['hd']['L']]                    # 換切法、換出場：只有鎖住的照舊
-    (p.get('sq') or {}).pop('mn', None); (p.get('sq') or {}).pop('sig', None); p.pop('cx', None); p.pop('fixd', None)
+    (p.get('sq') or {}).pop('mn', None); (p.get('sq') or {}).pop('sig', None); p.pop('cx', None); p.pop('cy', None); p.pop('fixd', None)
 
 
 def freeze(win, p):
     """定案：現在每一刀、每一格是誰，都記下來，之後只改你點的那一格."""
+    if newm(p): pin(win, p); p['fixd'] = 1; return {}
     q = plan(win, p); S_ = segs(win, p); MX, _t = mixes(win, p, S_, span(p)[1]); X = {f'{s[0]:.1f}': [c[0] for c in z] for s, z in zip(S_, MX) if z}; p['sq'] = dict(q, mn=1, sig=''); p['cx'] = X; p['fixd'] = 1; plan(win, p); return X
 
 
@@ -919,7 +1200,7 @@ def info(win, pid):
     if win._hlp_role(): return {'ok': True, 'helper': 1}
     p = P(win, pid)
     if not p: return {'ok': False, 'message': '沒有這個專案了'}
-    admit(win, p); p['sn'] = time.time()                                                        # 這一天打開過的才把臉看細（以前做完的不用全部重看）
+    ftgo(win, p); admit(win, p); p['sn'] = time.time()                                                        # 這一天打開過的才把臉看細（以前做完的不用全部重看）
     s = SL(win).L(win); now = time.time(); s['seen'] = now; on = now - float(s.get('agt') or 0) < 25 or bool(SL(win).lab_on(win)); al = p.get('al') or {}; aj = p.get('aj') or {}; run = []; sq = p.get('sq') or {}
     for k in p['K']:
         if (p['px'].get(k) or {}).get('old'): p['px'][k] = {}                     # 小檔以前清掉了：打開才重做
@@ -933,7 +1214,7 @@ def info(win, pid):
     big = _left(p) or _al_need(p) or any(r['st'] in ('wait', 'run') for r in p['R']); ex = any(_extra(p, w, now) for w in ('lk', 'ly', 'sv')); h = hold(win)
     why = '' if run or not (big or ex) or p.get('off') else h if h else '3060 的工人還沒連上（3060 要開著、TikLive 小幫手要開著），連上就自己開始' if not on else SL(win).lab_wait(win) if big else ''
     a, b_ = span(p); a2, b2 = span(p, 'all'); ly = xg(p, 'ly', p.get('lyk') or p['main']); H = [(r['z'] / 1e6, float(r['sec']), max(1.0, r['spec']['t1'] - r['spec']['t0'])) for q in _live(win) for r in q.get('R') or [] if r['st'] == 'ok' and r.get('z') and r.get('sec')][:20]; tl = sum(h[2] for h in H); E = [sum(h[0] for h in H) / tl, sum(h[1] for h in H) / tl] if H else [1.1, 1.0]
-    return {'ok': True, 'id': p['id'], 'kd': p.get('kd') or 'sing', 'g': p.get('g') or 0, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'sk': p.get('sk') or '', 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'cr': p.get('cr') or None, 'run': run, 'why': why, 'ex': int(ex), 'aerr': p.get('aerr') or '', 'st': stage(win, p), 'off': int(bool(p.get('off'))), 'nomo': int(bool(p.get('nomo'))), 'tk': round(100 * tkv(p)), 'tc': int(p.get('tc') or 0), 'tr': trk(p), 'td': float(p.get('td') or .6), 'tx': p.get('tx') or {}, 'trs': [list(t) for t in CP(win).TRS], 'mx': p.get('mx') or 'off', 'mw': p.get('mw') or {}, 'mxs': [m_[:2] for m_ in CP(win).MXS], 'sty': [z[0] for z in M(win, 'kinetic').STY], 'cols': M(win, 'kinetic').COL, 'fonts': [z[0] for z in M(win, 'kinetic').FONT], 'sc': int(p.get('sc') or 0), 'sz': int(p.get('sz') or 100), 'sy': int(p.get('sy') or 76), 'sf': int(p.get('sf') or 0), 'hm': p.get('hm'), 'dts': int(p.get('dts') or 0), 'dtx': int(p.get('dtx') if p.get('dtx') is not None else 50), 'dty': int(p.get('dty') if p.get('dty') is not None else 9), 'dtz': int(p.get('dtz') or 100), 'dtf': int(p.get('dtf') or 0), 'lkw': sum(1 for k in usable(p) if int(xg(p, 'lk', k).get('v') or 1) < (2 if dance(p) else 3) and not xg(p, 'lk', k).get('dead')) if tkv(p) else 0,
+    return {'ok': True, 'id': p['id'], 'kd': p.get('kd') or 'sing', 'g': p.get('g') or 0, 'nm': (getattr(win, 'streamer_names', {}) or {}).get(p['u'], p['u']), 'u': p['u'], 'sk': p.get('sk') or '', 'song': p['song'], 'art': p['art'], 'L': L, 'main': p['main'], 'lay': p['lay'], 'cut': p['cut'], 'bpm': p.get('bpm') or 0, 'bt': p.get('bt') or [], 'sp': [a, b_], 'all': [a2, b2], 'cr': p.get('cr') or None, 'run': run, 'why': why, 'ex': int(ex), 'aerr': p.get('aerr') or '', 'st': stage(win, p), 'off': int(bool(p.get('off'))), 'nomo': int(bool(p.get('nomo'))), 'tk': round(100 * tkv(p)), 'tc': int(p.get('tc') or 0), 'tr': trk(p), 'td': float(p.get('td') or .6), 'tx': p.get('tx') or {}, 'trs': [list(t) for t in CP(win).TRS], 'mx': p.get('mx') or 'off', 'mw': p.get('mw') or {}, 'mxs': [m_[:2] for m_ in CP(win).MXS], 'sty': [z[0] for z in M(win, 'kinetic').STY], 'cols': M(win, 'kinetic').COL, 'fonts': [z[0] for z in M(win, 'kinetic').FONT], 'sc': int(p.get('sc') or 0), 'sz': int(p.get('sz') or 100), 'sy': int(p.get('sy') or 76), 'sf': int(p.get('sf') or 0), 'hm': p.get('hm'), 'dts': int(p.get('dts') or 0), 'dtx': int(p.get('dtx') if p.get('dtx') is not None else 50), 'dty': int(p.get('dty') if p.get('dty') is not None else 9), 'dtz': int(p.get('dtz') or 100), 'dtf': int(p.get('dtf') or 0), 'ls': p.get('ls') or 'old', 'stg': int(p.get('stg') or 0), 'gf': int(p.get('gf') or 0), 'gfb': int(p.get('gfb') or 0), 'gd': int(p.get('gd') or 0), 'lgp': int(p.get('lgp') or 0), 'lgc': int(p.get('lgc') or 0), 'lbg': int(p.get('lbg') or 0), 'sr': p.get('sr') or [], 'fv': p.get('fv') or [], 'kam': int(p['kam'] if p.get('kam') is not None else 100), 'kc': int(p.get('kc') if p.get('kc') is not None else 1), 'ftw': sum(1 for k in usable(p) if ft(win, k) is None), 'lf': layc(win), 'lkw': sum(1 for k in usable(p) if int(xg(p, 'lk', k).get('v') or 1) < (2 if dance(p) else 3) and not xg(p, 'lk', k).get('dead')) if tkv(p) else 0,
             'sep': int(p.get('sep') or 0), 'stem': int(stem(p)), 'bk': int(p.get('bk') if p.get('bk') is not None else 100), 'tn': int(p.get('tn') or 0), 'sub': int(p.get('sub') or 0), 'lys': 1 if ly.get('ok') and ly.get('n') else 2 if ly.get('ok') else -1 if ly.get('dead') else 0, 'lyo': float(p.get('lyo') or 0), 'dsc': desc(win, p), 'fl': int(p.get('fl') or 0), 'vf': int(p.get('vf') or 0), 'gl': int(p.get('gl') or 0), 'ord': int(p.get('ord') or 0), 'sd': int(p.get('sd') or 0), 'du': int(p.get('du') or 0), 'un': len(p.get('uh') or []), 'rn': len(p.get('rh') or []), 'ut': p.get('ut') or 0, 'sx': secs(p) if len(show(p)) > 1 else [], 'dr': [{q: z[q] for q in ('i', 'n', 't')} for z in p.get('dr') or []][::-1], 'fixd': int(bool(p.get('fixd'))), 'sv': [{'n': v.get('n') or 0, 'cut': v.get('cut'), 'lay': v.get('lay')} for v in p.get('sv') or []], 'am': [k for k, v in (p.get('am') or {}).items() if v != 'u' and (p.get('mr') or {}).get(k)], 'est': [round(E[0] * (b_ - a)), round(max(8, E[1] * (b_ - a)))],
             'R': [{q: r.get(q) for q in ('v', 'st', 'err', 'z', 'sec', 't')} | {'lay': r['spec']['lay'], 'd': round(r['spec']['t1'] - r['spec']['t0'])} for r in p['R'][::-1]]}
 
@@ -943,7 +1224,7 @@ def view(win, pid):
     p = P(win, pid)
     if not p: return {'ok': False}
     if len(show(p)) < 2: return {'ok': True, 'S': [], 'g': {}, 'ce': [], 'tn': {}, 'ly': [], 'gn': {}, 'far': [], 'use': [], 'lk': [], 'sp': [0, 0], 'stem': 0, 'mn': 0}
-    tp = tracks(win, p); g, ce = grid(win, p); st = stem(p); q = plan(win, p); S_ = segs(win, p, tp); MX, tps = mixes(win, p, S_, span(p)[1]) if p['lay'] == 'cut' else ([], {}); g = {k: tp[k]['P'] and CP(win).tat(tp[k], span(p)[0]) if p['lay'] == 'grid' and k in tp else c for k, c in g.items()}; return {'ok': True, 'S': S_, 'tp': tp, 'mx': MX, 'tps': tps, 'ev': env(win, p, S_), 'dt': dates(win, p, S_, MX, span(p)[1]), 'kit': kit(win, p), 'ty': tyv(win, p), 'tr': trs(win, p, S_, span(p)[1]), 'mn': q.get('mn') or 0, 'use': q.get('use') or [], 'far': q.get('far') or [], 'lk': p.get('lk') or [], 'g': g, 'ce': ce, 'tn': tone(win, p), 'ly': lyric(win, p), 'nl': len(CP(win).ALT.get(min(12, len(show(p)))) or [0]), 'stem': int(st), 'gn': {k: gain(p, k, st) for k in usable(p)}, 'sp': list(span(p))}
+    tp = tracks(win, p); g, ce = grid(win, p); st = stem(p); q = plan(win, p); S_ = segs(win, p, tp); MX, tps = mixes(win, p, S_, span(p)[1]) if p['lay'] == 'cut' else ([], {}); g = {k: tp[k]['P'] and CP(win).tat(tp[k], span(p)[0]) if p['lay'] == 'grid' and k in tp else c for k, c in g.items()}; X = extras(win, p, S_, MX) if p['lay'] == 'cut' else {}; return {'ok': True, **X, 'S': S_, 'tp': tp, 'mx': MX, 'tps': tps, 'ev': env(win, p, S_), 'dt': dates(win, p, S_, MX, span(p)[1]), 'kit': kit(win, p), 'ty': tyv(win, p), 'tr': trs(win, p, S_, span(p)[1]), 'mn': q.get('mn') or 0, 'use': q.get('use') or [], 'far': q.get('far') or [], 'lk': p.get('lk') or [], 'g': g, 'ce': ce, 'tn': tone(win, p), 'ly': lyric(win, p), 'nl': len(CP(win).ALT.get(min(12, len(show(p)))) or [0]), 'stem': int(st), 'gn': {k: gain(p, k, st) for k in usable(p)}, 'sp': list(span(p))}
 
 
 def desc(win, p):
@@ -1064,7 +1345,7 @@ def near(win, p, t):
 def grab(win, p):
     """把現在整支的樣子記下來（畫面怎麼切、每一格放誰、過場、每一支多大聲）."""
     b = span(p)[1]; S_ = segs(win, p); MX, _t = mixes(win, p, S_, b); TR = trs(win, p, S_, b); k_ = [f'{s_[0]:.2f}' for s_ in S_]
-    return json.loads(json.dumps({'S': [[s_[0], s_[1]] for s_ in S_], 'mx': dict(zip(k_, MX)), 'tr': {k: t for k, t in zip(k_, TR) if t}, 'ev': {} if dance(p) else env(win, p, S_, 1)}))
+    nm = newm(p); return json.loads(json.dumps({'S': [[s_[0], s_[1]] for s_ in S_], 'mx': {} if nm else dict(zip(k_, MX)), 'tr': {k: t for k, t in zip(k_, TR) if t}, 'hv': (p.get('sq') or {}).get('hv') or [], 'cy': {k: c for k, c in zip(k_, codes(win, p, S_, b))} if nm else {}, 'ev': {} if dance(p) else env(win, p, S_, 1)}))
 
 
 def relock(win, p, X, R=None):
@@ -1097,6 +1378,7 @@ def do(win, d):
     """按一下 → 做；full＝做完直接把新的樣子一起回去（V1.6.39 以前要來回三趟，按了好像沒反應）."""
     p = P(win, d.get('id')) if str(d.get('op') or '') not in NOED + ('new', 'del') and not win._hlp_role() else None; q = snapd(p) if p else None
     r = _do(win, d)
+    if p and r.get('ok') and op_(d) in PINS and p['lay'] == 'cut' and newm(p) and not p.get('cy') and len(show(p)) > 1: pin(win, p)      # V1.6.61 使用者 12/30：「只有按隨機才會隨機，不按隨機就永遠定型」
     if p: note(p, q, d); p['ut'] = round(time.time()); save(win, p); r = dict(r, un=len(p.get('uh') or []), rn=len(p.get('rh') or []), ut=p['ut'])
     if d.get('full') and r.get('ok') and P(win, d.get('id')): r = dict(r, info=info(win, d['id']), view=view(win, d['id']))
     return r
@@ -1110,6 +1392,10 @@ def _do(win, d):
     if not p: return {'ok': False, 'message': '沒有這個專案了'}
     k = str(d.get('k') or ''); no = lambda m: {'ok': False, 'message': m}
     def ok(m='記住了'): save(win, p); return {'ok': True, 'message': m}
+    r_ = layop(win, p, op, d, k)
+    if r_ is not None:
+        if r_['ok']: save(win, p)
+        return r_
     if op == 'addk': return addk(win, p, d.get('K') if isinstance(d.get('K'), list) else [])
     if op in ('undo', 'redo'):
         if not step(win, p, *(('uh', 'rh') if op == 'undo' else ('rh', 'uh'))): return no('前面沒有了' if op == 'undo' else '後面沒有了')
@@ -1153,7 +1439,7 @@ def _do(win, d):
         t_ = float(d.get('t') or 0); h_ = p['hd']
         for z_ in ('mx', 'tr'):
             y_ = next((y for y in h_.get(z_) or {} if abs(float(y) - t_) < .09), None)
-            if y_ and op == 'cell' and z_ == 'mx' and h_['mx'][y_] and k in show(p):
+            if y_ and op == 'cell' and z_ == 'mx' and not newm(p) and h_['mx'][y_] and k in show(p):
                 c_ = h_['mx'][y_]; i_ = int(d.get('i') or 0); n_ = [c[0] for c in c_]
                 if not 0 <= i_ < len(c_): return no('沒有這一格了')
                 if k in n_: c_[n_.index(k)][0] = n_[i_]
@@ -1171,12 +1457,12 @@ def _do(win, d):
             if q in p['K']: p['vol'][q] = max(0, min(150, int(v)))
         if d.get('lay') in ('grid', 'cut'): p['lay'] = d['lay']
         if d.get('cut') in ('beat4', 'beat8', 'beat16', 's5', 'line', 'lineh', 'line0', 'round1', 'round2') and d['cut'] != p['cut']: p['cut'] = d['cut']; replan(p)
-        for q, lo, hi in (('sep', 0, 1), ('bk', 0, 150), ('tn', 0, 1), ('sub', 0, 16), ('sc', 0, 5), ('sz', 60, 170), ('sy', 0, 92), ('sf', 0, 3), ('fl', 0, 1), ('ord', 0, 1), ('vf', 0, 1), ('du', 0, 100), ('gl', 0, 9), ('tk', 0, 100), ('tc', 0, 1), ('hm', 0, 100), ('dts', 0, 5), ('dtx', 0, 100), ('dty', 0, 100), ('dtz', 40, 220), ('dtf', 0, 4)):
+        for q, lo, hi in (('sep', 0, 1), ('bk', 0, 150), ('tn', 0, 1), ('sub', 0, 19), ('sc', 0, 5), ('sz', 60, 170), ('sy', 0, 92), ('sf', 0, 3), ('fl', 0, 1), ('ord', 0, 1), ('vf', 0, 1), ('du', 0, 100), ('gl', 0, 9), ('tk', 0, 100), ('tc', 0, 1), ('hm', 0, 100), ('dts', 0, 5), ('dtx', 0, 100), ('dty', 0, 100), ('dtz', 40, 220), ('dtf', 0, 4), ('lgp', 0, 40), ('lgc', 0, 1), ('lbg', 0, 3), ('kam', 0, 100), ('kc', 0, 1)):
             if d.get(q) is not None:
                 if q == 'ord' and int(d[q]) != int(p.get('ord') or 0): replan(p)
                 p[q] = max(lo, min(hi, int(d[q])))
         if d.get('tr') == 'mix' or d.get('tr') in CP(win).TRK: p['tr'] = d['tr']; p['tx'] = {}; p['fl'] = 0; prune(p, 'tr')      # V1.6.39 過場
-        if d.get('mx') in CP(win).MXD: p['mx'] = d['mx']; p['mw'] = {}; p.pop('cx', None); p.pop('fixd', None); prune(p, 'mx')      # V1.6.40 混合排列
+        if d.get('mx') in CP(win).MXD: p['mx'] = d['mx']; p['mw'] = {}; p.pop('cx', None); p.pop('cy', None); p.pop('fixd', None); prune(p, 'mx'); prune(p, 'cy'); extra(p) and replan(p)      # V1.6.40 混合排列
         if d.get('td') is not None: p['td'] = round(max(.2, min(2.0, float(d['td']))), 2); prune(p, 'tr')
         if d.get('hm') is not None: harm(p)
         if 'cr' in d:                                                            # 只要這一截
@@ -1328,7 +1614,8 @@ def _do(win, d):
             if h: K.remove(h[0]); return ok('不鎖了')
             K.append([L[i][0], round(e, 3), L[i][1]]); return ok('鎖住了，重排也不會動到這一格')
         m = []
-        for s in L:                                                              # 前後變成同一段的：併成一格
+        if newm(p): m = recon(win, p, q, L, i if op != 'cutat' else -1, op)
+        for s in L if not m else ():                                             # 前後變成同一段的：併成一格
             if not m or m[-1][1] != s[1]: m.append(s)
         p['sq'] = dict(q, S=m, mn=1, sig=''); plan(win, p); return ok('改好了')
     if op == 'ly':                                                              # 改歌詞：一句的字、整句不要、全部往前往後
@@ -1375,13 +1662,13 @@ def out(win, p, d):
     sp = {'fl': int(p.get('fl') or 0), 'lay': p['lay'], 't0': a, 't1': b, 'K': Z, 'main': p['main'], 'stem': int(st), 'bk': int(p.get('bk') if p.get('bk') is not None else 100)}
     tp = tracks(win, p)
     if p['lay'] == 'cut':
-        S_ = segs(win, p, tp); sp['seq'] = [s[:3] for s in S_]; sp['tr'] = trs(win, p, S_, b); sp['ty'] = tyv(win, p); MX, tps = mixes(win, p, S_, b); sp['mx'] = MX if any(MX) else None; sp['tps'] = tps; sp['vf'] = int(follow(p))
+        S_ = segs(win, p, tp); sp['seq'] = [s[:3] for s in S_]; sp['tr'] = trs(win, p, S_, b); sp['ty'] = tyv(win, p); MX, tps = mixes(win, p, S_, b); sp['mx'] = MX if any(MX) else None; sp['tps'] = tps; sp['mb'] = back(win, p, MX); sp['vf'] = int(follow(p))
         if not sp['seq']: return no('還排不出怎麼切')
         use = {s[1] for s in sp['seq']} | {z[0] for m_ in MX for z in m_ or []}; sp['K'] = [z for z in Z if z['k'] in use or z['vol'] > 0 or z['k'] == p['main'] or any(e[1] > 0 for e in z.get('ev') or [])]
     else: sp['cells'] = [list(c) for c in ce]
     kt = kit(win, p); L = lyric(win, p) if p.get('sub') and not dance(p) and not kt else []
     if L: sp['ass'] = ass(p, L, a, b)
-    if kt: sp['kit'] = {'f': kt['f'], 'L': [z for z in kt['L'] if z[1] > a + .05 and z[0] < b - .05]}
+    if kt: sp['kit'] = {'f': kt['f'], 'm': kt['m'], 'L': [z for z in kt['L'] if z[1] > a + .05 and z[0] < b - .05]}
     DT = dates(win, p, sp.get('seq') or [], sp.get('mx') or [None] * len(sp.get('seq') or []), b)
     if DT: sp['dt'] = {'st': int(p['dts']), 'L': [[z[0], z[1], *dpos(p, z), z[6]] for z in DT if z[1] > a + .03 and z[0] < b - .03]}
     for z in sp['K']:
@@ -1392,6 +1679,7 @@ def out(win, p, d):
 def get(win, name, q):
     u = str(q.get('u') or '')
     if name == 'hosts': return hosts(win)
+    if name == 'lays': return CL(win).pub()
     if name == 'jobs': return jobs(win)
     if name == 'songs': return songs(win, u, str(q.get('q') or '')[:60])
     if name == 'takes': return dtakes(win, int(re.sub(r'\D', '', str(q.get('g') or ''))[:9] or 0)) if q.get('g') else takes(win, u, str(q.get('s') or ''))

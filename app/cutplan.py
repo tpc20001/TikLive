@@ -3,7 +3,7 @@
 使用者 12/26：「過五秒切換，像突然換裝…不要以前威力導演那種」→ 直接切，切的那一下：臉在同一個位置、姿勢最像、落在拍子上，只有衣服和背景換掉.
 座標：輸出畫面寬高都當 1；look＝工人回的（fps、w、h、P＝每一格 17 個關節 [x,y,信心]×17，0～1000／0～100）；crop＝原片的 [左, 上, 寬, 高]（0～1）.
 """
-import math, random
+import copy, math, random
 
 NOSE, EL, ER, SL, SR, HL, HR = 0, 1, 2, 5, 6, 11, 12
 JW = {0: .8, 1: .4, 2: .4, 5: 1., 6: 1., 7: 1., 8: 1., 9: .8, 10: .8, 11: .7, 12: .7, 13: .5, 14: .5, 15: .3, 16: .3}      # 比姿勢的時候哪個關節比較重要
@@ -60,7 +60,7 @@ class Clip:
         s.d = d; s.k, s.o, s.a, s.b, s.lk = k, o, o, o + d, lk if lk and lk.get('w') else None; s.B = body(s.lk, tw, th) if s.lk and s.lk.get('P') else []      # V1.6.56 臉還沒找好也要記得影片多寬多高：不然換一種格子的時候整個畫面硬塞進去，人會被壓扁
         g = [b for b in s.B if b]
         s.ok = len(g) >= max(4, .25 * len(s.B)); s.fps = float((lk or {}).get('fps') or 1); s.E = geo(lk, tw, th) if lk and lk.get('w') else (.5, .5); s.S = med([b['s'] for b in g]) if s.ok else 0; s.F = (med([b['f'][0] for b in g]), med([b['f'][1] for b in g])) if s.ok else (.5, .35); s.z = 1.0; s.near = 0; s.far = 0; s.c = {}
-        s.m = tuple(min(.09, med([abs(b['f'][i] - s.F[i]) for b in g]) * 1.8) for i in (0, 1)) if s.ok else (0, 0)      # 臉平常左右、上下晃多少
+        s.m0 = tuple(med([abs(b['f'][i] - s.F[i]) for b in g]) * 1.8 for i in (0, 1)) if s.ok else (0, 0); s.m = tuple(min(.09, q) for q in s.m0)      # 臉平常左右、上下晃多少
 
     def at(s, t, w=.45):
         """歌的第 t 秒：那一刻的人（前後各找一格，中間照比例）. 沒看到人 → None."""
@@ -71,6 +71,16 @@ class Clip:
             a, b, u = s.B[lo], s.B[hi], (x - lo) / (hi - lo); m = lambda p, q: (p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u); r = {'f': m(a['f'], b['f']), 's': a['s'] + (b['s'] - a['s']) * u, 'j': {i_: m(a['j'][i_], b['j'][i_]) for i_ in a['j'] if i_ in b['j']}}
         elif lo is not None or hi is not None: r = s.B[lo if lo is not None else hi]
         s.c[i] = r; return r
+
+
+def fit(c, w, h):
+    """V1.6.61 同一段放進別種大小的格子：用算好的換算（以前每一種大小都把整首重算一次，又慢又吃記憶體）. 數字跟重新算一樣."""
+    d = copy.copy(c); d.z = 1.0; d.near = d.far = 0
+    if not c.lk: return d
+    d.E = E = geo(c.lk, w, h); rx, ry = E[0] / c.E[0], E[1] / c.E[1]; f = lambda p: ((p[0] - .5) * rx + .5, (p[1] - .5) * ry + .5)
+    if c.ok: d.S = c.S * ry; d.F = f(c.F); d.m = tuple(min(.09, m_ * r) for m_, r in zip(c.m0, (rx, ry)))
+    def at(t, w_=.45): b = c.at(t, w_); return b and {'f': f(b['f']), 's': b['s'] * ry, 'j': b['j']}
+    d.at = at; return d
 
 
 def zneed(F, T, E):
@@ -182,7 +192,7 @@ def plan(C, main, a, b, bt=(), cut='s5', seed=0, ly=(), first=5.0, lock=(), use=
             while n is not None: v, m, i = D[n][k]; S.append((T[n], k)); n, k = m, i
             S.append((a, main)); S.reverse(); U = {k: 0.0 for k in K}
             for n, (t, k) in enumerate(S): U[k] += (S[n + 1][0] if n + 1 < len(S) else b) - t
-            raw = sum(un(S[n][0], S[n - 1][1], S[n][1]) for n in range(1, len(S))) / max(1, len(S) - 1); av = [max(.1, sum(max(0.0, min(M[k].b, b) - max(M[k].a, a)) for _ in (0,))) for k in K]; tg = share(K, av, b - a) if any(getattr(M[k], 'eq', 0) for k in K) else {k: (b - a) * q / sum(av) for k, q in zip(K, av)}; miss = sum(1 for k in K if U[k] <= 0 and tg[k] > want * .5); sp = sum(abs(U[k] - tg[k]) for k in K) / max(1.0, b - a)
+            raw = sum(un(S[n][0], S[n - 1][1], S[n][1]) for n in range(1, len(S))) / max(1, len(S) - 1); av = [max(.1, sum(max(0.0, min(M[k].b, b) - max(M[k].a, a)) for _ in (0,))) for k in K]; tg = share(K, av, b - a) if any(getattr(M[k], 'eq', 0) for k in K) else {k: (b - a) * q / sum(av) for k, q in zip(K, av)}; W_ = {k: tg[k] * float(getattr(M[k], 'wt', 1) or 1) for k in K}; q_ = sum(tg.values()) / max(1e-6, sum(W_.values())); tg = {k: v * q_ for k, v in W_.items()} if any(getattr(M[k], 'wt', 1) != 1 for k in K) else tg; miss = sum(1 for k in K if U[k] <= 0 and tg[k] > want * .5); sp = sum(abs(U[k] - tg[k]) for k in K) / max(1.0, b - a)
             sc = raw + .6 * miss + .5 * sp
             if keep is None or sc < keep[0]: keep = (sc, S)
             for k in K: bias[k] += .28 * (U[k] - tg[k]) / max(want, tg[k])
@@ -203,6 +213,7 @@ def place(M, S, T0, b, un=None):
     """排好的每一段：算切哪一塊. 每一刀都讓新的臉落在舊的臉那裡（往正中間慢慢拉回來，才不會越切越偏）."""
     O = []; pv = None
     for n, (t, k) in enumerate(S):
+        if n and S[n - 1][1] == k and O: O.append([round(t, 3), k, O[-1][2], 100]); continue      # V1.6.61 半句換場：這一支沒換，畫面不要跳
         c = M[k]; e = S[n + 1][0] if n + 1 < len(S) else b; F = (c.at(min(t + .08, e)) or {}).get('f') or c.F if c.ok else c.F; T = T0; z = c.z
         if pv is not None and c.ok:
             q, r = pv; G = q.at(t)
@@ -397,7 +408,7 @@ ALT = {2: [[1, 1], [2]], 3: [[1, 2], [1, 1, 1], [3]], 4: [[2, 2], [1, 3], [1, 1,
 
 
 # 混合排列（V1.6.40）：平常一次一支，有時候變兩支並排、田字、2×3 再切回來（使用者 12/28 02:09）
-MXS = (('off', '一次一支（原本的）', (1,)), ('two', '偶爾變兩支', (1, 1, 2)), ('four', '一支、田字輪流', (1, 4)), ('124', '一、二、四輪流', (1, 2, 1, 4)), ('all', '全部混', (1, 2, 1, 4, 1, 3, 1, 6)), ('up', '越來越多', (1, 2, 3, 4, 6)), ('many', '幾乎都是多支', (2, 4, 3, 6, 4, 2, 9)))
+MXS = (('off', '一次一支（原本的）', (1,)), ('two', '偶爾變兩支', (1, 1, 2)), ('four', '一支、田字輪流', (1, 4)), ('124', '一、二、四輪流', (1, 2, 1, 4)), ('all', '全部混', (1, 2, 1, 4, 1, 3, 1, 6)), ('up', '越來越多', (1, 2, 3, 4, 6)), ('many', '幾乎都是多支', (2, 4, 3, 6, 4, 2, 9)), ('big', '很多支（最多 12 支）', (4, 6, 9, 5, 8, 12, 3, 7, 10)))
 MXD = {m[0]: m for m in MXS}
 
 
@@ -424,7 +435,7 @@ def cell_tracks(C, main, W, s, mid=0):
     for (w, h), K in W.items():
         A = []
         for c in C:
-            if c.k in K or c.k == main: d = Clip(c.k, c.o, c.d, c.lk, w, h); d.a, d.b = c.a, c.b; A.append(d)
+            if c.k in K or c.k == main: A.append(fit(c, w, h))
         wide = w / h > .8; frame(A, main, 1.35 if not wide else 1.2, .36 if not wide else .34); tp_ = .36 if wide else .16; R = track(A, s, home(A, main, mid, tp_), w, h) if s else {}      # 橫的格子：頭頂不要切掉
         for c in A:
             if c.k not in K: continue

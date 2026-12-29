@@ -7,7 +7,7 @@
 每一種工作流＝上面積木的一種組合；每一步都記錄花了幾秒，下次估算會更準。
 只用 numpy＋onnxruntime。
 """
-import base64, gc, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave, http.client
+import base64, gc, hashlib, html, json, math, os, queue, re, shutil, socket, struct, subprocess, sys, tarfile, threading, time, traceback, urllib.error, urllib.parse, urllib.request, wave, http.client, zlib
 import numpy as np
 
 CORE_VER = '1.4.1'
@@ -1901,6 +1901,31 @@ def sg_put_wav(ff, x, sr, out, a):
     if p.returncode or not os.path.exists(out): raise RuntimeError('存聲音沒成功')
 
 
+def sg_ve(y, sr):
+    """V1.6.61 拆好的人聲每 0.25 秒多大聲（0～100，跟自己最大聲的比）：1060 用來挑「真的在唱」的那幾秒. 只是加總，不用 AI."""
+    m = np.asarray(y, np.float32); m = m.mean(0) if m.ndim > 1 and m.shape[0] < 8 else m.mean(1) if m.ndim > 1 else m; n = sr // 4; k = len(m) // n
+    if k < 4: return None
+    r = np.sqrt((m[:k * n].reshape(k, n) ** 2).mean(1)); return [int(v) for v in np.clip(100 * r / max(1e-5, float(np.percentile(r, 95))), 0, 100)]
+
+
+def sg_mask(path, w, h, P, ring=0):
+    """V1.6.61 斜的、圓的格子：做一張遮罩（白＝看得到，邊邊柔順）；ring＞0＝只要那一圈白邊（透明 PNG）. P＝[x,y,x,y…]."""
+    s = 2 if w * h > 6e5 else 3; Q = [(P[i] * s, P[i + 1] * s) for i in range(0, len(P), 2)]; sg = 1.0 if sum(Q[i - 1][0] * Q[i][1] - Q[i][0] * Q[i - 1][1] for i in range(len(Q))) > 0 else -1.0
+    ys, xs = (np.arange(h * s, dtype=np.float32) + .5)[:, None], (np.arange(w * s, dtype=np.float32) + .5)[None, :]; D = np.full((h * s, w * s), 1e6, np.float32)
+    for i in range(len(Q)):
+        (x0, y0), (x1, y1) = Q[i - 1], Q[i]; L = math.hypot(x1 - x0, y1 - y0)
+        if L < .5: continue
+        np.minimum(D, ((x1 - x0) * (ys - y0) - (y1 - y0) * (xs - x0)) * (sg / L), out=D)      # 離這條邊多遠（裡面是正的）
+    a = lambda M: M.reshape(h, s, w, s).mean((1, 3)); m = a((D >= 0).astype(np.float32))
+    if ring: m = np.maximum(0, m - a((D >= ring * s).astype(np.float32)))
+    m = np.round(m * 255).astype(np.uint8)
+    if not ring:
+        with open(path, 'wb') as f: f.write(b'P5 %d %d 255\n' % (w, h) + m.tobytes())
+        return
+    X = np.full((h, w, 4), 255, np.uint8); X[:, :, 3] = m; X = np.concatenate([np.zeros((h, 1), np.uint8), X.reshape(h, w * 4)], 1); ck = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    with open(path, 'wb') as f: f.write(b'\x89PNG\r\n\x1a\n' + ck(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + ck(b'IDAT', zlib.compress(X.tobytes(), 6)) + ck(b'IEND', b''))
+
+
 def sg_stems(job, hub, ff, cb, stop, log, data):
     """一段：拆成人聲、伴奏. 好的留在這台（輸出用）；小的傳回 1060（預覽用）."""
     k = str(job['k']); t0 = time.time(); d = sg_dir(data, k); w = dl_why(); PID[0] = str(job.get('pid') or '')
@@ -1909,12 +1934,12 @@ def sg_stems(job, hub, ff, cb, stop, log, data):
     if not (os.path.exists(v) and os.path.exists(i)):
         mp = sg_model(data, 'mdx_fast', lambda m: cb(0, 0.01, m)); x = sg_wav(ff, sg_full(hub, ff, data, k, lambda f, m: cb(0, 0.3 * f, m), stop))
         if x.shape[1] < 44100: raise RuntimeError('聲音解不出來')
-        N = Net(mp, cpu=True, th=max(2, min(8, (os.cpu_count() or 4) // 2))); y = sg_split(N, MODELS['mdx_fast'], x, lambda f: cb(0, 0.3 + 0.55 * f, '拆人聲和伴奏'), stop); sg_put_wav(ff, y, 44100, v + '.t.flac', ['-c:a', 'flac']); sg_put_wav(ff, x - y, 44100, i + '.t.flac', ['-c:a', 'flac']); os.replace(v + '.t.flac', v); os.replace(i + '.t.flac', i); jdump(F('lv.json'), {'lv': sg_loud(y, 44100)})
+        N = Net(mp, cpu=True, th=max(2, min(8, (os.cpu_count() or 4) // 2))); y = sg_split(N, MODELS['mdx_fast'], x, lambda f: cb(0, 0.3 + 0.55 * f, '拆人聲和伴奏'), stop); sg_put_wav(ff, y, 44100, v + '.t.flac', ['-c:a', 'flac']); sg_put_wav(ff, x - y, 44100, i + '.t.flac', ['-c:a', 'flac']); os.replace(v + '.t.flac', v); os.replace(i + '.t.flac', i); jdump(F('lv.json'), {'lv': sg_loud(y, 44100), 've': sg_ve(y, 44100)})
     for n, s_, g in (('voc', v, .9), ('ins', i, .95)):
         ok, er = sg_ff(ff, ['-i', s_, '-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '56k', '-movflags', '+faststart', '-f', 'mp4', F(n + '.m4a')], lambda x: None, 1, stop)
         if not ok: raise RuntimeError('存聲音沒成功')
         sg_send(hub, n, k, F(n + '.m4a'), lambda x: cb(0, g, '傳回 1060'), stop)
-    log('✂ 拆人聲', round(time.time() - t0, 1), '秒'); return {'k': k, 'lv': (jload(F('lv.json'), {}) or {}).get('lv'), 'sec': round(time.time() - t0, 1)}
+    log('✂ 拆人聲', round(time.time() - t0, 1), '秒'); z = jload(F('lv.json'), {}) or {}; return {'k': k, 'lv': z.get('lv'), 've': z.get('ve'), 'sec': round(time.time() - t0, 1)}
 
 
 # ---- 歌詞（V1.6.27）：每個字唱在第幾秒（卡拉 OK 字幕用）----
@@ -2041,13 +2066,14 @@ def sg_kass(K, a, b, fk=None):
     f = str(K.get('f') or 'Microsoft JhengHei'); k_, dy = fk or sg_fontk(f); bd = -1 if f in ('Microsoft JhengHei', 'Microsoft YaHei') else 0; IN = {'pop': .20, 'fade': .25, 'up': .26, 'drop': .30, 'blur': .38, 'left': .30, 'right': .30, 'zoom': .22}; OUT = {'fade': .18, 'blur': .28}
     H = f"[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: K,{f},100,&H00FFFFFF,&H00FFFFFF,&H00101010,&H00000000,{bd},0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     ts = lambda t: f'{int(t // 3600)}:{int(t // 60) % 60:02d}:{t % 60:05.2f}'; bg = lambda c: f'&H{c[5:7]}{c[3:5]}{c[1:3]}&'.upper().replace('&HX', '&H'); O = []; lt = lambda c: '#' + ''.join(f'{int(int(c[n:n + 2], 16) * .35 + 166):02x}' for n in (1, 3, 5))      # 霓虹：唱過的字用淡一點的，不跟光暈糊在一起
+    am = max(0.0, min(1.0, float(K['m'] if K.get('m') is not None else 1)))      # V1.6.61 動多大（跟頁面的 kdraw 同一套數字）
     for t0, t1, s, x, y, em, c, i, o, rot, ed, th, cc in K.get('L') or []:
         t0, t1 = max(t0, a) - a, min(t1, b) - a; D = int(round((t1 - t0) * 1000)); s = re.sub(r'[{}\\\n\r]', '', str(s)); di = int(1000 * IN.get(i, 0)); do = int(1000 * OUT.get(o, 0))
         if D < 40 or not s: continue
-        di, do = min(di, int(D * .6)), min(do, int(D * .35)); y2 = y - 0 + dy * em; mv = {'up': (0, .6 * em), 'drop': (0, -1.1 * em), 'left': (-170, 0), 'right': (170, 0)}.get(i); P = f'\\an5\\fs{em * k_:.1f}' + (f'\\move({x + mv[0]:.0f},{y2 + mv[1]:.0f},{x:.0f},{y2:.0f},0,{di})' if mv else f'\\pos({x:.0f},{y2:.0f})') + (f'\\frz{-rot:.1f}' if rot else ''); fi = 0 if i in ('type', 'pop') else di
+        di, do = min(di, int(D * .6)), min(do, int(D * .35)); y2 = y - 0 + dy * em; mv = {'up': (0, .6 * em * am), 'drop': (0, -1.1 * em * am), 'left': (-170 * am, 0), 'right': (170 * am, 0)}.get(i); P = f'\\an5\\fs{em * k_:.1f}' + (f'\\move({x + mv[0]:.0f},{y2 + mv[1]:.0f},{x:.0f},{y2:.0f},0,{di})' if mv else f'\\pos({x:.0f},{y2:.0f})') + (f'\\frz{-rot:.1f}' if rot else ''); fi = 0 if i == 'type' or i == 'pop' and am > .5 else di
         P += f'\\fad({fi},{do})'; sc = ''
-        if i == 'pop': sc = f'\\fscx30\\fscy30\\t(0,{int(di * .6)},\\fscx115\\fscy115)\\t({int(di * .6)},{di},\\fscx100\\fscy100)'
-        elif i == 'zoom': sc = f'\\fscx230\\fscy230\\t(0,{di},\\fscx100\\fscy100)'
+        if i == 'pop': s0, s1 = round(100 - 70 * am), round(100 + 15 * am); sc = f'\\fscx{s0}\\fscy{s0}\\t(0,{int(di * .6)},\\fscx{s1}\\fscy{s1})\\t({int(di * .6)},{di},\\fscx100\\fscy100)'
+        elif i == 'zoom': sc = f'\\fscx{round(100 + 130 * am)}\\fscy{round(100 + 130 * am)}\\t(0,{di},\\fscx100\\fscy100)'
         hl = f'\\t({max(0, int((th - a - t0) * 1000) - 20)},{max(1, int((th - a - t0) * 1000) + 120)},\\1c{bg(lt(cc) if ed == 2 else cc)})' if th and cc else ''; bl = (f'\\blur{em * .22:.1f}\\t(0,{di},\\blur0.4)' if i == 'blur' else '\\blur0.4') + (f'\\t({D - do},{D},\\blur{em * .22:.1f})' if o == 'blur' else ''); W = f',{ts(t0)},{ts(t1)},K,,0,0,0,,'
         if ed == 0: O.append(f'Dialogue: 1{W}{{{P}{sc}\\1c{bg(c)}\\3c&H101010&\\bord{em * .07:.1f}\\blur0.6{hl}}}{s}')
         else:
@@ -2141,7 +2167,11 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                 p, q = CU[i] + hf(i), CU[i + 1] - hf(i + 1)
                 if ov(i): IT.append(('x', CU[i] - hf(i), p, i))
                 if q > p: IT.append(('s', p, q, i))
-            MX = s.get('mx') or [None] * n_; nin = lambda i: len(MX[i]) if MX[i] else 1; BT = [[]]
+            MX = s.get('mx') or [None] * n_; MB = s.get('mb') or [0] * n_; nin = lambda i: len(MX[i]) + int(MB[i] == 3) if MX[i] else 1; BT = [[]]; MK = {}
+            def mask(c, ring=0):
+                q = json.dumps([c[3], c[4], c[6], ring])
+                if q not in MK: f = P(f"_m{len(MK)}.{'png' if ring else 'pgm'}"); TMP.append(f); sg_mask(f, c[3], c[4], c[6] or [0, 0, c[3], 0, c[3], c[4], 0, c[4]], ring); MK[q] = os.path.basename(f)
+                return MK[q]
             for z in IT:                                                         # 一批最多開 24 個檔
                 w_ = nin(z[3]) + (nin(z[3] - 1) if z[0] == 'x' else 0)
                 if BT[-1] and sum(q[1] for q in BT[-1]) + w_ > 24: BT.append([])
@@ -2152,11 +2182,23 @@ def sg_render(job, hub, ff, cb, stop, log, data):
                     """第 i 刀的那一段，從第 f0 格開始 m 格."""
                     nonlocal ix
                     if MX[i]:                                                    # 好幾支排在一起
-                        nm = []
-                        for j, (k, x, y, w, h) in enumerate(MX[i]):
-                            z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6; z2 = dict(z, tp=(s.get('tps') or {}).get(f'{k}|{w}x{h}')); I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]])
-                            F.append(f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z2, w, h, None, a + f0 / 30 + ld, f'{tag}m{j}')},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[{tag}m{j}]"); nm.append(f'[{tag}m{j}]'); ix += 1
-                        return ''.join(nm) + f"xstack=inputs={len(nm)}:layout={'|'.join(f'{z[1]}_{z[2]}' for z in MX[i])}:fill=black,setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"
+                        nm = []; fancy = MB[i] or any(len(c_) > 5 for c_ in MX[i])
+                        for j, (k, x, y, w, h) in enumerate(c_[:5] for c_ in MX[i]):
+                            z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6; z2 = dict(z, tp=(s.get('tps') or {}).get(f"{k}|{MX[i][j][8] if len(MX[i][j]) > 8 else f'{w}x{h}'}")); I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]])
+                            F.append(f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z2, w, h, None, a + f0 / 30 + ld, f'{tag}m{j}')},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m + 3},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[{tag}m{j}]"); nm.append(f'[{tag}m{j}]'); ix += 1
+                        if fancy:                                                # V1.6.61 斜的、圓的、疊在一起的：背景 → 一格一格疊上去（畫的順序跟頁面一樣）
+                            if MB[i] == 3:
+                                k = Q[i][1]; z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]])
+                                F.append(f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,scale=54:96:force_original_aspect_ratio=increase:flags=area,crop=54:96,gblur=sigma=1.2,scale=1080:1920:flags=bicubic,lutyuv=y='16+(val-16)*0.6',tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m + 3},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[{tag}b0]"); ix += 1
+                            else: F.append(f"color={'white' if MB[i] == 2 else 'black'}:s=1080x1920:r=30,trim=end_frame={m + 3},setpts=PTS-STARTPTS,format=yuv420p,setsar=1[{tag}b0]")
+                            pv = f'{tag}b0'                                      # 背景多給 3 格：疊的時候最後一格會被吃掉，最後再剪到剛好
+                            for j, c_ in enumerate(MX[i]):
+                                x, y = c_[1], c_[2]; po = c_[6] if len(c_) > 6 else None; rg_ = c_[7] if len(c_) > 7 else 0; tp_ = nm[j]
+                                if po: I.extend(['-f', 'image2', '-loop', '1', '-framerate', '30', '-t', f3(m / 30 + 0.2), '-i', mask(c_)]); F.append(f'[{ix}:v]format=gray,trim=end_frame={m},setpts=PTS-STARTPTS[{tag}k{j}];{nm[j]}[{tag}k{j}]alphamerge[{tag}a{j}]'); tp_ = f'[{tag}a{j}]'; ix += 1
+                                F.append(f'[{pv}]{tp_}overlay={x}:{y}:eof_action=repeat[{tag}o{j}]'); pv = f'{tag}o{j}'
+                                if rg_: I.extend(['-f', 'image2', '-loop', '1', '-framerate', '30', '-t', f3(m / 30 + 0.2), '-i', mask(c_, rg_)]); F.append(f'[{ix}:v]trim=end_frame={m},setpts=PTS-STARTPTS[{tag}q{j}];[{pv}][{tag}q{j}]overlay={x}:{y}:eof_action=repeat[{tag}r{j}]'); pv = f'{tag}r{j}'; ix += 1
+                            return f"[{pv}]trim=end_frame={m},setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"
+                        return ''.join(nm) + f"xstack=inputs={len(nm)}:layout={'|'.join(f'{z[1]}_{z[2]}' for z in MX[i])}:fill=black,trim=end_frame={m},setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"
                     k = Q[i][1]; z = M[k]; r_ = float(z.get('r') or 1); ss = a + f0 / 30 - z['o']; ld = max(0.0, -ss); CM_[0] = m + 6
                     I.extend(['-ss', f3(max(0.0, ss * r_)), '-t', f3((m / 30 + 0.25) * r_), '-i', FL[k]]); o = f"[{ix}:v]{sp_(r_)}fps=30:start_time=0,{view_(z, 1080, 1920, Q[i][2], a + f0 / 30 + ld, tag)},tpad=start_duration={f3(ld)}:stop_mode=clone:stop_duration=3,trim=end_frame={m},setpts=PTS-STARTPTS,settb=1/30,fps=30{more},format=yuv420p,setsar=1"; ix += 1; return o
                 for n, (ty, f0, f1, i) in enumerate(Bt):
