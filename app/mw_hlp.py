@@ -2242,9 +2242,12 @@ class MainWindow:
                     except Exception: pass
                     break
                 if _side_module('sched').job_hold(self, x):                     # V1.5.67 🚦 調度叫這個功能先停：整個停在原地（以前只是走走停停），放行就接著跑
-                    h = ctypes.c_void_p(int(p._handle)); _kill_job_add(p); nt.NtSuspendProcess(h)      # 程式要是這時候當掉，它跟著結束，不會留一個停住的佔著顯示卡
+                    yo_ = time.time(); h = ctypes.c_void_p(int(p._handle)); _kill_job_add(p); nt.NtSuspendProcess(h)      # 程式要是這時候當掉，它跟著結束，不會留一個停住的佔著顯示卡
                     try:
-                        while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not ctx.get('cancel') and not _app_closing() and p.poll() is None: time.sleep(1)
+                        while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not ctx.get('cancel') and not _app_closing() and p.poll() is None:
+                            time.sleep(1)
+                            if not _side_module('sched').you(self): yo_ = time.time()
+                            elif time.time() - yo_ >= 20: ctx['redo'] = 1; p.kill(); return      # V1.6.59 使用者在玩遊戲：顯示記憶體還給他，用完這場重轉
                     finally: nt.NtResumeProcess(h)
                     lt = time.time()
                     if x.get('cancel') or ctx.get('cancel') or _app_closing():
@@ -2280,10 +2283,15 @@ class MainWindow:
                 def wl(ln):
                     m = re.search(r'progress\s*=\s*(\d+)%', ln)
                     if m: x['pct'] = int(m.group(1)); x['step'] = f"轉字幕中（用{x.get('dev', '')}）" + (' · 超過上限，放慢' if self._hlp_over() > 0 else '')
-                ctx = {'lane': 'fg', 'cancel': False}; x['ctx'] = ctx
-                threading.Thread(target=self._hlp_cap_guard, args=(ctx, x), name='TikLiveHlpCap', daemon=True).start()   # V1.4.13 超過你設的上限就讓它停一下
-                rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
                 srt = base.with_suffix('.srt')
+                while True:
+                    ctx = {'lane': 'fg', 'cancel': False}; x['ctx'] = ctx
+                    threading.Thread(target=self._hlp_cap_guard, args=(ctx, x), name='TikLiveHlpCap', daemon=True).start()   # V1.4.13 超過你設的上限就讓它停一下
+                    rc = self._stt_run(cmd(True), wl, low=False, ctx=ctx)
+                    if not ctx.get('redo'): break
+                    while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not _app_closing(): time.sleep(1)      # V1.6.59 讓給使用者玩遊戲：等他用完，這場重轉
+                    if x.get('cancel') or _app_closing(): x['st'] = 'err'; x['msg'] = x.get('why') or '取消了'; return
+                    x['pct'] = 0
                 if (rc != 0 or not srt.exists()) and not ctx.get('cancel'): rc = self._stt_run(cmd(False), wl, low=False, ctx=ctx)
                 if rc != 0 or not srt.exists(): x['st'] = 'err'; x['msg'] = x.get('why') or f'辨識失敗（代碼 {rc}）'; return
                 x['srt'] = srt.read_text(encoding='utf-8', errors='replace'); x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '做完，等 1060 來拿字幕'
@@ -2543,7 +2551,7 @@ class MainWindow:
                 return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
             x['ai_err'] = str(e_)[:160]; return None
         _side_module('sched').box(self, p)                                      # V1.5.79 CPU 照調度分的份量，Windows 自己擋
-        t0 = time.time(); tq = 0.0; pz = False; hd = ''; SC_ = x['ai_st'] = {}; l_ = t0
+        yo_ = 0.0; t0 = time.time(); tq = 0.0; pz = False; hd = ''; SC_ = x['ai_st'] = {}; l_ = t0
         try:
             while p.poll() is None:
                 time.sleep(1)
@@ -2560,6 +2568,13 @@ class MainWindow:
                         except Exception: pass
                         return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
                     if gm_ and gm_ != 'go' and not hd: hd = gm_
+                    yo_ = (yo_ or time.time()) if hd and _side_module('sched').you(self) else 0.0      # V1.6.59 使用者在玩遊戲：20 秒還在用 → 關掉程式把顯示記憶體還給他，用完再重看這一步
+                    if yo_ and time.time() - yo_ >= 20 and not x.get('cancel'):
+                        p.kill(); p.wait(20)
+                        if gc_: GP_.give(self, gc_); gc_ = None
+                        while _side_module('sched').job_hold(self, x) and not x.get('cancel') and not _app_closing(): time.sleep(1)
+                        if x.get('cancel') or _app_closing(): return None
+                        return self._hlp_ai_scan(x, src, ff, win, auto, thumbs, dur)
                     pz = bool(hd or _side_module('sched').over(self, x, p.pid) > 0 or cq > 0)      # V1.6.29 只看 AI 自己那一份：以前轉字幕用滿了，AI 就一直停著等
                     wctl({'pause': pz, 'cancel': bool(x.get('cancel'))})
                 try: pr = json.loads(prog.read_text(encoding='utf-8'))

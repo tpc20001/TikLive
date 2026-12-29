@@ -331,6 +331,8 @@ def ingest(win, d):
         S['rep'][(frm, app)] = {'t': now, 'ver': ver, 'idle_s': _n(d.get('idle_s'), 0, 1e8), 'sys': _sys(d.get('sys')), 'acts': acts, 'since': since,
                                 'use': {k: _n(use.get(k), 0, 100) for k in ('cpu', 'gpu', 'cap') if _n(use.get(k), 0, 100) is not None},
                                 'obey': bool(d['obey']) if isinstance(d.get('obey'), bool) else None, 'ui': int(_n(d.get('ui'), 0, 99, 0)), 'rev': int(_n(d.get('rev'), 0, 999, 0))}
+        ot_ = d.get('other')
+        if isinstance(ot_, dict) and frm != '1060' and _n(ot_.get('gpu'), 0, 100) is not None: S['rep'][(frm, app)]['other'] = {'gpu': round(_n(ot_['gpu'], 0, 100)), 's': round(_n(ot_.get('s'), 0, 1e7, 0))}      # V1.6.59 四套以外的在用顯示卡
         sy_ = S['rep'][(frm, app)]['sys']
         try: g2 = G(win)['_side_module']('gpus').clean((d.get('sys') or {}).get('gpus'))
         except Exception: g2 = None
@@ -350,6 +352,7 @@ def ingest(win, d):
     mc = dict(DEF['machines']['1060'], **((cfg(win).get('machines') or {}).get(frm) or {}))
     return {'ok': True, 'v': 2, 't': round(now), 'enabled': A['on'], 'next_s': A['next'].get((frm, app), 5), 'sys_ok': oth, 'reserve_now': Mf.get('reserve_now', 5),
             **({'cards': Mf['cards'], 'lab': int(Mf.get('lab') or 0)} if Mf.get('cards') else {}),      # V1.6.43 一台兩張卡：每張可以用幾 %（0＝不要用）
+            **({'you': 1} if Mf.get('you') and A['on'] and Mf['you']['on'] else {}),
             'safe_cap': int(100 - _n(mc.get('reserve_active'), 0, 90, 20)), 'spec': SPEC,
             'cpu_share': A['cpu'].get((frm, app), Mf.get('avail', 95) if A['on'] else 100),
             'actions': {a['id']: (lambda g: {k: g.get(k, DA[k]) for k in ('go', 'share', 'unload', 'tier', 'rank', 'hold', 'why')} | ({'now': 1} if g.get('now') else {}) | ({'card': g['card']} if g.get('card') else {}) | ({'pin': 1} if g.get('pin') else {}) | {'mode': 'hold' if g.get('hold') else 'force' if int((CL.get('forces') or {}).get(f"{app}/{a['id']}@{a['machine']}") or 0) else 'normal'})(A['act'].get((frm, app, a['id'])) or DA) | {'force': _force(win, CL, f"{app}/{a['id']}@{a['machine']}")} | ({'limit': _limit(CL, app, a['id'], a['machine']) if A['on'] else 0} if a.get('limit') else {}) for a in acts}, 'boost': A['boost'], 'peers': peers, 'here': here}   # V1.5.66 多帶順位、先後、有沒有被按停、原因（.get：熱更新那幾秒還拿到舊格式也不出錯）
@@ -514,6 +517,15 @@ def calc(win, keep=0.5):
         kc = _cpuk(S, m, M[m]['sys'], M[m]['avo'], live, now) if on and not lk else _cpuk(S, m, M[m]['sys'], 100 - M[m]['reserve_now'] - 10, live, now) if on else 1.0      # V1.6.44 留給你的那一份不要被衝破
         if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
+        yo = max((v['other'] for k, v in live.items() if k[0] == m and v.get('other')), key=lambda z: z['gpu'], default=None) if m != '1060' and not lk else None
+        M[m]['you'] = dict(yo, on=int(on and C.get('yield_me') is not False)) if yo else None
+        if yo and M[m]['you']['on']:                                            # V1.6.59 使用者在玩遊戲、用別的程式：這台四套的顯示卡工作全部停、放掉顯示記憶體；別台照常
+            for x in X:
+                i_ = x['a']['id']; r_ = ACT[x['k']]
+                if x['a']['kind'] != 'compute' or r_['hold'] or i_.startswith('comfy_desk') or int((C.get('forces') or {}).get(f"{x['app']}/{i_}@{m}") or 0): continue      # 你自己在 ComfyUI 按的、按了強制繼續的照跑
+                r_.update(go=False, share=0, unload=True, now=1, why='你在用顯示卡')
+                if x['a']['state'] in ('run', 'wait'): NXT[(x['frm'], x['app'])] = 2
+            for app in {x['app'] for x in X}: CPU[(m, app)] = max(2, round(CPU[(m, app)] / 2))
         if kc < 1:
             for app in {x['app'] for x in X} - lapp: CPU[(m, app)] = max(2, round(CPU[(m, app)] * kc))      # 鎖定最高的（1060 的錄影）永遠不收
         c_ = (M[m]['sys'] or {}).get('cpu')
@@ -647,7 +659,7 @@ def state(win, can=False):
     with S['lk']: rep = dict(S['rep'])
     def mach(m):
         x = A['M'].get(m) or {'active': False, 'idle_s': None, 'reserve_now': 5, 'sys': None, 'seen': 0}
-        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'avo': x.get('avo'), 'pin': int(bool(_pins(C, m)[0])), 'sys': x['sys'], 'cards': x.get('cards') or None, 'lab': int(x.get('lab') or 0), 'apps': []}
+        return {'seen': x['seen'], 'active': x['active'], 'idle_s': x['idle_s'], 'reserve_now': x['reserve_now'], 'avo': x.get('avo'), 'pin': int(bool(_pins(C, m)[0])), 'sys': x['sys'], 'cards': x.get('cards') or None, 'lab': int(x.get('lab') or 0), 'you': x.get('you'), 'apps': []}
     out = {m: mach(m) for m in A['M']}
     for (frm, app) in sorted(set(cat) | set(rep)):
         v = rep.get((frm, app)); onl = bool(v and now - v['t'] < DEAD); cv = cat.get((frm, app)) or {}
@@ -692,6 +704,7 @@ def set_cfg(win, d):
     if not isinstance(d, dict): return {'ok': False, 'message': '格式不對'}
     C = cfg(win); n = 0
     if 'enabled' in d: C['enabled'] = bool(d['enabled']); n += 1
+    if isinstance(d.get('yield_me'), bool): C['yield_me'] = d['yield_me']; n += 1      # V1.6.59 我在用就讓路（沒設過＝開）
     for m, v in (d.get('machines') if isinstance(d.get('machines'), dict) else {}).items():
         m = _id(m, 16)
         if not m or not isinstance(v, dict): continue
@@ -1170,6 +1183,75 @@ def gov_next(k, c, top):
     return min(1.0, k + (0.05 if c < top - 15 else 0.02)) if c < top - 9 else k
 
 
+# ---------- V1.6.59 使用者 12/29（ComfyRemote 轉達）：「玩 GTA 5、幻獸帕魯，或用任何四套以外的程式吃到顯示卡時，四套自動讓路，用完自己接回來；一條通用規則，不要一個一個登記」 ----------
+OUR = re.compile(r'(tiklive|tlm_|sortcut|videosift|fusionstitch|comfy|python|ffmpeg|ffprobe|whisper|yt-dlp)')      # 四套和它們開的；ComfyUI 的 python 由 ComfyRemote 報，算進來會自己讓自己
+SYSN = {'system', 'idle', 'registry', 'dwm.exe', 'explorer.exe', 'csrss.exe', 'winlogon.exe', 'logonui.exe', 'lockapp.exe', 'sihost.exe', 'svchost.exe', 'taskmgr.exe', 'searchhost.exe', 'searchapp.exe', 'startmenuexperiencehost.exe', 'shellexperiencehost.exe', 'shellhost.exe', 'textinputhost.exe', 'applicationframehost.exe', 'systemsettings.exe', 'runtimebroker.exe', 'widgets.exe', 'nvcontainer.exe', 'nvidia app.exe', 'nvidia overlay.exe', 'nvidia share.exe', 'anydesk.exe', 'teamviewer.exe', 'rustdesk.exe', 'mstsc.exe', 'rdpclip.exe', 'wallpaper32.exe', 'wallpaper64.exe'}
+VIEWER = {'chrome.exe', 'msedge.exe', 'msedgewebview2.exe', 'firefox.exe', 'brave.exe', 'opera.exe', 'vivaldi.exe', 'claude.exe', 'line.exe', 'discord.exe', 'vlc.exe', 'potplayermini64.exe', 'potplayermini.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'mpv.exe', 'microsoft.media.player.exe', 'photos.exe'}      # 看網頁、看影片：很高才算，全螢幕也不算
+
+
+def guests(pe, P, me_):
+    """四套以外、正在用顯示卡算東西的：{pid: 幾 %}. pe＝{(pid, 引擎): %}；P＝{pid: (爸爸, 小寫檔名)}. 影片編碼、解碼、複製不算."""
+    V = {}
+    for (p, e), v in pe.items():
+        if v >= 3 and str(e).lower().startswith(('3d', 'compute', 'cuda')): V[p] = max(V.get(p, 0.0), float(v))
+    def ours(p):
+        for _ in range(8):
+            if p == me_: return True
+            if p not in P: return False
+            if OUR.match(P[p][1]): return True
+            p = P[p][0]
+        return False
+    return {p: min(100.0, v) for p, v in V.items() if p in P and P[p][1] not in SYSN and not ours(p)}      # 認不出名字的不算：寧可漏，不要亂停
+
+
+def guest_step(D, V, P, now, full=False):
+    """記著每個外人從什麼時候開始吃顯示卡. 連續 10 秒 25% 以上（前景全螢幕：5 秒 10%）→ 開始讓；程式關掉 → 馬上結束；低於 10% 連續 3 分鐘 → 結束. 回 (要不要讓, 現在幾 %)."""
+    for p in set(D) | set(V):
+        if P and p not in P: D.pop(p, None); continue
+        v = V.get(p, 0.0); x = D.setdefault(p, {'up': None, 'ms': 0, 'dn': None, 'on': 0}); w = (P.get(p) or (0, ''))[1] in VIEWER; x['v'] = v
+        if x['on']:
+            if v >= 10: x['dn'] = None
+            elif x['dn'] is None: x['dn'] = now
+            elif now - x['dn'] >= 180: D.pop(p, None)
+        elif v >= (60 if w else 25) or full and not w and v >= 10:
+            x['up'] = x['up'] or now; x['ms'] = 0
+            if now - x['up'] >= (5 if full and not w else 10): x.update(on=1, dn=None)
+        else:
+            x['ms'] += 1
+            if x['ms'] >= 2: D.pop(p, None)                                       # 掉一次不算，連兩次才重新數
+    L = [x['v'] for x in D.values() if x['on']]; return bool(L), max(L, default=0.0)
+
+
+def guest_pe(sm):
+    """每個程式用幾 % 顯示卡. 一台有內建的和 NVIDIA 兩張（4080 筆電）：只算 NVIDIA 那張，看網頁用內建的不算."""
+    pe = (sm.data or {}).get('gpu_pe'); A = getattr(sm, '_adapters', None) or {}; nv = {k for k, a in A.items() if a.get('vendor') == 0x10DE}
+    if pe is None or not nv or len(nv) == len(A): return pe
+    R = {}
+    try: L = sm._pdh_array(sm._gpu_c)                                            # 上一次讀好的那份，不另外量
+    except Exception: L = []
+    for n, v in L:
+        m = re.match(r'pid_(\d+)_luid_(0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+).*engtype_(\w+)', n)
+        if m and m.group(2).upper().replace('0X', '0x') in nv: k = (int(m.group(1)), m.group(3)); R[k] = R.get(k, 0.0) + float(v)
+    return R if L else None
+
+
+def guest_run(win):
+    """幫手：每 1.5 秒看一次（數字是電腦效能那邊本來就在讀的，不多開東西）."""
+    w = real(win); S = st(w); pe = guest_pe(w.sysmon); now = time.time()
+    if pe is None: S.pop('guest', None); return
+    P = ptab(w)
+    if not P: return
+    on, v = guest_step(S.setdefault('gst', {}), guests(pe, P, os.getpid()), P, now, bool(w._hlp_game())); o = S.get('guest')
+    if on: S['guest'] = {'t0': o['t0'] if o else now, 'v': v, 't': now}
+    else: S.pop('guest', None)
+    if on != bool(o):
+        try: w._wd_log('🎮 你在用顯示卡（四套以外的程式）：報給調度，四套讓路' if on else f"🎮 你用完顯示卡了（{(now - o['t0']) / 60:.0f} 分鐘）：接回來做")
+        except Exception: pass
+
+
+def you(win): r = resp(win); return bool(r and not central_on(win) and r.get('you'))
+
+
 def gov_run(win):
     """幫手：一直看著的那條線（換新版、關程式就結束）."""
     w = real(win); S = st(w)
@@ -1179,6 +1261,8 @@ def gov_run(win):
         t0 = 0.0
         while not G(w)['_app_closing']() and S.get('gov_on') is globals() and G(w)['_side_module']('sched').__dict__ is globals():
             time.sleep(1.5)
+            try: guest_run(w)
+            except Exception: st(w).pop('guest', None)
             try:
                 r = resp(w); d = w.sysmon.data or {}; c = d.get('cpu')
                 if not r or c is None: S['gk'] = 1.0; continue
@@ -1666,6 +1750,8 @@ def my_report(win):
     i = idle_s()
     if i is not None: o['idle_s'] = round(i)
     if not main:
+        z = st(w).get('guest')
+        if z and time.time() - z['t'] < 15: o['other'] = {'gpu': round(z['v']), 's': round(time.time() - z['t0'])}      # 只有數字，不報是哪個程式
         try:
             try: u = w._hlp_usage() or {}                                       # V1.5.79 每次回報都重算（以前沒人在看的時候是舊的數字）
             except Exception: u = w.__dict__.get('_hlp_u', {}).get('d') or {}
