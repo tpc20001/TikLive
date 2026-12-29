@@ -2328,7 +2328,7 @@ ${s.live&&s.rec?`<a class="btn" id="lvopen" href="#rp/${s.id}">📺 看直播畫
       SG.map(c=>{const n=cnt[String(c[2]).toLowerCase()];return `<div class="ev sg"${c[3]?` data-gu="${esc(c[3])}"`:""}><i>${c[0]}</i><u>${esc(c[1])}</u><span class="sgT">${esc(c[2])}${n>1?` <em class="sgX">×${n}</em>`:""}</span></div>`;}).join("")
       :'<div class="empty">這場還沒有人點歌（留言裡用 # 開頭或中間有 #歌名 就會記下來）</div>';
     if(stick)b.scrollTop=b.scrollHeight;if(s.live)later(()=>pollRoom(u),(+UI.roomSec||5)*1000);return;}
-  if(RT==="likes"){const y=b.dataset.t==="likes"?b.scrollTop:0,L=s.likes||[];b.innerHTML=`<div class="more">整間累積 ❤ ${k(s.like_room||0)}（+N＝最近 5 分鐘）</div>`+(L.map((x,j)=>lkRow(j,x[0],x[1],x[2],x[3])).join("")||'<div class="empty">還沒有人按讚</div>');b.scrollTop=y;b.dataset.t="likes";if(s.live)later(()=>pollRoom(u),(+UI.roomSec||5)*1000);return;}
+  if(RT==="likes"){const y=b.dataset.t==="likes"?b.scrollTop:0,L=s.likes||[];b.innerHTML=`<div class="more">整間累積 ❤ ${k(s.like_room||0)}（+N＝最近 5 分鐘）</div>`+lkGap(s.like_room,s.like_sum,s.like_pre)+(L.map((x,j)=>lkRow(j,x[0],x[1],x[2],x[3],x[4])).join("")||'<div class="empty">還沒有人按讚</div>');b.scrollTop=y;b.dataset.t="likes";if(s.live)later(()=>pollRoom(u),(+UI.roomSec||5)*1000);return;}
   b.innerHTML=RT==="top"?(s.top.map((t,i)=>`<div class="ev rk"${t[3]?` data-gu="${esc(t[3])}"`:""}><i>${i+1}</i><u style="max-width:60%">${esc(t[0])}</u><span></span><b>💎 ${k(t[1])}</b></div>`).join("")||'<div class="empty">還沒有人送禮</div>')
     :(evRows(RT,s[RT==="chat"?"chat":RT])||'<div class="empty">還沒有資料</div>');
   if(stick)b.scrollTop=b.scrollHeight;
@@ -4494,10 +4494,12 @@ function rowHtml(kind,e,cur,fut){const live=RP.d.live_start,tt=UI.evTime==="live
   if(kind==="songs")return `<div class="ev sg${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span class="sgT">${esc(e[2])}</span></div>`;   /* V1.1.01 */
   return `<div class="ev${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span>${esc(e[2])}</span></div>`;}
 /* V1.5.40 ❤ 按讚累積：每個人到現在播放的時間總共按幾下（跟電腦版「點讚」一樣），最近 5 分鐘有按的標 +N */
-function lkRow(j,nm,tot,rec,u){return `<div class="ev rk"${u?` data-gu="${esc(u)}"`:""}><i>${j+1}</i><u style="max-width:60%">${esc(nm)}</u><span style="color:var(--sub);font-size:12px">${rec?`+${k(rec)}`:""}</span><b style="color:var(--like,#ff5b8a)">❤ ${k(tot)}</b></div>`;}
-function lkHtml(d,t,n){const A=d.lku||[],N=d.lkn||[],m=new Map();for(let j=0;j<n;j++){const e=A[j],o=m.get(e[1])||[0,0];o[0]+=e[2];if(e[0]>t-300)o[1]+=e[2];m.set(e[1],o);}
+/* V1.6.60 使用者 12/29：總數是對的、名單加起來只有三成 → 每十分鐘照總數估回去；右邊小字是真的收到的 */
+function lkGap(room,sum,pre){const g=room-(pre||0);if(!(sum>0)||sum>=g*.98)return "";return `<div class="more" style="line-height:1.5">每個人的數字是<b>估的</b>：TikTok 只說了 ${k(sum)} 下是誰按的，其他只給總數，所以每 10 分鐘照總數調一次，加起來會等於總數。小字「收到」是真的有名字的。${pre>50?`開始監看以前的 ${k(pre)} 不算在裡面。`:""}</div>`;}
+function lkRow(j,nm,tot,rec,u,act){return `<div class="ev rk"${u?` data-gu="${esc(u)}"`:""}><i>${j+1}</i><u style="max-width:60%">${esc(nm)}</u><span style="color:var(--sub);font-size:12px">${rec?`+${k(rec)}`:""}</span><b style="color:var(--like,#ff5b8a);text-align:right">❤ ${act!=null&&tot>act*1.02?"約 ":""}${k(tot)}${act!=null&&tot>act*1.02?`<small style="display:block;font-weight:400;font-size:11px;color:var(--sub)">收到 ${k(act)}</small>`:""}</b></div>`;}
+function lkHtml(d,t,n){const A=d.lku||[],N=d.lkn||[],m=new Map();for(let j=0;j<n;j++){const e=A[j],x=e[3]??e[2],o=m.get(e[1])||[0,0,0];o[0]+=x;o[2]+=e[2];if(e[0]>t-300)o[1]+=x;m.set(e[1],o);}for(const o of m.values()){o[0]=Math.round(o[0]);o[1]=Math.round(o[1]);}
   const L=[...m.entries()].sort((a,b)=>b[1][0]-a[1][0]),x=bs(d.lk||[],t),room=x?d.lk[x-1][1]:0;
-  return `<div class="more">到 ${clock(d.live_start+t)} 為止：${L.length.toLocaleString()} 人按過讚，整間累積 ❤ ${k(room)}（+N＝最近 5 分鐘）</div>`+(L.slice(0,200).map((z,j)=>lkRow(j,N[z[0]]||"？",z[1][0],z[1][1])).join("")||'<div class="empty">這個時間點前還沒有人按讚</div>');}
+  return `<div class="more">到 ${clock(d.live_start+t)} 為止：${L.length.toLocaleString()} 人按過讚，整間累積 ❤ ${k(room)}（+N＝最近 5 分鐘）</div>`+lkGap(room,L.reduce((a,z)=>a+z[1][2],0),d.lkp)+(L.slice(0,200).map((z,j)=>lkRow(j,N[z[0]]||"？",z[1][0],z[1][1],"",z[1][2])).join("")||'<div class="empty">這個時間點前還沒有人按讚</div>');}
 function renderList(force){
   const d=RP.d,t=RP.t,box=$("#rl");if(!box)return;const tab=RP.tab;
   if(tab==="info"){if(force||RP.lastTab!==tab){RP.lastTab=tab;box.innerHTML=infoHtml();}return;}

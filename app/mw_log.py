@@ -1320,6 +1320,8 @@ try { NLConnect | Out-Null; Unset
         except Exception as ex: summ += f'\n\n（Windows 事件記錄簿讀取失敗：{ex}）'
         try:                                                                    # V1.6.31 3060、4080 的紀錄一起放進來（以前只有 1060 的，那兩台出事只能用猜的）
             HL_ = _side_module('hlog').grab(self, (t1 - t0) / 3600); files.update(HL_)
+            lt_ = _side_module('hlog').likes_txt(self)                              # V1.6.60 按讚對帳（只有數字）
+            if lt_: files['likes.txt'] = lt_
             if HL_: summ = summ.rstrip() + '\n📄 幫手的紀錄：' + '、'.join(f'{k}（{v[:60]}）' if v.startswith('拿不到') else f'{k}（{len(v) / 1024:.0f} KB）' for k, v in HL_.items()) + '\n'
         except Exception as ex: summ += f'\n（幫手的紀錄沒拿到：{type(ex).__name__}）'
         files['00_摘要.txt'] = summ

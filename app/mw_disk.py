@@ -3882,13 +3882,14 @@ class MainWindow:
         #   top    = users liking within the last 5 minutes (current streak), most likes first
         #   bottom = every user's total likes this session, most likes first
         def who(seg): return seg.get('nickname') or seg.get('username') or '—'
-        dash=[[who(seg),int(seg.get('count',0) or 0)] for seg in sorted(active,key=lambda x:int(x.get('count',0) or 0),reverse=True)]
+        e_=self.__dict__.get('_lk_e'); O_=e_.out() if e_ is not None else {}; ev=lambda seg: (O_.get(id(seg)) or (0,int(seg.get('count',0) or 0)))[1]      # V1.6.60 照總數估的（使用者 12/29：TikTok 只送一部分的名字，每十分鐘照總數調一次）
+        dash=[[who(seg),ev(seg)] for seg in sorted(active,key=ev,reverse=True)]
         totals={}; names={}
         for seg in self.like_segments:
             k=seg.get('_key') or who(seg)
-            totals[k]=totals.get(k,0)+int(seg.get('count',0) or 0); names[k]=who(seg)
+            totals[k]=totals.get(k,0)+ev(seg); names[k]=who(seg)
         if totals:
-            dash.append(['──── 本場累計 ────',''])
+            dash.append(['── 本場累計（照總數估）──' if e_ is not None and e_.act<(e_.room()-e_.pre)*.98 else '──── 本場累計 ────',''])
             dash.extend([names[k],n] for k,n in sorted(totals.items(),key=lambda kv:kv[1],reverse=True)[:1000])   # V1.2.17 累計只列前 1000 位
         # one model reset per table instead of thousands of row-insert signals
         P_=lambda R: _PreparedRows(tuple('' if x is None else str(x) for x in r) for r in R)

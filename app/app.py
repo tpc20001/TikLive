@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.59"
+APP_VERSION = "1.6.60"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -15372,9 +15372,11 @@ $r | ConvertTo-Json -Depth 4 -Compress
         def join_row(r):
             k=str(r[2] or r[3] or ''); seen[k]=seen.get(k,0)+1
             return [fmt_real_sec(r[0]),r[3] or r[2] or '',str(seen[k])]
-        tot={}; nick={}
-        for r in likes:
-            k=str(r[2] or r[3] or ''); tot[k]=tot.get(k,0)+int(r[4] or 1); nick[k]=r[3] or r[2] or ''
+        nick={str(r[2] or r[3] or ''):r[3] or r[2] or '' for r in likes}
+        try: tot={k:v[1] for k,v in _side_module('likest').of([(r[0],r[4],str(r[2] or r[3] or ''),r[5]) for r in sorted(likes,key=lambda r:float(r[0] or 0))]).out().items()}      # V1.6.60 照總數估
+        except Exception:
+            tot={}
+            for r in likes: k=str(r[2] or r[3] or ''); tot[k]=tot.get(k,0)+int(r[4] or 1)
         return {'chat':mk(comments,lambda r:[fmt_real_sec(r[0]),r[3] or r[2] or '',r[4] or '']),
                 'gift':mk(gifts,lambda r:[fmt_real_sec(r[0]),r[3] or r[2] or '',f'{r[4] or ""} × {int(r[5] or 1)}',r[6] if r[6] is not None else '—']),
                 'song':mk(songs,lambda r:[fmt_real_sec(r[0]),r[3] or r[2] or '',_song_disp(r[4])]),
@@ -19522,6 +19524,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def _like_ingest(self, ts, count, user_id, username, nickname, total, live_sec):
         """Merge a like into its 3-minute segment. O(1) via alias-key index (was a reverse scan)."""
+        if not self.like_segments or self.__dict__.get('_lk_e') is None: self._lk_e=_side_module('likest').Est()      # V1.6.60 每個人的讚照總數估（換一場就重新算）
         key=self._normalize_like_key(user_id, username, nickname)
         match_keys=set(self._like_match_keys(user_id, username, nickname))
         active=None
@@ -19542,6 +19545,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             active={'_key':key,'_keys':sorted(match_keys),'first_ts':ts,'last_ts':ts,'first_live_sec':live_sec,'user_id':str(user_id or ''),'username':str(username or ''),'nickname':str(nickname or ''),'count':count,'room_total':total}
             self.like_segments.append(active)
         for k in active['_keys']: self._like_key_index[k]=active
+        self._lk_e.feed(ts,count,id(active),total)
         self._like_dirty=True
 
     def add_like(self,d):

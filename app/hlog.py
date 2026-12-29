@@ -121,3 +121,31 @@ def grab(win, hours=24):
         except Exception as e: t = '拿不到：' + str(h._hlp_err_text(e))
         o[re.sub(r'[^0-9A-Za-z_\-]', '', str(n)) + '.txt'] = t
     return o
+
+
+def like_check(R):
+    """一場的按讚對帳. R＝[(時間, 這次幾下, 房間總數, 有沒有編號)]，照時間排好 → 一行字（只有數字）.
+    看總數每次多了幾下、名單上只有幾下：差的就是 TikTok 沒送的；同時看是不是每次都卡在同一個數字、中間有沒有斷很久."""
+    R = [r for r in R if r[2]]
+    if len(R) < 20: return ''
+    n = len(R); sm = sum(max(1, int(r[1] or 0)) for r in R); r0, r1 = int(R[0][2]), max(int(r[2]) for r in R); got = r1 - r0 + max(1, int(R[0][1] or 0)); C = {}; miss = 0; mt = r0; gp = 0.0; gm = 0; big = 0
+    for i, r in enumerate(R):
+        c = int(r[1] or 0); b = '0' if c <= 0 else '1' if c == 1 else '2~14' if c < 15 else '15' if c == 15 else '16+'; C[b] = C.get(b, 0) + 1
+        if not i: continue
+        d = int(r[2]) - mt; x = max(0, d - max(1, c)); miss += x; mt = max(mt, int(r[2])); g = float(r[0]) - float(R[i - 1][0]); big += d > 0 and x > 0
+        if g > gp: gp = g
+        if g > 60: gm += x                                                       # 斷線、沒收到東西的那段少的，跟 TikTok 平常就不送的分開算
+    return f"{(R[-1][0] - R[0][0]) / 3600:.1f} 小時、{n:,} 次通知、名單 {sm:,}、總數多了 {got:,} → 名單占 {100 * sm / max(1, got):.0f}%；沒說是誰的 {miss:,}（其中 {gm:,} 是 60 秒以上沒收到通知的那幾段，最長 {gp:.0f} 秒）；{100 * big / n:.0f}% 的通知中間有漏；每次幾下：" + '、'.join(f'{k}＝{C[k]:,}' for k in ('0', '1', '2~14', '15', '16+') if k in C) + (f"；沒有編號的 {sum(not r[3] for r in R):,}" if any(not r[3] for r in R) else '')
+
+
+def likes_txt(win):
+    """V1.6.60 使用者 12/29：總數 21.6 萬、名單加起來不到 6 萬. 1060 出 LOG 時，拿最近兩天結束的 12 場對一次帳（只讀、只有數字）."""
+    if win._hlp_role(): return ''
+    L = win._web_db("SELECT id,(julianday(ended_at)-julianday(started_at))*24 FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 60", ()); o = []
+    for sid, h in L:
+        if len(o) >= 12: break
+        if not h or h < 0.5: continue
+        t = like_check(win._web_db("SELECT ts,count,room_total,event_id<>'' FROM likes WHERE session_id=? ORDER BY ts,id LIMIT 200000", (sid,)))
+        if t: o.append(f'#{sid}：{t}')
+        time.sleep(.05)
+    return '❤ 按讚對帳（總數是 TikTok 給的；名單是 TikTok 有說是誰按的）\n' + '\n'.join(o or ['沒有可以對的場次']) + '\n'

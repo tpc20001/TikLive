@@ -813,9 +813,14 @@ PAGES[0]={render(pg){pg.innerHTML=`<div class="pg fill" id="dash"></div>`;this.b
     else{this.tChat.push(D.added.c||[]);this.tGift.push(D.added.g||[]);if(this.tSong)this.tSong.push(D.added.s||[]);if(!this.hist&&(D.added.g||[]).length)try{gfxRows(D.added.g);}catch(e){}
       if((D.added.j||[]).length){const jc=joinCounts(R.j),b=R.j.length-D.added.j.length;this.tJoin.push(D.added.j.map((r,i)=>r.concat([0,0,0,0,0]).slice(0,9).concat([jc[b+i]])));}}
     this.likes(D);this.chart();if(this.hist)HP.dataReady(D);},
-  likes(D){const rows=[];if(this.hist){const s={};for(const r of D.rows.l){const k=nick(r);s[k]=(s[k]||0)+(+r[5]||0);}Object.entries(s).sort((a,b)=>b[1]-a[1]).forEach(([n,v])=>rows.push([n,v]));}
-    else{const now=Date.now()/1000,w={},tot={};for(const r of D.rows.l){const k=nick(r),c=+r[5]||0;tot[k]=(tot[k]||0)+c;if(now-(+r[1]||0)<=180)w[k]=(w[k]||0)+c;}
-      Object.entries(w).sort((a,b)=>b[1]-a[1]).forEach(([n,v])=>rows.push([n,v]));rows.push({__sep:1,text:"──── 本場累計 ────"});Object.entries(tot).sort((a,b)=>b[1]-a[1]).forEach(([n,v])=>rows.push([n,v]));}
+  /* V1.6.60 每個人的讚：TikTok 只送一部分的名字 → 每十分鐘照總數估（跟 likest.py 同一套算法） */
+  likEst(R){const W=600,E={};let b=null,B=[],d=0,mt=null,pre=0,lt=0,act=0;const A=[],cl=()=>{let s=0;for(const x of B)s+=x[2];const f=s?Math.max(1,d/s):1;for(const x of B){x[3]=x[2]*f;A.push(x);}B=[];d=0;};
+    for(const r of R){const ts=+r[1]||0,c=Math.max(1,+r[5]||1),q=Math.floor(ts/W),T=+r[6]||0;if(b===null)b=q;else if(q>b){cl();b=q;}
+      if(T&&mt===null){mt=T;pre=Math.max(0,T-c-act);d+=c;}else if(T){const x=Math.max(0,T-mt);mt=Math.max(mt,T);d+=ts-lt>90?c:x;}else d+=c;lt=Math.max(lt,ts);act+=c;B.push([ts,nick(r),c,0]);}cl();
+    let s=0;for(const x of A)s+=x[3];const g=(mt||0)-pre,m=s&&g>s?g/s:1;for(const x of A)x[3]*=m;return {A,gap:act<g*.98};},
+  likes(D){const L=D.rows.l;if(!this._le||this._le[0]!==L||this._le[1]!==L.length)this._le=[L,L.length,this.likEst(L)];
+    const rows=[],e=this._le[2],now=Date.now()/1000,w={},tot={},put=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).forEach(([n,v])=>rows.push([n,Math.round(v)]));for(const x of e.A){tot[x[1]]=(tot[x[1]]||0)+x[3];if(!this.hist&&now-x[0]<=180)w[x[1]]=(w[x[1]]||0)+x[3];}
+    if(this.hist){if(e.gap)rows.push({__sep:1,text:"── 照總數估的 ──"});put(tot);}else{put(w);rows.push({__sep:1,text:e.gap?"── 本場累計（照總數估）──":"──── 本場累計 ────"});put(tot);}
     const sig=rows.length+":"+(rows[0]?rows[0][1]:0)+":"+D.rows.l.length;if(this._ls!==sig){this._ls=sig;this.tLike.setRows(rows);}},
   fitCards(){const zf=S.zf||1;$$("#dcv .card").forEach(el=>{const sp=el.querySelector(".cvv"),w=el.clientWidth,h=el.clientHeight,n=Math.max(3,sp.textContent.length);   /* V0.6.50 縮小介面時數字／標題不會小到看不清楚 */
     sp.style.fontSize=Math.max(13/zf,Math.min(h*0.36,w*1.75/n,34/zf))+"px";el.querySelector(".ct").style.fontSize=Math.max(10/zf,Math.min(12/zf,h*0.13))+"px";});},
