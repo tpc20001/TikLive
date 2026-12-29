@@ -1,0 +1,19 @@
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),p=await b.newPage({viewport:{width:412,height:900}}),e=[],asked=[];p.on('pageerror',x=>e.push(x.message));const ck=(n,c,g)=>console.log(c?'✔':'✘',n,c?'':JSON.stringify(g||'').slice(0,500));
+const SG={1:{r:[[100,200,'淚海'],[300,400,'小幸運']],n:2,unk:1,tot:200},2:{r:[],n:0,unk:0,tot:0},3:{r:[[50,90,'後來']],n:1,unk:0,tot:40}};let down=false;
+await p.route('**/*',r=>{const u=decodeURIComponent(r.request().url());if(u.includes('/x'))return r.fulfill({contentType:'text/html',body:fs.readFileSync('/tmp/phone.html','utf8')});
+ if(u.includes('rad/songs')){asked.push(u.split('sids=')[1]);if(down)return r.fulfill({status:500,body:'x'});const o={};u.split('sids=')[1].split(',').forEach(s=>{if(SG[s])o[s]=SG[s];});return r.fulfill({json:{ok:true,sg:o}});}
+ if(u.includes('rad/pk'))return r.fulfill({json:{ok:true,pk:{}}});if(u.includes('rad/hosts'))return r.fulfill({json:{ok:true,rows:[{u:'amy',name:'艾咪',n:3,last:1766000000}]}});
+ if(u.includes('/api/sessions'))return r.fulfill({json:[1,2,3].map(i=>({id:i,u:'amy',name:'艾咪',start:'12/2'+i+' 20:00',dur:'2:00:00',secs:7200,media:'v',ts:1766000000+i}))});
+ if(u.includes('/avatar/')||u.includes('/radio/'))return r.fulfill({status:404,body:''});return r.fulfill({json:{ok:false}});});
+await p.goto('http://t.local/x');await p.waitForTimeout(900);
+const R=await p.evaluate(async()=>{const o={};radLoad();const T=[];window.radToast=(m)=>T.push(m);const A={currentTime:5,paused:false,duration:7200,volume:1,src:"",_p:0,getAttribute(){return this.src;},play(){this.paused=false;this._p++;return Promise.resolve();},pause(){this.paused=true;},addEventListener(){}};RAD.a=A;RAD.loaded=true;
+ RAD.s.Q=[{sid:1,u:'amy',name:'艾咪',secs:7200},{sid:2,u:'amy',name:'艾咪',secs:7200},{sid:3,u:'amy',name:'艾咪',secs:7200}];RAD.s.qi=0;RAD.s.onlySong=false;
+ o.off=radSgCheck();o.t0=A.currentTime;radSgSet(true);await new Promise(z=>setTimeout(z,300));
+ o.j1=radSgCheck();o.t1=A.currentTime;A.currentTime=150;o.j2=radSgCheck();o.t2=A.currentTime;o.now=RAD.sgNow&&RAD.sgNow[2];A.currentTime=250;radSgCheck();o.t3=A.currentTime;
+ A.paused=true;A.currentTime=250;o.j4=radSgCheck();o.t4=A.currentTime;A.paused=false;A.currentTime=450;radSgCheck();await new Promise(z=>setTimeout(z,500));RAD.loaded=true;o.qi=RAD.s.qi;o.pos=RAD.s.pos;o.src=A.src;o.T=T.slice();
+ A.currentTime=95;radSgCheck();await new Promise(z=>setTimeout(z,400));o.end=A.paused;o.T2=T.slice(-1)[0];o.saved=JSON.parse(localStorage.getItem("tlm_radio")).onlySong;return o;});
+ck('沒勾：照常播',R.off===false&&R.t0===5,R);ck('勾了：聊天跳過，跳到第一首',R.j1===true&&R.t1===100,R);ck('在歌裡面：不動、知道是哪一首',R.j2===false&&R.t2===150&&R.now==='淚海',R);ck('兩首中間：跳到下一首',R.t3===300,R);ck('暫停的時候不亂跳',R.j4===false&&R.t4===250,R);
+ck('這一場的歌聽完：跳過沒有歌的那場，換到有歌的、從第一首開始',R.qi===2&&R.pos===50&&R.src.endsWith('/radio/3'),R);ck('後面都沒有歌了：停下來講清楚',R.end===true&&/沒有認出來的歌/.test(R.T2),R);ck('勾選有記住',R.saved===true,R);
+const R2=await p.evaluate(async()=>{RAD.s.onlySong=false;radListOpen();await new Promise(z=>setTimeout(z,500));const h=document.querySelector('[data-hu]');if(!h)return {no:1,html:(document.querySelector('.radList')||{}).innerHTML};h.click();await new Promise(z=>setTimeout(z,900));const L=document.querySelector('.radList'),b=L.querySelector('[data-l=sg]');const t0=b.textContent,items=[...L.querySelectorAll('.radI')].map(x=>x.innerText);b.click();return {t0,t1:b.textContent,on:RAD.s.onlySong,cls:b.className,items,w:L.querySelector('.radLH').scrollWidth<=L.querySelector('.radLH').clientWidth+1};});
+ck('清單上有打勾的按鈕、按了會變',R2.t0&&R2.t0.includes('☐')&&R2.t1.includes('☑')&&R2.on===true&&R2.cls.includes('on'),R2);ck('每一場寫認出幾首歌',R2.items&&R2.items.some(x=>x.includes('🎵 2 首'))&&R2.items.some(x=>x.includes('🎵 1 首')),R2.items);ck('窄螢幕按鈕不會擠出去',R2.w,R2);
+await p.screenshot({path:'/tmp/rad.png'});ck('沒有錯誤',!e.length,e);await b.close();})();

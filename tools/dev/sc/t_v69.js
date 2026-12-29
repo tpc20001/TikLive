@@ -1,0 +1,17 @@
+const {chromium}=require('playwright');(async()=>{let br;try{br=await chromium.launch();}catch(e){br=await chromium.launch({executablePath:'/usr/bin/chromium'});}
+const fs=require('fs');const px=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==','base64');
+for(const [f,w,h] of [['phone',412,900],['phone',1400,900],['pc',1500,900]]){const c=await br.newContext({viewport:{width:w,height:h}}),p=await c.newPage(),errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.route('**/*',r=>{const u=r.request().url();if(u.endsWith('/x'))return r.fulfill({contentType:'text/html',body:fs.readFileSync(`/tmp/${f}.html`,'utf8')});if(u.includes('vshot'))return r.fulfill({contentType:'image/png',body:px});
+ if(u.includes('jh/search'))return r.fulfill({json:{ok:true,items:[],nv:466,vi:{ai:900,left:12},vs:Array.from({length:20},(_,i)=>({sid:i+1,u:'u',name:'主播名字'+i,a:100,b:160,sc:.31,t0:1000,sh:i==3?[]:['p0.360.1','p0.360.2','p0.360.3','p0.360.4']}))}});return r.fulfill({json:{ok:false}});});
+await p.goto('http://t.local/x');await p.waitForTimeout(800);if(errs.length)console.log(f,'載入時',errs.slice(0,3));
+const o=await p.evaluate(async()=>{const d=document.createElement('div');d.id='tt';d.style.cssText='position:fixed;inset:0;z-index:99999;overflow:auto;background:#0d1015;color:#eee';document.body.appendChild(d);try{jhMount(d);}catch(e){}await new Promise(r=>setTimeout(r,300));JH.root=d;d.addEventListener('click',e=>{const b=e.target.closest('[data-ja^=vsc]');if(b){const n=Math.max(1,Math.min(12,jhVsCols()+(b.dataset.ja==='vsc+'?1:-1)));localStorage.setItem('jhVsCols',n);jhVsFit();}});await jhSearch('聖誕節');JH.fv.set=true;jhFavDraw();return {n:document.querySelectorAll('.jhVsC').length,im:document.querySelectorAll('.jhVsP img').length,cols:document.querySelector('#jhVsCn').textContent,t:document.querySelector('.jhSt small').textContent};});
+await p.screenshot({path:`/tmp/s_${f}_${w}.png`});
+const o2=await p.evaluate(()=>{localStorage.setItem('jhVsCols','8');jhVsFit();return getComputedStyle(document.querySelector('.jhVs')).gridTemplateColumns.split(' ').length+'欄 溢出:'+(document.querySelector('#tt').scrollWidth>document.querySelector('#tt').clientWidth);});await p.screenshot({path:`/tmp/s8_${f}_${w}.png`});
+// 靜音
+const m=await p.evaluate(async pc=>{const W=ms=>new Promise(r=>setTimeout(r,ms)),out={};document.querySelector('#tt').remove();
+ const mk=()=>{let v=document.getElementById('me');if(v)v.remove();v=document.createElement('video');v.id='me';Object.defineProperty(v,'paused',{get:()=>false});document.body.appendChild(v);return v;};
+ const go=(sid)=>{const v=mk();if(pc){HP.sid=sid;HP.el=v;HP.ytm=false;HP.ytP=null;}else{RP={mode:'video'};history.replaceState(null,'','#rp/'+sid+'/5/hl');}jhQOpen(sid);return v;};
+ localStorage.removeItem('jhSndT');let v=go(1);await W(300);out.first=v.muted;out.btn=document.getElementById('jhQb').textContent;document.getElementById('jhQb').click();await W(300);out.afterClick=v.muted;
+ v=go(2);await W(300);out.within=v.muted;localStorage.setItem('jhSndT',Date.now()-61000);clearInterval(JHQ.iv);v=go(3);await W(300);out.after1min=v.muted;v.muted=false;await W(300);out.native=JHQ.on;v.muted=true;await W(300);v=go(4);await W(300);out.reMuted=v.muted;
+ if(pc)HP.sid=0;else history.replaceState(null,'','#fxh');await W(300);out.gone=!document.getElementById('jhQb');return out;},f==='pc');
+console.log(f,w,JSON.stringify(o),o2,JSON.stringify(m),errs.slice(0,3));await c.close();}await br.close();})();

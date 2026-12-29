@@ -1,0 +1,2 @@
+#!/bin/sh
+echo '{"url": "https://rr1---sn-abc.googlevideo.com/videoplayback?id=1", "duration": 40}'

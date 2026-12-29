@@ -1,0 +1,7 @@
+// V1.6.49 調度頁：三欄、上下載
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),e=[];const ck=(n,c,g)=>console.log(c?'✔':'✘',n,c?'':JSON.stringify(g||'').slice(0,900));
+for(const [W,H] of [[360,760],[1500,900]]){const p=await b.newPage({viewport:{width:W,height:H}});p.on('pageerror',x=>e.push(x.message));const S=JSON.parse(fs.readFileSync('/tmp/s144.json','utf8'));S.can=true;S.t=Math.max(...Object.values(S.machines).map(m=>m.seen||0));S.machines['1060'].sys.net=[118.4,9.26];delete S.machines['4080'].sys.net;
+await p.route('**/*',r=>{const u=r.request().url();if(u.includes('api/sched/state'))return r.fulfill({json:S});if(u.endsWith('/x'))return r.fulfill({contentType:'text/html',body:fs.readFileSync('/tmp/s137.html','utf8')});return r.fulfill({json:{ok:false}});});
+await p.goto('http://t.local/x');await p.waitForTimeout(700);const A=p.locator('section.mc');ck(`${W} 三欄`,await A.count()===3,await A.count());const t=async i=>(await A.nth(i).innerText()).replace(/\s+/g,' ');const a=await t(0),c=await t(2);
+ck(`${W} CPU 顯示卡 顯存 記憶體 硬碟 都在`,['CPU','顯示卡','顯存','記憶體','硬碟'].every(x=>a.includes(x)),a.slice(0,300));ck(`${W} 上下載`,a.includes('下載 118 MB/s')&&a.includes('上傳 9.3 MB/s')&&c.includes('下載 — MB/s'),[a.slice(0,300),c.slice(0,200)]);ck(`${W} 沒有兩張卡的按鈕`,await p.locator('[data-gc]').count()===0);
+ck(`${W} 沒爆出去`,await p.evaluate(()=>document.documentElement.scrollWidth-innerWidth)<=1);await p.screenshot({path:`/tmp/n3_${W}.png`});await p.close();}ck('沒有錯誤',!e.length,e);await b.close();})();
