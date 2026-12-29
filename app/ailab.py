@@ -7,6 +7,9 @@ from pathlib import Path
 F = 'ai_ab.json'
 WAYS = [['', '現在的'], ['f16', '半精度'], ['nw', '不算灰邊'], ['f16,nw', '半精度＋不算灰邊'], ['f16,nw,half', '全部＋找人隔一張']]
 SPAN, NP = 900, 6
+# V1.6.58 使用者 12/29 16:41：「電腦根本沒停過，我也在使用，這樣會不會不公平？尤其 4080 常在跑 ComfyRemote」→ 每種做法至少輪三輪（順序每輪換），只拿最快的那次：別的程式只會讓它變慢，不會變快.
+REP, OKD, BADD = 4, .05, .15
+BEST = 'f16,nw,half'      # V1.6.58 使用者 12/29 16:44：「以後就是用這一種去找」→ 幫手沒存過選擇（重裝、換機器）也用它
 OKO = {'', 'f16', 'nw', 'half'}
 _LK = threading.RLock()
 
@@ -75,6 +78,7 @@ def table(win, m):
             sec = sum(r['sec'] for _, r in L); dur = sum(r['dur'] for _, r in L); b = sum(B[i]['sec'] for i, _ in L); W = [r for _, r in L if r.get('w')]; h = [diff(B[i]['g'], r['g']) for i, r in L]; P = {str(i): p for i, p in enumerate(d['P'])}
             up = [(P[i], r) for i, r in L if P[i]['k'] == '👍']; dn = [(P[i], r) for i, r in L if P[i]['k'] == '👎']; got = lambda p, r: any(lap((p['a'], p['b']), g) >= .3 * min(p['b'] - p['a'], g[1] - g[0]) for g in r['g'])
             w = sum(r['w'] * r['sec'] for r in W) / max(1, sum(r['sec'] for r in W)) if W else None
+            sp = max(float(r.get('sp') or 0) for i, r in L + [(i, B[i]) for i, _ in L]); z['sp'] = round(sp * 100); z['bad'] = int(sp > BADD)
             z.update(x=round(b / max(.1, sec), 2), min=round(sec / max(1, dur) * 60, 1), w=None if w is None else round(w), vr=max((r.get('vr') or 0 for _, r in L), default=0) or None, wh=None if w is None else round(w * sec / dur / 1000, 3), hit=sum(q[0] for q in h), miss=sum(q[1] for q in h), ex=sum(q[2] for q in h), up=sum(got(p, r) for p, r in up), un=len(up), dn=sum(got(p, r) for p, r in dn), nn=len(dn))
         out.append(z)
     return out
@@ -108,13 +112,14 @@ def _loop(win, m):
             a = h._hlp_ai_wait(r['id'], 6 * 3600)
             if a is None: s['why'][m] = f'{m} 沒有回應，等一下再試'; return
             if a and 'ab' not in a: s['why'][m] = f'{m} 要先更新到 V1.6.50'; return
+            if any(x.get('ok') and not x.get('rp') for x in a['ab']): s['why'][m] = f'{m} 要先更新到 V1.6.58（公平的量法）'; return
             d = load(win)
             with _LK:
                 d['T'][f'{m}|{i}'] = int(d['T'].get(f'{m}|{i}') or 0) + 1
                 for x in a.get('ab') or []:
                     k = f"{m}|{i}|{x.get('o') or ''}"
                     if not x.get('ok'): d['R'].setdefault(k, {'ok': 0, 'er': str(x.get('er') or '')[:100]}); continue
-                    d['R'][k] = {'ok': 1, 'sec': x['sec'], 'dur': x['dur'], 'w': x.get('w'), 'vr': x.get('vr'), 'st': x.get('st') or {}, 'g': segs(win, x['res'], p['sid'])}
+                    d['R'][k] = {'ok': 1, 'sec': x['sec'], 'dur': x['dur'], 'w': x.get('w'), 'vr': x.get('vr'), 'rp': x.get('rp'), 'sp': x.get('sp'), 'st': x.get('st') or {}, 'g': segs(win, x['res'], p['sid'])}
                 save(win)
             if not a.get('ab'): return
         with _LK:
@@ -181,9 +186,9 @@ OPTF = 'ai_opt.json'
 
 
 def opt(win):
-    """這台平常看跳舞用哪一種（他按了才會有；沒按＝現在的）."""
+    """這台平常看跳舞用哪一種（他按過照他的；沒按＝BEST）."""
     s = S(win)
-    if 'opt' not in s: s['opt'] = str((win._yt_json(OPTF, {}) or {}).get('o') or '')
+    if 'opt' not in s: z = (win._yt_json(OPTF, {}) or {}).get('o'); s['opt'] = str(z) if z is not None else BEST if win._hlp_role() else ''
     return s['opt']
 
 
@@ -204,8 +209,8 @@ def h_run(win, x, f, ff):
     dur = float(g['ffmpeg_info'](ff, q, timeout=30)[3] or 0); out = []; lk = win.__dict__.setdefault('_hlp_jl', threading.Lock()); x['step'] = '排隊，等前一支看完'
     with M(win, 'sched').turn(win, x, lk):
         x['st'] = 'run'; x['t1'] = time.time()
-        for i, o in enumerate(x['ab']):
-            if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
+        A = x['ab']; T = {o: [] for o in A}; E = {}; K = {}
+        def once(o, tag):
             W = []; end = threading.Event(); x['opt'] = o; x['pct'] = 0; x['_noai_fast'] = 0; x['ai_err'] = ''
             def smp():
                 while not end.wait(2):
@@ -215,9 +220,20 @@ def h_run(win, x, f, ff):
             t = threading.Thread(target=smp, name='TikLiveAiLabW', daemon=True); t.start()
             try: r = win._hlp_ai_scan(x, str(q), ff, win='', auto=True, thumbs='', dur=dur)
             finally: end.set(); t.join(5)
-            if r is None or not r.get('fast') or set((r.get('opt') or '').split(',')) != set(o.split(',')): out.append({'o': o, 'ok': 0, 'er': str(x.get('ai_err') or (r or {}).get('opt_err') or '這台的加速版跑不起來')[:120]}); continue
+            if r is None or not r.get('fast') or set((r.get('opt') or '').split(',')) != set(o.split(',')): E[o] = str(x.get('ai_err') or (r or {}).get('opt_err') or '這台的加速版跑不起來')[:120]; return
             st = {k: round(v, 1) for k, v in (x.get('ai_st') or {}).items()}; sec = sum(v for k, v in st.items() if '停著' not in k and k != '準備')
-            for k in ('pv', 'th', 'sg', 'mo'): r.pop(k, None)
-            out.append({'o': o, 'ok': 1, 'sec': round(sec, 1), 'dur': round(dur, 1), 'st': st, 'w': round(sum(a for a, _ in W) / len(W)) if W and any(a for a, _ in W) else None, 'vr': max((b for _, b in W), default=0) or None, 'res': r})
-            x['step'] = f"🧪 比完 {i + 1}／{len(x['ab'])} 種"
+            T[o].append((round(sec, 1), round(sum(a for a, _ in W) / len(W)) if W and any(a for a, _ in W) else None, max((b for _, b in W), default=0) or None, st))
+            if o not in K:
+                for k in ('pv', 'th', 'sg', 'mo'): r.pop(k, None)
+                K[o] = r
+            x['step'] = f'🧪 {tag}'
+        near = lambda o: len(T[o]) > 2 and (lambda v: v[1] <= v[0] * (1 + OKD))(sorted(z[0] for z in T[o]))      # 最快的兩次差不多＝量準了
+        for n in range(REP + 1):
+            L = [o for o in A[n % max(1, len(A)):] + A[:n % max(1, len(A))] if o not in E and (n < 3 or not near(o))]      # 每輪從不同的開始；第四、五輪只補還沒量準的
+            for i, o in enumerate(L):
+                if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
+                once(o, f'第 {n + 1} 輪 {i + 1}／{len(L)}')
+        for o in A:
+            if o in E or not T[o]: out.append({'o': o, 'ok': 0, 'er': E.get(o) or '沒有量到'}); continue
+            v = sorted(T[o], key=lambda z: z[0]); b = v[0]; out.append({'o': o, 'ok': 1, 'sec': b[0], 'dur': round(dur, 1), 'st': b[3], 'w': b[1], 'vr': min((z[2] for z in v if z[2]), default=None), 'rp': len(v), 'sp': round(v[1][0] / max(.1, b[0]) - 1, 3) if len(v) > 1 else 1.0, 'res': K[o]})
     x['ai_res'] = {'ab': out}; x['st'] = 'done'; x['pct'] = 100; x['end'] = time.time(); x['step'] = '🧪 比完，等 1060 來拿'; win._hlp_joblog(x)

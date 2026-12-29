@@ -635,7 +635,7 @@ def alerts(win, out):
                 if x.get('ask') and (a['app'], x['ask']) not in seen: seen.add((a['app'], x['ask'])); L.append({'blk': '', 'm': m, 'app': a['app'], 'id': x['id'], 'label': x['label'], 'q': None, 'gpu': None, 'free': 3, 'ask': x['ask']})
     try:                                                                        # V1.6.56 4080 接到沒說過的網路：先省著用，請他說是哪裡
         H_ = G(win)['_side_module']('hlp2'); p_ = H_.pub(win)
-        if p_['awake'] and p_['neti'] and p_['net'] == 'new': L.append({'blk': '', 'm': '4080', 'app': 'TikLive', 'id': 'net', 'label': '網路', 'q': None, 'gpu': None, 'free': 3, 'ask': '接到新的網路，先省著用；到設定的「幫手電腦」按這裡是公司，還是可以全速'})
+        if p_['awake'] and p_['neti'] and p_['net'] == 'new': L.append({'blk': '', 'm': '4080', 'app': 'TikLive', 'id': 'net', 'label': '網路', 'q': None, 'gpu': None, 'free': 3, 'ask': '接到新的網路，先省著用；到「工具」的「幫手電腦」按這裡是公司，還是可以全速'})
     except Exception: pass
     R_ = cfg(win).get('rels') or {}; L = [x for x in L if x.get('ask') or x.get('still') or not (x['blk'] and '按了' not in x['blk'] and f"{x['app']}/{x['id']}@{x['m']}" in R_)]      # 已經放行、只是在讓別人的：不用再問要不要放行
     return sorted(L, key=lambda x: -x['free'])[:20]
