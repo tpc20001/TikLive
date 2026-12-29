@@ -13,6 +13,7 @@
 | `all.sh` | 全部跑一遍，結果在 `/tmp/tests.txt` |
 | `mkpg.py` → `sc/t_v*.js` | 先把手機頁、網頁版存成 `/tmp/phone.html`、`/tmp/pc.html`，再用 `NODE_PATH=$(npm root -g) node sc/t_v158.js` 測畫面。有的要先跑同號的 `.py` 做假資料 |
 | `sc/srv_sg.py` | 剪輯頁的假伺服器 |
+| `mkstate.py 4`／`mkstate.py 12` | 剪輯測試的假素材（畫出來的人、歌詞、禮物），放在 `/tmp/lk/state`。`t_v120b`、`146`、`153`、`155` 和畫面測試用 4；`t_v163` 用 12 |
 | `ffmpeg9.sh` | 假裝 FFmpeg 9（擋掉它拿掉的選項） |
 
 2026-12-30 全部跑過一次的結果：89 個裡 79 個過（有幾個要單獨跑）。沒過的都不是程式壞掉：
