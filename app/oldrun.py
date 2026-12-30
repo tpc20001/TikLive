@@ -41,7 +41,7 @@ def save(win):
 GAP1 = 3600                                                                     # 中間斷不到這麼久＝同一場
 BUF = 1.2e12                                                                    # R 槽給舊帳號的緩衝（使用者 12/26）
 FREE = 100e9                                                                    # 影片庫那顆至少要剩這麼多才傳過來
-BUFR = 4e11                                                                     # 3060 選了大硬碟以後：R 槽最多放這麼多（另外還有「最多幾支」，見 RB）
+BUFR = 2e11                                                                     # 3060 選了大硬碟以後：R 槽最多放這麼多（另外還有「最多幾支」，見 RB）
 KEEP3 = 150e9                                                                   # 3060 那顆暫存硬碟至少留這麼多，不塞滿
 AHEAD = 3                                                                       # 3060 手上最多幾場等著看動作、AI
 
@@ -497,8 +497,17 @@ def _tmp(win, p): return win._phr_root() / '_work' / f"old_{p['v']}.mp4"
 RB = {'n': 50, 's': 10, 'h': 'auto'}                                            # 最多幾支、一次補幾支、什麼時候補（auto＝早上開播最少的 6 小時、all＝整天、或 '1-7'）
 
 
+def dayn(win):
+    """V1.6.64 使用者 12/30 23:34：「他們算是外來的，不要一直堆積在 R；預估明天會用到的才調進來，用不到的就停留在 3060」→ 一天傳得完幾支，加上已經排進上傳、還沒傳完的（最多 10 支，不然會斷貨）."""
+    c = win.__dict__.get('_oldrun_dn'); now = time.time()
+    if c and now - c[0] < 60: return c[1]
+    try: r = max(10, int(quota(win))) + min(10, sum(1 for x in load(win)['items'] if x.get('rel') and x.get('up') != 'ready' and x.get('st') == 'done' and now - float(x['rel']) < 3 * 86400))
+    except Exception: r = 20
+    win.__dict__['_oldrun_dn'] = (now, r); return r
+
+
 def rcfg(win):
-    c = dict(RB, **{k: v for k, v in (load(win).get('rb') or {}).items() if k in RB}); n = max(10, min(200, int(c['n']))); s = max(1, min(n // 2, int(c['s'])))
+    c = dict(RB, **{k: v for k, v in (load(win).get('rb') or {}).items() if k in RB}); n = min(max(10, min(200, int(c['n']))), dayn(win)); s = max(1, min(n // 2, int(c['s'])))
     h = str(c['h']); a, b = quiet(win) if h == 'auto' else (0, 24) if h == 'all' else [int(v) for v in h.split('-')]
     return {'n': n, 's': s, 'h': h, 'a': a, 'b': b}
 
@@ -512,7 +521,7 @@ def setrb(win, d):
     if 'h' in d:
         if str(d['h']) not in ('auto', 'all', '1-7'): return {'ok': False, 'message': '不認得的時段'}
         c['h'] = str(d['h'])
-    load(win)['rb'] = c; save(win); r = rcfg(win); kick(win); return {'ok': True, 'message': f"R 槽最多放 {r['n']} 支，剩 {r['n'] - r['s']} 支才補"}
+    load(win)['rb'] = c; save(win); r = rcfg(win); kick(win); return {'ok': True, 'message': f"R 槽最多放 {r['n']} 支，剩 {r['n'] - r['s']} 支才補" + ('（只放一天傳得完的，其他留在 3060）' if r['n'] < int(c.get('n') or RB['n']) else '')}
 
 
 def quiet(win):
@@ -549,7 +558,7 @@ def room(win):
     d = load(win)
     if not d.get('bufd'): return ''
     c = rcfg(win); n = rnum(win); N, s = c['n'], c['s']; h = datetime.now().hour; on = c['a'] <= h < c['b']; t = f"{c['a']}～{c['b']} 點"; f = bool(d.get('rf')); w = ''
-    if n >= N: f = False; w = f'R 槽放滿 {N} 支了，剩 {N - s} 支再補'
+    if n >= N: f = False; w = f'R 槽先放一天傳得完的 {N} 支，剩 {N - s} 支再補'
     elif buf(win) >= BUFR: f = False; w = f'R 槽已經放了 {BUFR / 1e9:.0f} GB，等傳掉一些'
     elif f and not on and n >= 2 * s: f = False; w = f'R 槽有 {n} 支夠傳，{t}再補滿'
     elif not f and n > N - s: w = f'R 槽還有 {n} 支，剩 {N - s} 支再補'

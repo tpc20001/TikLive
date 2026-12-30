@@ -236,6 +236,8 @@ class MainWindow:
                     S['ai_cur'] = f"{tg_} @{u} " + ('🎤 聽唱歌＋看跳舞' if u in SGU else '🤖 AI 看跳舞') + ('（YouTube）' if not local else '')
                     info = self._hlp_ping()
                     if not info or not (info.get('ai') or {}).get('ok') or self._jh_cfg().get('ai', True) is False: S['ai_why'] = '⏸ 3060 沒回應或 AI 元件不能用'; return
+                    y6 = '' if local or u in SGU else _side_module('help60').why(self, self)      # V1.6.64 1060 有事先幫 1060，YouTube 上的舊場次等一下
+                    if y6: S['ai_why'] = '⏸ ' + y6; return
                     if local: ok = self._hlp_remote_ai(fs, sid, u)
                     else: ok = self._hlp_ai_yt(sid, u)
                     if ok:
@@ -1802,7 +1804,8 @@ class MainWindow:
                 info = self._hlp_ping()
                 if not self._hlp_cfg().get('stt') or not info or not info.get('stt') or _side_module('sched').off(self, 'stt'): break   # V1.4.12 清倉模式也照做（重的在 3060，這台只取出聲音）
                 q = st['bq2']; job = None
-                if len(q) < (1 if _side_module('sched').boosted(self, 'stt') else 12 if slot == 'hlp2' else 6):   # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙；V1.5.68 ⚡ 按了先做這台的「轉字幕」：有一場就送過去
+                if len(q) < (1 if _side_module('sched').boosted(self, 'stt') else 3 if slot == 'hlp2' else 1):   # V1.6.64 使用者 12/30：「有空就去全力幫忙 1060」→ 有一場就幫（以前排到 6 場才幫）
+                    # V1.4.68 使用者 12/15：字幕主要交回 1060 自己轉，3060 專心跑 AI；1060 排到 6 場以上（例如清倉模式擋住）才請 3060 幫忙；V1.5.68 ⚡ 按了先做這台的「轉字幕」：有一場就送過去
                     break
                 with st['lock']:
                     busy = self._stt_busy()

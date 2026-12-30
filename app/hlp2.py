@@ -147,6 +147,7 @@ class P:
             y = '那台的 AI 元件還不能用' if not (i.get('ai') or {}).get('ok') else '沒勾 YouTube 舊場次' if self.raw().get('yt', True) is False else '精華或 AI 判斷關著' if c.get('ai', True) is False or not c.get('on', True) else f"YouTube 擋下載或連續讀不到：休息到 {time.strftime('%H:%M', time.localtime(float(S.get('yt_off') or 0)))}，到時候自己接著做" if time.time() < float(S.get('yt_off') or 0) else ''
             y = y or G(d['_w'])['_side_module']('sched').off(self, 'yt_old')     # V1.5.67 🚦
             y = y or G(d['_w'])['_side_module']('oldpre').first(d['_w'], self)          # V1.6.49 4080 先做 TPC20001
+            y = y or G(d['_w'])['_side_module']('help60').why(d['_w'], self)            # V1.6.64 1060 有事先幫 1060
             if y: S['yt_why'] = y; return
             for k in ('_y1', '_y2'):
                 if not d.get(k): d[k] = True; threading.Thread(target=self._ai_lane, args=(False, k), name='TikLiveHlp2Yt', daemon=True).start(); time.sleep(3)
@@ -198,6 +199,9 @@ class P:
                 if loc and self._hlp_cfg().get('jh', True) is False: return
                 if not loc and (self.raw().get('yt', True) is False or time.time() < float(S.get('yt_off') or 0)): return
                 if not loc and self is not w and G(w)['_side_module']('oldpre').first(w, self): return      # V1.6.49
+                if not loc and self is not w:                                   # V1.6.64
+                    y6 = G(w)['_side_module']('help60').why(w, self)
+                    if y6: S['yt_why'] = y6; return
                 if loc and w._hlp_jh_pending() and self.__dict__.get('_hlp_jl_run'): cur[flag] = '⏸ 舊場次先等新下播的'; time.sleep(60); continue
                 if G(w)['_side_module']('sched').off(self, 'ai_dance' if loc else 'yt_old'): return   # V1.5.67 🚦 這台的這個功能在效能調度按了先停
                 i = self._hlp_ping()
@@ -472,7 +476,10 @@ def took(win, sid):
 
 def tick(win):
     """每分鐘（主執行緒，只看旗標）：第二台醒著就開它的線."""
-    if not on(win) or win._hlp_role(): return
+    if win._hlp_role(): return
+    try: G(win)['_side_module']('help60').setup(win)                            # V1.6.64 幫他調好（只做一次）
+    except Exception: pass
+    if not on(win): return
     p = P(win); p._hlp_lane_tick()
     if not p.__dict__.get('_yt_ck'): p.__dict__['_yt_ck'] = True; threading.Thread(target=p._yt_tick, name='TikLiveHlp2Ck', daemon=True).start()
 

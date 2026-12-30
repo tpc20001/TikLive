@@ -217,7 +217,7 @@ def _stop(win, m):
     if not i: return f'{m} 沒開或連不到，開了自己接著做'
     if i.get('role') != 'helper': return f'{m} 的 TikLive 還沒設成幫手版'
     if not (i.get('ai') or {}).get('ok'): return f'{m} 的 AI 元件還不能用'
-    return ''
+    return M(win, 'help60').why(win, h)                                          # V1.6.64 舊的夠傳一天了：先幫 1060
 
 
 def _far(win): return bool(H(win, '4080').far())
