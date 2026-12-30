@@ -1052,6 +1052,7 @@ class Database:
         if eid:
             exists=self.conn.execute("SELECT 1 FROM likes WHERE session_id=? AND event_id=? LIMIT 1", (sid,eid)).fetchone()
             if exists:
+                type(self).lk_dup = getattr(type(self), 'lk_dup', 0) + 1      # V1.6.62 同一則收到兩次、沒有算進去的有幾則（對帳用）
                 return False
         self.conn.execute(
             "INSERT INTO likes(session_id,event_id,ts,live_sec,username,nickname,count,room_total) VALUES(?,?,?,?,?,?,?,?)",

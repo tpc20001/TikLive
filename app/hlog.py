@@ -138,14 +138,45 @@ def like_check(R):
     return f"{(R[-1][0] - R[0][0]) / 3600:.1f} 小時、{n:,} 次通知、名單 {sm:,}、總數多了 {got:,} → 名單占 {100 * sm / max(1, got):.0f}%；沒說是誰的 {miss:,}（其中 {gm:,} 是 60 秒以上沒收到通知的那幾段，最長 {gp:.0f} 秒）；{100 * big / n:.0f}% 的通知中間有漏；每次幾下：" + '、'.join(f'{k}＝{C[k]:,}' for k in ('0', '1', '2~14', '15', '16+') if k in C) + (f"；沒有編號的 {sum(not r[3] for r in R):,}" if any(not r[3] for r in R) else '')
 
 
+def like_stat(R):
+    """一場的按讚算成數字（V1.6.62 抽查用）. R＝[(時間, 這次幾下, 房間總數, 有沒有名字)]，照時間. 不夠 → None.
+    倍數＝總數多了幾下 ÷ 收到的. 再分十分鐘一格（這一格總數一分鐘幾下、收到幾成），看是不是越熱鬧漏越多."""
+    R = [r for r in R if r[2]]
+    if len(R) < 40: return None
+    mt = int(R[0][2]); c0 = max(1, int(R[0][1] or 0)); sm = nn = c0; got = c0; nn = 0 if R[0][3] else c0; gm = 0; big = 0; B = {}; nm = 0; D = {}; dn = 0
+    for a, r in zip(R, R[1:]):
+        c = max(1, int(r[1] or 0)); T = int(r[2]); x = max(0, T - mt); dn += T < mt; mt = max(mt, T); g = float(r[0]) - float(a[0]); sm += c; got += x; nn += 0 if r[3] else c; gm += x - c if g > 60 and x > c else 0; big += x > c; D[c] = D.get(c, 0) + 1
+        if g <= 60: b = B.setdefault(int(float(r[0]) // 600), [0, 0, 0]); b[0] += x; b[1] += c; b[2] += 1
+    h = (float(R[-1][0]) - float(R[0][0])) / 3600
+    if h < .4 or got < 300: return None
+    return {'h': h, 'n': len(R), 'sum': sm, 'got': got, 'x': got / sm, 'gap': gm / got, 'nn': nn, 'big': big / len(R), 'back': dn, 'top': sorted(D.items(), key=lambda z: -z[1])[:4], 'B': [b for b in B.values() if b[0] >= 30], 'lpm': got / h / 60, 'npm': len(R) / h / 60}
+
+
 def likes_txt(win):
-    """V1.6.60 使用者 12/29：總數 21.6 萬、名單加起來不到 6 萬. 1060 出 LOG 時，拿最近兩天結束的 12 場對一次帳（只讀、只有數字）."""
+    """V1.6.62 按讚抽查：每位主播最多抽 3 場、一共 45 場，比「收到的」和「總數」差幾倍（只讀、只有數字；主播寫成 A1、A2…，不寫名字）.
+    使用者 12/30：「用抽查的方式…差了幾倍，是不是大家都差不多…如果每一場都不一樣，要從中得知是什麼問題」. V1.6.60 那份一直是空的：最新的 60 場都是手機錄屏、舊 YouTube 匯入的（編號 900 萬以上），沒有按讚."""
     if win._hlp_role(): return ''
-    L = win._web_db("SELECT id,(julianday(ended_at)-julianday(started_at))*24 FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 60", ()); o = []
-    for sid, h in L:
-        if len(o) >= 12: break
-        if not h or h < 0.5: continue
-        t = like_check(win._web_db("SELECT ts,count,room_total,event_id<>'' FROM likes WHERE session_id=? ORDER BY ts,id LIMIT 200000", (sid,)))
-        if t: o.append(f'#{sid}：{t}')
-        time.sleep(.05)
-    return '❤ 按讚對帳（總數是 TikTok 給的；名單是 TikTok 有說是誰按的）\n' + '\n'.join(o or ['沒有可以對的場次']) + '\n'
+    L = win._web_db("SELECT id,username,COALESCE(peak_viewers,0) FROM sessions WHERE ended_at IS NOT NULL AND id<9000000 ORDER BY id DESC LIMIT 700", ()); U = {}; Z = []; look = 0; t0 = time.time()
+    for sid, u, pk in L:
+        k = U.setdefault(str(u or '').lower(), [f'A{len(U) + 1}', 0])
+        if len(Z) >= 45 or look >= 220 or time.time() - t0 > 60: break
+        if k[1] >= 3: continue
+        n = win._web_db('SELECT COUNT(*) FROM likes WHERE session_id=?', (sid,)); look += 1
+        if not n or n[0][0] < 40: continue
+        z = like_stat(win._web_db("SELECT ts,count,room_total,COALESCE(username,'')<>'' OR COALESCE(nickname,'')<>'' FROM likes WHERE session_id=? ORDER BY ts,id LIMIT 60000", (sid,))); time.sleep(.08)
+        if z: k[1] += 1; Z.append(dict(z, sid=sid, u=k[0], pk=int(pk or 0)))
+    H = f'❤ 按讚抽查（總數是 TikTok 給的；收到＝TikTok 有說是誰按的）：看了 {len(L)} 場、打開 {look} 場、能算的 {len(Z)} 場\n'
+    if not Z: return H + '沒有可以對的場次\n'
+    X = sorted(z['x'] for z in Z); q = lambda p: X[min(len(X) - 1, int(p * len(X)))]; S = lambda k: sum(z[k] for z in Z); o = [H, f"倍數（總數÷收到）：中間 {q(.5):.2f}，一成在 {q(.1):.2f} 以下、一成在 {q(.9):.2f} 以上，最小 {X[0]:.2f}、最大 {X[-1]:.2f}；全部加起來 {S('got') / S('sum'):.2f}", f"沒有名字的占收到的 {100 * S('nn') / S('sum'):.2f}%；超過 60 秒沒收到通知的那幾段占總數 {100 * sum(z['gap'] * z['got'] for z in Z) / S('got'):.1f}%；總數倒退 {S('back')} 次"]
+    P = {}
+    for z in Z: P.setdefault(z['u'], []).append(z['x'])
+    M = [v for v in P.values() if len(v) > 1]
+    if M: o.append(f"同一位主播自己的幾場，最大÷最小：平均 {sum(max(v) / min(v) for v in M) / len(M):.2f} 倍（{len(M)} 位）；全部的場次最大÷最小 {X[-1] / X[0]:.2f} 倍")
+    for nm, E, f in (('總數一分鐘幾下', (20, 60, 150, 400, 1000, 1e9), lambda b: b[0] / 10), ('一分鐘收到幾則通知', (5, 10, 20, 40, 80, 1e9), lambda b: b[2] / 10)):
+        G = {}
+        for z in Z:
+            for b in z['B']: g = G.setdefault(next(i for i, e in enumerate(E) if f(b) < e), [0, 0, 0]); g[0] += b[0]; g[1] += b[1]; g[2] += 1
+        o.append(f'十分鐘一格，照「{nm}」分：' + '；'.join(f"{'不到 ' + str(E[i]) if E[i] < 1e9 else str(E[i - 1]) + ' 以上'}＝{G[i][0] / max(1, G[i][1]):.2f} 倍（{G[i][2]} 格）" for i in sorted(G)))
+    DU = max([int(getattr(type(e.db), 'lk_dup', 0)) for e in list((getattr(win, 'engines', None) or {}).values()) if getattr(e, 'db', None)] or [0]); o.append(f'同一則收到兩次、沒算進去的：{DU:,} 則（從更新到 V1.6.62 開始算）'); o.append('')
+    for z in Z: o.append(f"{z['u']} #{z['sid']}：{z['h']:.1f} 小時、最多 {z['pk']:,} 人、收到 {z['sum']:,}、總數 {z['got']:,} → {z['x']:.2f} 倍；一分鐘 {z['lpm']:.0f} 下、{z['npm']:.0f} 則通知；{100 * z['big']:.0f}% 的通知中間有漏；斷線占 {100 * z['gap']:.0f}%；沒名字 {z['nn']:,}；一則幾下：" + '、'.join(f'{k}×{v:,}' for k, v in z['top']))
+    return '\n'.join(o) + '\n'

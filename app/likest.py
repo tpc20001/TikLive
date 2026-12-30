@@ -1,8 +1,10 @@
 """V1.6.60 ❤ 每個人按了幾下讚（估）. 使用者 12/29 23:48～23:50：「總數二十一萬是對的，下面每個人加起來不到六萬」「你就去模擬一下，大概乘以四倍，幫他估上去」.
 TikTok 給的總數是對的，但只把一部分的按讚送過來（寫得出是誰的那些）. 不是整場同一個倍數：每十分鐘看總數多了幾下，照那十分鐘每個人收到的比例分. 斷線那幾段最後照全場的比例補.
-資料庫照舊只存真的收到的，估的只在顯示的時候算."""
+資料庫照舊只存真的收到的，估的只在顯示的時候算.
+使用者 12/30 21:00：「總數留個五趴給那些不記名的人，其他有記名的把倍數追到九十五趴」→ 有名字的加起來＝總數的 95%；真的收到的就超過 95% 的，照收到的，不往下砍."""
 import threading
 
+UN = .05                                                                        # 留給沒有名字的
 W = 600                                                                         # 使用者 23:51：「不用即時，可能十分鐘調一次，照著那個總數去調整」
 _LK = threading.RLock()
 
@@ -30,19 +32,24 @@ class Est:
 
     def room(self): return max(self.mt or 0, self.act)
 
-    def mul(self, s): t = (self.mt or 0) - self.pre; return t / s if s and t > s else 1.0
+    def mul(self, a, x):
+        """收到 a 下、照十分鐘算是 x 下 → (α, β)：每個人估＝α×收到＋β×照十分鐘算的. 加起來＝總數的 95%，而且誰都不會比收到的少."""
+        t = (1 - UN) * ((self.mt or 0) - self.pre)
+        if not a or t <= a: return 1.0, 0.0
+        if x <= t: return 0.0, t / x
+        g = (t - a) / (x - a); return 1 - g, g
 
     def out(self, now=None, sec=300):
-        """→ {誰: [收到幾下, 估幾下, 最近 sec 秒估幾下]}；估的加起來＝總數（扣掉開始監看以前的）."""
-        O = {k: [v[0], v[1], 0.0] for k, v in self.E.items()}; P = self._part()
-        for _t, k, a, x in P: z = O.setdefault(k, [0, 0.0, 0.0]); z[0] += a; z[1] += x
-        for t, k, _a, x in (P + (self.H[-1] if self.H else []) if now is not None else []):
-            if t > now - sec: O[k][2] += x
-        m = self.mul(sum(z[1] for z in O.values())); return {k: [a, round(x * m), round(r * m)] for k, (a, x, r) in O.items()}
+        """→ {誰: [收到幾下, 估幾下, 最近 sec 秒估幾下]}；估的加起來＝總數的 95%（扣掉開始監看以前的）."""
+        O = {k: [v[0], v[1], 0.0, 0] for k, v in self.E.items()}; P = self._part()
+        for _t, k, a, x in P: z = O.setdefault(k, [0, 0.0, 0.0, 0]); z[0] += a; z[1] += x
+        for t, k, a, x in (P + (self.H[-1] if self.H else []) if now is not None else []):
+            if t > now - sec: O[k][2] += x; O[k][3] += a
+        p, q = self.mul(sum(z[0] for z in O.values()), sum(z[1] for z in O.values())); return {k: [a, round(p * a + q * x), round(p * n + q * r)] for k, (a, x, r, n) in O.items()}
 
     def bins(self):
         """回放用：[(最後一下的時間, 誰, 收到, 估)]，每人一分鐘一筆."""
-        L = [z for P in self.H for z in P] + self._part(); m = self.mul(sum(z[3] for z in L)); return sorted(((t, k, a, round(x * m, 1)) for t, k, a, x in L), key=lambda z: z[0])
+        L = [z for P in self.H for z in P] + self._part(); p, q = self.mul(sum(z[2] for z in L), sum(z[3] for z in L)); return sorted(((t, k, a, round(p * a + q * x, 1)) for t, k, a, x in L), key=lambda z: z[0])
 
 
 def of(R):

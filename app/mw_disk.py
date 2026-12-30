@@ -3889,7 +3889,7 @@ class MainWindow:
             k=seg.get('_key') or who(seg)
             totals[k]=totals.get(k,0)+ev(seg); names[k]=who(seg)
         if totals:
-            dash.append(['── 本場累計（照總數估）──' if e_ is not None and e_.act<(e_.room()-e_.pre)*.98 else '──── 本場累計 ────',''])
+            dash.append(['── 本場累計（照總數估，留 5% 給沒名字的）──' if e_ is not None and e_.act<(e_.room()-e_.pre)*.93 else '──── 本場累計 ────',''])
             dash.extend([names[k],n] for k,n in sorted(totals.items(),key=lambda kv:kv[1],reverse=True)[:1000])   # V1.2.17 累計只列前 1000 位
         # one model reset per table instead of thousands of row-insert signals
         P_=lambda R: _PreparedRows(tuple('' if x is None else str(x) for x in r) for r in R)

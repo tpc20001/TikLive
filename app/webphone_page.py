@@ -4495,7 +4495,7 @@ function rowHtml(kind,e,cur,fut){const live=RP.d.live_start,tt=UI.evTime==="live
   return `<div class="ev${F}${cur?" cur":""}" data-t="${e[0]}"><i>${tt}</i><u>${esc(e[1])}</u><span>${esc(e[2])}</span></div>`;}
 /* V1.5.40 ❤ 按讚累積：每個人到現在播放的時間總共按幾下（跟電腦版「點讚」一樣），最近 5 分鐘有按的標 +N */
 /* V1.6.60 使用者 12/29：總數是對的、名單加起來只有三成 → 每十分鐘照總數估回去；右邊小字是真的收到的 */
-function lkGap(room,sum,pre){const g=room-(pre||0);if(!(sum>0)||sum>=g*.98)return "";return `<div class="more" style="line-height:1.5">每個人的數字是<b>估的</b>：TikTok 只說了 ${k(sum)} 下是誰按的，其他只給總數，所以每 10 分鐘照總數調一次，加起來會等於總數。小字「收到」是真的有名字的。${pre>50?`開始監看以前的 ${k(pre)} 不算在裡面。`:""}</div>`;}
+function lkGap(room,sum,pre){const g=.95*(room-(pre||0));if(!(sum>0)||sum>=g*.98)return "";return `<div class="more" style="line-height:1.5">每個人的數字是<b>估的</b>：TikTok 只說了 ${k(sum)} 下是誰按的，其他只給總數，所以每 10 分鐘照總數調一次，加起來是總數的 95%，另外 5% 留給沒有名字的人。小字「收到」是真的有名字的。${pre>50?`開始監看以前的 ${k(pre)} 不算在裡面。`:""}</div>`;}
 function lkRow(j,nm,tot,rec,u,act){return `<div class="ev rk"${u?` data-gu="${esc(u)}"`:""}><i>${j+1}</i><u style="max-width:60%">${esc(nm)}</u><span style="color:var(--sub);font-size:12px">${rec?`+${k(rec)}`:""}</span><b style="color:var(--like,#ff5b8a);text-align:right">❤ ${act!=null&&tot>act*1.02?"約 ":""}${k(tot)}${act!=null&&tot>act*1.02?`<small style="display:block;font-weight:400;font-size:11px;color:var(--sub)">收到 ${k(act)}</small>`:""}</b></div>`;}
 function lkHtml(d,t,n){const A=d.lku||[],N=d.lkn||[],m=new Map();for(let j=0;j<n;j++){const e=A[j],x=e[3]??e[2],o=m.get(e[1])||[0,0,0];o[0]+=x;o[2]+=e[2];if(e[0]>t-300)o[1]+=x;m.set(e[1],o);}for(const o of m.values()){o[0]=Math.round(o[0]);o[1]=Math.round(o[1]);}
   const L=[...m.entries()].sort((a,b)=>b[1][0]-a[1][0]),x=bs(d.lk||[],t),room=x?d.lk[x-1][1]:0;
