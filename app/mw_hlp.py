@@ -1905,7 +1905,7 @@ class MainWindow:
             self._hlp_gpu_share(J)
             try: gu = [round(float(g.get('use') or 0)) for g in ((getattr(self, 'sysmon', None).data or {}).get('gpus') or [])] if getattr(self, 'sysmon', None) else []
             except Exception: gu = []
-            return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'nm': self._hlp_nm() if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
+            return {'ok': True, 'now': round(time.time(), 1), 'role': 'helper' if self._hlp_role() else '', 'nm': self._hlp_nm() if self._hlp_role() else '', 'stt': ok, 'gpu': (self._stt_gpu_name() or 'NVIDIA') if gx else 'CPU', 'model': c['model'], 'busy': len(jl), 'jobs': jl, 'done6h': len(dn), 'gpu_use': gu, 'ver': APP_VERSION, 'hconv': _side_module('hconv').can(self), 'jh': bool(self._experiment_ffmpeg()), 'cpu': ((getattr(self, 'sysmon', None).data or {}).get('cpu') if getattr(self, 'sysmon', None) else None), 'ram': ((getattr(self, 'sysmon', None).data or {}).get('ram') if getattr(self, 'sysmon', None) else None), 'awake_line': self._hlp_awake_line() if self._hlp_role() else '', 'rcv': [[round(a / 1e9, 2), round(b / 1e9, 2), round(((self.__dict__.get('_hlp_rcvsp') or {}).get(j_) or (0, 0))[0] / 1e6, 1), self._kvm_state().get('mode') in ('remote', 'controlled')] for j_, (a, b, t) in list((self.__dict__.get('_hlp_rcv') or {}).items()) if time.time() - t < 60],
                     'hist': hist, 'lan': self._hlp_lan_ips(), 'net': _side_module('hlp2').net_id(self), 'jdir': str(self._hlp_jdir()), 'use': self._hlp_usage(), 'cap': self._hlp_cap(), 'cap_eff': self._hlp_cap_eff(), 'ai': self._ai_pub(), 'gtemp': self._hlp_gtemp(), 'sum': self._hlp_sum()}
         except Exception as ex: return {'ok': True, 'stt': False, 'message': str(ex)[:120]}
 
@@ -1948,6 +1948,7 @@ class MainWindow:
             return {'ok': True, 'got': cur + len(body)}
 
     def _hlp_start(self, jid, size, kind, label, meta):
+        if kind == 'conv' and re.fullmatch(r'[0-9a-f]{16}', str(jid or '')): return _side_module('hconv').h_start(self, jid, size, label, meta or {})      # V1.6.63 🆘 幫 1060 轉檔
         win_ = str((meta or {}).get('win') or '')[:4000]
         sg_ = (meta or {}).get('sing')
         meta = {k: str(v)[:120] for k, v in (meta or {}).items() if k in ('who', 'fn', 'sid', 'ai') and v not in (None, '')}
@@ -2720,6 +2721,7 @@ class MainWindow:
         if x.get('st') == 'done':
             if x.get('kind') == 'jh': o['tsp'] = x.get('tsp'); o['res'] = x.pop('res', None) or []; o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走結果'   # 拿走就清掉（很大）
             elif x.get('kind') in ('ai', 'aiurl', 'pre'): o['ai'] = x.pop('ai_res', None); x['st'] = 'taken'; x['step'] = '1060 已經拿走 AI 結果'
+            elif x.get('kind') == 'conv': o['size'] = x.get('size')               # V1.6.63 檔案自己來拿（helper/oldfile）
             else: o['srt'] = x.get('srt', ''); x['tk'] = 1; x['step'] = '1060 已經拿走字幕'
         return o
 

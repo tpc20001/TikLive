@@ -383,7 +383,7 @@ class MainWindow:
         try:
             for x in (self._merge_estimates().get('items') or [])[:200]:
                 it.append({'id': x.get('folder', ''), 'state': 'run' if x.get('state') == 'active' else 'wait', 'text': f"{nm(x.get('user', ''))}　{x.get('folder', '')}",
-                           'sub': (({'main': '⚡快 1 · ', 'M2': '⚡快 2 · ', 'X': '🐢慢的那條 · '}.get(x.get('slot'), '') if _mq_split_on() else '') + f"轉檔中 {x.get('pct', 0):.0f}%，還要約 {fmt_elapsed(x.get('left') or 0)}" + _mq_how(x) if x.get('state') == 'active' else f"排隊中 · {int(x.get('bytes') or 0) / 1e9:.1f} GB" + (' · 🐢 要重新壓縮（慢的那條）' if x.get('cls') == 'encode' else '')),
+                           'sub': (({'main': '⚡快 1 · ', 'M2': '⚡快 2 · ', 'X': '🐢慢的那條 · ', 'H': '🆘 3060 幫忙 · '}.get(x.get('slot'), '') if _mq_split_on() else '') + f"轉檔中 {x.get('pct', 0):.0f}%，還要約 {fmt_elapsed(x.get('left') or 0)}" + _mq_how(x) if x.get('state') == 'active' else f"排隊中 · {int(x.get('bytes') or 0) / 1e9:.1f} GB" + (' · 🐢 要重新壓縮（慢的那條）' if x.get('cls') == 'encode' else '')),
                            'pct': x.get('pct') if x.get('state') == 'active' else None, 'cancel': False})
         except Exception: pass
         try:                                                                    # V0.7.22 需要重新壓縮時用哪一個（NVIDIA／Intel 內顯／CPU）
@@ -1125,7 +1125,7 @@ class MainWindow:
             d=self._roster_removed()
             for uid_,name_ in (many if many is not None else [(uid,name)]):
                 k=str(uid_).casefold(); x=d.get(k) or {}
-                d[k]={'u':str(uid_),'name':str(name_ or uid_),'t':time.time(),'n':int(x.get('n',0) or 0)+1}
+                d[k]={'u':str(uid_),'name':str(name_ or uid_),'t':time.time(),'n':int(x.get('n',0) or 0)+(0 if x.get('n') and time.time()-float(x.get('t') or 0)<120 else 1)}      # V1.6.63 同一次刪除走兩條路（整批移除＋整位刪）只算一次
             p=self._roster_removed_path(); p.parent.mkdir(parents=True,exist_ok=True); tp=p.with_suffix('.tmp')
             tp.write_text(json.dumps(d,ensure_ascii=False),encoding='utf-8'); os.replace(tp,p)
 
@@ -2217,9 +2217,9 @@ class MainWindow:
         res=self.add_streamers_from_text(text,source=src,hold=set((prev or {}).keys()),unp=unp)
         if nvid: res['ttdl']=nvid; res['message']=f'開始下載 {nvid} 個（影片／IG）；'+res['message']
         if prev:
-            res['ask']=[dict(p,text=self._roster_prev_text(p)) for p in prev.values()]
+            res['ask']=[dict(p,text=self._roster_prev_text(p)) for p in sorted(prev.values(),key=lambda p:-(int(p.get('times') or 0)>1))]      # V1.6.63 刪過兩次以上的排最前面
             res['message']=('；'.join(x for x in [res['message'] if res['message']!='沒有變更' else ''] if x)+('；' if res['message']!='沒有變更' else '')
-                            +f'{len(prev)} 位以前加過，等你確認')
+                            +f'{len(prev)} 位以前加過，等你確認'+(lambda k:f'（其中 {k} 位被你刪除過 2 次以上）' if k else '')(sum(int(p.get('times') or 0)>1 for p in prev.values())))
         self._phone_send(sock,'200 OK' if (res['added'] or res['renamed'] or res['same'] or prev or nvid or res.get('pz') or res.get('unpz')) else '422 Unprocessable',json.dumps(res,ensure_ascii=False),'application/json; charset=utf-8')
         try: self.statusBar().showMessage('📱 手機：'+res['message'])
         except Exception: pass
@@ -2248,7 +2248,7 @@ class MainWindow:
             prev=self._roster_prev_info([u for u,_n in entries if u.casefold() not in have])
         except Exception: prev={}
         if prev:
-            L=list(prev.values()); body='\n'.join('• '+self._roster_prev_text(p) for p in L[:30])+(f'\n…還有 {len(L)-30} 位' if len(L)>30 else '')
+            L=sorted(prev.values(),key=lambda p:-(int(p.get('times') or 0)>1)); body='\n'.join('• '+self._roster_prev_text(p) for p in L[:30])+(f'\n…還有 {len(L)-30} 位' if len(L)>30 else '')
             mb=QMessageBox(self); mb.setWindowTitle('以前加過的主播'); mb.setIcon(QMessageBox.Question)
             mb.setText(f'這 {len(L)} 位以前加過、後來刪掉了，還要加回來嗎？\n\n{body}')
             b_all=mb.addButton('全部加入',QMessageBox.AcceptRole); b_new=mb.addButton('只加新的' if len(L)<len(entries) else '都不加',QMessageBox.RejectRole); mb.addButton('取消',QMessageBox.DestructiveRole)

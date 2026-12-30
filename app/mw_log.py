@@ -1063,6 +1063,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
+        try: _side_module('hconv').tick(self)                                   # V1.6.63 🆘 C 槽快滿：叫 3060 來幫忙轉檔
+        except Exception: pass
         try: _side_module('hlp2').tick(self)                                    # V1.5.46 🤝🤝 第二台幫手（4080）
         except Exception: pass
         try: _side_module('sched').tick(self)                                   # V1.5.52 🚦 效能調度中心（1060 當中央；每台都回報）
@@ -1958,7 +1960,7 @@ try { NLConnect | Out-Null; Unset
         except Exception: encc = {}
         sc = self.__dict__.get('_emg_sc') or {}
         return {'ok': True, 't': now, 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
-                'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
+                'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'H': cur_of('active5', 'cur5'), 'hc': _side_module('hconv').info(self), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
                 'ovf': {'n': S.get('n', 0), 'b': S.get('b', 0), 'cur': S.get('cur', ''), 'pct': round(float(S.get('pct') or 0)), 'err': S.get('err', ''), 'why': getattr(self, '_ovf_why', ''),
                         'left_c': S.get('c_b'), 'left_i': S.get('i_b'), 'rate': S.get('rate'), 'urgent': self._c_urgent()},
                 'mode': {'catchup': bool(self.cfg('rec.catchup')), 'parallel': bool(self.cfg('rec.conv_parallel')), 'enc': str(self.cfg('rec.video_encoder') or 'auto'),
@@ -1974,6 +1976,7 @@ try { NLConnect | Out-Null; Unset
             if v not in ('auto', 'h264_nvenc', 'libx264'): return {'ok': False, 'message': '不認得'}
             return self._cfg_set_one('rec.video_encoder', v)
         if k == 'catchup': return self._cfg_set_one('rec.catchup', bool(v))
+        if k == 'hconv': return _side_module('hconv').setgb(self, v)            # V1.6.63
         if k in ('enc_c', 'enc_i'):
             if v not in ('auto', 'gpu', 'cpu'): return {'ok': False, 'message': '不認得'}
             r = self._cfg_set_one('rec.' + k, v)

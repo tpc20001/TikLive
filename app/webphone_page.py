@@ -1119,7 +1119,7 @@ html[data-mode=light] .gfxb:not(.gxbig):not(.gxhuge) .gxn{color:#e5107a;text-sha
 .vgPvW{width:min(96vw,900px);max-height:94vh;display:flex;flex-direction:column;gap:6px}
 .vgPvH{display:flex;align-items:center;gap:6px;color:#fff}.vgPvH .grow{flex:1}
 .vgPvW video{width:100%;max-height:84vh;background:#000;border-radius:8px;display:block}
-.vgPvS{position:relative}.vgPvG{position:absolute;left:0;right:0;top:0;bottom:64px;touch-action:pan-y;cursor:ew-resize}.vgPvS .vbSwp{display:none}
+.vgPvS{position:relative}.vgPvLd{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#0b0f14;border-radius:10px;overflow:hidden;pointer-events:none;color:#fff;font-size:15px;text-align:center}.vgPvLd img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.55}.vgPvLd i{position:relative;width:46px;height:46px;border-radius:50%;border:4px solid rgba(255,255,255,.25);border-top-color:#4dc9ff;animation:vgLdR 1s linear infinite}.vgPvLd b{position:relative;padding:0 14px;text-shadow:0 1px 4px #000}.vgPvLd.no img{display:none}.vgPvLd.sm{background:none}.vgPvLd.sm b{display:none}.vgPvLd.er i{display:none}.vgPvLd.er b{display:block}@keyframes vgLdR{to{transform:rotate(360deg)}}.vgPvS:has(.vgPvLd:not(.sm)) video{min-height:46vh;min-width:min(80vw,300px)}.vgPvG{position:absolute;left:0;right:0;top:0;bottom:64px;touch-action:pan-y;cursor:ew-resize}.vgPvS .vbSwp{display:none}
 /* 回放頁：剪好的影片（左右滑） */
 .cl{margin:8px 0 4px}
 .clH{display:flex;align-items:center;gap:8px;margin-bottom:6px}.clH .grow{flex:1}.clN{font-size:12px;opacity:.65}
@@ -3588,9 +3588,9 @@ function mqHtml(P){const M=(P&&P.merge)||{},L=M.items||[],N=M.lane||{},clk=typeo
   if(!L.length)return `<div class="mqx">${qsl}${lane}<div class="mn" style="margin:4px 0 8px">目前沒有影片在排隊轉檔 ✔</div>${cap}${hold}</div>`;
   let h=`<div class="mqx"><div class="ms">排隊 <b>${L.length}</b> 部 · 全部預估 <b>${fmtDur(M.all_left)}</b> 後完成（約 ${clk(M.all_finish)}）</div>
 ${qsl}<div class="mn">參考速度 ${fmtR(M.speed)}（依最近 10 次轉檔${M.samples?"":"；還沒有紀錄，先用預設值，之後會越來越準"}）${M.over!=null?` ＋ 每部另外約 <b>${fmtDur(M.over)}</b>（掃描、檢查、換下一部${M.ngap?`，依最近 ${M.ngap} 次實際間隔`:"，預設值"}）`:""}，再和正在轉的這部實際速度混合推算。${gov.watching?"📱 現在有人在用網頁／看影片：硬碟忙超過 "+Math.round(gov.limit||0)+"% 就先暫停轉檔讓路（停用 2 分鐘後恢復全速）。":"沒人在用：全速轉檔（一打開網頁或看影片就會自動讓路）。"}</div>${M.last&&M.last.name?`<div class="mn">🕘 上一部開始轉：<b>${esc(M.last.who||M.last.name)}</b> ${M.last.prio?'<b style="color:#ff4d6d">⬆ 插隊</b>':"（照順序）"} · ${clk(M.last.t)}</div>`:""}${L.some(x=>x.state!=="active"&&!x.old)?`<div class="mn">👆 點一下排隊中的影片＝<b style="color:#ff4d6d">優先</b>（紅框，數字＝先後順序）；再點一下取消，後面的號碼會往前補。正在轉的那部不能調。</div>`:""}`+lane;
-  const SL={main:"⚡ 快 1",M2:"⚡ 快 2",X:"🐢 慢的那條",I:"I 槽"};   /* V1.1.41 快的先轉 */
+  const SL={main:"⚡ 快 1",M2:"⚡ 快 2",X:"🐢 慢的那條",H:"🆘 3060 幫忙",I:"I 槽"};   /* V1.1.41 快的先轉 */
   if(M.split){const nE=L.filter(x=>x.state==="wait"&&x.cls==="encode").length;h+=`<div class="mn">🚀 <b>快的先轉</b>：直接合併的兩條同時轉；要重新壓縮的${nE?` <b>${nE}</b> 部`:""}排在 🐢 慢的那條、一次一部，不擋後面。</div>`;}
-  h+=L.map((x,i)=>x.state==="active"?`<div class="mq a"><div class="r1"><b>▶ ${M.split&&SL[x.slot]?`<em class="mqs">${SL[x.slot]}</em>`:""}${esc(x.name||x.user)}</b><span>${fmtB(x.bytes)} · ${(md(x.mode)+(x.mode==="encode"&&x.enc?(String(x.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""))}</span></div>
+  h+=L.map((x,i)=>x.state==="active"?`<div class="mq a"><div class="r1"><b>▶ ${M.split&&SL[x.slot]?`<em class="mqs">${SL[x.slot]}</em>`:""}${esc(x.name||x.user)}</b><span>${fmtB(x.bytes)} · ${(md(x.mode)+(x.mode==="encode"&&x.enc?(x.enc==="3060"?"（3060）":String(x.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""))}</span></div>
 <div class="mqb"><i style="width:${Math.max(1,Math.min(100,+x.pct||0))}%"></i></div><div class="r2">${x.paused?'<span style="color:#f0ad4e">⏸ 硬碟忙，暫停讓路中</span> · ':""}${(+x.pct||0).toFixed(0)}% · 已 ${fmtDur(x.elapsed)} · 還要約 ${fmtDur(x.left)}（約 ${clk(x.finish)}）</div></div>`
     :`<div class="mq${x.prio?" pr":""}${x.old?" old":""}" data-mqf="${esc(x.folder||"")}"><div class="r1"><b>${x.prio?`<em class="mqp">${x.prio}</em>`:""}${i+1}. ${esc(x.name||x.user)}</b><span>${fmtB(x.bytes)}</span></div><div class="r2">單檔約 ${fmtDur(x.dur)} · 預計 ${clk(x.finish)} 完成（${fmtDur(x.left)} 後）${x.state==="fetch"?" · 還在 HDD，要先複製到 SSD":""}${x.cls==="encode"?' · <b style="color:#f0ad4e">🐢 要重新壓縮（慢的那條）</b>':""}${x.old?" · 剛更新，交接中…":""}</div></div>`).join("");
   return h+cap+hold+"</div>";}
@@ -4070,8 +4070,8 @@ function sysFabInit(){if(document.getElementById("sysFab"))return;const b=docume
   (typeof api==="function"?api:J)("/api/pc/helper/cfg").then(j=>{if(!j||!j.ok||!j.url)return;const h=document.createElement("button");h.type="button";h.title="幫手電腦在做什麼（精簡畫面）";h.textContent="🤝 幫手";h.onclick=e=>{e.stopPropagation();hlpLiveOpen();};b.appendChild(h);}).catch(()=>{});}   /* V1.3.95 有設定幫手電腦才出現 */
 /* V1.3.96 幫手版（這台就是幫手）：整頁只看自己在幫忙做什麼；「完整畫面」才看到原本的 */
 /* V1.4.12 兩欄狀態：左 1060（綠）、右 3060（橘）；手機窄就上下。每一項現在在幹嘛、為什麼閒著都寫出來 */
-function hvK(k){return {jh:"💃 看動作",ai:"🤖 AI 看跳舞",aiurl:"▶ 看 YouTube",oldget:"📦 抓舊帳號影片",pre:"🗄 先看好等上傳",emb:"🧠 看片段"}[k]||"🎙 轉字幕";}
-function hlvOth(O){const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]),f=v=>v==null?"—":Math.round(v)+"%",r=(k,v)=>`<tr><th>${k}</th><td>${v}</td></tr>`,J=O.jobs||[],T=O.stat||{},U=O.use||{},K={jh:"💃 看動作",ai:"🤖 AI 看跳舞",aiurl:"▶ YouTube",pre:"🗄 先看好等上傳",oldget:"📦 抓舊帳號影片",emb:"🧠 看片段",stt:"🎙 轉字幕"},run=J.filter(x=>x.st==="run"),wt=J.length-run.length;   /* V1.5.49 使用者 12/24：幫手畫面三個表格 1060／3060／4080 */
+function hvK(k){return {jh:"💃 看動作",ai:"🤖 AI 看跳舞",aiurl:"▶ 看 YouTube",oldget:"📦 抓舊帳號影片",pre:"🗄 先看好等上傳",emb:"🧠 看片段",conv:"🆘 幫 1060 轉檔"}[k]||"🎙 轉字幕";}
+function hlvOth(O){const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]),f=v=>v==null?"—":Math.round(v)+"%",r=(k,v)=>`<tr><th>${k}</th><td>${v}</td></tr>`,J=O.jobs||[],T=O.stat||{},U=O.use||{},K={jh:"💃 看動作",ai:"🤖 AI 看跳舞",aiurl:"▶ YouTube",pre:"🗄 先看好等上傳",oldget:"📦 抓舊帳號影片",emb:"🧠 看片段",conv:"🆘 幫 1060 轉檔",stt:"🎙 轉字幕"},run=J.filter(x=>x.st==="run"),wt=J.length-run.length;   /* V1.5.49 使用者 12/24：幫手畫面三個表格 1060／3060／4080 */
   return `<div class="hlvH n${ew(O.name)}"><h3>💻 ${ew(O.name)}<small>幫手</small>${O.none||O.on===false||!O.awake?`<span class="hlvP x">${O.none?"還沒設定":O.on===false?"關著":"連不到"}</span>`:run.length?'<span class="hlvP on">執行中</span>':'<span class="hlvP">待命中</span>'}</h3>${O.none?'<p class="hlvMiss">在「⚙ 幫手設定」的「第二台幫手」填它的網址和密碼</p>':O.on===false?'<p class="hlvMiss">在「⚙ 幫手設定」關著</p>':!O.awake?`<p class="hlvMiss">關機、睡著或網路不通${T.last_err?"："+ew(T.last_err):""}</p>`:`<table class="hlvT">${r("現在",run.length?run.map(x=>`<b>${K[x.k]||ew(x.k)}</b> ${ew(x.label||"")}${x.step?`<br><small>${ew(x.step)}</small>`:x.pct?" "+Math.round(x.pct)+"%":""}`).join("<br>"):"閒著")}${r("⏳ 排隊",wt?wt+" 個":"沒有")}${O.cur||O.ai_cur?r("🤝 1060 交給它",ew([O.cur,O.ai_cur].filter(Boolean).join("；"))):""}${r("✔ 幫忙做完",`轉字幕 ${T.done||0} 場 · 精華 ${T.jh_done||0} 支${T.ai_done!=null?" · AI "+T.ai_done+" 場":""}`)}${T.yt_done||T.ytq||T.yt_why?r("▶ YouTube 舊場次",`做完 ${T.yt_done||0} 場、找到 ${T.yt_seg||0} 段 · 還有 ${T.ytq||0} 場${T.yt_why?`<br><small>${ew(T.yt_why)}</small>`:""}`):""}${T.stt_why?r("🎙 轉字幕",ew(T.stt_why)):""}${O.far?r("📶 網路","在外面：不傳檔，只看 YouTube"):""}${r("📊 整台",`CPU ${f(U.cpu_all)} · 記憶體 ${f(U.ram_all)} · 顯示卡 ${f(U.gpu_all)}`)}${r("🎮 顯示卡",ew(O.gpu||"—"))}</table>`}</div>`;}
 function hlvBoard(M,H,mMiss,selfIs3060,hMiss,O){M=M||{};const me=(selfIs3060?"3060":(H&&H.nm)||"3060");const ew=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]),f=v=>v==null?"—":Math.round(v)+"%";
   const row=(k,v,c)=>`<tr><th>${k}</th><td${c?` class="hv${c[0].toUpperCase()+c.slice(1)}"`:""}>${v}</td></tr>`;
@@ -7724,7 +7724,7 @@ function emgBar(p){return p==null?"":`<div class="emgBar"><i style="width:${Math
 function emgPipe(D){const cv=D.conv||{},h=D.hdd||{},dr=D.drives||{},wb=h.wait_by||{},E=dr.E||{};
   const bar=(p,cls,lab,sub)=>`<div class="emgPb ${cls}"><div class="emgPl"><b>${lab}</b><span>${sub}</span></div><div class="emgBar"><i style="width:${p==null?0:Math.max(1,Math.min(100,p))}%"></i></div></div>`;
   const row=(k,lab)=>{const c=cv[k],w=(cv.wait||{})[k]||0,sending=h.cur&&h.cur.kind!=="fetch"&&h.cur.from===k;
-    const s1=c?`▶ ${emgE(c.name)} · ${c.mode==="encode"?"重新壓縮"+(c.enc?(String(c.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""):"直接複製"} · ${emgB(c.bytes)} · ${c.pct!=null?(c.est?"約 ":"")+Math.round(c.pct)+"%":"已 "+emgT(c.el)}${c.speed_x?" · "+c.speed_x+"x":""}${c.left_s!=null?" · 還要 "+emgT(c.left_s):""}`:`閒著`;
+    const s1=c?`▶ ${emgE(c.name)} · ${c.mode==="encode"?"重新壓縮"+(c.enc?(c.enc==="3060"?"（3060）":String(c.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""):"直接複製"} · ${emgB(c.bytes)} · ${c.pct!=null?(c.est?"約 ":"")+Math.round(c.pct)+"%":"已 "+emgT(c.el)}${c.speed_x?" · "+c.speed_x+"x":""}${c.left_s!=null?" · 還要 "+emgT(c.left_s):""}`:`閒著`;
     const s2=sending?`⬆ ${emgE(h.cur.name)} · ${h.cur.pct!=null?h.cur.pct+"%":""} · ${emgR(h.speed)}`:(wb[k]?`等 E 空出來（E 一次只收一筆）`:"沒有要送的");
     return `<div class="emgPr"><div class="emgPh">${lab}<small>轉檔排隊 ${w} 部 · 等送 E ${wb[k]||0} 部</small></div>${bar(c?c.pct:null,"s1","① 轉檔",s1)}${bar(sending?h.cur.pct:null,"s2","② 送往 E",s2)}</div>`;};
   const eb=E.d?bar(E.busy,"se","🗄 E 槽 忙碌 "+Math.round(E.busy||0)+"%",`寫 ${emgR(E.wr)} · 剩 ${emgB(E.free)} · ${h.cur&&h.cur.kind!=="fetch"?"正在收 "+emgE(h.cur.from)+" 的 "+emgE(h.cur.name):"閒著"}`):"";
@@ -7733,7 +7733,7 @@ function emgPipe(D){const cv=D.conv||{},h=D.hdd||{},dr=D.drives||{},wb=h.wait_by
 function emgDraw(){const R=EMG.root,D=EMG.d;if(!R||!D)return;const dr=D.drives||{},sc=D.scan||{},cv=D.conv||{},h=D.hdd||{},o=D.ovf||{},m=D.mode||{},g=D.gpu||{},gd=g.diag,H=D.hist||{};
   const last=a=>{a=a||[];for(let i=a.length-1;i>=0;i--)if(a[i]!=null)return a[i];return null;};
   const disk=(k,lab)=>{const x=dr[k];if(!x)return "";const s=sc[k]||null;return `<div class="emgD"><b>${lab} ${emgE(x.d)}</b><span>剩 ${emgB(x.free)} · 忙 ${Math.round(x.busy||0)}% · 讀 ${emgR(x.rd)} · 寫 ${emgR(x.wr)}</span>${s?`<span>🎞 還沒轉的 FLV <b>${s.flv_n}</b> 場 ${emgB(s.flv_b)} · 📦 轉好等搬 <b>${s.mp4_n}</b> 場 ${emgB(s.mp4_b)}</span>`:(k==="E"?"<span>影片庫（最後放這裡）</span>":"<span>掃描中…</span>")}</div>`;};
-  const conv=(c,lab,n)=>`<div class="emgL"><b>${lab}</b>${c?`<span>▶ ${emgE(c.name)} · ${c.mode==="encode"?"重新壓縮"+(c.enc?(String(c.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""):"直接複製"} · ${emgB(c.bytes)} · 已 ${emgT(c.el)}${c.pct!=null?" · "+c.pct+"%":""}</span>${emgBar(c.pct)}`:"<span>沒在轉</span>"}<small>排隊 ${n} 部</small></div>`;
+  const conv=(c,lab,n)=>`<div class="emgL"><b>${lab}</b>${c?`<span>▶ ${emgE(c.name)} · ${c.mode==="encode"?"重新壓縮"+(c.enc?(c.enc==="3060"?"（3060）":String(c.enc).startsWith("h264_nvenc")?"（顯示卡）":"（CPU）"):""):"直接複製"} · ${emgB(c.bytes)} · 已 ${emgT(c.el)}${c.pct!=null?" · "+c.pct+"%":""}</span>${emgBar(c.pct)}`:"<span>沒在轉</span>"}<small>排隊 ${n} 部</small></div>`;
   const left=(o.left_c||0)+(o.left_i||0),eta=o.rate?left/o.rate:0;
   const btn=(k,v,on,t)=>`<button type="button" class="pill${on?" on":""}" data-ek="${k}" data-ev="${v}">${t}</button>`;
   const gIt=x=>`<div class="emgGi ${x.ok?"ok":"bad"}">${x.ok?"✔":"✖"} ${emgE(x.name)}${!x.ok&&x.err?`<code>${emgE(x.err)}</code>`:""}</div>`,gBad=gd?(gd.items||[]).filter(x=>!x.ok):[];
@@ -7742,7 +7742,7 @@ function emgDraw(){const R=EMG.root,D=EMG.d;if(!R||!D)return;const dr=D.drives||
 ${emgPipe(D)}<div class="emgG">${disk("C","💽 C 槽（錄影暫存）")}${dr.I?disk("I","💽 "+emgE(dr.I.d)+" 槽（借用的緩衝）"):""}${disk("E","🗄 E 槽（影片庫）")}</div>
 <div class="emgS emgLend"><b>🧳 借用空間</b>${typeof lendHtml==="function"?lendHtml(D.lend,true):""}</div>
 <div class="emgS"><b>📋 處置進度</b>
-${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${conv(cv.I,"轉檔 · 緩衝那條",(cv.wait||{}).I||0)}
+${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${cv.H?conv(cv.H,"🆘 3060 幫忙轉檔",(cv.hc||{}).left||0):""}${conv(cv.I,"轉檔 · 緩衝那條",(cv.wait||{}).I||0)}
 <div class="emgL"><b>搬到 E</b>${h.cur?`<span>${h.cur.kind==="fetch"?"⬇ E→C":"⬆ "+emgE(h.cur.from)+"→E"} · ${emgE(h.cur.name)}${h.cur.pct!=null?" · "+h.cur.pct+"%":""}</span>${emgBar(h.cur.pct)}`:"<span>沒在搬</span>"}<small>等搬 ${h.pub||0} 部 · 速度 ${emgR(h.speed)}（上限 ${h.cap_pct||"—"}%，約 ${emgR(h.cap)}）${h.paused?" · ⏸ 暫停":""}</small></div>
 <div class="emgL"><b>分流 C→I</b><span>已搬 ${o.n||0} 場 ${emgB(o.b)}${o.cur?" · 正在搬 "+emgE(o.cur)+" "+(o.pct||0)+"%":""}</span><small>${o.urgent?"C 很緊：轉好的會往 I 分流":"C 不緊：直接搬 E（不用搬兩次）"}${o.why?" · "+emgE(o.why):""}${o.err?" · ⚠ "+emgE(o.err):""}</small></div>
 <div class="emgL"><b>⏳ 還要處理</b><span>待搬到 E：C ${emgB(o.left_c)} ＋ I ${emgB(o.left_i)}${eta?" · 約 "+emgT(eta):""}</span><small>E 上的舊 FLV 排隊 ${(cv.wait||{}).E||0} 部（清倉模式時排最後）</small></div></div>
@@ -7750,6 +7750,7 @@ ${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${conv(cv.I,"轉檔 · 緩�
 <div class="emgM"><span>轉檔</span>${btn("mode","alt",!m.parallel,"交替（一次一部）")}${btn("mode","parallel",m.parallel,"同時雙 SSD（C、緩衝各一部）")}</div>
 <div class="emgM"><span>C 那條壓縮</span>${btn("enc_c","auto",m.enc_c==="auto","自動")}${btn("enc_c","gpu",m.enc_c==="gpu","🎮 顯示卡")}${btn("enc_c","cpu",m.enc_c==="cpu","🧠 CPU")}</div>
 <div class="emgM"><span>緩衝那條壓縮</span>${btn("enc_i","auto",m.enc_i==="auto","自動")}${btn("enc_i","gpu",m.enc_i==="gpu","🎮 顯示卡")}${btn("enc_i","cpu",m.enc_i==="cpu","🧠 CPU")}</div>
+${cv.hc?`<div class="emgM"><span>🆘 C 槽剩多少叫 3060 幫忙轉檔</span>${[0,100,120,150,200].map(v=>btn("hconv",v,cv.hc.gb===v,v?v+" GB":"關")).join("")}<small class="emgN">${emgE(cv.hc.why||"")}${cv.hc.step?" · "+emgE(cv.hc.step):""}${cv.hc.n?" · 幫忙轉好 "+cv.hc.n+" 段、"+cv.hc.done+" GB":""}。3060 會先停 TikLive 的 AI 判斷</small></div>`:""}
 <div class="emgM"><span>緩衝快空了</span>${btn("feed","1",m.feed,"從 C 搬 FLV 過去轉")}${btn("feed","0",!m.feed,"不要")}</div>
 <div class="emgM"><span>立刻生效</span>${btn("takeover","1",false,"⚡ 強制套用到排隊中的"+(m.old?"（舊版排的 "+m.old+" 部）":""))}<small class="emgN">正在轉的那部轉完，後面的馬上照新設定，不用重開</small></div>
 <div class="emgM"><span>清倉模式</span>${btn("catchup","1",m.catchup,"開（盡快搬到 E）")}${btn("catchup","0",!m.catchup,"關")}</div>
@@ -9807,13 +9808,14 @@ function rvGPick(card){const u=card.dataset.ru,row=((RV.L&&RV.L.rows)||[]).find(
   hostSheet(card,{u,name:row.name||u,g:row.g||"",rvBtn:false,paused:!!row.pz,nc:!!row.nc,onNc:on=>{if(on)row.nc=1;else delete row.nc;const st=RV.L&&RV.L.st;if(st&&!row.pz&&row.mon){st.nc+=on?1:-1;st.chat+=on?-1:1;}rvDrawList();},onPause:on=>{if(on){row.pz=1;row.pt=Date.now()/1000;}else{delete row.pz;delete row.pt;}rvDrawGrid();},onG:ng=>{const c=RV.L.counts||(RV.L.counts={}),old=row.g||"";c[old]=Math.max(0,(c[old]||0)-1);row.g=ng;c[ng]=(c[ng]||0)+1;
     const T=RV.root&&RV.root.querySelector(".rvChips");if(T)T.innerHTML=rvChips();rvDrawGrid();}});}
 /* TK_V1.0.87 主播每一場的格子：長按 → 從那個時間開始播影片（用檔案總管同一個播放視窗） */
-async function rvTilePlay(tile){const sid=+tile.dataset.s,L=+tile.dataset.t||0;if(!sid)return;if(typeof lvsPlayAt!=="function"){rvToast("這頁沒有播放器");return;}
-  RV.vi=RV.vi||{};let I=RV.vi[sid];if(!I){try{I=await rvGet("/api/pc/vg/info?sid="+sid);}catch(e){}if(I&&I.ranges&&I.ranges.length)RV.vi[sid]=I;}
-  const R=(I&&I.ranges)||[];if(!R.length){rvToast("這場沒有錄影可以播（可能已刪 MP4 或還沒轉檔）");return;}
-  let ri=R.findIndex(r=>L>=r[0]&&L<r[1]&&r[4]>=0),t=L;if(ri<0){let best=1e18;R.forEach((r,i)=>{if(r[4]<0)return;const d=L<r[0]?r[0]-L:L-r[1];if(d<best){best=d;ri=i;}});if(ri>=0)t=Math.min(Math.max(L,R[ri][0]),R[ri][1]-1);}
-  if(ri<0){rvToast("找不到這段的影片檔");return;}lvsPlayAt(sid,I,ri,t);}
+function rvVi(sid){RV.vi=RV.vi||{};return RV.vi[sid]||(RV.vi[sid]=rvGet("/api/pc/vg/info?lite=1&sid="+sid).then(I=>{if(!(I&&I.ranges&&I.ranges.length))delete RV.vi[sid];return I;},e=>{delete RV.vi[sid];throw e;}));}   /* V1.6.63 手指一按下去就先去問，長按到的時候多半已經問好 */
+function rvTilePlay(tile){const sid=+tile.dataset.s,L=+tile.dataset.t||0;if(!sid)return;if(typeof lvsPlayAt!=="function"){rvToast("這頁沒有播放器");return;}
+  const im=tile.querySelector("img"),get=rvVi(sid).then(I=>{const R=(I&&I.ranges)||[];if(!R.length)return "這場沒有錄影可以播（可能已刪 MP4 或還沒轉檔）";
+    let ri=R.findIndex(r=>L>=r[0]&&L<r[1]&&r[4]>=0),t=L;if(ri<0){let best=1e18;R.forEach((r,i)=>{if(r[4]<0)return;const d=L<r[0]?r[0]-L:L-r[1];if(d<best){best=d;ri=i;}});if(ri>=0)t=Math.min(Math.max(L,R[ri][0]),R[ri][1]-1);}
+    return ri<0?"找不到這段的影片檔":[I,ri,t];});
+  lvsPlayAt(sid,null,0,L,null,{img:im&&im.getAttribute("src")?im.currentSrc||im.src:"",get});}
 function rvLpBind(root){if(root._rvLp)return;root._rvLp=true;let t=null,p=null;
-  root.addEventListener("pointerdown",e=>{if(RV.u&&!RV.ed&&e.button===0){const tl=e.target.closest(".rvT[data-s]");if(!tl)return;p={x:e.clientX,y:e.clientY};clearTimeout(t);
+  root.addEventListener("pointerdown",e=>{if(RV.u&&!RV.ed&&e.button===0){const tl=e.target.closest(".rvT[data-s]");if(!tl)return;p={x:e.clientX,y:e.clientY};clearTimeout(t);clearTimeout(RV.viT);RV.viT=setTimeout(()=>{if(t)rvVi(+tl.dataset.s).catch(()=>{});},140);
       t=setTimeout(()=>{t=null;RV.lpSw=Date.now();RV.lpF=1;if(navigator.vibrate)navigator.vibrate(15);tl.classList.add("rvPlay");setTimeout(()=>tl.classList.remove("rvPlay"),600);rvTilePlay(tl);},450);return;}
     if(RV.ed||RV.u||e.button>0)return;const c=e.target.closest(".rvC[data-ru]");if(!c)return;p={x:e.clientX,y:e.clientY};clearTimeout(t);
     t=setTimeout(()=>{t=null;RV.lpSw=Date.now();RV.lpF=1;if(navigator.vibrate)navigator.vibrate(15);rvGPick(c);},520);});
@@ -10543,18 +10545,27 @@ function lvsFocus(sid,later){sid=+sid;if(!sid)return;try{const f=lvsF();f.q="#"+
   if(typeof PAGES!=="undefined"&&typeof go==="function"){go(42);setTimeout(()=>{try{if(LVS.root&&LVS.root.isConnected){LVS.F=lvsF();const q=LVS.root.querySelector("#lvsQ");if(q)q.value=LVS.F.q;lvsApply(sid);}}catch(e){}},400);return;}
   location.hash="fx/"+encodeURIComponent("#"+sid);setTimeout(()=>{try{if(LVS.root&&LVS.root.isConnected){LVS.F=lvsF();const q=LVS.root.querySelector("#lvsQ");if(q)q.value=LVS.F.q;lvsApply(sid);}}catch(e){}},500);}
 /* 播放小視窗：從那一格開始播；可以順便選取這張、或開完整回放 */
-function lvsPlayAt(sid,info,ri,t,pick){const r=info.ranges[ri];if(!r||r[4]<0){lvsToast("找不到這段的影片檔");return;}
-  let ov=document.getElementById("vgPv");if(ov&&ov._close)ov._close();else if(ov)ov.remove();ov=document.createElement("div");ov.id="vgPv";const off=+r[3]||0,F=t-r[0]+off;
+/* V1.6.63 使用者 12/30：「叫的時候就馬上叫出來，它在轉就讓它轉，但是懸浮窗先跳出來」→ w＝{img:那一格的圖, get:去問在哪個檔（Promise → [info,ri,t] 或一句原因）}；圖先墊著、轉圈圈，影片好了自己接著播 */
+function lvsPlayAt(sid,info,ri,t,pick,w){let r=info&&info.ranges[ri];if(!w&&(!r||r[4]<0)){lvsToast("找不到這段的影片檔");return;}
+  let ov=document.getElementById("vgPv");if(ov&&ov._close)ov._close();else if(ov)ov.remove();ov=document.createElement("div");ov.id="vgPv";let off=0,F=0;
   const isOn=()=>!!(pick&&LVS.sel&&LVS.sel.sid===sid&&LVS.sel.set.has(pick.q));
-  ov.innerHTML=`<div class="vgPvW"><div class="vgPvH"><b class="vgPvT">${lvsT(F)}</b><span class="grow"></span>${pick?`<button class="pill" data-p="sel">${isOn()?"✔ 已選取":"選取這張"}</button>`:""}<button class="pill" data-p="rp">開回放</button><button class="pill" data-p="x">✕</button></div>
-<div class="vgPvS"><video playsinline autoplay controls></video>${LVS_SWH}</div></div>`;
-  document.body.appendChild(ov);const v=ov.querySelector("video"),tl=ov.querySelector(".vgPvT");lvsSwipe(ov,v,lvsSwFrame(sid,info,ri,pick));
-  v.addEventListener("loadedmetadata",()=>{try{v.currentTime=Math.max(0,F-LVS_PRE);}catch(e){}},{once:true});   /* TK_V0.9.28 預覽提早 10 秒開始（看得比較完整）；剪輯照選的格子準時 */v.src=`${imgB(lvsB())}/api/pc/vb/file?sid=${sid}&k=${r[4]}`;v.play().catch(()=>{});
+  ov.innerHTML=`<div class="vgPvW"><div class="vgPvH"><b class="vgPvT"></b><span class="grow"></span>${pick?`<button class="pill" data-p="sel">${isOn()?"✔ 已選取":"選取這張"}</button>`:""}<button class="pill" data-p="rp">開回放</button><button class="pill" data-p="x">✕</button></div>
+<div class="vgPvS"><video playsinline autoplay controls></video>${LVS_SWH}<div class="vgPvLd"><img alt=""><i></i><b>影片讀取中…</b></div></div></div>`;
+  document.body.appendChild(ov);const v=ov.querySelector("video"),tl=ov.querySelector(".vgPvT"),ld=ov.querySelector(".vgPvLd"),lt=ld.querySelector("b"),t0=Date.now();
+  if(w&&w.img)ld.querySelector("img").src=w.img;else ld.classList.add("no");
+  const spin=on=>{ld.style.display=on?"":"none";},ok=()=>{if(!v.seeking&&v.readyState>=2){ld.classList.add("no","sm");spin(false);}},bad=m=>{ld.classList.add("er");lt.textContent=m;spin(true);};
+  ["playing","canplay","seeked"].forEach(k=>v.addEventListener(k,ok));v.addEventListener("waiting",()=>{if(v.getAttribute("src"))spin(true);});v.addEventListener("error",()=>{if(v.getAttribute("src"))bad("這支現在播不了（硬碟太忙或檔案剛搬走），關掉再按一次");});
+  const tk=setInterval(()=>{if(!ov.isConnected){clearInterval(tk);return;}if(!ld.classList.contains("er")&&ld.style.display!=="none"){const s=Math.round((Date.now()-t0)/1000);if(s>=3&&!ld.classList.contains("sm"))lt.textContent=`影片讀取中… ${s} 秒`;}},1000);
+  const start=()=>{off=+r[3]||0;F=t-r[0]+off;tl.textContent=lvsT(F);lvsSwipe(ov,v,lvsSwFrame(sid,info,ri,pick));
+    v.addEventListener("loadedmetadata",()=>{try{v.currentTime=Math.max(0,F-LVS_PRE);}catch(e){}},{once:true});   /* TK_V0.9.28 預覽提早 10 秒開始（看得比較完整）；剪輯照選的格子準時 */
+    v.src=`${imgB(lvsB())}/api/pc/vb/file?sid=${sid}&k=${r[4]}`;v.play().catch(()=>{if(v.isConnected&&v.readyState>=1)spin(false);});};
+  if(w)w.get.then(x=>{if(!ov.isConnected)return;if(typeof x==="string"){bad(x);return;}[info,ri,t]=x;r=info.ranges[ri];start();}).catch(()=>bad("電腦沒有回應，關掉再按一次"));else start();
   v.addEventListener("timeupdate",()=>{tl.textContent=lvsT(v.currentTime);});
   const close=fromBack=>{if(!ov.isConnected)return;try{v.pause();v.removeAttribute("src");v.load();}catch(e){}ov.remove();if(fromBack!==true&&typeof vgBackDone==="function")vgBackDone(close);};ov._close=close;
   if(typeof vgBackPush==="function")vgBackPush(close);
-  ov.onclick=e=>{if(e.target===ov||e.target.closest("[data-p=x]")){close();return;}
-    if(e.target.closest("[data-p=rp]")){const L=Math.floor(v.currentTime-off+r[0]);close();if(typeof PAGES==="undefined")location.hash=`rp/${sid}/${L}`;else window.open(`${lvsB()}/#rp/${sid}/${L}`,"_blank");return;}
+  let dn=!w;ov.addEventListener("pointerdown",()=>{dn=true;},true);   /* 長按叫出來的：手指放開那一下不算點（不然一放手就關掉） */
+  ov.onclick=e=>{if(!dn)return;if(e.target===ov||e.target.closest("[data-p=x]")){close();return;}
+    if(e.target.closest("[data-p=rp]")){if(!r)return;const L=Math.floor(v.currentTime-off+r[0]);close();if(typeof PAGES==="undefined")location.hash=`rp/${sid}/${L}`;else window.open(`${lvsB()}/#rp/${sid}/${L}`,"_blank");return;}
     const b=e.target.closest("[data-p=sel]");if(b&&pick){lvsPick(pick.s,pick.q);b.textContent=isOn()?"✔ 已選取":"選取這張";}};}
 /* 初剪：跟檔案總管同一個（/api/pc/edit/make，剪好的永久保留） */
 function lvsCut(){const S=LVS.sel,G=lvsSegs();if(!S||!G.length){lvsToast("先點圖片選取要剪的地方");return;}if(typeof edSheet!=="function"){lvsToast("這個頁面不能剪輯");return;}

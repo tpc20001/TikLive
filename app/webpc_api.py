@@ -603,7 +603,13 @@ def route(win, sock, method, rest, q, body):
             win._ui_call.emit(send)
         threading.Thread(target=work, daemon=True).start(); return True
     if name == 'vg/info' and method == 'GET':                            # V0.6.98 影片快速瀏覽 v2（格狀）
-        sid = int(q.get('sid', '0') or 0); _bg(win, sock, lambda: win._vg_info(sid)); return True
+        sid = int(q.get('sid', '0') or 0)
+        if q.get('lite'):                                                # V1.6.63 只要播放用的幾段：不數剪輯片段、不看檔案大小（硬碟忙的時候要等很久）
+            def lite_():
+                fs = win._vb_index().get(sid) or win._vb_index(fresh=True).get(sid) or []; nm = [p.name for p in fs]
+                return {'ok': True, 'sid': sid, 'ranges': [[a, b, n, off, nm.index(n) if n in nm else -1] for a, b, n, off in win._hist_ranges(sid)]}
+            _bg(win, sock, lite_); return True
+        _bg(win, sock, lambda: win._vg_info(sid)); return True
     if name == 'vg/ping':                                                 # V0.7.28 檔案總管開著：背景先別做預覽圖（V0.7.32 改成照清單順序做）
         win._vgi_touch()
         qs = [int(x) for x in str(q.get('q', '') or '').split(',') if x.strip().isdigit()]
@@ -1132,7 +1138,7 @@ def route(win, sock, method, rest, q, body):
     # ---------- writes (web password when one is set)
     if not _pw_ok(win, sock, d): return True
     if name == 'helper/start':                                           # V1.3.94 🤝 幫手：開始辨識
-        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''), {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win', 'sing')})); return True
+        _bg(win, sock, lambda: win._hlp_start(str(d.get('id', '')), int(d.get('size') or 0), str(d.get('kind') or 'stt'), str(d.get('label') or ''), {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win', 'sing', 'tw', 'th', 'aud', 'dur')})); return True
     if name == 'helper/logtail': h_ = d.get('h'); _bg(win, sock, lambda: G['_side_module']('hlog').collect(win, h_)); return True      # V1.6.31 📄 1060 匯出 LOG 時來拿這台的紀錄（只讀，要密碼）
     if name == 'helper/labhold': s_ = d.get('sec'); _bg(win, sock, lambda: G['_side_module']('singlab').a_hold(win, s_)); return True   # V1.5.28 🎤 讓出顯示卡（要密碼）
     if name == 'helper/labrun': _bg(win, sock, lambda: G['_side_module']('singlab').a_run(win, d)); return True                       # V1.5.28 🎤 安裝／啟動工人（要密碼）

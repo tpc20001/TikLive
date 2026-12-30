@@ -518,6 +518,13 @@ def calc(win, keep=0.5):
         if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
         yo = max((v['other'] for k, v in live.items() if k[0] == m and v.get('other')), key=lambda z: z['gpu'], default=None) if m != '1060' and not lk else None
+        cv = next((x for x in X if on and not lk and x['app'] == 'TikLive' and x['a']['id'] == 'conv' and x['a']['state'] in ('run', 'wait') and not x['hold']), None)
+        if cv:
+            fr_ = 0                                                             # V1.6.63 使用者 12/30：C 槽快滿 → 3060 先停 TikLive 其他的 AI 判斷，專心幫 1060 轉檔（別套照順位；你按先做、強制繼續的照跑）
+            for x in X:
+                if x is cv or x['app'] != 'TikLive' or x['a']['kind'] != 'compute' or x['a']['state'] not in ('run', 'wait') or x['hold'] or x['boost'] or int((C.get('forces') or {}).get(f"TikLive/{x['a']['id']}@{m}") or 0): continue
+                fr_ += ACT[x['k']]['share']; ACT[x['k']].update(go=False, share=0, unload=True, why='C 槽快滿，先幫 1060 轉檔'); NXT[(x['frm'], x['app'])] = 2
+            if ACT[cv['k']]['go']: ACT[cv['k']]['share'] = min(round(avo), ACT[cv['k']]['share'] + fr_)      # 停下來的份量給它
         M[m]['you'] = dict(yo, on=int(on and C.get('yield_me') is not False)) if yo else None
         if yo and M[m]['you']['on']:                                            # V1.6.59 使用者在玩遊戲、用別的程式：這台四套的顯示卡工作全部停、放掉顯示記憶體；別台照常
             for x in X:
@@ -1373,8 +1380,8 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'pre': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab'}          # 幫手手上的工作種類 → 功能代號
-ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '實驗室（跳舞、唱歌剪輯）'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'pre': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab', 'conv': 'conv'}          # 幫手手上的工作種類 → 功能代號
+ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '實驗室（跳舞、唱歌剪輯）'), ('conv', '幫 1060 轉檔'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 
 
@@ -1512,7 +1519,7 @@ def lost(win, x):
     """V1.6.33 幫手：這一件還有沒有人在等？1060 每 5 秒會來問每一件；一直沒人問這件、可是 1060 都有來問別的 → 沒人要了（1060 更新、重開以後換了一支）.
     以前這種會一直佔著 SSD 和位子（12/27 LOG：3060 上有 5 支等了快 4 小時，其實早就沒人要）. 先看好的 20 分鐘、其他 2 小時."""
     k = x.get('kind')
-    if k not in ('jh', 'ai', 'emb', 'aiurl', 'pre') or x.get('cancel') or x.get('st') not in ('wait', 'run'): return False
+    if k not in ('jh', 'ai', 'emb', 'aiurl', 'pre', 'conv') or x.get('cancel') or x.get('st') not in ('wait', 'run'): return False
     n = time.time(); a = float(x.setdefault('ask', n))
     if n - a < LOST.get(k, 7200) or n - float(real(win).__dict__.get('_hlp_ask') or 0) > 60: return False
     x['why'] = '1060 沒有在等這一件了，放掉'; x['cancel'] = True; return True
@@ -1815,7 +1822,7 @@ def main_actions(w):
         if W_: out[-1]['work'] = [{'what': '等上傳', 'n': len(W_), 'gb': sum(float(i.get('size') or 0) for i in W_) / 1e9}]; out[-1]['q'] = len(W_)
         if c and c.get('size'): out[-1]['cur'] = {'what': '影片', 'n': 1, 'gb': float(c['size']) / 1e9}
     except Exception: pass
-    try: q = G(w)['_merge_queue'](); a = any(q.get(k) for k in ('active', 'active2', 'active3', 'active4')); nw = len(q.get('waiting') or [])      # V1.6.29 四條線都算（以前只看第一條，慢的那條在重新壓縮也寫成「在等」）
+    try: q = G(w)['_merge_queue'](); a = any(q.get(k) for k in ('active', 'active2', 'active3', 'active4', 'active5')); nw = len(q.get('waiting') or [])      # V1.6.29 四條線都算（以前只看第一條，慢的那條在重新壓縮也寫成「在等」）
     except Exception: a = False; nw = 0
     try: I_ = list((w._merge_estimates_cached(120.0) or {}).get('items') or []) if a or nw else []
     except Exception: I_ = []
@@ -1896,7 +1903,7 @@ def spnow(w, j, x, pct=None):
     """手上這一件現在幾倍速：看最近兩分鐘進度走了多少（停在原地＝0）. 下載、複製的時候不算."""
     D = st(w).setdefault('spm', {}); k = str(x.get('kind') or 'stt'); now = time.time(); p = _n(x.get('pct') if pct is None else pct, 0, 100); s = str(x.get('step') or '')
     d = float(_n(x.get('min'), 0, 1e5, 0)) * 60 if k == 'stt' else float(_n(x.get('dur'), 0, 1e7, 0))
-    if k not in ('jh', 'ai', 'aiurl', 'pre', 'stt') or x.get('st') != 'run' or not d or p is None or '下載' in s or '複製' in s: D.pop(j, None); return None
+    if k not in ('jh', 'ai', 'aiurl', 'pre', 'stt', 'conv') or x.get('st') != 'run' or not d or p is None or '下載' in s or '複製' in s: D.pop(j, None); return None
     L = D.setdefault(j, [])
     if L and p < L[-1][1]: L.clear()
     L.append((now, p))
@@ -1932,6 +1939,7 @@ def helper_actions(w):
     if _dl_busy(w): agg['dance_lab'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 1}
     pz = paused(w); out = []; A = (resp(w) or {}).get('actions') or {}
     for i, lab in ACTS:
+        if i == 'conv' and i not in agg and me(w) != '3060': continue           # V1.6.63 只有 3060 幫忙轉檔
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 0}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)

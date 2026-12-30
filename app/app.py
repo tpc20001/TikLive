@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.62"
+APP_VERSION = "1.6.63"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -8538,10 +8538,10 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _roster_prev_text(p):
-        t=f"@{p['u']}"+(f"（{p['name']}）" if p.get('name') and p['name']!=p['u'] else '')+'：'
+        t=(f"⚠️ 已經被你刪除過 {p['times']} 次！ " if p.get('times',0)>1 else '')+f"@{p['u']}"+(f"（{p['name']}）" if p.get('name') and p['name']!=p['u'] else '')+'：'
         t+=(f"以前觀測了 {p['n']} 場（{p['first']}～{p['last']}）" if p.get('n') else '以前加過（沒有錄到場次）')
         if p.get('grade'): t+=f'，審核 {p["grade"]} 級'
-        if p.get('removed'): t+=f"，{p['removed']} 從清單刪除"+(f"（刪過 {p['times']} 次）" if p.get('times',0)>1 else '')
+        if p.get('removed'): t+=f"，{p['removed']} 從清單刪除"
         return t
 
     # ---------------- V0.4.70 share streamer roster (export / import) ----------------
@@ -22285,6 +22285,7 @@ def _mq_how(x):
     try:
         m = x.get('mode') or ''; e = str(x.get('enc') or '')
         if m in ('copy', 'audio'): return ' · 直接合併（不壓縮）'
+        if x.get('slot') == 'H': s_ = _side_module('hconv')._st(globals()).get('step'); return ' · 重新壓縮：3060 幫忙' + (f'（{s_}）' if s_ else '')
         if m == 'encode': return ' · 重新壓縮：' + ('NVIDIA 顯示卡' if e.startswith('h264_nvenc') else 'CPU' + ('（顯示卡解碼）' if '顯示卡解碼' in e else '') if e else '準備中')
     except Exception: pass
     return ''
@@ -22377,6 +22378,10 @@ def _merge_class(f):
 
 
 def _mq_class_slots(c):
+    if c == 'X':                                                                # V1.6.63 🆘 C 槽快滿：要重新壓縮的多一條 H，3060 幫忙壓
+        try:
+            if _side_module('hconv').ready(globals()): return ['X', 'H']
+        except Exception: pass
     return {'F': ['main', 'M2'], 'X': ['X'], 'I': ['I']}.get(c, ['main'])
 
 
@@ -22397,7 +22402,7 @@ def _merge_lane(f):
 
 
 def _merge_lock_for(lane):
-    if lane not in ('I', 'X', 'M2'): return _process_merge_lock()
+    if lane not in ('I', 'X', 'M2', 'H'): return _process_merge_lock()
     nm = '_tlm_merge_lock_' + lane                                              # V1.1.41 X、M2 各自一把（I 照舊）
     app = QApplication.instance(); lk = getattr(app, nm, None) if app is not None else None
     if lk is None:

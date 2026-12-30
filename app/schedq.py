@@ -143,7 +143,7 @@ def parts(win):
         time.sleep(0.05)
     # ③ 每天監控錄的：還在這台的
     mo = {int(c[0]) for c in win._jh_cands() or []} - OLs; ai = {int(k) for k in _ais(win, vb, win._jh_load('done', {}) or {})} - OLs; si = (sing & loc) - OLs; up = {int(i.get('sid') or 0) for i in win._yt_q().get('items') or [] if i.get('state') in ('wait', 'up')} - OLs - {0}
-    try: q = G(win)['_merge_queue'](); cv = sum(1 for k in ('active', 'active2', 'active3', 'active4') if q.get(k)) + len(q.get('waiting') or [])
+    try: q = G(win)['_merge_queue'](); cv = sum(1 for k in ('active', 'active2', 'active3', 'active4', 'active5') if q.get(k)) + len(q.get('waiting') or [])
     except Exception: cv = 0
     U = mo | ai | si | up; D = _secs(win, U); mc = {s for s in mo if s not in loc}; cv = max(0, cv); ex = max(0, cv - len(mc))      # 還在轉檔的，有的已經排在「看動作」裡，不要算兩次
     out.append(_line('每天監控錄的', len(loc - OLs) + len(U - loc) + ex, len(U) + ex, sum(D.values()) / 3600, [('等轉檔', cv), ('等看動作', len(mo - mc) if cv else len(mo)), ('等看跳舞', len(ai)), ('等聽唱歌', len(si)), ('等上傳', len(up))]))
