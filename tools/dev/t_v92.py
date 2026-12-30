@@ -10,7 +10,7 @@ for k in range(4):
     w=OR.fill(M); x=next((x for x in OR.runs(M) if x['k']<=1),None)
     while x and x['k']<=1: x['nt']=0; OR._one(M,x)
 F=list((D1/OR.BUFN).glob('*.mp4')); chk('不等 1060，一直抓、放在選的那顆',len(F)==4 and [x['k'] for x in OR.runs(M)]==[2]*4,(len(F),[(x['k'],x['msg']) for x in OR.runs(M)]))
-x=OR.runs(M)[0]; x['nt']=0; OR._one(M,x); chk('1060 沒位子：先放著、寫原因',x['k']==2 and '大硬碟' in x['msg'] and '放滿 50 支' in x['msg'] and not FE,x['msg']); OR.rnum=rn_; x['nt']=0; OR._one(M,x); chk('有位子了才傳',x['k']==3 and FE==[x['v']])
+x=OR.runs(M)[0]; x['nt']=0; OR._one(M,x); chk('1060 沒位子：先放著、寫原因',x['k']==2 and '大硬碟' in x['msg'] and '一天傳得完的' in x['msg'] and not FE,x['msg']); OR.rnum=rn_; x['nt']=0; OR._one(M,x); chk('有位子了才傳',x['k']==3 and FE==[x['v']])
 FREE[0]=1e10; OR.KEEP3=150e9; chk('快滿了就先不抓','快滿' in OR.fill(M),OR.fill(M)); FREE[0]=2e12
 i=OR.info(M); chk('畫面有數字',i['bufi']['n']==4 and i['pre']==3 and i['bufd'],i['bufi'])
 j=x['ps'][0]['jid']; sz=x['ps'][0]['size']; (H._hlp_jdir()).mkdir(exist_ok=True); os_link=os.link; os.link=lambda a,b:(_ for _ in ()).throw(OSError('不同顆')); x['sid']=9500001; r=OR.lend(M,9500001,sz,'e'*16); chk('要看的時候 3060 自己搬到 SSD，不用 1060 再傳',r and (H._hlp_jdir()/('e'*16+'.part')).stat().st_size==sz and OR.h_file(H,j).exists()); os.link=os_link

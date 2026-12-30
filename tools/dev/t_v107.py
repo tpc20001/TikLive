@@ -17,6 +17,7 @@ chk('自己挑開播最少的 6 小時',OR.quiet(M)==(8,14),OR.quiet(M)); M.__di
 I=d['items']; I[:]=[]; k_=[0]
 def add(n,**k):
     for _ in range(n): k_[0]+=1; I.append(dict({'v':'v%05d'%k_[0],'sid':9700000+k_[0],'st':'done','k':6,'size':int(6e8),'ps':[{'v':'v%05d'%k_[0],'w':1,'d':10}],'u':'amy','tk':{}},**k)); VI[9700000+k_[0]]=['f']
+OR.dayn=lambda w:999                                                            # V1.6.64 一天傳得完幾支另外在 t_v165 測
 def fillup():                                                                   # 可以拿就一直拿，直到它說不
     n=0
     while not OR.room(M) and n<200: add(1); n+=1
@@ -24,7 +25,7 @@ def fillup():                                                                   
 def sent(n):                                                                    # 傳好、確認、刪掉
     for x in [x for x in I if x.get('up')!='ready'][:n]: x['up']='ready'; x['upt']=T_(); VI.pop(x['sid'],None)
 at=lambda D,h,m=0:NOW.__setitem__(0,dt_.datetime(2026,12,D,h,m))
-n=fillup(); chk('半夜、R 槽是空的：先補 20 支夠傳就停',n==20 and OR.rnum(M)==20 and '8～14 點再補' in OR.room(M),(n,OR.room(M))); at(27,8); n=fillup(); chk('早上：補到 50',OR.rnum(M)==50 and n==30 and '放滿 50 支' in OR.room(M),(n,OR.room(M)))
+n=fillup(); chk('半夜、R 槽是空的：先補 20 支夠傳就停',n==20 and OR.rnum(M)==20 and '8～14 點再補' in OR.room(M),(n,OR.room(M))); at(27,8); n=fillup(); chk('早上：補到 50',OR.rnum(M)==50 and n==30 and '的 50 支' in OR.room(M),(n,OR.room(M)))
 sent(1); chk('傳掉一支：不補',fillup()==0 and '還有 49 支，剩 40 支再補' in OR.room(M),OR.room(M)); sent(8); chk('剩 41：還不補',fillup()==0); sent(1); chk('剩 40：一次補 10 支',fillup()==10 and OR.rnum(M)==50)
 at(27,15); sent(25); chk('下午剩 25：等明天早上',fillup()==0 and '8～14 點再補' in OR.room(M),OR.room(M)); at(28,2); sent(14); chk('半夜剩 11：還夠，不動',fillup()==0); sent(2); chk('剩 9：先補到 20',fillup()==11 and OR.rnum(M)==20); at(28,9); chk('早上補滿',fillup()==30)
 # 補到一半過了時間
