@@ -57,7 +57,7 @@ def setgb(win, v):
 
 
 def info(win):
-    s = _st(G(win)); return {'gb': limit(win), 'on': bool(s.get('on')), 'why': s.get('why') or '', 'n': s.get('n') or 0, 'done': round(s.get('gb') or 0, 1), 'left': s.get('left') or 0, 'step': s.get('step') or ''}
+    s = _st(G(win)); return {'bn': str(((win.__dict__.get('_hlp_pc') or (0, None))[1] or {}).get('gbn') or ''), 'gb': limit(win), 'on': bool(s.get('on')), 'why': s.get('why') or '', 'n': s.get('n') or 0, 'done': round(s.get('gb') or 0, 1), 'left': s.get('left') or 0, 'step': s.get('step') or ''}
 
 
 def tick(win):
@@ -334,13 +334,14 @@ def _guard(win, x, p, c):
         try:
             if x.get('cancel') or g['_app_closing'](): p.kill(); return
             if S_.job_hold(win, x):
-                yo = time.time(); _susp(p, True)
+                yo = ys = time.time(); _susp(p, True)
                 try:
                     while S_.job_hold(win, x) and not x.get('cancel') and not g['_app_closing']():
                         time.sleep(1)
                         if not S_.you(win): yo = time.time()
                         elif time.time() - yo >= 20: c['redo'] = 1; p.kill(); return
                 finally:
+                    c['sus'] = c.get('sus', 0) + time.time() - ys
                     try: _susp(p, False)
                     except Exception: pass
                 lt = time.time(); continue
@@ -391,6 +392,8 @@ def h_run(win, jid, x, src, tw, th, aud):
                 i += 1
             if not ok: z = (E[-1] if E else b'').decode('utf-8', 'replace'); raise RuntimeError('3060 壓不了：' + re.sub(r"[A-Za-z]:[\\/]\S*|/\S+", '', z).strip()[:60])
             os.replace(tmp, out); x['size'] = out.stat().st_size; x['pct'] = 100; x['step'] = '壓好了，等 1060 來拿'; x['st'] = 'done'
+            try: g['_side_module']('gpubench').start(win, src, tw, th)      # V1.6.68 🧪 原檔順便拿來比快慢
+            except Exception: pass
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(x.get('why') or ex)[:120]
     finally:
         x['end'] = time.time(); x.pop('pz', None); x.pop('ctx', None); win._hlp_joblog(x)

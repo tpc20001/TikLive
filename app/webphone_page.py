@@ -7755,7 +7755,7 @@ ${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${cv.H?conv(cv.H,"🆘 3060
 <div class="emgM"><span>轉檔</span>${btn("mode","alt",!m.parallel,"交替（一次一部）")}${btn("mode","parallel",m.parallel,"同時雙 SSD（C、緩衝各一部）")}</div>
 <div class="emgM"><span>C 那條壓縮</span>${btn("enc_c","auto",m.enc_c==="auto","自動")}${btn("enc_c","gpu",m.enc_c==="gpu","🎮 顯示卡")}${btn("enc_c","cpu",m.enc_c==="cpu","🧠 CPU")}</div>
 <div class="emgM"><span>緩衝那條壓縮</span>${btn("enc_i","auto",m.enc_i==="auto","自動")}${btn("enc_i","gpu",m.enc_i==="gpu","🎮 顯示卡")}${btn("enc_i","cpu",m.enc_i==="cpu","🧠 CPU")}</div>
-${cv.hc?`<div class="emgM"><span>🆘 C 槽剩多少叫 3060 幫忙轉檔</span>${[0,100,120,150,200].map(v=>btn("hconv",v,cv.hc.gb===v,v?v+" GB":"關")).join("")}<small class="emgN">${emgE(cv.hc.why||"")}${cv.hc.step?" · "+emgE(cv.hc.step):""}${cv.hc.n?" · 幫忙轉好 "+cv.hc.n+" 段、"+cv.hc.done+" GB":""}。堆到 8 部也會叫它來（AI 照跑）；C 槽真的低於這個數字，它才先停 AI 專心轉</small></div>`:""}
+${cv.hc?`<div class="emgM"><span>🆘 C 槽剩多少叫 3060 幫忙轉檔</span>${[0,100,120,150,200].map(v=>btn("hconv",v,cv.hc.gb===v,v?v+" GB":"關")).join("")}<small class="emgN">${emgE(cv.hc.why||"")}${cv.hc.step?" · "+emgE(cv.hc.step):""}${cv.hc.n?" · 幫忙轉好 "+cv.hc.n+" 段、"+cv.hc.done+" GB":""}。堆到 8 部也會叫它來（AI 照跑）；C 槽真的低於這個數字，它才先停 AI 專心轉${cv.hc.bn?`<br>🧪 統一大小改用顯示卡：${emgE(cv.hc.bn)}`:""}</small></div>`:""}
 <div class="emgM"><span>緩衝快空了</span>${btn("feed","1",m.feed,"從 C 搬 FLV 過去轉")}${btn("feed","0",!m.feed,"不要")}</div>
 <div class="emgM"><span>立刻生效</span>${btn("takeover","1",false,"⚡ 強制套用到排隊中的"+(m.old?"（舊版排的 "+m.old+" 部）":""))}<small class="emgN">正在轉的那部轉完，後面的馬上照新設定，不用重開</small></div>
 <div class="emgM"><span>清倉模式</span>${btn("catchup","1",m.catchup,"開（盡快搬到 E）")}${btn("catchup","0",!m.catchup,"關")}</div>

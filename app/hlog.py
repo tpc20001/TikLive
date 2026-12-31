@@ -66,6 +66,7 @@ def now_(win):
     put('開著的程式', procs)
     put('顯示卡', lambda: win._hlp_nm() + '；' + G(win)['_side_module']('gpus').text(win))
     put('AI 元件', lambda: f"{'有' if win._ai_exe() else '沒有'} V{(win._ai_pub() or {}).get('ver')}；加速版 {'可以用' if win._ai_fast_exe() else '不能用'}、連續失敗 {int(D.get('_ai_fast_bad') or 0)} 次 {D.get('_ai_fast_why') or ''}")
+    put('統一大小比快慢', lambda: SM('gpubench').text(win) + ''.join('\n  ' + SM('gpubench').line(e) for e in SM('gpubench').load(win)['R'])); put('幫 1060 轉檔', lambda: {'gpu': '用顯示卡壓', 'alt': '用顯示卡壓（舊版 FFmpeg）', 'cpu': '只能用 CPU 壓'}.get((SM('hconv')._st(GG).get('enc') or (0, ''))[1], '還沒檢查'))
     put('唱歌工人', lambda: json.dumps(SM('singlab').a_state(win), ensure_ascii=False)); put('搜尋資料', lambda: f"{sum(1 for _ in (Path(GG['PACKAGE_ROOT']) / '_DB_SSD' / 'vec').glob('*.bin'))} 場")
     return '\n'.join(L)
 
