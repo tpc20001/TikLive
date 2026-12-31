@@ -77,7 +77,7 @@ HC.plans = lambda w: [(FF, False, False, 0)]                                   #
 while time.time() - t0 < 60 and not HC._st(app.__dict__)['bad']: time.sleep(.2)
 time.sleep(3); chk('壓不了：FLV 都在、排在最前面、5 分鐘內不再找 3060', len(list(d2.glob('*.flv'))) == 2 and q['waiting'][:1] == [str(d2)] and not HC.ready(app.__dict__), (q['waiting'], LG[-4:]))
 q['active3'] = None; q['cur3'] = None; xl.release(); t.join(120); m = d2 / (d2.name + '.mp4'); chk('1060 自己那條空了 → 自己壓好', m.exists() and pub == [str(d2)] and not list(d2.glob('*.flv')), (LG[-5:], pub)); (T / 'bad').unlink()
-S0 = HC._st(app.__dict__); S0['bad'].clear(); S0['cool'] = 0; S0['block'] = 'zzz'; q['waiting'].append('zzz'); chk('做不成兩次的那部還在排 → 先不用 3060', not HC.ready(app.__dict__)); q['waiting'].remove('zzz'); chk('它做完了 → 又可以', HC.ready(app.__dict__))
+S0 = HC._st(app.__dict__); S0['bad'].clear(); S0['own'] = {'zzz': 1}; HC._pc(S0, '3060')['cool'] = 0; app._mq_cls_set('zzz', 'encode', 'x'); chk('做不成兩次的那部：只給 1060 自己壓，別部照樣給 3060', app._mq_class_slots(app._merge_class('zzz')) == ['X'] and app._mq_class_slots('X') == ['X', 'H']); S0['own'] = {}
 # 4 取消、停在原地
 d3 = sess(3, ('360x640',), (True,)); f3 = next(d3.glob('*.flv')); st3 = app.flv_scan(f3); wk = T / 'wk'; wk.mkdir(); (T / 'slow').write_text(''); HOLD['why'] = '你在用顯示卡'; R = {}
 def go():

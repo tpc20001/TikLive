@@ -8,7 +8,7 @@ def chk(n, c, g=''):
 T = Path(tempfile.mkdtemp()); app.PACKAGE_ROOT = str(T); app.LOG_DIR = T; SM = app._side_module; HC = SM('hconv'); S_ = SM('sched'); SL = SM('singlab'); H6 = SM('help60'); GP = SM('gpus'); W = app.__dict__
 # 1 以前失敗的記憶不跟著新版走
 app.QApplication._i._tlm_hconv = {'on': True, 't': time.time(), 'why': '', 'bad': {'a': 2}, 'block': 'a', 'cool': time.time() + 300, 'n': 0, 'gb': 0.0}; app._merge_queue()['waiting'].append('a')
-chk('舊版失敗兩次卡住的那部：更新後不再卡著 3060', HC.ready(W), HC._st(W)); s = HC._st(W); s['block'] = 'a'; chk('新版自己失敗兩次的還是會讓 1060 做', not HC.ready(W)); s['block'] = None
+s = HC._st(W); HC._pc(s, '3060')['on'] = True; chk('舊版失敗兩次卡住的那部：更新後不再卡著 3060', HC.ready(W), s); s['own']['a'] = 1; chk('新版自己失敗兩次的還是會讓 1060 做', HC.own(W, 'a')); s['own'].clear()
 # 2 1060 送不出來：不要叫幫手等
 class W0(app.MainWindow): __module__ = 'app'
 Z = object.__new__(W0); Z._hlp_role = lambda: False; Z._wd_log = lambda m: None; h = types.SimpleNamespace(); C = {'w': '', 'b': 0}; H6.todo = lambda w, x: (50, C['b']); H6.stock = lambda w: 9999; H6.M = lambda w, n: types.SimpleNamespace(quota=lambda w: 50); Z._jh_why_not = lambda: C['w']
