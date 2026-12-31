@@ -13,6 +13,7 @@ from pathlib import Path
 
 GB = 1024 ** 3
 DEF = 120; MORE = 40                                                            # 剩不到 120 GB 開始；多 40 GB 才停（不要在門檻附近一直跳）
+REV = 69
 PILE = 8; REST = 2                                                               # V1.6.66 使用者 01/01「C 槽一直爆滿」：堆到 8 部就叫，清到剩 2 部才停（不等 C 槽快滿）
 FFU = 'https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip'      # 新版 FFmpeg 要驅動 610 以上；這一版舊驅動也能用顯示卡壓
 FFH = '04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4'
@@ -33,6 +34,7 @@ def _st(g):
         d = {'on': False, 'why': '', 'bad': {}, 'n': 0, 'gb': 0.0}
         try: setattr(i, '_tlm_hconv', d)
         except Exception: pass
+    if d.get('rev') != REV: d.update(rev=REV, bad={}, block=None, cool=0, miss=0)      # V1.6.69 換了新做法：以前失敗的不算數（這份記憶會跟著熱更新留下來 → 修好了還是一直等那一部，3060 就不動）
     return d
 
 

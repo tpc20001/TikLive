@@ -596,12 +596,23 @@ def _cpuk(S, m, sy, avo, live, now):
     return k
 
 
+LABG = ('sgr', 'sgl', 'sgw', 'sgv')                                            # 實驗室裡會用顯示卡的：輸出、找臉、歌詞、拆人聲
+
+
+def _lab_cpu(win, m):
+    """那台實驗室手上的都只用 CPU（算指紋、分組、對齊、準備片段）→ True；不知道在做什麼 → False（照舊全部讓）."""
+    try: K = [str(c['job'].get('kind')) for w, c in G(win)['_side_module']('singlab').lab_runs(real(win)) if w == m]
+    except Exception: return False
+    return bool(K) and not any(k in LABG for k in K)
+
+
 def _cards(win, C, m, X, sy, ACT, NXT, on):
     """V1.6.43 使用者 12/28 21:30：「3060 百分之九十、1080 百分之二十，讓我自由調整；玩遊戲就 3060 零、1080 一百；用實驗室的時候 3060 優先、全力、當下直接跑，別的能暫停就暫停，不能就停掉下次重跑，能轉給 1080 更好」.
     只管顯示卡的工作；TikLive 看跳舞那幾個自己會換到另一張，不在這裡停. 回 (每張卡可以用的 %, 實驗室在不在)."""
     S = st(win); now = time.time(); G2 = (sy or {}).get('gpus') or []; P = (C.get('cards') or {}).get(m) or {}; cp = {g['n']: int(P.get(g['n'], 100)) for g in G2}
     sl = m == '3060' and now < float((real(win).__dict__.get('_slab') or {}).get('hold') or 0)
     dl = any(x['app'] == 'TikLive' and x['a']['id'] == 'dance_lab' and x['a']['state'] == 'run' and not x['hold'] for x in X) or any(g['lab'] for g in G2)
+    if dl and _lab_cpu(win, m): dl = False                                       # V1.6.69 實驗室現在這一步只用 CPU：顯示卡不要空著
     if (sl or dl) and m != '1060': S.setdefault('labt', {})[m] = now
     lab = m != '1060' and now - S.get('labt', {}).get(m, 0) < 20                 # 兩個實驗室工作中間的幾秒不要一停一放
     for x in X:

@@ -990,7 +990,7 @@ def lab_first(win, x):
         if x.get('kind') not in HEAVY or not a_two(win): return ''
         s = win.__dict__['_slab_a']; now = time.time()
         if now - s.get('lb_t', 0) > 2: z = jl(win.SB_DIR.parent / 'TikLive' / 'dlab.json', {}) or {}; s['lb_t'] = now; s['lb'] = bool(z.get('busy') and now - float(z.get('t') or 0) < 40)
-        return '實驗室先做，做完接著做這個' if s.get('lb') else ''
+        return '實驗室先做，做完接著做這個' if s.get('lb') and (G(win)['_side_module']('sched').resp(win) or {}).get('lab') != 0 else ''      # V1.6.69 只用 CPU 的那幾步不用停
     except Exception: return ''
 
 

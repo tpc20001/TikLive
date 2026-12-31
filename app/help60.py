@@ -53,9 +53,11 @@ def why(win, h):
     if c and time.time() - c[0] < 60: return c[1]
     w = ''
     try:
-        a, b = todo(win, h); now = time.time(); q = d.get('_hlp_pc'); J = ((q[1] if q else None) or {}).get('jobs') or []
-        if (a or b) and not (any(j.get('k') in ('jh', 'ai', 'emb', 'stt', 'conv') for j in J) or (d.get('_hlp_s') or {}).get('cur')):      # 說有事，可是 10 分鐘都沒有東西給它（還沒轉檔好、傳不過去）：不要讓它空等，先做半小時舊的
-            if now - d.setdefault('_h60i', now) > 600: d['_h60f'] = now + 1800; d.pop('_h60i')
+        a, b = todo(win, h); now = time.time()
+        if a and win._jh_why_not(): a = 0                                        # V1.6.69 1060 自己現在送不出來（在搬檔、刪影片、C 槽吃緊、電腦忙）：不要讓幫手空等，先做舊的
+        q = d.get('_hlp_pc'); J = ((q[1] if q else None) or {}).get('jobs') or []
+        if (a or b) and not (any(j.get('k') in ('jh', 'ai', 'emb', 'stt', 'conv') for j in J) or (d.get('_hlp_s') or {}).get('cur')):      # 說有事，可是 3 分鐘都沒有東西給它（還沒轉檔好、傳不過去）：不要讓它空等，先做半小時舊的
+            if now - d.setdefault('_h60i', now) > 180: d['_h60f'] = now + 1800; d.pop('_h60i')
         else: d.pop('_h60i', None)
         if (a or b) and now >= float(d.get('_h60f') or 0):
             n, need = stock(win), int(M(win, 'oldrun').quota(win))

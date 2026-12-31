@@ -72,7 +72,9 @@ def SC(win): return sys.modules[type(win).__module__].__dict__['_side_module']('
 
 def lab(win):
     """這台現在有沒有在跑實驗室（唱歌實驗室、✂ 剪輯、B03）：有 → 原本那張整張讓給它，背景的 AI 換到另一張."""
-    try: return time.time() < float((win.__dict__.get('_slab_a') or {}).get('g2') or 0) or SC(win)._dl_busy(win)
+    try:
+        if time.time() < float((win.__dict__.get('_slab_a') or {}).get('g2') or 0): return True
+        r = SC(win).resp(win) or {}; return SC(win)._dl_busy(win) and r.get('lab') != 0      # V1.6.69 中央說這一步只用 CPU（0）：顯示卡照常給 AI
     except Exception: return False
 
 
