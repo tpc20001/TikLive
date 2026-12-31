@@ -7747,7 +7747,7 @@ function emgDraw(){const R=EMG.root,D=EMG.d;if(!R||!D)return;const dr=D.drives||
 ${emgPipe(D)}${emgCu(D.cuse)}<div class="emgG">${disk("C","💽 C 槽（錄影暫存）")}${dr.I?disk("I","💽 "+emgE(dr.I.d)+" 槽（借用的緩衝）"):""}${disk("E","🗄 E 槽（影片庫）")}</div>
 <div class="emgS emgLend"><b>🧳 借用空間</b>${D.lda?`<div class="emgM"><span>C 槽剩不到 ${D.lda.at} GB，自動借 ${emgE(D.lda.d)} 槽放（只建自己的資料夾，別的檔不動）</span>${btn("lendauto","1",D.lda.on,"開")}${btn("lendauto","0",!D.lda.on,"關")}</div>`:""}${typeof lendHtml==="function"?lendHtml(D.lend,true):""}</div>
 <div class="emgS"><b>📋 處置進度</b>
-${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${cv.H?conv(cv.H,"🆘 3060 幫忙轉檔",(cv.hc||{}).left||0):""}${conv(cv.I,"轉檔 · 緩衝那條",(cv.wait||{}).I||0)}
+${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${[["H","3060"],["H2","4080"],["H3","3060 第二部"],["H4","4080 第二部"]].map(([k,n])=>cv[k]?conv(cv[k],"🆘 "+n+" 幫忙轉檔",(cv.hc||{}).left||0):"").join("")}${conv(cv.I,"轉檔 · 緩衝那條",(cv.wait||{}).I||0)}
 <div class="emgL"><b>搬到 E</b>${h.cur?`<span>${h.cur.kind==="fetch"?"⬇ E→C":"⬆ "+emgE(h.cur.from)+"→E"} · ${emgE(h.cur.name)}${h.cur.pct!=null?" · "+h.cur.pct+"%":""}</span>${emgBar(h.cur.pct)}`:"<span>沒在搬</span>"}<small>等搬 ${h.pub||0} 部 · 速度 ${emgR(h.speed)}（上限 ${h.cap_pct||"—"}%，約 ${emgR(h.cap)}）${h.paused?" · ⏸ 暫停":""}</small></div>
 <div class="emgL"><b>分流 C→I</b><span>已搬 ${o.n||0} 場 ${emgB(o.b)}${o.cur?" · 正在搬 "+emgE(o.cur)+" "+(o.pct||0)+"%":""}</span><small>${o.urgent?"C 很緊：轉好的會往 I 分流":"C 不緊：直接搬 E（不用搬兩次）"}${o.why?" · "+emgE(o.why):""}${o.err?" · ⚠ "+emgE(o.err):""}</small></div>
 <div class="emgL"><b>⏳ 還要處理</b><span>待搬到 E：C ${emgB(o.left_c)} ＋ I ${emgB(o.left_i)}${eta?" · 約 "+emgT(eta):""}</span><small>E 上的舊 FLV 排隊 ${(cv.wait||{}).E||0} 部（清倉模式時排最後）</small></div></div>
@@ -7755,7 +7755,7 @@ ${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${cv.H?conv(cv.H,"🆘 3060
 <div class="emgM"><span>轉檔</span>${btn("mode","alt",!m.parallel,"交替（一次一部）")}${btn("mode","parallel",m.parallel,"同時雙 SSD（C、緩衝各一部）")}</div>
 <div class="emgM"><span>C 那條壓縮</span>${btn("enc_c","auto",m.enc_c==="auto","自動")}${btn("enc_c","gpu",m.enc_c==="gpu","🎮 顯示卡")}${btn("enc_c","cpu",m.enc_c==="cpu","🧠 CPU")}</div>
 <div class="emgM"><span>緩衝那條壓縮</span>${btn("enc_i","auto",m.enc_i==="auto","自動")}${btn("enc_i","gpu",m.enc_i==="gpu","🎮 顯示卡")}${btn("enc_i","cpu",m.enc_i==="cpu","🧠 CPU")}</div>
-${cv.hc?`<div class="emgM"><span>🆘 C 槽剩多少叫 3060 幫忙轉檔</span>${[0,100,120,150,200].map(v=>btn("hconv",v,cv.hc.gb===v,v?v+" GB":"關")).join("")}<small class="emgN">${emgE(cv.hc.why||"")}${cv.hc.step?" · "+emgE(cv.hc.step):""}${cv.hc.n?" · 幫忙轉好 "+cv.hc.n+" 段、"+cv.hc.done+" GB":""}。堆到 8 部也會叫它來（AI 照跑）；C 槽真的低於這個數字，它才先停 AI 專心轉${cv.hc.bn?`<br>🧪 統一大小改用顯示卡：${emgE(cv.hc.bn)}`:""}</small></div>`:""}
+${cv.hc?`<div class="emgM"><span>🆘 C 槽剩多少叫 3060、4080 幫忙轉檔</span>${[0,100,120,150,200].map(v=>btn("hconv",v,cv.hc.gb===v,v?v+" GB":"關")).join("")}<small class="emgN">${emgE(cv.hc.why||"")}${cv.hc.step?" · "+emgE(cv.hc.step):""}${cv.hc.n?" · 幫忙轉好 "+cv.hc.n+" 段、"+cv.hc.done+" GB":""}。堆到 8 部也會叫它們來（AI 照跑）；C 槽真的低於這個數字，兩台都先停 AI 專心轉，一台一次兩部${cv.hc.bn?`<br>🧪 統一大小改用顯示卡：${emgE(cv.hc.bn)}`:""}</small></div>`:""}
 <div class="emgM"><span>緩衝快空了</span>${btn("feed","1",m.feed,"從 C 搬 FLV 過去轉")}${btn("feed","0",!m.feed,"不要")}</div>
 <div class="emgM"><span>立刻生效</span>${btn("takeover","1",false,"⚡ 強制套用到排隊中的"+(m.old?"（舊版排的 "+m.old+" 部）":""))}<small class="emgN">正在轉的那部轉完，後面的馬上照新設定，不用重開</small></div>
 <div class="emgM"><span>清倉模式</span>${btn("catchup","1",m.catchup,"開（盡快搬到 E）")}${btn("catchup","0",!m.catchup,"關")}</div>

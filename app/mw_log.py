@@ -1970,7 +1970,7 @@ try { NLConnect | Out-Null; Unset
         except Exception: encc = {}
         sc = self.__dict__.get('_emg_sc') or {}
         return {'ok': True, 't': now, 'cuse': _side_module('cuse').info(self), 'lda': _side_module('lendauto').info(self), 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
-                'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'H': cur_of('active5', 'cur5'), 'hc': _side_module('hconv').info(self), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
+                'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'H': cur_of('active5', 'cur5'), 'H2': cur_of('active6', 'cur6'), 'H3': cur_of('active7', 'cur7'), 'H4': cur_of('active8', 'cur8'), 'hc': _side_module('hconv').info(self), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
                 'ovf': {'n': S.get('n', 0), 'b': S.get('b', 0), 'cur': S.get('cur', ''), 'pct': round(float(S.get('pct') or 0)), 'err': S.get('err', ''), 'why': getattr(self, '_ovf_why', ''),
                         'left_c': S.get('c_b'), 'left_i': S.get('i_b'), 'rate': S.get('rate'), 'urgent': self._c_urgent()},
                 'mode': {'catchup': bool(self.cfg('rec.catchup')), 'parallel': bool(self.cfg('rec.conv_parallel')), 'enc': str(self.cfg('rec.video_encoder') or 'auto'),

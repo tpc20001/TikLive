@@ -856,7 +856,7 @@ class MainWindow:
         try:
             v = (self.__dict__.get('_qsum') or {}).get('v') or {}
             J['conv'] = {'q': int(v.get('n') or 0), 'gb': round(float(v.get('gb') or 0), 1), 'cur': str(v.get('cur') or '')[:40]}
-            q_ = _merge_queue(); J['conv']['run'] = sum(1 for k_ in ('active', 'active2', 'active3', 'active4', 'active5') if q_.get(k_))      # V1.6.29 四條線現在幾條在轉（LOG 以前一直寫 0 分鐘）
+            q_ = _merge_queue(); J['conv']['run'] = sum(1 for k_ in _mq_act_t(q_) if k_)      # V1.6.29 四條線現在幾條在轉（LOG 以前一直寫 0 分鐘）
         except Exception: pass
         try: J['cg'] = int(self._cg2_level() or 0)
         except Exception: pass
@@ -1528,7 +1528,7 @@ class MainWindow:
             try: (q.get('alive') or {}).pop(str(folder), None)
             except Exception: pass
         if requeue:
-            try: ak=='active5' or self._wd_log(f'轉檔：{folder.name} 要重新壓縮 → 讓出快的那條，排到慢的那條下一部')
+            try: _mq_slot(folder).startswith('H') or self._wd_log(f'轉檔：{folder.name} 要重新壓縮 → 讓出快的那條，排到慢的那條下一部')
             except Exception: pass
             self._video_finalize(folder, front=True)
 
@@ -1629,8 +1629,8 @@ class MainWindow:
                 except Exception: pass
                 for i,(f,x,st) in enumerate(scans):
                     piece=work/f'piece_{i:03d}.mp4'
-                    if _mq_slot(folder)=='H':                              # V1.6.63 🆘 C 槽快滿：這一段 3060 幫忙壓；不行就放回去，1060 自己壓
-                        ck_['enc']='3060'; HC=_side_module('hconv')
+                    if _mq_slot(folder).startswith('H'):                              # V1.6.63 🆘 C 槽快滿：這一段 3060 幫忙壓；不行就放回去，1060 自己壓
+                        HC=_side_module('hconv'); ck_['enc']=HC.lname(_mq_slot(folder))
                         try: HC.remote(self,folder,f,st,piece,tw,th,prog,ff)
                         except HC.Again: raise _MqRequeue()
                         pieces.append(piece); durs.append(ffmpeg_info(ff,piece)[3] or flv_duration(st)); ck_['dur_done']=float(ck_.get('dur_done') or 0)+max(0.0,flv_duration(st)); continue

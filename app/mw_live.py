@@ -383,7 +383,7 @@ class MainWindow:
         try:
             for x in (self._merge_estimates().get('items') or [])[:200]:
                 it.append({'id': x.get('folder', ''), 'state': 'run' if x.get('state') == 'active' else 'wait', 'text': f"{nm(x.get('user', ''))}　{x.get('folder', '')}",
-                           'sub': (({'main': '⚡快 1 · ', 'M2': '⚡快 2 · ', 'X': '🐢慢的那條 · ', 'H': '🆘 3060 幫忙 · '}.get(x.get('slot'), '') if _mq_split_on() else '') + f"轉檔中 {x.get('pct', 0):.0f}%，還要約 {fmt_elapsed(x.get('left') or 0)}" + _mq_how(x) if x.get('state') == 'active' else f"排隊中 · {int(x.get('bytes') or 0) / 1e9:.1f} GB" + (' · 🐢 要重新壓縮（慢的那條）' if x.get('cls') == 'encode' else '')),
+                           'sub': (({'main': '⚡快 1 · ', 'M2': '⚡快 2 · ', 'X': '🐢慢的那條 · ', 'H': '🆘 3060 幫忙 · ', 'H2': '🆘 4080 幫忙 · ', 'H3': '🆘 3060 幫忙 · ', 'H4': '🆘 4080 幫忙 · '}.get(x.get('slot'), '') if _mq_split_on() else '') + f"轉檔中 {x.get('pct', 0):.0f}%，還要約 {fmt_elapsed(x.get('left') or 0)}" + _mq_how(x) if x.get('state') == 'active' else f"排隊中 · {int(x.get('bytes') or 0) / 1e9:.1f} GB" + (' · 🐢 要重新壓縮（慢的那條）' if x.get('cls') == 'encode' else '')),
                            'pct': x.get('pct') if x.get('state') == 'active' else None, 'cancel': False})
         except Exception: pass
         try:                                                                    # V0.7.22 需要重新壓縮時用哪一個（NVIDIA／Intel 內顯／CPU）

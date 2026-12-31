@@ -3368,7 +3368,7 @@ class MainWindow:
                 j['cancel'] = True
                 cur = next((c_ for c_ in _mq_cur_t(_merge_queue()) if c_ and str(c_.get('folder')) == j.get('ssd')), None) or {}   # V1.1.41 四條裡找這部
                 if st == 'convert' and j.get('ssd') and str(cur.get('folder')) == j.get('ssd'):
-                    p = None if cur.get('slot') == 'H' else (_merge_queue().get('procs') or {}).get(cur.get('tid')) or _merge_queue().get('proc')      # V1.6.63 3060 在壓的：它自己會看到取消，不要停錯別部
+                    p = None if str(cur.get('slot') or '').startswith('H') else (_merge_queue().get('procs') or {}).get(cur.get('tid')) or _merge_queue().get('proc')      # V1.6.63 3060 在壓的：它自己會看到取消，不要停錯別部
                     try:
                         if p and p.poll() is None: _IoGovernor._suspend(p, False); p.kill()
                     except Exception: pass

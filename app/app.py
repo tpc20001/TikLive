@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.69"
+APP_VERSION = "1.6.70"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -22285,7 +22285,7 @@ def _mq_how(x):
     try:
         m = x.get('mode') or ''; e = str(x.get('enc') or '')
         if m in ('copy', 'audio'): return ' · 直接合併（不壓縮）'
-        if x.get('slot') == 'H': s_ = _side_module('hconv')._st(globals()).get('step'); return ' · 重新壓縮：3060 幫忙' + (f'（{s_}）' if s_ else '')
+        if str(x.get('slot') or '').startswith('H'): HC_ = _side_module('hconv'); s_ = HC_.step(globals(), x['slot']); return f" · 重新壓縮：{HC_.lname(x['slot'])} 幫忙" + (f'（{s_}）' if s_ else '')
         if m == 'encode': return ' · 重新壓縮：' + ('NVIDIA 顯示卡' if e.startswith('h264_nvenc') else 'CPU' + ('（顯示卡解碼）' if '顯示卡解碼' in e else '') if e else '準備中')
     except Exception: pass
     return ''
@@ -22374,15 +22374,17 @@ def _merge_class(f):
     """V1.1.41 排隊分哪一組：I＝I 槽那條；X＝要重新壓縮（自己一條）；F＝直接合併（main、M2 兩條）. 關掉 rec.conv_split＝照舊 main／I."""
     base = _merge_lane(f)
     if not _mq_split_on() or base == 'I' and _mq_cls_get(f) != 'encode': return base      # V1.6.66 借 D 槽放的：要重新壓縮的也排進「慢的」那條，3060 才幫得到
-    return 'X' if _mq_cls_get(f) == 'encode' else 'F'
+    if _mq_cls_get(f) != 'encode': return 'F'
+    try: return 'XB' if _side_module('hconv').own(globals(), f) else 'X'          # V1.6.70 幫手做不成兩次的：只給 1060 自己壓
+    except Exception: return 'X'
 
 
 def _mq_class_slots(c):
     if c == 'X':                                                                # V1.6.63 🆘 C 槽快滿：要重新壓縮的多一條 H，3060 幫忙壓
         try:
-            if _side_module('hconv').ready(globals()): return ['X', 'H']
+            return ['X'] + _side_module('hconv').lanes(globals())             # V1.6.70 3060、4080 每台最多兩條
         except Exception: pass
-    return {'F': ['main', 'M2'], 'X': ['X'], 'I': ['I']}.get(c, ['main'])
+    return {'F': ['main', 'M2'], 'X': ['X'], 'XB': ['X'], 'I': ['I']}.get(c, ['main'])
 
 
 def _merge_lane(f):
@@ -22402,7 +22404,7 @@ def _merge_lane(f):
 
 
 def _merge_lock_for(lane):
-    if lane not in ('I', 'X', 'M2', 'H'): return _process_merge_lock()
+    if lane == 'main' or lane not in _MQ_KEYS: return _process_merge_lock()
     nm = '_tlm_merge_lock_' + lane                                              # V1.1.41 X、M2 各自一把（I 照舊）
     app = QApplication.instance(); lk = getattr(app, nm, None) if app is not None else None
     if lk is None:

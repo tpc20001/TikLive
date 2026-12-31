@@ -1834,7 +1834,7 @@ def main_actions(w):
         if W_: out[-1]['work'] = [{'what': '等上傳', 'n': len(W_), 'gb': sum(float(i.get('size') or 0) for i in W_) / 1e9}]; out[-1]['q'] = len(W_)
         if c and c.get('size'): out[-1]['cur'] = {'what': '影片', 'n': 1, 'gb': float(c['size']) / 1e9}
     except Exception: pass
-    try: q = G(w)['_merge_queue'](); a = any(q.get(k) for k in ('active', 'active2', 'active3', 'active4', 'active5')); nw = len(q.get('waiting') or [])      # V1.6.29 四條線都算（以前只看第一條，慢的那條在重新壓縮也寫成「在等」）
+    try: q = G(w)['_merge_queue'](); a = any(G(w)['_mq_act_t'](q)); nw = len(q.get('waiting') or [])      # V1.6.29 四條線都算（以前只看第一條，慢的那條在重新壓縮也寫成「在等」）
     except Exception: a = False; nw = 0
     try: I_ = list((w._merge_estimates_cached(120.0) or {}).get('items') or []) if a or nw else []
     except Exception: I_ = []
@@ -1951,7 +1951,7 @@ def helper_actions(w):
     if _dl_busy(w): agg['dance_lab'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 1}
     pz = paused(w); out = []; A = (resp(w) or {}).get('actions') or {}
     for i, lab in ACTS:
-        if i == 'conv' and i not in agg and me(w) != '3060': continue           # V1.6.63 只有 3060 幫忙轉檔
+        if i == 'conv' and i not in agg and me(w) not in ('3060', '4080'): continue           # V1.6.70 兩台都幫忙轉檔
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 0}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and (pz and i not in ('dance_lab', 'old_life') or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)
