@@ -315,7 +315,7 @@ def ingest(win, d):
         seen.add(i)
         acts.append({'id': i, 'label': _txt(a.get('label') or i, 16) or i, 'kind': a.get('kind') if a.get('kind') in ('compute', 'encode', 'cpu') else 'cpu', 'exclusive': bool(a.get('exclusive')),
                      'machine': _id(a.get('machine'), 16) or frm, 'state': a.get('state') if a.get('state') in ('idle', 'wait', 'run') else 'idle',
-                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40), 'sp': _spd(a.get('speed')), 'ab': _txt(a.get('about'), 60), 'cur': _wk(a.get('cur')), 'wk': _wks(a.get('work')), 'left': _n(a.get('left_s'), 0, 1e9), 'sm': _n(a.get('still'), 0, 1e5), 'bad': round(_n(a.get('bad'), 0, 1e6, 0)), 'ask': _say(a.get('ask'), 40), 'all': _allp(a.get('all')), 'got': _say(a.get('got'), 24), 'gc': [str(z) for z in (a.get('gc') if isinstance(a.get('gc'), list) else [])[:4] if re.fullmatch(r'\d{4}', str(z))]})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
+                     'prog': (lambda p: None if p is None else round(p))(_n(a.get('prog'), 0, 100)), 'note': _note(a.get('note')), 'eta_s': _n(a.get('eta_s'), 0, 3600), 'limit': _lim(a.get('limit')), 'q': (lambda z: None if z is None else round(z))(_n(a.get('q'), 0, 1e7)), 'mild': 1 if a.get('mild') else 0, 'hp': _id(a.get('for'), 16), 'blk': _txt(a.get('block'), 40), 'sp': _spd(a.get('speed')), 'ab': _txt(a.get('about'), 60), 'cur': _wk(a.get('cur')), 'wk': _wks(a.get('work')), 'left': _n(a.get('left_s'), 0, 1e9), 'sm': _n(a.get('still'), 0, 1e5), 'bad': round(_n(a.get('bad'), 0, 1e6, 0)), 'ask': _say(a.get('ask'), 40), 'all': _allp(a.get('all')), 'got': _say(a.get('got'), 24), 'gc': [str(z) for z in (a.get('gc') if isinstance(a.get('gc'), list) else [])[:4] if re.fullmatch(r'\d{4}', str(z))]})      # V1.6.06 q＝還有幾件在等（被先停也要報）、for＝在幫哪一台做、block＝被誰（什麼）停著
     use = d.get('use') if isinstance(d.get('use'), dict) else {}; ver = _txt(d.get('ver'), 16); LS_ = S.setdefault('spl', {})
     for a in acts:
         sm_ = a.pop('sm', None); own = _still(S, frm, app, a, now); a['still'] = own if sm_ is None else round(sm_) if a['state'] == 'run' else 0      # V1.6.29 它自己說幾分鐘沒動靜的，馬上寫紅字，不用等半小時
@@ -518,7 +518,7 @@ def calc(win, keep=0.5):
         if M[m]['lab'] and not lk:                                              # 實驗室要全力：CPU 也先給它
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
         yo = max((v['other'] for k, v in live.items() if k[0] == m and v.get('other')), key=lambda z: z['gpu'], default=None) if m != '1060' and not lk else None
-        cv = next((x for x in X if on and not lk and x['app'] == 'TikLive' and x['a']['id'] == 'conv' and x['a']['state'] in ('run', 'wait') and not x['hold']), None)
+        cv = next((x for x in X if on and not lk and x['app'] == 'TikLive' and x['a']['id'] == 'conv' and x['a']['state'] in ('run', 'wait') and not x['hold'] and not x['a'].get('mild')), None)
         if cv:
             fr_ = 0                                                             # V1.6.63 使用者 12/30：C 槽快滿 → 3060 先停 TikLive 其他的 AI 判斷，專心幫 1060 轉檔（別套照順位；你按先做、強制繼續的照跑）
             for x in X:
@@ -1944,6 +1944,7 @@ def helper_actions(w):
         if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)
         out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=nt, speed=SP.get(i), cur=CU.get(i), work=[WK[i]] if i in WK else None, bad=FE.get(i, 0)))
+        if i == 'conv' and any(x.get('mild') for x in J_.values() if x.get('kind') == 'conv' and x.get('st') in ('run', 'wait')): out[-1]['mild'] = 1      # V1.6.66 只是清堆著的：別的 AI 不用停
         if i == 'sing' and _sing_low(w): out[-1]['ask'] = _sing_low(w)
         try:                                                                    # V1.6.43 現在用哪張卡
             GP = G(w)['_side_module']('gpus')

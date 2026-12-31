@@ -17,7 +17,8 @@ class MainWindow:
                 t0 = float(lse) if lse else datetime.fromisoformat(str(st0)).timestamp(); t1 = datetime.fromisoformat(str(en0)).timestamp() if en0 else now
             except Exception: continue
             x = U.setdefault(str(u), {'lives': {}, 'sids': [], 'mp4': 0, 'lv': Counter(), 'pk': 0.0, 'vis_s': 0.0, 'hl': 0, 'hl_s': 0.0, 'tl': {}, 'hn': Counter()})
-            k = int(t0 // 120); L = x['lives'].setdefault(k, [t0, t1]); L[1] = max(L[1], t1); x['sids'].append(int(sid))
+            k = int(t0 // 120); x['sids'].append(int(sid))
+            if int(sid) < 9000000: L = x['lives'].setdefault(k, [t0, t1]); L[1] = max(L[1], t1)      # V1.6.66 ⚖ 場數、平均時長只看監控到的
             for p in vi.get(int(sid)) or []:
                 try: x['mp4'] += p.stat().st_size
                 except Exception: pass

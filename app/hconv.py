@@ -8,11 +8,14 @@
 3060 上別的 TikLive AI 要不要停，由效能調度的中央決定（sched.calc 看到「幫 1060 轉檔」在做就叫它們停在原地）。
 出事（3060 沒開、斷線、太久）→ 這一部放回排隊最前面，1060 自己壓；FLV 在驗過長度以前不會動。紀錄只寫數字。
 """
-import json, os, re, subprocess, sys, threading, time, urllib.request
+import hashlib, json, os, re, shutil, subprocess, sys, threading, time, urllib.request, zipfile
 from pathlib import Path
 
 GB = 1024 ** 3
 DEF = 120; MORE = 40                                                            # 剩不到 120 GB 開始；多 40 GB 才停（不要在門檻附近一直跳）
+PILE = 8; REST = 2                                                               # V1.6.66 使用者 01/01「C 槽一直爆滿」：堆到 8 部就叫，清到剩 2 部才停（不等 C 槽快滿）
+FFU = 'https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip'      # 新版 FFmpeg 要驅動 610 以上；這一版舊驅動也能用顯示卡壓
+FFH = '04861d3339c5ebe38b56c19a15cf2c0cc97f5de4fa8910e4d47e5e6404e4a2d4'
 CH = 8 << 20; UP = 25e6; DOWN = 25e6                                            # 自動搬檔要慢（共用規則 3）：最快 25 MB/s
 KEEP = 15 * GB                                                                  # 拿回來以後 C 槽至少還要剩這麼多，不然不收
 
@@ -60,7 +63,10 @@ def info(win):
 def tick(win):
     """_anom_tick 每分鐘（畫面執行緒）：只開一條背景線去看."""
     s = _st(G(win))
-    if win._hlp_role() or s.get('chk') and time.time() - s['chk'] < 300: return
+    if win._hlp_role():
+        if time.time() - float(s.get('ept') or 0) > 3600: s['ept'] = time.time(); threading.Thread(target=enc, args=(win, True), name='TikLiveHconvEnc', daemon=True).start()      # V1.6.66 先準備好：顯示卡壓不了就抓備用的 FFmpeg
+        return
+    if s.get('chk') and time.time() - s['chk'] < 300: return
     s['chk'] = time.time(); threading.Thread(target=check, args=(win,), name='TikLiveHconvChk', daemon=True).start()
 
 
@@ -68,24 +74,25 @@ def check(win):
     g = G(win); s = _st(g)
     try:
         if win._hlp_role(): return
-        g['_MQ_KEYS'].setdefault('H', ('active5', 'cur5')); q = g['_merge_queue'](); lim = limit(win); on = False; why = ''
+        g['_MQ_KEYS'].setdefault('H', ('active5', 'cur5')); q = g['_merge_queue'](); lim = limit(win); on = False; why = ''; low = False
         free = float(win._ssd_free() or 0) if win._ssd_root() else 0.0
         L = [f for f in list(q.get('waiting') or []) if g['_merge_class'](f) == 'X']; s['left'] = len(L)
         if not lim: why = '關著'
         elif free <= 0: why = '沒有用 C 槽暫存'
-        elif not free < (lim + (MORE if s.get('on') else 0)) * GB: why = 'C 槽還夠'
         elif not L and not q.get('active5'): why = '沒有要重新壓縮的在排隊'
+        elif not (free < (lim + (MORE if s.get('on') else 0)) * GB or len(L) >= PILE or s.get('on') and len(L) > REST): why = 'C 槽還夠，也沒有堆著'
         else:
             w = g['_side_module']('sched').off(win, 'conv')
             if w: why = w
             else:
-                i = win._hlp_ping()
-                if not i: why = '3060 沒開或連不到'
+                i = win._hlp_ping(); s['miss'] = 0 if i else int(s.get('miss') or 0) + 1
+                if not i and s.get('on') and s['miss'] < 3: on = True; why = '3060 在幫忙'      # 一次沒回應不算（以前這樣就停，紀錄裡一直開開關關）
+                elif not i: why = '3060 沒開或連不到'
                 elif not i.get('hconv'): why = '3060 還沒更新到這一版'
                 else: on = True; why = '3060 在幫忙'
-        s['t'] = time.time(); was = bool(s.get('on')); s['on'] = on
+        low = bool(lim and 0 < free < (lim + (MORE if s.get('low') else 0)) * GB); s['low'] = low; s['t'] = time.time(); was = bool(s.get('on')); s['on'] = on
         if on != was or free > 0 and lim and free < lim * GB and why != s.get('why') and time.time() - float(s.get('lt') or 0) > 600:
-            s['lt'] = time.time(); win._wd_log(f"🆘 C 槽剩 {free / GB:.0f} GB，要重新壓縮的還有 {len(L)} 部：" + ('叫 3060 來幫忙轉檔，它先停 TikLive 的 AI 判斷' if on else f'3060 不用幫忙了（{why}）' if was else f'想叫 3060 幫忙，但是{why}'))
+            s['lt'] = time.time(); win._wd_log(f"🆘 C 槽剩 {free / GB:.0f} GB，要重新壓縮的還有 {len(L)} 部：" + (('叫 3060 來幫忙轉檔' + ('，它先停 TikLive 的 AI 判斷' if low else '，它的 AI 照跑')) if on else f'3060 不用幫忙了（{why}）' if was else f'想叫 3060 幫忙，但是{why}'))
         s['why'] = why
     except Exception as ex: s['on'] = False; s['why'] = f'{type(ex).__name__}'
     finally: s['chk'] = 0
@@ -173,7 +180,7 @@ def remote(win, folder, f, st, piece, tw, th, prog, ff):
                     if not r.get('ok'): raise Again(str(r.get('message') or '3060 不收')[:80])
                     n = int(r['got']) if r.get('got') is not None else off + len(b); sent += max(0, min(len(b), n - off)); off = n
                     say(f'傳給 3060 {off * 100 / size:.0f}%', 0); _slow(win, sent, tu, UP)
-            r = win._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'conv', 'label': f'幫 1060 轉檔 {size / 1e9:.1f} GB', 'tw': tw, 'th': th, 'aud': aud, 'dur': round(want)}, timeout=60)
+            r = win._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'conv', 'label': f'幫 1060 轉檔 {size / 1e9:.1f} GB', 'tw': tw, 'th': th, 'aud': aud, 'dur': round(want), 'mild': 0 if s.get('low') else 1}, timeout=60)
             if not r.get('ok'): raise Again(str(r.get('message') or '3060 沒有開始')[:80])
         t1 = tp = time.time(); lp = None; pz = 0.0; miss = 0
         while True:
@@ -240,16 +247,75 @@ def h_start(win, jid, size, label, d):
     except Exception: return {'ok': False, 'message': '數字不對'}
     if not (0 <= tw <= 4096 and 0 <= th <= 4096) or tw % 2 or th % 2: return {'ok': False, 'message': '畫面大小不對'}
     src = S_.mv(win, p, jid, '.flv')
-    J[jid] = x = {'st': 'wait', 'pct': 0, 't': time.time(), 'ask': time.time(), 'cancel': False, 'kind': 'conv', 'gb': round(int(size) / 1e9, 2), 'dur': dur, 'label': str(label or '')[:80], 'step': '排隊'}
+    J[jid] = x = {'st': 'wait', 'pct': 0, 't': time.time(), 'ask': time.time(), 'cancel': False, 'kind': 'conv', 'gb': round(int(size) / 1e9, 2), 'dur': dur, 'label': str(label or '')[:80], 'step': '排隊', 'mild': 1 if d.get('mild') else 0}
     threading.Thread(target=h_run, args=(win, jid, x, src, tw, th, aud), name='TikLiveHelperConv', daemon=True).start(); return {'ok': True}
 
 
-def cmdline(ff, src, dst, tw, th, aud, old=False, nohw=False):
+def _try(ff):
+    try: return subprocess.run([str(ff), '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:d=0.3', '-c:v', 'h264_nvenc', '-f', 'null', '-'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40, **({'creationflags': 0x08000000} if os.name == 'nt' else {})).returncode == 0
+    except Exception: return False
+
+
+def enc(win, get=False):
+    """V1.6.66 這台要怎麼壓 → (FFmpeg, 'gpu'／'alt'／'cpu'). 12/28 晚上起 3060 的顯示卡壓縮一直不行（接過舊卡、換了舊驅動，新的 FFmpeg 不認）→ 每一部都失敗、C 槽就一直堆.
+    平常那份不行 → 用 ffmpeg_gpu 那份舊版；沒有 → 背景抓一份（官方的、比對過檢查碼）；還沒好以前先用 CPU 壓. 結果記 1 小時."""
+    s = _st(G(win)); c = s.get('enc'); ff = win._experiment_ffmpeg()
+    if c and time.time() - c[2] < 3600 and not get and Path(c[0]).exists(): return c[0], c[1]
+    if not ff: return ff, 'cpu'
+    r = (str(ff), 'gpu') if _try(ff) else None
+    if not r:
+        a = win._ff_gpu()
+        if a and _try(a): r = (str(a), 'alt')
+        elif not a:
+            if get and _get(win):
+                win.__dict__.pop('_ffg_c', None); a = win._ff_gpu()
+                if a and _try(a): r = (str(a), 'alt')
+            elif not get and not s.get('getting') and time.time() - float(s.get('ept') or 0) > 600: s['ept'] = time.time(); threading.Thread(target=enc, args=(win, True), name='TikLiveHconvEnc', daemon=True).start()
+    r = r or (str(ff), 'cpu')
+    if not c or c[1] != r[1]: win._wd_log('🆘 這台幫 1060 轉檔：' + {'gpu': '用顯示卡壓', 'alt': '用顯示卡壓（舊版 FFmpeg，這台的驅動認不得新版）', 'cpu': '顯示卡壓不了，先用 CPU 壓'}[r[1]])
+    s['enc'] = (r[0], r[1], time.time()); return r
+
+
+def _get(win):
+    """抓舊版 FFmpeg（約 90 MB）放到 ffmpeg_gpu 資料夾. 檢查碼不對就丟掉；只拿 ffmpeg.exe 那一個檔."""
+    s = _st(G(win)); D = Path(G(win)['PACKAGE_ROOT']) / 'ffmpeg_gpu'; z = D / 'get.tmp'; o = D / 'bin' / 'ffmpeg.exe'
+    if s.get('getting') or os.name != 'nt' and not s.get('test'): return False
+    s['getting'] = 1
+    try:
+        (D / 'bin').mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(str(D)).free < 5 * GB: raise RuntimeError('放程式的硬碟快滿了')
+        h = hashlib.sha256(); n = 0
+        with urllib.request.urlopen(urllib.request.Request(FFU, headers={'User-Agent': 'TikLive'}), timeout=60) as r, open(z, 'wb') as f:
+            while True:
+                b = r.read(1 << 20)
+                if not b: break
+                f.write(b); h.update(b); n += len(b)
+                if n > 200e6: raise RuntimeError('檔案太大')
+        if h.hexdigest() != FFH: raise RuntimeError('檢查碼不對，不用這個檔')
+        with zipfile.ZipFile(z) as Z:
+            m = next(x for x in Z.namelist() if x.endswith('/bin/ffmpeg.exe')); t = o.with_suffix('.tmp')
+            with Z.open(m) as a, open(t, 'wb') as f: shutil.copyfileobj(a, f, 1 << 20)
+            os.replace(t, o)
+        win._wd_log('🆘 舊版 FFmpeg 裝好了（檢查碼比對過）'); return True
+    except Exception as ex: win._wd_log(f"🆘 舊版 FFmpeg 沒抓到（{type(ex).__name__} {re.sub(r'https?:[^ ]*|[A-Za-z]:[^ ]*', '…', str(ex))[:60]}）：先用 CPU 壓，1 小時後再試"); return False
+    finally:
+        s['getting'] = 0
+        try: z.unlink()
+        except OSError: pass
+
+
+def plans(win):
+    ff, m = enc(win); n = max(2, (os.cpu_count() or 4) // 2)
+    return ([(ff, False, False, 0), (ff, True, False, 0), (ff, False, True, 0)] if m != 'cpu' else []) + [(ff, False, True, n)]
+
+
+def cmdline(ff, src, dst, tw, th, aud, old=False, nohw=False, cpu=0):
     """跟 1060 自己壓的那一份一樣（mw_misc 的 encode），只差 3060 解碼多給一條線."""
     vf = f'scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1' if tw and th else 'setsar=1'
     c = [str(ff), '-y', '-hide_banner', '-loglevel', 'error', '-nostdin', '-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err'] + ([] if nohw else ['-hwaccel', 'cuda']) + ['-threads', '4', '-i', str(src)]
     c += ['-map', '0:v:0', '-map', '0:a:0'] if aud else ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '0:v:0', '-map', '1:a:0', '-shortest']
-    return c + ['-vf', vf, '-c:v', 'h264_nvenc', '-preset', 'fast' if old else 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-progress', 'pipe:1', '-nostats', '-f', 'mp4', str(dst)]
+    v = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-threads', str(cpu)] if cpu else ['-c:v', 'h264_nvenc', '-preset', 'fast' if old else 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '0']
+    return c + ['-vf', vf] + v + ['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-progress', 'pipe:1', '-nostats', '-f', 'mp4', str(dst)]
 
 
 def _susp(p, on):
@@ -290,8 +356,8 @@ def _guard(win, x, p, c):
 
 
 def h_run(win, jid, x, src, tw, th, aud):
-    import collections, shutil
-    g = G(win); S_ = g['_side_module']('sched'); lk = win.__dict__.setdefault('_hlp_cvl', threading.Lock()); ff = win._experiment_ffmpeg(); D = win._hlp_jdir() / 'old'; tmp = D / f'{jid}.tmp.mp4'; out = D / f'{jid}.mp4'; es = None
+    import collections
+    g = G(win); S_ = g['_side_module']('sched'); lk = win.__dict__.setdefault('_hlp_cvl', threading.Lock()); D = win._hlp_jdir() / 'old'; tmp = D / f'{jid}.tmp.mp4'; out = D / f'{jid}.mp4'; es = None
     try:
         with lk:                                                                # 一次一支；不跟看影片的 AI 搶位子（它們由調度叫停）
             while S_.job_hold(win, x) and not x.get('cancel') and not g['_app_closing'](): time.sleep(1)
@@ -302,16 +368,16 @@ def h_run(win, jid, x, src, tw, th, aud):
             if os.name == 'nt':
                 try: import ctypes; es = ctypes.windll.kernel32; es.SetThreadExecutionState(0x80000001)      # 壓的時候不要睡著
                 except Exception: es = None
-            ok = False; T = [(False, False), (True, False), (False, True)]; i = 0; E = collections.deque(maxlen=3)
+            ok = False; T = plans(win); i = 0; E = collections.deque(maxlen=3)
             while i < len(T) and not ok:
-                x['pct'] = 0; x['step'] = '用顯示卡壓'; E.clear(); c = {}
-                p = subprocess.Popen(cmdline(ff, src, tmp, tw, th, aud, *T[i]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **g['_no_window_kwargs'](low_priority=True)); x['ctx'] = {'proc': p}
+                x['pct'] = 0; nm = '用 CPU 壓' if T[i][3] else '用顯示卡壓'; x['step'] = nm; E.clear(); c = {}
+                p = subprocess.Popen(cmdline(T[i][0], src, tmp, tw, th, aud, *T[i][1:]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **g['_no_window_kwargs'](low_priority=True)); x['ctx'] = {'proc': p}
                 try:
                     S_.box(win, p); threading.Thread(target=lambda: [E.append(z) for z in p.stderr], name='TikLiveConvErr', daemon=True).start()
                     threading.Thread(target=_guard, args=(win, x, p, c), name='TikLiveConvCap', daemon=True).start()
                     for l in p.stdout:
                         m = re.match(rb'out_time_(?:us|ms)=(\d+)', l)
-                        if m and x.get('dur'): x['pct'] = round(min(99.0, int(m.group(1)) / 1e4 / x['dur']), 1); x['step'] = '用顯示卡壓' if not x.get('pz') else x['step']
+                        if m and x.get('dur'): x['pct'] = round(min(99.0, int(m.group(1)) / 1e4 / x['dur']), 1); x['step'] = nm if not x.get('pz') else x['step']
                     ok = p.wait() == 0 and tmp.exists() and tmp.stat().st_size > 0
                 finally:
                     c['end'] = 1
@@ -323,7 +389,7 @@ def h_run(win, jid, x, src, tw, th, aud):
                     if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
                     continue
                 i += 1
-            if not ok: z = (E[-1] if E else b'').decode('utf-8', 'replace'); raise RuntimeError('3060 的顯示卡壓不了：' + re.sub(r"[A-Za-z]:[\\/]\S*|/\S+", '', z).strip()[:60])
+            if not ok: z = (E[-1] if E else b'').decode('utf-8', 'replace'); raise RuntimeError('3060 壓不了：' + re.sub(r"[A-Za-z]:[\\/]\S*|/\S+", '', z).strip()[:60])
             os.replace(tmp, out); x['size'] = out.stat().st_size; x['pct'] = 100; x['step'] = '壓好了，等 1060 來拿'; x['st'] = 'done'
     except Exception as ex: x['st'] = 'err'; x['msg'] = str(x.get('why') or ex)[:120]
     finally:

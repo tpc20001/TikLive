@@ -2250,7 +2250,7 @@ class MainWindow:
         now = time.time(); A = []; B = []
         try:
             frm = datetime.fromtimestamp(now - 86400).strftime('%Y-%m-%d')
-            A.append(['🎥 錄了', sum(1 for x in self._web_sessions(n=5000, frm=frm) if float(x.get('ts') or 0) >= now - 86400), '場直播'])
+            A.append(['🎥 錄了', sum(1 for x in self._web_sessions(n=5000, frm=frm) if float(x.get('ts') or 0) >= now - 86400 and int(x['id']) < 9000000), '場直播'])
         except Exception: pass
         try: A.append(['✨ 精華看完', sum(1 for x in (self._jh_load('done', {}) or {}).values() if isinstance(x, dict) and now - float(x.get('t') or 0) < 86400), '場'])
         except Exception: pass

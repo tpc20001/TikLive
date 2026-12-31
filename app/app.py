@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.65"
+APP_VERSION = "1.6.66"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -8499,7 +8499,7 @@ class MainWindow(QMainWindow):
         ch = {r['u'].lower() for r in on if r['u'].lower() not in NC}; nc = {r['u'].lower() for r in on if r['u'].lower() in NC}
         now = time.time(); dnow = int(now // 86400); per = Counter()
         try:
-            for u, rid, sa in self._web_db('SELECT username, room_id, started_at FROM sessions WHERE started_at >= ?', (datetime.fromtimestamp((dnow - 8) * 86400).strftime('%Y-%m-%d'),)) or []:
+            for u, rid, sa in self._web_db('SELECT username, room_id, started_at FROM sessions WHERE id<9000000 AND started_at >= ?', (datetime.fromtimestamp((dnow - 8) * 86400).strftime('%Y-%m-%d'),)) or []:
                 try: d = int(datetime.fromisoformat(str(sa)).timestamp() // 86400)
                 except Exception: continue
                 if dnow - 7 <= d < dnow: per[(str(u).lower(), d, str(rid or ''))] = 1
@@ -10921,7 +10921,7 @@ class MainWindow(QMainWindow):
         nm = getattr(self, 'streamer_names', {}) or {}; out = []; stale_d = float((G.get('cfg') or {}).get('stale_days', 7)) * 86400
         prev = {}                                                               # V0.7.42.025 上一次開播（今天以前，60 天內）→ 久未開播放慢的判斷跟錄製檢討一樣
         if any(L['a'] - L['T'] > 300 for L in lives.values()):
-            for u_, mx in self._web_db("SELECT username, MAX(live_start_epoch) FROM sessions WHERE live_start_epoch < ? AND started_at >= ? GROUP BY username",
+            for u_, mx in self._web_db("SELECT username, MAX(live_start_epoch) FROM sessions WHERE id<9000000 AND live_start_epoch < ? AND started_at >= ? GROUP BY username",
                                         (t0, datetime.fromtimestamp(t0 - 60 * 86400).strftime('%Y-%m-%d'))):
                 try: prev[str(u_)] = float(mx)
                 except Exception: pass
@@ -10997,7 +10997,7 @@ class MainWindow(QMainWindow):
         c = self.__dict__.get('_sq_c'); now = time.time()
         if c and not fresh and now - c[0] < 600: return c[1]
         since = DH_SINCE.get('R:', 0) or (now - 30 * 86400); d0 = int(since // 86400) + (1 if since % 86400 > 3600 else 0)
-        rows = self._web_db('SELECT username, room_id, started_at FROM sessions WHERE started_at >= ? ORDER BY id', (datetime.fromtimestamp(d0 * 86400 - 86400).strftime('%Y-%m-%d'),))
+        rows = self._web_db('SELECT username, room_id, started_at FROM sessions WHERE id<9000000 AND started_at >= ? ORDER BY id', (datetime.fromtimestamp(d0 * 86400 - 86400).strftime('%Y-%m-%d'),))
         R = {}; U = {}; first = {}; per_u = Counter(); dnow = int(now // 86400); sod = now - dnow * 86400; early = Counter()
         for u, rid, sa in rows:
             rid = str(rid or '').strip()
@@ -16573,14 +16573,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
             r['b'].append({'sid': int(x['id']), 'lab': self._sid_label(x['id']), 'a': max(0.0, (st - t0) / 3600), 'z': min(24.0, (en - t0) / 3600), 'r': None if rs is None else max(0.0, (rs - t0) / 3600),
                            'pct': pc, 'live': bool(x.get('live')), 'lv': x.get('lv'), 'start': x.get('start'), 'dur': x.get('dur')})
         rows = sorted(R.values(), key=lambda r: min(b['a'] for b in r['b']))
-        tot = sum(b['z'] - b['a'] for r in rows for b in r['b'])
+        tot = sum(b['z'] - b['a'] for r in rows for b in r['b'] if b['sid'] < 9000000)      # V1.6.66 手機錄的跟直播是同一段，不重複加
         miss = sum(1 for r in rows for b in r['b'] if b['r'] is not None and b['r'] - b['a'] > 5 / 60)
         pred = []                                                               # TK_V1.0.60 今天／之後：還沒播的主播，照過去 60 天同一個星期幾的開播時間畫「可能」
         if t1 > time.time():
             try:
                 H = {}
                 for x in self._web_sessions(n=100000, frm=(d0 - timedelta(days=60)).strftime('%Y-%m-%d'), to=(d0 - timedelta(days=1)).strftime('%Y-%m-%d')):
-                    if not x.get('ts'): continue
+                    if not x.get('ts') or int(x['id']) >= 9000000: continue
                     dt_ = datetime.fromtimestamp(float(x['ts']))
                     if dt_.weekday() != d0.weekday(): continue
                     h_ = H.setdefault(x['u'], {'n': x.get('name') or x['u'], 'h': [0] * 24}); h_['h'][dt_.hour] += 1
@@ -16592,7 +16592,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
                     pred.append({'u': u_, 'n': h_['n'], 'h': hr, 'c': c_})
                 pred.sort(key=lambda z: z['h'])
             except Exception: pred = []
-        return {'ok': True, 'day': ds, 'miss': miss, 'rows': rows, 'pred': pred[:30], 'n': sum(len(r['b']) for r in rows), 'hours': round(tot, 1), 'now': (time.time() - t0) / 3600 if t0 <= time.time() < t1 else None}
+        return {'ok': True, 'day': ds, 'miss': miss, 'rows': rows, 'pred': pred[:30], 'n': sum(1 for r in rows for b in r['b'] if b['sid'] < 9000000), 'hours': round(tot, 1), 'now': (time.time() - t0) / 3600 if t0 <= time.time() < t1 else None}
 
     def _host_gift(self, u): return _lz('mw_hlp', '_host_gift')(self, u)
 
@@ -19836,12 +19836,12 @@ $r | ConvertTo-Json -Depth 4 -Compress
             try:
                 con.execute('PRAGMA busy_timeout=5000')
                 raw = con.execute('SELECT s.username, g.username, COUNT(DISTINCT g.session_id), COALESCE(SUM(g.count),0), COALESCE(SUM(g.diamonds),0) FROM gifts g JOIN sessions s ON s.id=g.session_id GROUP BY s.username, g.username').fetchall()
-                hs = {str(u): int(n or 0) for u, n in con.execute('SELECT username, COUNT(*) FROM sessions GROUP BY username').fetchall()}
+                hs, hx = _side_module('fair').counts(con)                       # V1.6.66 ⚖ 只算監控到的場次
                 nk = {}
                 for u, n in con.execute("SELECT username, nickname FROM user_profiles WHERE gifts>0").fetchall(): nk[str(u)] = str(n or '')
             finally: con.close()
-            c = (time.time(), raw, hs, nk); self._hr_raw = c
-        _t, raw, hs, nk = c
+            c = (time.time(), raw, hs, nk, hx); self._hr_raw = c
+        _t, raw, hs, nk = c[:4]; hx = c[4] if len(c) > 4 else 0
         names = dict(getattr(self, 'streamer_names', {}) or {}); H = {}
         for hu, gu, ns, cnt, dd in raw:
             if int(dd or 0) < mind: continue
@@ -19862,7 +19862,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
             rows.append({'u': hu, 'name': nm, 'sess': ns_, 'gs': len(h['g']), 'cnt': h['cnt'], 'dia': h['dia'], 'avg': round(h['dia'] / ns_) if ns_ else 0, 'top': gl[:80]})   # TK_V0.9.58 平均每場
         key = {'dia': lambda r: -r['dia'], 'gs': lambda r: -r['gs'], 'sess': lambda r: -r['sess'], 'cnt': lambda r: -r['cnt'], 'avg': lambda r: -r['avg'], 'name': lambda r: str(r['name']).lower()}.get(sort, lambda r: -r['dia'])
         rows.sort(key=key)
-        return {'ok': True, 'rows': rows, 'n': len(rows), 'sum': sum(r['dia'] for r in rows), 'mind': mind, 't': _t}
+        return {'ok': True, 'rows': rows, 'n': len(rows), 'sum': sum(r['dia'] for r in rows), 'mind': mind, 't': _t, 'nx': hx}
 
     def _gifters_page(self, off=0, n=500, sort='dia', desc=True, q='', scope='all', mind=0): return _lz('mw_live', '_gifters_page')(self, off, n, sort, desc, q, scope, mind)
 
@@ -22373,7 +22373,7 @@ def _mq_cls_set(folder, mode, sig=None):
 def _merge_class(f):
     """V1.1.41 排隊分哪一組：I＝I 槽那條；X＝要重新壓縮（自己一條）；F＝直接合併（main、M2 兩條）. 關掉 rec.conv_split＝照舊 main／I."""
     base = _merge_lane(f)
-    if base == 'I' or not _mq_split_on(): return base
+    if not _mq_split_on() or base == 'I' and _mq_cls_get(f) != 'encode': return base      # V1.6.66 借 D 槽放的：要重新壓縮的也排進「慢的」那條，3060 才幫得到
     return 'X' if _mq_cls_get(f) == 'encode' else 'F'
 
 

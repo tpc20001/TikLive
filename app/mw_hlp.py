@@ -472,7 +472,7 @@ class MainWindow:
 
     def _wkr_build(self, wid):
         t0, t1 = self._wkr_range(wid); now = time.time(); nm = getattr(self, 'streamer_names', {}) or {}
-        rows = self._web_db("SELECT username, live_start_epoch, started_at, ended_at, time_source FROM sessions WHERE started_at >= ? AND started_at < ? ORDER BY id LIMIT 30000",
+        rows = self._web_db("SELECT username, live_start_epoch, started_at, ended_at, time_source FROM sessions WHERE id<9000000 AND started_at >= ? AND started_at < ? ORDER BY id LIMIT 30000",
                             (datetime.fromtimestamp(t0 - 86400).strftime('%Y-%m-%d'), datetime.fromtimestamp(t1 + 86400).strftime('%Y-%m-%d')))
         lives = {}
         for u, lse, st0, en0, ts in rows:
@@ -742,13 +742,15 @@ class MainWindow:
         return r
 
     def _lend_stop(self):
-        r = self._cfg_set_one('rec.overflow_dir', ''); self.__dict__['_ovf_c'] = None
+        r = self._cfg_set_one('rec.overflow_dir', ''); self.__dict__['_ovf_c'] = None; self.__dict__['_lend_st_t'] = time.time()
         try: self._wd_log('借用空間：停止借用（裡面還有的會繼續轉好、搬回 E）')
         except Exception: pass
         r['message'] = '已停止借用；裡面還有的會繼續轉好、慢慢搬回 E'; return r
 
     def _lend_tick(self):
         """背景每分鐘：借著的時候，C 已經不緊 30 分鐘 → 自動停止借用（裡面的照樣慢慢搬回 E）；需要借的時候在主程式狀態列提醒."""
+        try: _side_module('lendauto').tick(self)                                # V1.6.66 C 槽快滿自動借 D 槽
+        except Exception: pass
         try:
             if time.time() - float(self.__dict__.get('_lend_note_t', 0) or 0) > 600:
                 I_ = self._lend_info(); self._lend_note_t = time.time()
@@ -764,7 +766,7 @@ class MainWindow:
         except Exception: return
         if cf > floor * 2.5:
             t0 = self.__dict__.setdefault('_lend_ok_since', time.time())
-            if time.time() - t0 > 1800: self._lend_stop(); self.__dict__.pop('_lend_ok_since', None)
+            if time.time() - t0 > 1800: self._lend_stop(); self.__dict__.pop('_lend_ok_since', None); self.__dict__['_lend_st_t'] = 0
         else: self.__dict__.pop('_lend_ok_since', None)
 
     def _lane_encoder(self, ff, folder):
@@ -811,7 +813,7 @@ class MainWindow:
                 except Exception: return ''
             return {'ok': True, 'pick': [[str(r[0]), str(r[1]), es.get(r[0]) == 'LIVE', r[0] in pri, pfq_(str(r[0]))] for r in UL][:300]}
         S = self._web_sessions(n=100000, u=u); now = time.time()
-        S60 = [x for x in S if x.get('ts') and now - x['ts'] < 60 * 86400]; S14 = [x for x in S60 if now - x['ts'] < 14 * 86400]
+        S60 = [x for x in S if x.get('ts') and now - x['ts'] < 60 * 86400 and int(x['id']) < 9000000]; S14 = [x for x in S60 if now - x['ts'] < 14 * 86400]
         hm = [[0] * 24 for _ in range(7)]
         for x in S60:
             t0 = float(x['ts']); secs = max(60, int(x.get('secs') or 0)); t = t0
@@ -3013,8 +3015,8 @@ class MainWindow:
         d2 = {'direct': 0, 'clip': 0, 'was': 0, 'auto': 0}; e1 = e2 = ytn = outn = clipn = 0
         for x in S:
             sid = int(x.get('id') or 0); t_ = float(x.get('ts') or 0); sc = float(x.get('secs') or 0)
-            if t_: ts.append(t_)
-            if sc > 0 and not x.get('live'): secs.append(sc)
+            if t_ and sid < 9000000: ts.append(t_)                              # V1.6.66 ⚖ 幾場、平均幾分鐘只看監控到的；保存等級照舊全部算
+            if sc > 0 and not x.get('live') and sid < 9000000: secs.append(sc)
             n_ = N.get(str(sid)) or {}; lv = n_.get('lv') if isinstance(n_, dict) else None
             H = [h[1] for h in (n_.get('lvh') or []) if isinstance(h, list) and len(h) >= 2] if isinstance(n_, dict) else []
             w1 = 1 in H or sid in out1; w2 = 2 in H or sid in yt2 or sid in out2; cl = sid in clip
@@ -3036,6 +3038,6 @@ class MainWindow:
         except Exception: PFQ_ = []
         try: md_ = _side_module('mondays').detail(self, u)                      # V1.6.28 🗓 哪幾段時間在監控
         except Exception: md_ = None
-        return {'ok': True, 'u': u, 'md': md_, 'olds': _side_module('hostmerge').olds(self, u), 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai() and u in self._notalk() and u not in self._sg2_users(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(S), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
+        return {'ok': True, 'u': u, 'md': md_, 'olds': _side_module('hostmerge').olds(self, u), 'pzlog': PZL_, 'pf': PFQ_, 'nc': u in self._nc(), 'noai': u in self._noai() and u in self._notalk() and u not in self._sg2_users(), 'paused': (self._paused().get(u) or 0) if u in self._paused() else None, 'n': len(ts), 'first': first, 'last': last, 'obs_days': int((now - first) // 86400) + 1 if first else 0, 'live_days': days_seen,
                 'avg_min': round(sum(secs) / len(secs) / 60) if secs else 0, 'tot_h': round(sum(secs) / 3600, 1), 'lv': C, 'm2': d2,
                 'ever1': e1, 'ever2': e2, 'yt': ytn, 'out': outn, 'clip': clipn}

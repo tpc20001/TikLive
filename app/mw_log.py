@@ -1063,6 +1063,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
+        try: _side_module('cuse').tick(self)                                   # V1.6.66 💽 C 槽都是什麼在佔
+        except Exception: pass
         try: _side_module('hconv').tick(self)                                   # V1.6.63 🆘 C 槽快滿：叫 3060 來幫忙轉檔
         except Exception: pass
         try: _side_module('hlp2').tick(self)                                    # V1.5.46 🤝🤝 第二台幫手（4080）
@@ -1579,6 +1581,14 @@ try { NLConnect | Out-Null; Unset
                 except Exception: pass
                 try: o.append(_side_module('vecs').line(self))                  # V1.5.69 🔍
                 except Exception: pass
+                try:                                                                    # V1.6.66 影片庫那顆「系統檔案」是什麼（上次掃描的結果，只有分類和大小）
+                    for f_ in sorted((Path(PACKAGE_ROOT) / '_DB_SSD').glob('sysfiles_*.json')):
+                        z_ = json.loads(f_.read_text(encoding='utf-8')); o.append(f"🗃 系統檔案 {f_.stem[9:]}（{time.strftime('%m/%d %H:%M', time.localtime(z_.get('t') or 0))} 掃的，{(z_.get('b') or 0) / 1e9:.0f} GB）：" + '、'.join(f"{str((self.SYSF_CAT.get(k) or (k,))[0])} {v[0] / 1e9:.0f} GB" for k, v in sorted((z_.get('cats') or {}).items(), key=lambda q: -q[1][0]) if v[0] > 1e9) + '；MP4 再分：' + '、'.join(f"{k} {v['b'] / 1e9:.0f} GB" for k, v in (z_.get('mx') or {}).items()))
+                except Exception: pass
+                try:                                                            # V1.6.66 💽
+                    cu_ = _side_module('cuse'); r_ = cu_.last(self)
+                    if r_: o.append(cu_.line(r_) + f"（{time.strftime('%m/%d %H:%M', time.localtime(r_['t']))} 算的）")
+                except Exception: pass
                 try: o.append(_side_module('sched').log_line(self))             # V1.5.52 🚦
                 except Exception: pass
                 o.append(f"🎬 精華：處理過 {len(JD_)} 場（" + '、'.join(f'{g or "?"} {st} {n}' for (g, st), n in sorted(c_.items(), key=lambda kv: str(kv[0]))) + f"）；片段 🎁 {k_.get('gift', 0)}、💃 {k_.get('dance', 0)}、💬 {k_.get('talk', 0)}、🎞 {k_.get('combo', 0)}；字幕看過 {len(self._jh_load('tdone', {}))} 場；"
@@ -1959,7 +1969,7 @@ try { NLConnect | Out-Null; Unset
         try: encc = dict(getattr(QApplication.instance(), '_tlm_enc_ok', None) or {})
         except Exception: encc = {}
         sc = self.__dict__.get('_emg_sc') or {}
-        return {'ok': True, 't': now, 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
+        return {'ok': True, 't': now, 'cuse': _side_module('cuse').info(self), 'lda': _side_module('lendauto').info(self), 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
                 'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'H': cur_of('active5', 'cur5'), 'hc': _side_module('hconv').info(self), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
                 'ovf': {'n': S.get('n', 0), 'b': S.get('b', 0), 'cur': S.get('cur', ''), 'pct': round(float(S.get('pct') or 0)), 'err': S.get('err', ''), 'why': getattr(self, '_ovf_why', ''),
                         'left_c': S.get('c_b'), 'left_i': S.get('i_b'), 'rate': S.get('rate'), 'urgent': self._c_urgent()},
@@ -1976,6 +1986,8 @@ try { NLConnect | Out-Null; Unset
             if v not in ('auto', 'h264_nvenc', 'libx264'): return {'ok': False, 'message': '不認得'}
             return self._cfg_set_one('rec.video_encoder', v)
         if k == 'catchup': return self._cfg_set_one('rec.catchup', bool(v))
+        if k == 'lendauto': return _side_module('lendauto').sets(self, v)
+        if k == 'cuse': return _side_module('cuse').go(self)
         if k == 'hconv': return _side_module('hconv').setgb(self, v)            # V1.6.63
         if k in ('enc_c', 'enc_i'):
             if v not in ('auto', 'gpu', 'cpu'): return {'ok': False, 'message': '不認得'}

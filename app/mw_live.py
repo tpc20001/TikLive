@@ -37,7 +37,7 @@ class MainWindow:
         try:
             con=sqlite3.connect(DB_PATH); con.execute('PRAGMA busy_timeout=2000')
             counts={}
-            for u,started,ended,n in con.execute('SELECT username,MAX(started_at),MAX(ended_at),COUNT(*) FROM sessions GROUP BY username'):
+            for u,started,ended,n in con.execute('SELECT username,MAX(started_at),MAX(ended_at),SUM(id<9000000) FROM sessions GROUP BY username'):
                 counts[str(u)]=int(n or 0)
                 best=None
                 for v in (ended,started):
@@ -1696,7 +1696,7 @@ class MainWindow:
         """背景執行緒（每 3 小時一次）：最近 60 天每位主播的開播時間 → 一週 168 格／一天 24 格的次數. 一個小查詢，只讀."""
         try:
             now = time.time(); t0 = now - 60 * 86400; day0 = datetime.fromtimestamp(t0).strftime('%Y-%m-%d')
-            rows = self._web_db('SELECT username, live_start_epoch, started_at FROM sessions WHERE started_at >= ? ORDER BY id DESC LIMIT 20000', (day0,))
+            rows = self._web_db('SELECT username, live_start_epoch, started_at FROM sessions WHERE id<9000000 AND started_at >= ? ORDER BY id DESC LIMIT 20000', (day0,))
             starts = {}
             for u, lse, st in rows:
                 try: t = float(lse) if lse else datetime.fromisoformat(str(st)).timestamp()
@@ -1856,18 +1856,24 @@ class MainWindow:
             def build(sess, sums):
                 m = {}; now = time.time()
                 iso = lambda v: datetime.fromisoformat(str(v)).timestamp() if v else None
-                for sid, u, st, en, lse, tv, pk in sess:
+                RM = set()
+                for sid, u, st, en, lse, tv, pk, rm in sess:
                     x = m.setdefault(str(u), {'sess': 0, 'last': 0, 'dia': 0, 'cmt': 0, 'dur': 0, 'view': 0, 'peak': 0, 'ids': [], 'pcts': [], 's30': 0, 'd30': 0})
                     dc = sums.get(str(sid)) or (0, 0)
-                    x['sess'] += 1; x['ids'].append(int(sid)); x['dia'] += int(dc[0] or 0); x['cmt'] += int(dc[1] or 0)
+                    x['ids'].append(int(sid))
+                    ph = int(sid) >= 9000000; ok_ = not ph and any(dc) and (not rm or (u, rm) not in RM)      # V1.6.66 ⚖ 手機錄的、舊影片、沒收資料的、同一場斷掉重連的，不算一場（檔案大小照算）
+                    if ok_ and rm: RM.add((u, rm))
+                    x['sess'] += ok_; x['dia'] += int(dc[0] or 0); x['cmt'] += int(dc[1] or 0)
                     x['view'] += int(tv or 0); x['peak'] = max(x['peak'], int(pk or 0))
                     try: s0 = float(lse) if lse else iso(st)
                     except Exception: s0 = None
                     try: e1 = iso(en) or now; m0 = iso(st)
                     except Exception: e1 = now; m0 = None
                     if s0:
-                        x['last'] = max(x['last'], s0); x['dur'] += max(0, int(e1 - s0))
-                        if now - s0 <= 30 * 86400: x['s30'] += 1; x['d30'] += int(dc[0] or 0)       # V0.6.47 主播縮編
+                        x['last'] = max(x['last'], s0)
+                        if ph: continue
+                        x['dur'] += max(0, int(e1 - s0))
+                        if now - s0 <= 30 * 86400: x['s30'] += ok_; x['d30'] += int(dc[0] or 0)       # V0.6.47 主播縮編
                         if m0 and e1 > s0: x['pcts'].append(max(0.0, min(100.0, (e1 - max(m0, s0)) / (e1 - s0) * 100)))
                 for x in m.values():
                     x['pct'] = round(sum(x['pcts']) / len(x['pcts'])) if x['pcts'] else None; x.pop('pcts', None)
@@ -1883,7 +1889,7 @@ class MainWindow:
                     try: cache = json.loads((cf if cf.exists() else cf_old).read_text(encoding='utf-8')) or {}
                     except Exception: cache = {}
                     con = sqlite3.connect(str(DB_PATH), timeout=2); con.execute('PRAGMA busy_timeout=1500'); _dbjob_add('主播統計', con)
-                    sess = con.execute("SELECT id,username,started_at,ended_at,live_start_epoch,COALESCE(last_total_viewers,0),COALESCE(peak_viewers,0) FROM sessions ORDER BY id DESC").fetchall()
+                    sess = con.execute("SELECT id,username,started_at,ended_at,live_start_epoch,COALESCE(last_total_viewers,0),COALESCE(peak_viewers,0),COALESCE(room_id,'') FROM sessions ORDER BY id DESC").fetchall()
                     try: active = set(self._web_active_sids())
                     except Exception: active = set()
                     c['total'] = len(sess); c['done'] = 0; n_new = 0; t_part = time.time()
@@ -1966,7 +1972,7 @@ class MainWindow:
         now = time.time(); vals = []
         for dd in range(1, 8):
             t = now - dd * 86400
-            r = self._web_db(f"SELECT COUNT(DISTINCT s.username) FROM sessions s WHERE {self._WEB_E} <= ? AND (s.ended_at IS NULL OR s.ended_at >= ?) AND {self._WEB_E} >= ?",
+            r = self._web_db(f"SELECT COUNT(DISTINCT s.username) FROM sessions s WHERE s.id<9000000 AND {self._WEB_E} <= ? AND (s.ended_at IS NULL OR s.ended_at >= ?) AND {self._WEB_E} >= ?",
                              (t, datetime.fromtimestamp(t).isoformat(), t - 86400))
             if r and r[0][0] is not None: vals.append(int(r[0][0]))
         return (round(sum(vals) / len(vals), 1) if vals else None), vals
@@ -2059,7 +2065,7 @@ class MainWindow:
     def _conn_probe_pick(self):
         """Streamers not connected now that were most often live at this time of day."""
         live = {u for u, s in self.engine_status.items() if s == 'LIVE'}
-        r = self._web_db(f"SELECT s.username, COUNT(*) n FROM sessions s WHERE {self._WEB_E} >= ? GROUP BY s.username ORDER BY n DESC LIMIT 40", (time.time() - 14 * 86400,))
+        r = self._web_db(f"SELECT s.username, COUNT(*) n FROM sessions s WHERE s.id<9000000 AND {self._WEB_E} >= ? GROUP BY s.username ORDER BY n DESC LIMIT 40", (time.time() - 14 * 86400,))
         roster = {str(self.stream_list.item(i).data(Qt.UserRole) or '') for i in range(self.stream_list.count())}
         return [u for u, _n in r if u in roster and u not in live][:4]
 

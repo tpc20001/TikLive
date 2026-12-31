@@ -1673,7 +1673,7 @@ class MainWindow:
         out = {}
         try:
             E = {int(sid): L for sid, L in self._edit_scan().items() if any(p_.get('files') for p_ in L)}
-            ids = sorted(E); um = {}
+            E = {s: L for s, L in E.items() if s < 9000000}; ids = sorted(E); um = {}      # V1.6.66 ⚖ 剪輯比例：兩邊都只看監控到的場次
             for i in range(0, len(ids), 500):
                 ch = ids[i:i + 500]
                 for sid, u in self._web_db(f"SELECT id, username FROM sessions WHERE id IN ({','.join('?' * len(ch))})", tuple(ch)) or []: um[int(sid)] = str(u or '')
@@ -1687,7 +1687,7 @@ class MainWindow:
                     sg_ = [g for g in p_.get('segs') or [] if isinstance(g, dict)]
                     x['sec'] += sum(max(0.0, float(g.get('b') or 0) - float(g.get('a') or 0)) for g in sg_) if sg_ else 60.0 * len(p_['files'])
             if out:                                                             # 這位總共幾場（不限日期）→ 剪輯比例
-                for u_, n_ in self._web_db(f"SELECT username, COUNT(*) FROM sessions WHERE username IN ({','.join('?' * len(out))}) GROUP BY username", tuple(out)) or []:
+                for u_, n_ in self._web_db(f"SELECT username, COUNT(*) FROM sessions WHERE id<9000000 AND username IN ({','.join('?' * len(out))}) GROUP BY username", tuple(out)) or []:
                     if str(u_) in out: out[str(u_)]['tot'] = int(n_ or 0)
         except Exception: pass
         self.__dict__['_ebu_c'] = (time.time(), out); return out
