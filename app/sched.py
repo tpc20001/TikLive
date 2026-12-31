@@ -612,6 +612,7 @@ def _cards(win, C, m, X, sy, ACT, NXT, on):
     for x in X:
         i = x['a']['id']; r = ACT[x['k']]
         if x['lock'] or x['a']['kind'] not in ('compute', 'encode') or x['app'] == 'TikLive' and (i in ('motion', 'ai_dance', 'yt_old', 'old_acct', 'stt') and ot or i == 'sing' and (sl or ot)): continue
+        if lab and not z0 and x['app'] == 'TikLive' and i == 'conv' and not x['a'].get('mild'): continue      # V1.6.67 C 槽快滿：轉檔不用等實驗室（壓縮是顯示卡另一塊在做）
         if lab or z0:
             if r['hold']: continue
             r.update(go=False, share=0, unload=True, now=1, why='實驗室先用，做完接著做' if lab else f'{m} 這張顯示卡你調成 0%')
@@ -1941,7 +1942,7 @@ def helper_actions(w):
     for i, lab in ACTS:
         if i == 'conv' and i not in agg and me(w) != '3060': continue           # V1.6.63 只有 3060 幫忙轉檔
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 0}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
-        if s == 'run' and (pz or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
+        if s == 'run' and (pz and i not in ('dance_lab', 'old_life') or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑
         q = a['wait'] + a['run'] - a['on']; nt = a['why'] if s == 'wait' and a['why'] and (A.get(i) or {}).get('go', True) else ' '.join(t for t in (a['ph'], f"排隊 {q}" if q and a['run'] else '') if t)
         out.append(_act(i, lab, 'cpu' if i in ('old_life', 'dance_lab') else 'compute', s, prog=a['pct'], note=nt, speed=SP.get(i), cur=CU.get(i), work=[WK[i]] if i in WK else None, bad=FE.get(i, 0)))
         if i == 'conv' and any(x.get('mild') for x in J_.values() if x.get('kind') == 'conv' and x.get('st') in ('run', 'wait')): out[-1]['mild'] = 1      # V1.6.66 只是清堆著的：別的 AI 不用停

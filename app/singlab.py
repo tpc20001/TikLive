@@ -1021,7 +1021,7 @@ def a_ctl(win):
             if gk_ < 0.12 and not w: w = '你正在用電腦，先讓出來'
             if gk_ < 1: ce = max(5, int(ce * gk_))
             if ce < 100: ce = max(5, int(ce * G(win)['_side_module']('sched').part(win, True)))      # V1.5.79 看動作、看跳舞也在跑：兩邊分同一份
-            dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else '調度中心叫這台先等' if G(win)['_side_module']('sched').paused(win) else ''      # 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
+            dl = '有全螢幕遊戲' if w == '有全螢幕遊戲' else '效能調度：跳舞實驗室先停' if [a for a in G(win)['_side_module']('sched').job_fn(win, {'kind': 'dlab'}) if not a.get('go', True)] else ''      # V1.6.67 使用者 01/01 01:42 的截圖：3060 全部寫「實驗室先用」，實驗室自己卻在「排隊等」→ 別的都停＝被當成「整台先等」，實驗室也跟著停，兩邊互等。實驗室只聽自己那一格的先停. 💃 B03 只用 CPU：顯示卡太熱、ComfyUI 在跑、看跳舞在跑都不用讓
             p = win.SB_DIR.parent / 'TikLive'; p.mkdir(parents=True, exist_ok=True); js(p / 'sing_ctl.json', {**({'dev': dv, 'off': off} if dv is not None else {}), 'ai': str(Path(win._ai_exe()).parent / 'models') if win._ai_exe() else '', 'dl': dl, 't': round(time.time()), 'pause': int(bool(w)), 'why': w, 'cap': ce, 'set': cs})      # V1.5.44 cap：唱歌也要照拉桿的上限
         except Exception: pass
     threading.Thread(target=run, name='TikLiveSingCtl', daemon=True).start()
