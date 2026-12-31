@@ -42,7 +42,7 @@ def http(path, data=None, raw=None, timeout=20):
     q = dict(z.split('=') for z in path.split('?')[1].split('&')) if '?' in path else {}
     if path.startswith('helper/up'): return app.MainWindow._hlp_up(B, q['id'], int(q['off']), int(q['size']), raw)
     if path.startswith('helper/stt'): return app.MainWindow._hlp_stat(B, q['id'])
-    if path == 'helper/start': d = dict(data); return app.MainWindow._hlp_start(B, d['id'], d['size'], d['kind'], d['label'], {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win', 'sing', 'tw', 'th', 'aud', 'dur')})
+    if path == 'helper/start': d = dict(data); return app.MainWindow._hlp_start(B, d['id'], d['size'], d['kind'], d['label'], {k: d.get(k) for k in ('who', 'fn', 'sid', 'ai', 'win', 'sing', 'tw', 'th', 'aud', 'dur', 'mild')})
     if path == 'helper/oldget': return SM('oldrun').h_do(B, data)
     if path == 'helper/cancel': return app.MainWindow._hlp_cancel(B, data['id'], False) or {'ok': True}
 A._hlp_http = http; pub = []; app._HddLane.get = staticmethod(lambda: types.SimpleNamespace(put=lambda k, f: pub.append(f)))
@@ -71,6 +71,7 @@ m = d1 / (d1.name + '.mp4'); w, h, _, du_ = app.ffmpeg_info(FF, m) if m.exists()
 chk('兩段（大小不同、一段沒聲音）接成一支 720x1280、60 秒', (w, h) == (720, 1280) and 58 < du_ < 63, (w, h, du_, LG[-6:])); chk('FLV 驗過才刪', not list(d1.glob('*.flv'))); chk('後面照原本的：排去 R 槽', pub == [str(d1)], pub); chk('畫面看得到是 3060 在做', '3060' in seen, seen)
 chk('斷線從斷的地方接', any(o > 0 for o in H.rng), H.rng); chk('3060 沒有留檔', not [f for f in JD.rglob('*') if f.is_file()], list(JD.rglob('*'))); chk('沒有留下暫存', not (d1 / '_merge_work').exists()); chk('紀錄只有數字', any('幫忙轉好' in str(l) for l in LG) and not any('session_' in str(l) and '🆘' in str(l) for l in LG), LG)
 chk('有聲音', 'Audio' in subprocess.run([real, '-i', str(m)], capture_output=True, text=True).stderr)
+HC.plans = lambda w: [(FF, False, False, 0)]                                   # V1.6.66 這裡測「真的全部壓不了」
 # 3 3060 壓不了 → 放回去，1060 自己壓；FLV 都在
 (T / 'bad').write_text(''); d2 = sess(2); pub.clear(); HC._st(app.__dict__)['t'] = time.time(); t = threading.Thread(target=lambda: A._video_finalize(d2)); t.start(); t0 = time.time()
 while time.time() - t0 < 60 and not HC._st(app.__dict__)['bad']: time.sleep(.2)
