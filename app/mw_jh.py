@@ -171,12 +171,13 @@ class MainWindow:
         return back, miss
 
     def _jh_load(self, k, dflt):
-        S = self._jh_S()
+        S = self._jh_S(); v = S.get(k)
+        if v is not None: return v                                              # V1.6.71 已經在記憶體裡：不用等鎖（別的線在存檔時，畫面曾經跟著等 65 秒）
         with S['lk']:
             if S.get(k) is None:
-                try: S[k] = json.loads((self._jh_d() / f'{k}.json').read_text(encoding='utf-8'))
-                except Exception: S[k] = dflt
-                if not isinstance(S[k], type(dflt)): S[k] = dflt
+                try: v = json.loads((self._jh_d() / f'{k}.json').read_text(encoding='utf-8'))
+                except Exception: v = dflt
+                S[k] = v if isinstance(v, type(dflt)) else dflt
             return S[k]
 
     def _jh_save(self, k):

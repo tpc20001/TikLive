@@ -6,7 +6,7 @@
 規則：20001／SortCut 看好、等著上傳的夠傳一天 → 1060 有新下播的等看、有字幕等轉，就先不接舊的；不夠一天 → 舊的先補到夠。1060 沒事 → 舊的一直做，不設上限.
 只管「要不要接下一支舊的」；手上那一支照做完，誰先拿顯示卡還是效能調度排的. 4080 在公司的網路不傳檔（使用者說要省），幫不了 1060 → 照舊看自己抓的.
 """
-import json, os, sys, time
+import json, os, sys, time, threading
 
 
 def G(win): return sys.modules[type(win).__module__].__dict__
@@ -29,6 +29,23 @@ def stock(win):
     return sum(1 for z in P.load(win)['R'].values() if z.get('st') == 'ok') + sum(1 for x in R.runs(win) if int(x.get('k') or 0) == 5)
 
 
+_FT = {}                                                                         # 場次 → (檔案時間, 大小, 動作看好了沒)
+_LK = threading.Lock()
+
+
+def _seen(p, sid):
+    """這場的動作看好了嗎. V1.6.71 讀過的記住，檔案沒變就不再打開（1060 01/01：五條線每分鐘各讀幾百個檔，畫面卡住 13～22 秒）."""
+    try: s = p.stat()
+    except OSError: _FT.pop(sid, None); return False
+    c = _FT.get(sid)
+    if c and c[:2] == (s.st_mtime_ns, s.st_size): return c[2]
+    time.sleep(0.005)                                                           # 讓一下：畫面、錄影先
+    try: f = json.loads(p.read_text(encoding='utf-8')); v = bool(f.get('b') and int(f.get('v') or 0) >= 4)
+    except Exception: return False
+    if len(_FT) > 5000: _FT.clear()
+    _FT[sid] = (s.st_mtime_ns, s.st_size, v); return v
+
+
 def todo(win, h):
     """1060 現在有什麼是這台幫得上的：(幾場等看動作, 幾場等轉字幕). 別台已經拿走的、這台做不了的不算."""
     c = h._hlp_cfg(); off = M(win, 'sched').off; q = h.__dict__.get('_hlp_pc'); i = (q[1] if q else None) or {}; a = b = 0
@@ -37,10 +54,7 @@ def todo(win, h):
         for r in win._jh_cands() or []:
             s = r[0]
             if s in no or s == S.get('lsid') or str(s) in nh or str(s) in D or time.time() < float(WT.get(s) or 0): continue
-            try:
-                f = json.loads((win._jh_d() / 'feat' / f'{int(s)}.json').read_text(encoding='utf-8'))
-                if f.get('b') and int(f.get('v') or 0) >= 4: continue            # 動作看好了，只差剪（1060 自己很快）
-            except Exception: pass
+            if _seen(win._jh_d() / 'feat' / f'{int(s)}.json', s): continue      # 動作看好了，只差剪（1060 自己很快）
             a += 1
             if a >= 50: break
     if c.get('stt') and i.get('stt') and not off(h, 'stt'): b = sum(1 for j in list(G(win)['_stt_state']().get('bq2') or []) if int(j.get('rf') or 0) < 2 and str(j.get('sid')) not in (win._jh_S().get('nohlp') or ()))      # 交過兩次都不行的不算
@@ -51,6 +65,7 @@ def why(win, h):
     """這台現在該不該先不接舊的 → 回原因，''＝可以接. 一分鐘算一次；算不出來就照舊."""
     d = h.__dict__; c = d.get('_h60')
     if c and time.time() - c[0] < 60: return c[1]
+    if not _LK.acquire(False): return c[1] if c else ''                           # V1.6.71 別條線正在算：先用上次的，不要大家一起算
     w = ''
     try:
         a, b = todo(win, h); now = time.time()
@@ -63,4 +78,5 @@ def why(win, h):
             n, need = stock(win), int(M(win, 'oldrun').quota(win))
             if n >= need: w = '先幫 1060：' + '、'.join(t for t in (f"還有 {a}{'＋' if a >= 50 else ''} 場新下播的等看" if a else '', f'{b} 場等轉字幕' if b else '') if t) + f'（舊的看好 {n} 支，夠傳）'
     except Exception: w = ''
+    finally: _LK.release()
     d['_h60'] = (time.time(), w); return w
