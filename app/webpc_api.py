@@ -902,6 +902,7 @@ def route(win, sock, method, rest, q, body):
         _img_bg(win, sock, lambda: p_ if p_.is_file() else None, cache=0); return True
     if name == 'dhist' and method == 'GET':                              # TK_V1.0.40 硬碟健康歷史（只讀）
         d_ = q.get('days', '30'); _bg(win, sock, lambda: win._dhh_info(d_)); return True
+    if name in ('ask', 'ask/job') and method == 'GET': _bg(win, sock, lambda: G['_side_module']('askai').route(win, name, q, {}, False)); return True      # V1.6.76 🗨 問主播發生什麼事（只讀）
     if name in ('txtlog', 'txtlog/zip') and method == 'GET': return G['_side_module']('txtlog').route(win, sock, name, q, {}, False, _bg, _send)      # V1.6.75 📄 長按主播：文字紀錄提取（只讀）
     if name == 'export/sessions' and method == 'GET':                   # TK_V1.0.51 場次表 CSV（只讀；背景做好再送）
         d_ = q.get('days', '30'); u_ = str(q.get('u', ''))
@@ -1162,6 +1163,7 @@ def route(win, sock, method, rest, q, body):
         act_ = str(d.get('act') or ''); _bg(win, sock, lambda: win._wel_web_do(act_)); return True
     if name == 'helper/aiinst':                                          # V1.4.35 🤖 安裝／更新 AI 判斷元件（要密碼）
         J(win._ai_install()); return True
+    if name == 'helper/ask': _bg(win, sock, lambda: G['_side_module']('askai').h_do(win, d)); return True      # V1.6.76 🗨（要密碼）
     if name == 'helper/oldget': _bg(win, sock, lambda: G['_side_module']('oldrun').h_do(win, d)); return True   # V1.5.87 📦 舊帳號的影片：這台抓最高畫質（要密碼）
     if name == 'helper/aiyt': J(G['_side_module']('hlp2').yt_start(win, d)); return True   # V1.5.50 這台自己從 YouTube 下載 480P 來看
     if name == 'helper/aiurl':                                           # V1.4.35 🤖 1060 給 YouTube 串流網址，這台的 AI 邊讀邊看（要密碼）
@@ -1476,6 +1478,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'stt/cuda': J(win._stt_install_cuda()); return True
     if name == 'stt/vers/use': J(win._stt_ver_use(int(d.get('sid') or 0), str(d.get('v') or ''))); return True
     if name == 'stt/vers/del': J(win._stt_ver_del(int(d.get('sid') or 0), str(d.get('v') or ''))); return True                  # V0.6.79 NVIDIA 顯示卡加速
+    if name in ('ask/go', 'ask/stop', 'ask/inst'): _bg(win, sock, lambda: G['_side_module']('askai').route(win, name, {}, d, True)); return True
     if name == 'txtlog/stt': return G['_side_module']('txtlog').route(win, sock, name, {}, d, True, _bg, _send)
     if name == 'stt/add': J(win._stt_add([int(x) for x in (d.get('sids') or []) if str(x).isdigit()][:200])); return True
     if name == 'snap/regen': J(win._shot_regen(int(d.get('sid') or 0), int(d.get('rows') or 4), int(d.get('cols') or 5), int(d.get('mult') or 1))); return True

@@ -507,7 +507,8 @@ def calc(win, keep=0.5):
         fz = S.get('flash')
         if on and fz and fz['m'] == m and fz['until'] > now and not lk:           # V1.5.97 🔍 使用者正在搜尋：這台先讓它（幾秒）
             for x in X:
-                if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['hold']: ACT[x['k']].update(go=False, share=0, unload=False, why='先讓精彩搜尋（幾秒）'); NXT[(x['frm'], x['app'])] = 2
+                if x['app'] == 'TikLive' and x['a']['id'] in ('conv', 'ask'): continue      # V1.6.76 幫 1060 轉檔不讓（1060 順暢是原則）
+                if x['a']['kind'] == 'compute' and x['a']['state'] in ('run', 'wait') and not x['hold']: ACT[x['k']].update(go=False, share=0, unload=False, why='先讓你搜尋、問問題（幾秒）'); NXT[(x['frm'], x['app'])] = 2
             for app in {x['app'] for x in X}: CPU[(m, app)] = round(avo) if app == 'TikLive' else round(fl)
             PF = {}
         if PF and on and not bapp:
@@ -522,7 +523,7 @@ def calc(win, keep=0.5):
         if cv:
             fr_ = 0                                                             # V1.6.63 使用者 12/30：C 槽快滿 → 3060 先停 TikLive 其他的 AI 判斷，專心幫 1060 轉檔（別套照順位；你按先做、強制繼續的照跑）
             for x in X:
-                if x is cv or x['app'] != 'TikLive' or x['a']['kind'] != 'compute' or x['a']['state'] not in ('run', 'wait') or x['hold'] or x['boost'] or int((C.get('forces') or {}).get(f"TikLive/{x['a']['id']}@{m}") or 0): continue
+                if x is cv or x['a']['id'] == 'ask' or x['app'] != 'TikLive' or x['a']['kind'] != 'compute' or x['a']['state'] not in ('run', 'wait') or x['hold'] or x['boost'] or int((C.get('forces') or {}).get(f"TikLive/{x['a']['id']}@{m}") or 0): continue
                 fr_ += ACT[x['k']]['share']; ACT[x['k']].update(go=False, share=0, unload=True, why='C 槽快滿，先幫 1060 轉檔'); NXT[(x['frm'], x['app'])] = 2
             if ACT[cv['k']]['go']: ACT[cv['k']]['share'] = min(round(avo), ACT[cv['k']]['share'] + fr_)      # 停下來的份量給它
         M[m]['you'] = dict(yo, on=int(on and C.get('yield_me') is not False)) if yo else None
@@ -1392,8 +1393,8 @@ def paused(win):
 
 
 # ---------- TikLive 自己聽中央的：每個功能分開（V1.5.67，使用者 12/25：「可以針對該功能去做放行」） ----------
-KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'pre': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab', 'conv': 'conv'}          # 幫手手上的工作種類 → 功能代號
-ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '實驗室（跳舞、唱歌剪輯）'), ('conv', '幫 1060 轉檔'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
+KIND = {'jh': 'motion', 'ai': 'ai_dance', 'aiurl': 'yt_old', 'oldget': 'old_acct', 'pre': 'old_acct', 'oldlife': 'old_life', 'emb': 'clip_ai', 'stt': 'stt', 'sing': 'sing', 'dlab': 'dance_lab', 'conv': 'conv', 'ask': 'ask'}          # 幫手手上的工作種類 → 功能代號
+ACTS = (('motion', '看動作'), ('ai_dance', 'AI 看跳舞'), ('yt_old', 'YouTube 舊場次'), ('stt', '轉字幕'), ('sing', '聽唱歌'), ('clip_ai', 'AI 看片段'), ('old_acct', '舊 YouTube 帳號'), ('old_life', '生活影片下載'), ('dance_lab', '實驗室（跳舞、唱歌剪輯）'), ('conv', '幫 1060 轉檔'), ('ask', '回答你的問題'))      # V1.6.13 old_life＝舊帳號的生活影片：只下載、不用顯示卡，自己一格、預設在跑（使用者 12/26：「生活的每天自己抓幾部」）
 HOLD_DROP = 600.0                                                               # 按了「先停」超過 10 分鐘：停在原地的那一件放掉（顯示記憶體還出來、筆電也才睡得著），放行以後重做
 
 
@@ -1479,7 +1480,7 @@ def job_hold(win, x, drop=True):
     """幫手：這件工作現在要停在原地嗎 → 回原因（'' ＝可以跑）. 是「先停」而且超過 10 分鐘 → 這一件放掉，1060 那邊留在排隊.
     停著的時候把「一次一件」的位子（鎖）讓出來，別的功能才能先用；可以跑了要先拿回位子（V1.5.68：以前被停的還佔著位子，按「先做」的那個功能進不來，兩邊都不動）."""
     lost(win, x)
-    if srching(win) and not x.get('lkoff') and x.get('st') == 'run': x['pz'] = 1; x['step'] = '🚦 停在原地：先讓精彩搜尋（幾秒）'; return '先讓精彩搜尋（幾秒）'      # V1.5.97
+    if srching(win) and x.get('kind') != 'conv' and not x.get('lkoff') and x.get('st') == 'run': x['pz'] = 1; x['step'] = '🚦 停在原地：先讓你搜尋、問問題'; return '先讓你搜尋、問問題'      # V1.5.97
     lw = G(win)['_side_module']('singlab').lab_first(win, x) if not x.get('lkoff') else ''      # 🧪 V1.6.25 4080：實驗室先
     if lw: x['pz'] = 1; x['step'] = '🚦 停在原地：' + lw; return lw
     L_ = [a for a in job_fn(win, x) if not a.get('go', True)]
@@ -1955,6 +1956,7 @@ def helper_actions(w):
     if _dl_busy(w): agg['dance_lab'] = {'run': 1, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 1}
     pz = paused(w); out = []; A = (resp(w) or {}).get('actions') or {}
     for i, lab in ACTS:
+        if i == 'ask' and i not in agg: continue                                # V1.6.76 🗨 有在問才有這一格
         if i == 'conv' and i not in agg and me(w) not in ('3060', '4080'): continue           # V1.6.70 兩台都幫忙轉檔
         a = agg.get(i) or {'run': 0, 'wait': 0, 'pct': None, 'ph': '', 'why': '', 'on': 0}; s = 'run' if a['run'] else 'wait' if a['wait'] else 'idle'
         if s == 'run' and (pz and i not in ('dance_lab', 'old_life') or (A.get(i) or {}).get('go') is False): s = 'wait'      # V1.5.67 每個功能分開看：被叫停的那個停在原地，其他照跑

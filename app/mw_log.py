@@ -1063,6 +1063,8 @@ try { NLConnect | Out-Null; Unset
         except Exception: pass
         try: self._hlp_lane_tick()                                              # V1.4.03 幫手醒著 → 開幫手的轉字幕線／精華線（兩台同時做）
         except Exception: pass
+        try: _side_module('askai').tick(self)                                  # V1.6.76 🗨 問答的模型：兩台都裝好
+        except Exception: pass
         try: _side_module('cuse').tick(self)                                   # V1.6.66 💽 C 槽都是什麼在佔
         except Exception: pass
         try: _side_module('hconv').tick(self)                                   # V1.6.63 🆘 C 槽快滿：叫 3060 來幫忙轉檔
