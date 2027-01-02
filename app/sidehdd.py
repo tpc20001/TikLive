@@ -11,7 +11,7 @@ GB = 1024 ** 3
 KEEP = 50 * GB                                                                  # 那顆至少留 50 GB
 MAXR = 25e6                                                                     # 一秒最多 25 MB（再慢的共用上限照樣算）
 BOX = 'TikLive_零碎檔案'; MARK = '.tiklive_side.json'
-KINDS = (('dance', '💃 跳舞精華', 3), ('sing', '🎤 唱歌精華', 3), ('other', '🎁 禮物和其他精華', 3), ('edit', '✂ 剪輯成品（初剪、批量剪輯）', 3), ('m4a', '🎙 錄音檔（M4A）', 14))      # 代號、名字、做好幾天以後才搬（M4A 要先讓字幕、聽唱歌用完）
+KINDS = (('dance', '💃 跳舞精華', 3), ('sing', '🎤 唱歌精華', 3), ('other', '🎁 禮物和其他精華', 3), ('edit', '✂ 剪輯成品（初剪、批量剪輯）', 3), ('m4a', '🎙 錄音檔（M4A）', 14), ('blk', '🚫 版權被擋、留著的原檔', 3))      # 代號、名字、做好幾天以後才搬（M4A 要先讓字幕、聽唱歌用完）
 LAB = {k: n for k, n, _ in KINDS}; AGE = {k: d for k, _n, d in KINDS}
 
 
@@ -173,6 +173,15 @@ def cands(win, i, old):
                     try: z = (lib / f).stat()
                     except OSError: continue
                     if t0 <= z.st_mtime <= lim: out.append({'k': i, 'jf': Path(jf), 'ref': n, 'src': lib / f, 'dst': b / f, 'size': z.st_size, 't': z.st_mtime})
+    elif i == 'blk':                                                            # 隔離區裡 YouTube 擋住、故意留著的（V1.6.74：R 要騰空間，這些最大、很少看）
+        S = {int(v.get('sid') or 0) for v in ((win._yt_blk() or {}).get('v') or {}).values()} - {0}
+        with G(win)['_YTH_LOCK']: H = [dict(x) for x in win._yt_hold_load()['items']]
+        for x in H:
+            f = Path(str(x.get('dst') or '')); m = float(x.get('t') or now)
+            if int(x.get('sid') or 0) not in S or f.parent.name.lstrip('_') != win.YT_HOLD_NAME or drv(f) != drv(lib) or _under(f, b) is not None or not t0 <= m <= lim: continue
+            try: z = f.stat()
+            except OSError: continue
+            out.append({'k': i, 'src': f, 'dst': b / win.YT_HOLD_NAME / f.name, 'size': z.st_size, 't': m})      # 資料夾名字一樣：之後解除封鎖、自動刪、你自己清都照舊認得
     out.sort(key=lambda z: z['t']); return out
 
 
@@ -295,6 +304,22 @@ def _m4a(win, L):
     return D
 
 
+def _blk(win, L):
+    """改隔離區清單指到新位置 → 存檔、讀回來確認."""
+    M = {str(z['src']): z for z in L}; D = []
+    with G(win)['_YTH_LOCK']:
+        H = win._yt_hold_load()
+        for x in H['items']:
+            z = M.get(str(x.get('dst')))
+            if z: x['dst'] = str(z['dst']); D.append(z)
+        for z in L:
+            if z not in D: _rm(z['dst'])                                        # 搬的時候已經被清掉了
+        if D:
+            win._yt_save('yt_hold.json', H); N = {str(x.get('dst')) for x in win._yt_hold_load()['items']}
+            if not all(str(z['dst']) in N for z in D): raise RuntimeError('隔離區清單存不進去')
+    return D
+
+
 def _star(win, k, a, b):
     """收藏的星號是照檔案位置記的：跟著搬."""
     h = lambda p: k[0] + hashlib.md5(f'{k}|{p}'.encode('utf-8', 'replace')).hexdigest()[:14]
@@ -356,12 +381,12 @@ def work(win):
         except Stop: s['why'] = '先停'; Q.pop(i, None)
         finally: s['cur'] = None
         if not L or not up(win, True): continue
-        try: D = _jh(win, L) if i in ('dance', 'sing', 'other') else _m4a(win, L)
+        try: D = _jh(win, L) if i in ('dance', 'sing', 'other') else _blk(win, L) if i == 'blk' else _m4a(win, L)
         except RuntimeError: Q.pop(i, None); raise
         X = [[str(z['src']), str(z['dst'])] for z in D if not _rm(z['src'])]
         if X: _save(win, left=(cfg(win).get('left') or []) + X)
         for z in D:
-            if i != 'm4a':
+            if i not in ('m4a', 'blk'):
                 try: z['src'].parent.rmdir()                                    # 空的才會刪掉
                 except OSError: pass
         if D: _note(win, len(D), sum(z['size'] for z in D)); return len(D)

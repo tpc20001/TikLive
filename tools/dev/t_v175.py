@@ -71,7 +71,19 @@ import hashlib; w._fxh_S()['fav'] = {'e' + hashlib.md5(f'edit|{m1}'.encode()).he
 w._emg_set('side_k', 'edit:1'); WK(w); P = w._edit_scan(fresh=True)[7]; f = w._edit_file('e20261101_010101', 'a.mp4'); chk('剪輯專案整個搬過去，程式照樣找得到', f and str(f).startswith(str(F_)) and f.read_bytes() == hm and not d.exists() and len(P) == 2 and new.exists(), (f, P)); chk('收藏的星號跟著', 'e' + hashlib.md5(f'edit|{f}'.encode()).hexdigest()[:14] in w._fxh_fav())
 # 9 正在播放刪不掉
 rm = SH._rm; SH._rm = lambda p: False if p.suffix == '.mp4' and str(p).startswith(str(R)) else rm(p); w._emg_set('side_k', 'sing:1'); hs = cs.read_bytes(); WK(w); chk('正在播放刪不掉 → 清單已經指過去、原檔先留著', cs.exists() and str(w._jh_path('s1')).startswith(str(F_)) and len(SH.cfg(w)['left']) == 1); SH._rm = rm; WK(w); chk('下次再刪', not cs.exists() and w._jh_path('s1').read_bytes() == hs and not SH.cfg(w)['left'])
-chk('放過東西以後不能換別顆；「不放了」只是不再搬', not w._emg_set('side_d', 'D:')['ok'] and w._emg_set('side_d', 'off')['ok'] and SH.cfg(w)['d'] == 'F:' and not any(SH.info(w)['K'][i][3] for i in range(5)))
+chk('放過東西以後不能換別顆；「不放了」只是不再搬', not w._emg_set('side_d', 'D:')['ok'] and w._emg_set('side_d', 'off')['ok'] and SH.cfg(w)['d'] == 'F:' and not any(SH.info(w)['K'][i][3] for i in range(6)))
+# 9b 版權被擋、留著的原檔
+HD = LIB / w.YT_HOLD_NAME; k1 = mkf(HD / '#00011__a.mp4', 90000); k2 = mkf(HD / '#00012__b.mp4', 80000); k3 = mkf(HD / '#00013__c.mp4', 70000); hk = k1.read_bytes(); HS = {'items': [{'src': str(LIB / 'o' / 'a.mp4'), 'dst': str(k1), 'sid': 11, 'size': 90000, 't': old}, {'src': '', 'dst': str(k2), 'sid': 12, 'size': 80000, 't': old}, {'src': '', 'dst': str(k3), 'sid': 13, 'size': 70000, 't': now}]}
+w._yt_hold_load = lambda: json.loads(json.dumps(HS)); sv_ = [1]
+def ysv(n, d):
+    if sv_[0]: HS.clear(); HS.update(json.loads(json.dumps(d)))
+w._yt_save = ysv; w._yt_blk = lambda: {'v': {'v1': {'sid': 11}, 'v3': {'sid': 13}}}; SH._save(w, on={'blk': True}, old=1); SH.st(w)['q'] = {}; sv_[0] = 0
+try: WK(w)
+except RuntimeError: pass
+chk('隔離區清單存不進去 → 原檔留著', k1.exists() and HS['items'][0]['dst'] == str(k1)); sv_[0] = 1; SH.st(w)['q'] = {}; SH.st(w)['bad'].clear(); WK(w); q1 = Path(HS['items'][0]['dst'])
+chk('版權被擋的搬過去、清單跟著改；等著刪的和剛放的不動', str(q1).startswith(str(F_)) and q1.parent.name == w.YT_HOLD_NAME and q1.read_bytes() == hk and not k1.exists() and k2.exists() and k3.exists() and HS['items'][1]['dst'] == str(k2), HS); chk('不會再搬一次', not [z for z in SH.cands(w, 'blk', True) if z['src'] == q1])
+YS = {'lock': threading.Lock()}; w._yt_state = lambda: YS; shutil.move(str(F_), str(T / 'F_off')); SH.st(w)['up'] = None; r = w._yt_hold_purge(old + 1); chk('碟沒接著時清隔離區：那筆紀錄留著', any(x['dst'] == str(q1) for x in HS['items']) and not k2.exists(), (r, HS)); r = w._yt_hold_restore(); chk('碟沒接著時反悔：紀錄也留著', any(x['dst'] == str(q1) for x in HS['items']), r); shutil.move(str(T / 'F_off'), str(F_)); SH.st(w)['up'] = None
+SH._save(w, on={}, old=0)
 # 10 借用空間
 U = []; w._ssd_root = lambda: T; w._ovf_set_dir = lambda: ''; w._ssd_free = lambda: 50 * LA.GB; w._lend_use = U.append; w._ovf_st = lambda: {}
 LA.tick(w); chk('沒改過：照舊借 D', U == ['D:'] and LA.info(w)['d'] == 'D', U); w._emg_set('lendd', 'F:'); LA.tick(w); chk('選了 F 就借 F，開關不變', U[-1] == 'F:' and LA.info(w) == {'on': True, 'at': 120, 'd': 'F'}, (U, LA.info(w))); CD.pop(); LA.tick(w); chk('F 不在：照舊借 D', U[-1] == 'D:', U); chk('不能借 C', not w._emg_set('lendd', 'C:')['ok'])

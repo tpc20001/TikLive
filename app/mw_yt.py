@@ -1482,7 +1482,7 @@ class MainWindow:
                 L = self._yt_hold_load(); keep = []
                 for x in L['items']:
                     p = Path(x['dst'])
-                    if float(x.get('t') or 0) > upto + 0.001 or p.parent.name.lstrip('_') not in (self.YT_HOLD_NAME,) + self.YT_HOLD_OLD: keep.append(x); continue
+                    if _side_module('sidehdd').down(self, x['dst']) or float(x.get('t') or 0) > upto + 0.001 or p.parent.name.lstrip('_') not in (self.YT_HOLD_NAME,) + self.YT_HOLD_OLD: keep.append(x); continue
                     try:
                         if p.exists(): sz = p.stat().st_size; p.unlink(); n += 1; b += sz
                         dirs.add(p.parent)
@@ -1509,6 +1509,7 @@ class MainWindow:
                 for x in L['items']:
                     p = Path(x['dst']); o = Path(x['src'])
                     try:
+                        if _side_module('sidehdd').down(self, p): keep.append(x); continue      # V1.6.74 放在另一顆硬碟、現在沒接著：紀錄留著
                         if not p.exists(): continue
                         o.parent.mkdir(parents=True, exist_ok=True)
                         if o.exists(): keep.append(x); continue
@@ -1523,7 +1524,7 @@ class MainWindow:
                     self._yt_save('yt_queue.json', q)
             try: self.__dict__.get('_vb_idx', {}).update(t=0); self._lib_invalidate()
             except Exception: pass
-            return {'ok': True, 'message': f'已把 {n} 個 MP4 搬回原位（這幾場之後不會再自動移到暫放；要移請再按「移到暫放」）' + (f'；{len(keep)} 個沒搬（原位置已經有檔案）' if keep else '')}
+            return {'ok': True, 'message': f'已把 {n} 個 MP4 搬回原位（這幾場之後不會再自動移到暫放；要移請再按「移到暫放」）' + (f'；{len(keep)} 個沒搬（原位置已經有檔案，或放在另一顆硬碟）' if keep else '')}
         finally: st['hold_busy'] = False
 
     def _yt_pipe(self):
