@@ -597,17 +597,27 @@ class MainWindow:
             except Exception: self.__dict__['_edit_st'] = st
         return st
 
-    def _edit_scan(self, fresh):
+    def _edit_scan(self, fresh, only):
         """{sid: [project]} from the SSD folder and the library (cached 20 s; worker threads)."""
         c = self.__dict__.setdefault('_edit_sc', {'t': 0, 'm': {}})
-        if not fresh and time.time() - c['t'] < 20: return c['m']
-        m = {}; CH = self.__dict__.setdefault('_edit_ch', {}); keep = set()
+        if not fresh and not only and time.time() - c['t'] < 20: return c['m']
+        if not fresh and not only and c['m'] and time.time() - c['t'] < 600 and threading.current_thread() is not threading.main_thread():      # 20 秒～10 分鐘：先給現有的，背景更新（改過剪輯的會把 t 歸零，不走這裡）
+            if not c.get('busy'):
+                c['busy'] = True
+                def bg_():
+                    try: self._edit_scan(True)
+                    except Exception: pass
+                    finally: c['busy'] = False
+                threading.Thread(target=bg_, name='TikLiveEditScan', daemon=True).start()
+            return c['m']
+        tb_ = c['t']; m = {}; CH = self.__dict__.setdefault('_edit_ch', {}); keep = set()
         for root in self._edit_roots():
-            try: ds = [d for d in root.iterdir() if d.is_dir()]
+            try:
+                with os.scandir(root) as it_: ds = [Path(e_.path) for e_ in it_ if self._EDIT_DIR_RE.search(e_.name) and e_.is_dir()]     # 一次列完，不用每個資料夾各問一次
             except Exception: continue
             for d in ds:
                 mm = self._EDIT_DIR_RE.search(d.name)
-                if not mm: continue
+                if not mm or only and int(mm.group(1)) != only: continue         # only＝只看這一場（打開回放、剪輯不用把全部專案問一遍）
                 sid = int(mm.group(1)); eid = mm.group(2)
                 try:                                                            # V1.5.37 資料夾和 project.json 都沒變 → 用上次讀的（以前打開回放頁、剪輯頁都把全部專案重讀一遍）
                     a_ = os.stat(d); 
@@ -636,8 +646,9 @@ class MainWindow:
                 pr['files'] += [x for x in fl if x['f'] not in have]
                 pr['files'].sort(key=lambda x: (x.get('kind') == 'all', int(x.get('i') or 0), x['f']))
         for L in m.values(): L.sort(key=lambda p: -float(p['t'] or 0))
+        if only: return m
         for k in [k for k in list(CH) if k not in keep]: CH.pop(k, None)
-        c.update(t=time.time(), m=m); return m
+        c.update(t=0 if tb_ > 0 and c['t'] == 0 else time.time(), m=m); return m          # 列到一半有人改了剪輯 → 下次再列
 
     def _edit_counts(self):
         """{sid: 段數}：歷史紀錄的「✂ 已剪輯（共 N 段）」— 每個還有影片的剪輯專案標了幾節，加總。"""
@@ -664,7 +675,7 @@ class MainWindow:
 
     def _edit_src_files(self, sid, fresh):
         """MP4s of the session (_vb_index) + its 初剪 files, in this order (k = index)."""
-        sid = int(sid); fs = list((self._vb_index(fresh=fresh).get(sid) if fresh else (self._vb_index().get(sid) or self._vb_index(fresh=True).get(sid))) or [])
+        sid = int(sid); fs = list((self._vb_index(fresh=fresh).get(sid) if fresh else self._vb_look(sid)) or [])
         names = {p.name for p in fs}
         out = fs + [x for x in self._edit_cut_files(sid, fresh) if x.name not in names]
         try:                                                                    # V1.1.66 手機錄特效版也可以剪（放在最後，原本的編號不變）
@@ -1210,7 +1221,7 @@ class MainWindow:
     def _edit_projects_cx(self, sid):
         """回放頁用（只讀）：每個檔加上 cx＝{ok, why, fix 狀態, auto}."""
         out = []; st = self._edit_fix_state(); auto = bool(self.cfg('edit.autofix'))
-        for p_ in self._edit_scan(fresh=True).get(int(sid), []):
+        for p_ in self._edit_scan(fresh=True, only=int(sid)).get(int(sid), []):
             q = {k: v for k, v in p_.items() if k not in ('dirs', 'files')}; fl = []
             for f in p_.get('files') or []:
                 f2 = dict(f); path = self._edit_file(p_['id'], f.get('f'))

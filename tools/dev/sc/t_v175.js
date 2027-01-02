@@ -1,0 +1,12 @@
+// 🗄 緊急處理：零碎檔案放哪一槽（手機、平板寬度）
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),e=[],ck=(n,c,g)=>console.log(c?'✔':'✘',n,c?'':JSON.stringify(g===undefined?'':g).slice(0,600));
+const K=[['dance','💃 跳舞精華',3,true],['sing','🎤 唱歌精華',3,false],['other','🎁 禮物和其他精華',3,false],['edit','✂ 剪輯成品（初剪、批量剪輯）',3,false],['m4a','🎙 錄音檔（M4A）',14,false]],cand=[{d:'D:',kind:'HDD',free:9e11,total:1e12},{d:'F:',kind:'HDD',free:4.9e12,total:5e12}];
+for(const [f,W,H] of [['/tmp/phone.html',390,800],['/tmp/pc.html',1280,800]]){const p=await b.newPage({viewport:{width:W,height:H}});p.on('pageerror',x=>e.push(f+x.message));const set=[];
+ await p.route('**/*',r=>{const u=new URL(r.request().url());if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:fs.readFileSync(f,'utf8')});if(u.pathname.endsWith('/emg/set')){set.push(JSON.parse(r.request().postData()));return r.fulfill({contentType:'application/json',body:'{"ok":true,"message":"好"}'});}return r.fulfill({contentType:'application/json',body:'{"ok":false}'});});
+ await p.goto('http://t.test/');await p.waitForTimeout(700);
+ const dr=s=>p.evaluate(s=>{let R=document.getElementById('zz');if(!R){document.body.insertAdjacentHTML('beforeend','<div id="zz" style="position:fixed;inset:0;z-index:99999;overflow:auto;background:#10151c"></div>');R=document.getElementById('zz');}EMG.root=R;EMG.d={t:1,drives:{},conv:{wait:{}},hdd:{},ovf:{},mode:{},gpu:{},hist:{},lda:{on:true,at:120,d:'D'},side:s};emgDraw();const q=R.querySelector('.emgSide');q.scrollIntoView();return {t:q.innerText,all:R.innerText,over:R.scrollWidth-R.clientWidth};},s);
+ let s=await dr({cand,d:'',ok:null,K:K.map(k=>[...k.slice(0,3),false]),n:0,b:0,why:''});ck(W+' 沒選：只有選硬碟，寫照舊',/F 槽 · 剩/.test(s.t)&&/沒選就照舊/.test(s.t)&&!/要放哪幾類/.test(s.t)&&/要借哪一槽/.test(s.all)&&s.over<=1,s);const cut=()=>p.evaluate(()=>[...document.querySelectorAll('#zz .emgSide button')].filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent));
+ s=await dr({cand:[],d:'',K:[],n:0});ck(W+' 沒有別顆硬碟：寫要先格式化',/格式化/.test(s.t),s);
+ s=await dr({cand,d:'F:',ok:true,K,old:false,cnt:{R:[['💃 跳舞精華',4059,4.3e11]],n:4059,b:4.3e11},n:12,b:3e9,cur:{nm:'💃 跳舞精華',n:2,of:4059,pct:40}});ck(W+' 選好：看得到哪幾類、幾個幾 GB、正在搬',/✔ 💃/.test(s.t)&&/4059 個、430[.0]* GB/.test(s.t)&&/把以前的也慢慢搬過去/.test(s.t)&&s.over<=1,s);const c_=await cut();ck(W+' 按鈕的字沒有被切掉',!c_.length,c_);await p.screenshot({path:`/tmp/v175_${W}.png`});
+ s=await dr({cand,d:'F:',ok:false,K,n:1,b:1});ck(W+' 碟不見有寫',/現在找不到/.test(s.t),s);await p.close();}
+ck('沒有程式錯誤',!e.length,e);await b.close();})();

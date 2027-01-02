@@ -1969,7 +1969,7 @@ try { NLConnect | Out-Null; Unset
         try: encc = dict(getattr(QApplication.instance(), '_tlm_enc_ok', None) or {})
         except Exception: encc = {}
         sc = self.__dict__.get('_emg_sc') or {}
-        return {'ok': True, 't': now, 'cuse': _side_module('cuse').info(self), 'lda': _side_module('lendauto').info(self), 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
+        return {'ok': True, 't': now, 'cuse': _side_module('cuse').info(self), 'lda': _side_module('lendauto').info(self), 'side': _side_module('sidehdd').info(self), 'drives': {'C': dk(Cd), 'I': dk(Id), 'E': dk(Ed)}, 'scan': sc,
                 'conv': {'C': cur_of('active', 'cur'), 'I': cur_of('active2', 'cur2'), 'X': cur_of('active3', 'cur3'), 'C2': cur_of('active4', 'cur4'), 'H': cur_of('active5', 'cur5'), 'H2': cur_of('active6', 'cur6'), 'H3': cur_of('active7', 'cur7'), 'H4': cur_of('active8', 'cur8'), 'hc': _side_module('hconv').info(self), 'wait': cnt, 'n': len(w)}, 'hdd': hdd,
                 'ovf': {'n': S.get('n', 0), 'b': S.get('b', 0), 'cur': S.get('cur', ''), 'pct': round(float(S.get('pct') or 0)), 'err': S.get('err', ''), 'why': getattr(self, '_ovf_why', ''),
                         'left_c': S.get('c_b'), 'left_i': S.get('i_b'), 'rate': S.get('rate'), 'urgent': self._c_urgent()},
@@ -1987,6 +1987,8 @@ try { NLConnect | Out-Null; Unset
             return self._cfg_set_one('rec.video_encoder', v)
         if k == 'catchup': return self._cfg_set_one('rec.catchup', bool(v))
         if k == 'lendauto': return _side_module('lendauto').sets(self, v)
+        if k == 'lendd': return _side_module('lendauto').setd(self, v)
+        if k.startswith('side_'): return _side_module('sidehdd').sets(self, k, v)
         if k == 'cuse': return _side_module('cuse').go(self)
         if k == 'hconv': return _side_module('hconv').setgb(self, v)            # V1.6.63
         if k in ('enc_c', 'enc_i'):

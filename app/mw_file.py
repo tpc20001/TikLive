@@ -1914,7 +1914,8 @@ class MainWindow:
                     finally: c['busy'] = False
                 threading.Thread(target=_bgm, name='TikLiveVbIdx', daemon=True).start()
             return c['m']
-        if not fresh and c['t'] > 0 and c.get('m') is not None:                 # V0.8.18 舊的先給（不讓精選、審核等 E 槽列資料夾），背景更新
+        web_ = not fresh and c['t'] <= 0 and bool(c.get('m')) and threading.current_thread().name.startswith('TikLiveWebPc')   # 剛刪過、搬過檔（t＝0）：網頁最多等 1.5 秒，之後先給現有的，不要整個卡在那裡等硬碟列完
+        if web_ or not fresh and c['t'] > 0 and c.get('m') is not None:         # V0.8.18 舊的先給（不讓精選、審核等 E 槽列資料夾），背景更新
             if not c.get('busy'):
                 c['busy'] = True
                 def _bgb(c=c):
@@ -1922,8 +1923,40 @@ class MainWindow:
                     except Exception: pass
                     finally: c['busy'] = False
                 threading.Thread(target=_bgb, name='TikLiveVbIdx', daemon=True).start()
+            if web_:
+                te_ = time.time() + 1.5
+                while c.get('busy') and time.time() < te_: time.sleep(0.03)
             return c['m']
         return self._vb_index_build(c, fresh)
+
+    def _vb_look(self, sid):
+        """看影片、剪輯用：這一場的 MP4. 清單裡沒有（多半是傳完 YouTube 刪掉了）→ 以前每點一場就整個硬碟重列一次、大家排隊等；
+        現在清單是 60 秒內的就照它說的，太舊才請背景更新，最多等 1.5 秒."""
+        sid = int(sid); r = self._vb_index().get(sid)
+        if r: return r
+        c = self.__dict__.get('_vb_idx') or {}; te_ = time.time() + 1.5
+        if not c.get('m'): return self._vb_index(fresh=True).get(sid) or []
+        while c.get('busy') and time.time() < te_ and threading.current_thread() is not threading.main_thread(): time.sleep(0.03)
+        return (c.get('m') or {}).get(sid) or []
+
+    def _lib_dir_z(self, d, memo):
+        """影片庫一個資料夾裡的檔 {小寫檔名: 大小}. 資料夾沒變就用上次的；最近 10 分鐘有動過的每次重列. memo＝這一輪看過的不再看.
+        以前是每一支影片各問一次硬碟（幾千次，R 槽在忙就要等很久）."""
+        k = os.path.normcase(str(d)); memo = {} if memo is None else memo
+        if k in memo: return memo[k]
+        C = self.__dict__.setdefault('_lib_dz', {}); o = {}
+        try:
+            mt = os.stat(d).st_mtime; h = C.get(k)
+            if h and h[0] == mt and time.time() - mt > 600: o = h[1]
+            else:
+                with os.scandir(d) as it:
+                    for e in it:
+                        try:
+                            if e.is_file(): o[e.name.lower()] = e.stat().st_size
+                        except OSError: pass
+                C[k] = (mt, o)
+        except OSError: C.pop(k, None)
+        memo[k] = o; return o
 
     def _vb_index_build(self, c, fresh):
         lk = self.__dict__.setdefault('_vb_idx_lk', threading.Lock()); t0_ = time.time()
@@ -1931,6 +1964,7 @@ class MainWindow:
             self._vbl_stage(f'等另一個工作列完影片資料夾（{int(time.time() - t0_)} 秒）')
         try:
             if not fresh and time.time() - c['t'] < 2: return c['m']             # 別人剛做好
+            if float(c.get('tb') or 0) >= t0_ and c['t'] > 0: return c['m']       # 等的時候別人從頭列過一次（在我問之後才開始）：直接用，不要每個人再列一次
             return self._vb_index_build2(c)
         finally: lk.release()
 
@@ -1938,7 +1972,7 @@ class MainWindow:
         """TK_V0.9.07 照 VideoSift 的做法：索引存在 SSD（重開、熱更新後馬上有），之後只重看「有變動的資料夾」
         （資料夾的修改時間變了才列裡面的檔，沒變就沿用上次的檔名和大小），不再每次每個檔去問硬碟；只看本機硬碟."""
         n0 = int(c.get('reset_n') or 0); t_before = float(c.get('t') or 0)     # TK_V0.8.18.005 掃描中途有人清掉（刪檔／搬檔後）：結果照存但不算新的
-        m = {}; rx = re.compile(r'session_(\d+)_'); VX = ('.mp4', '.m4v', '.mov')
+        tb_ = time.time(); m = {}; rx = re.compile(r'session_(\d+)_'); VX = ('.mp4', '.m4v', '.mov')
         D0 = c.get('dirs') or {}; D1 = {}; SZ = {}; nre = 0; nd = 0
         def listdir(d, mt):
             nonlocal nre
@@ -1983,29 +2017,20 @@ class MainWindow:
         try:
             self._vbl_stage('讀影片庫索引'); lroot = self._lib_root()
             if lroot is not None and self._drive_ok(lroot):
-                LF = {}
-                try:                                                            # 影片庫：整個資料夾列一次（不再每個檔各問一次）
-                    with os.scandir(lroot) as it:
-                        for e in it:
-                            if e.name.lower().endswith(VX):
-                                try: LF[e.name] = e.stat().st_size
-                                except Exception: pass
-                except Exception: pass
+                MM = {}                                                         # 影片庫：整個資料夾列一次（不再每個檔各問一次）；分資料夾放的也一樣
                 for sid, kinds in (self._lib_index() or {}).items():
                     for _jf, pl in kinds.get('video', []) or []:
                         for x in _plist((pl or {}).get('parts')) + [{'file': (pl or {}).get('merged_file')}]:
                             f_ = str(x.get('file') or '')
                             if not f_: continue
-                            z = LF.get(f_)
-                            if z is None and ('/' in f_ or '\\' in f_):
-                                try: z = (Path(lroot) / f_).stat().st_size
-                                except Exception: z = None
-                            if z and f_.lower().endswith(VX):
-                                pp = Path(lroot) / f_; m.setdefault(int(sid), set()).add(pp); SZ[str(pp)] = z
+                            if not f_.lower().endswith(VX): continue
+                            pp = Path(lroot) / f_; z = self._lib_dir_z(pp.parent, MM).get(pp.name.lower())
+                            if z:
+                                m.setdefault(int(sid), set()).add(pp); SZ[str(pp)] = z
         except Exception: pass
         m = {k: sorted(v, key=lambda p: [int(t_) if t_.isdigit() else t_ for t_ in re.split(r'(\d+)', p.name)]) for k, v in m.items()}
         reset = t_before > 0 and float(c.get('t') or 0) == 0
-        c.update(t=0 if reset else time.time(), m=m, dirs=D1, sz=SZ)
+        c.update(t=0 if reset else time.time(), m=m, dirs=D1, sz=SZ, tb=tb_)
         try: self._vbl_stage(f'影片資料夾列好了：{len(m)} 場（{nd} 個資料夾，重看 {nre} 個）')
         except Exception: pass
         if nre or not c.get('saved'):                                           # 有變才存（下次開程式馬上有）

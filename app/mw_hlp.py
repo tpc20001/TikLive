@@ -308,6 +308,7 @@ class MainWindow:
                         off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))
+                        if drv: self._view_ease()                         # 你在看歷史、片段：慢一點點，不停
                 win_ = ','.join(w for w in (self._hlp_ai_win(sid, *r_) for r_ in rng[nm]) if w)
                 if len(win_) > 3900: win_ = win_[:3900].rsplit(',', 1)[0]
                 r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'🤖 {tg_} @{u} {i + 1}/{len(paths)}'[:80],
@@ -750,6 +751,8 @@ class MainWindow:
     def _lend_tick(self):
         """背景每分鐘：借著的時候，C 已經不緊 30 分鐘 → 自動停止借用（裡面的照樣慢慢搬回 E）；需要借的時候在主程式狀態列提醒."""
         try: _side_module('lendauto').tick(self)                                # V1.6.66 C 槽快滿自動借 D 槽
+        except Exception: pass
+        try: _side_module('sidehdd').tick(self)                                 # 🗄 零碎檔案慢慢搬到另一顆硬碟（沒選就不動）
         except Exception: pass
         try:
             if time.time() - float(self.__dict__.get('_lend_note_t', 0) or 0) > 600:
@@ -1251,6 +1254,7 @@ class MainWindow:
                         off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); sent += len(b)
                         el = time.time() - tb
                         if drv and sent / 80e6 > el: time.sleep(min(2.0, sent / 80e6 - el))   # 傳統硬碟上的檔最快 80 MB/s（V1.4.13 從 40 調高：使用者看兩邊硬碟都不忙；那顆忙還是會先停）；還在 C 槽 SSD 的檔不限速
+                        if drv: self._view_ease()                         # 你在看歷史、片段：慢一點點，不停
                 t_up += time.time() - tb; ia_ = info.get('ai') or {}
                 ai_ = '1' if ((ia_.get('ok') or (ia_.get('have') and not ia_.get('ver') and not ia_.get('err') and ia_.get('inst') != 'run')) and self._jh_cfg().get('ai', True) is not False and not _side_module('sched').off(self, 'ai_dance')) else ''   # V1.4.35 🤖 3060 裝好 AI → 看完動作接著看 AI；V1.5.67 🚦 只停「AI 看跳舞」→ 動作照看，AI 之後補
                 r = H('helper/start', data={'ai': ai_, 'sing': self._jh_sing_on(u), 'id': jid, 'size': size, 'kind': 'jh', 'label': f'{tg_} @{u} {i + 1}/{len(paths)}'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': onm[:120], 'sid': sid}, timeout=30)

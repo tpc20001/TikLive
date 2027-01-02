@@ -1856,6 +1856,10 @@ def main_actions(w):
         n = int((w._jh_S() or {}).get('qn') or 0)
         if n: out[-1]['work'] = [{'what': '等看的場次', 'n': n}]; out[-1]['q'] = n
     except Exception: pass
+    try:
+        z = G(w)['_side_module']('sidehdd').act(w)                              # 🗄 有選硬碟才有這一格
+        if z: out.append(_act('side', '搬零碎檔案', 'cpu', z[0], prog=z[1], note=z[2]))
+    except Exception: pass
     return out
 
 

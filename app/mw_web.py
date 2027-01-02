@@ -44,6 +44,7 @@ class MainWindow:
     def _web_route(self, sock, method, path, body):
         from urllib.parse import urlsplit, parse_qs
         sp=urlsplit(path); parts=[x for x in sp.path.split('/') if x]; q={k:v[-1] for k,v in parse_qs(sp.query).items()}
+        if method=='GET' and re.search(r'/api/(sessions|session|replay|pc/(jh|fxh|hist|vg|vb|edit|rv|sg)/(?!new$|badge$|auto$))',sp.path): self._view_t=time.time()   # 你真的在看歷史、片段、審核、剪輯（不是幫手來問、也不是小數字）
         try:                                                                    # V1.4.18 ComfyRemote（3060 上的網頁）叫 1060 喚醒／打開 ComfyRemote／重開 3060：只開這幾個、只給 Tailscale 網址
             og_=str((getattr(sock,'_hdr',{}) or {}).get('origin','') or '')
             if og_ and re.fullmatch(r'https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:\d{1,5})?', og_.lower()) and (parts[-1:] == ['login'] or '/'.join(parts[-4:]) in ('api/pc/helper/live', 'api/pc/helper/wake', 'api/pc/helper/reboot', 'api/pc/helper/launch', 'api/pc/helper/info')):
@@ -808,41 +809,73 @@ class MainWindow:
                 except Exception: pass
         return {'cfg': self._hc_cfg(), 'items': out}
 
+    def _view_ease(self, s):
+        """背景把影片傳給幫手的時候，每傳 16 MB 問一次：最近 45 秒有人在看 → 多等一點點（不停，只是慢一點），硬碟先給你看的用."""
+        now=time.time()
+        if now-max(float(getattr(self,'_view_t',0) or 0),float(getattr(self,'_media_t',0) or 0))<45: time.sleep(s)
+
     def _web_media_index(self):
-        """session id -> 'v' (MP4 video) / 'f' (FLV, not merged yet: sound only on the phone) / 'a' (M4A sound). Cached 60 s."""
+        """session id -> 'v' (MP4 video) / 'f' (FLV, not merged yet: sound only on the phone) / 'a' (M4A sound). Cached 60 s.
+        打開歷史清單會用到：以前超過 60 秒就當場把每一場的資料夾、每一支影片問一遍，硬碟在忙就整頁等. 現在一次只有一條在背景列，手上有上次的最多等 1 秒就先給."""
         c=getattr(self,'_web_mi_cache',None)
         if c and time.time()-c[0]<60: return c[1]
-        idx={}
+        S=self.__dict__.setdefault('_web_mi_s',{'lk':threading.Lock(),'busy':False,'ev':threading.Event(),'m':None})
+        with S['lk']:
+            go=not S['busy']
+            if go: S['busy']=True; S['ev'].clear()
+        if go:
+            def bg():
+                try: S['m']=self._web_mi_build()
+                except Exception: pass
+                finally: S['busy']=False; S['ev'].set()
+            threading.Thread(target=bg,name='TikLiveMedIdx',daemon=True).start()
+        S['ev'].wait(1.0 if (c or S['m']) else 60)
+        c2=getattr(self,'_web_mi_cache',None) or c
+        return c2[1] if c2 else (S['m'] or {})
+
+    def _web_mi_build(self):
+        idx={}; DC=self.__dict__.setdefault('_web_mi_d',{}); seen=set()
         def put(sid,k):
             rank={'v':3,'f':2,'a':1}
             if rank.get(k,0)>rank.get(idx.get(sid,''),0): idx[sid]=k
+        def sess(top,aud):                                                        # 這層的 session_ 資料夾；沒變的（修改時間一樣、10 分鐘沒動）用上次看的
+            try: it=os.scandir(top)
+            except OSError: return
+            with it:
+                for d in it:
+                    m=re.match(r'session_(\d+)_',d.name)
+                    try:
+                        if not m or not d.is_dir(): continue
+                        mt=d.stat().st_mtime; key=('a' if aud else 'v',d.path); h=DC.get(key); seen.add(key)
+                        if h and h[0]==mt and time.time()-mt>600: k=h[1]
+                        else:
+                            with os.scandir(d.path) as i2: L=[(x.name.lower(),x.stat().st_size if aud else 1) for x in i2]
+                            if aud: k='a' if any(n.endswith(('.m4a','.mp3')) and z>0 for n,z in L) else ''
+                            else: k='v' if any(n.endswith('.mp4') for n,_z in L) else 'f' if any(n.endswith('.flv') for n,_z in L) else ''
+                            DC[key]=(mt,k)
+                        if k: put(int(m.group(1)),k)
+                    except OSError: pass
         try: roots=self._video_roots()
         except Exception: roots=set()
         for root in roots:
             try:
                 if not root.exists(): continue
-                for d in list(root.glob('*/session_*'))+list(root.glob('session_*')):
-                    m=re.match(r'session_(\d+)_',d.name)
-                    if not m or not d.is_dir(): continue
-                    names=[x.name.lower() for x in d.iterdir()]
-                    if any(n.endswith('.mp4') for n in names): put(int(m.group(1)),'v')
-                    elif any(n.endswith('.flv') for n in names): put(int(m.group(1)),'f')
+                with os.scandir(root) as it_: tops=[e.path for e in it_ if not e.name.startswith('session_') and e.is_dir()]
+                for top in tops+[root]: sess(top,False)
             except Exception: pass
         for root in self._audio_roots():
-            try:
-                if not root or not root.exists(): continue
-                for d in root.glob('session_*'):
-                    m=re.match(r'session_(\d+)_',d.name)
-                    if m and d.is_dir() and any(x.suffix.lower() in ('.m4a','.mp3') and x.stat().st_size>0 for x in d.iterdir()): put(int(m.group(1)),'a')
-            except Exception: pass
+            if root: sess(root,True)
+        for k_ in [k_ for k_ in list(DC) if k_ not in seen]: DC.pop(k_,None)
         try:
-            lroot=self._lib_root()
+            lroot=self._lib_root(); MM={}
             for sid,kinds in self._lib_index().items():
                 vok=False                                                    # V0.6.59 MP4 被手動刪掉了（例如用檔案總管）→ 不再標「影片」
                 for _jf,pl in kinds.get('video',[]) or []:
                     for x in _plist((pl or {}).get('parts'))+[{'file':(pl or {}).get('merged_file')}]:
                         n=x.get('file')
-                        if n and lroot is not None and (Path(lroot)/str(n)).exists(): vok=True; break
+                        if n and lroot is not None:
+                            p_=Path(lroot)/str(n)
+                            if p_.name.lower() in self._lib_dir_z(p_.parent,MM): vok=True; break
                     if vok: break
                 if vok: put(int(sid),'v')
                 if kinds.get('audio'): put(int(sid),'a')
@@ -1031,7 +1064,8 @@ class MainWindow:
             try:
                 while not S['closed'] and S['left']>0:
                     if S['qb']>=(4<<20): ev.wait(0.5); ev.clear(); continue
-                    data=fh.read(min(256*1024,S['left']))
+                    data=fh.read(min(256*1024,S['left'])); S['n']=S.get('n',0)+1
+                    if S['n']>8 and self._busy_guard(ignore_c=True)[0]: time.sleep(0.05)     # 監控最優先：電腦真的很吃緊（CPU、錄影硬碟撐滿一段時間）→ 看片的讀檔放慢到約 5 MB/s，照樣看得了
                     if not data: break
                     S['left']-=len(data)
                     with lk: Q.append(data); S['qb']+=len(data)

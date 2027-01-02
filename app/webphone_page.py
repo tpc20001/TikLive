@@ -7711,7 +7711,7 @@ const emgT=s=>{s=Math.round(s||0);return s>=3600?Math.floor(s/3600)+" 小時 "+M
 async function emgPost(p,d){try{if(typeof kPost==="function")return await kPost(p,d);if(typeof post==="function")return await post(p,d);if(typeof deepPost==="function")return await deepPost(p,d);}catch(e){}return null;}
 function emgMount(root){EMG.root=root;root.classList.add("emg");root.innerHTML='<div class="emgE">讀取中…</div>';
   root.onclick=async e=>{const lb=e.target.closest("[data-lk]");if(lb&&typeof lendAct==="function"){lendAct(lb).then(()=>setTimeout(emgLoad,800));return;}const b=e.target.closest("[data-ek]");if(!b||EMG.busy)return;EMG.busy=true;const k=b.dataset.ek,v=b.dataset.ev;
-    if(k==="takeover"&&!confirm("把排隊中、舊版程式排的那些改由這一版重新排隊？\n\n正在轉的那部不動，轉完後後面的就照新設定（C／I 各自用顯示卡或 CPU）。"))return (EMG.busy=false);const j=k==="gpu"?await emgPost("/api/pc/emg/gpu",{}):await emgPost("/api/pc/emg/set",{k,v:v==="1"?true:v==="0"?false:v});EMG.busy=false;
+    if(k==="takeover"&&!confirm("把排隊中、舊版程式排的那些改由這一版重新排隊？\n\n正在轉的那部不動，轉完後後面的就照新設定（C／I 各自用顯示卡或 CPU）。"))return (EMG.busy=false);if(k==="side_old"&&v==="1"&&!confirm("把以前做好的也慢慢搬過去？\n\n一次一個，確定搬好、內容一樣才刪原本的。你在看影片、電腦忙就會停。"))return (EMG.busy=false);const j=k==="gpu"?await emgPost("/api/pc/emg/gpu",{}):await emgPost("/api/pc/emg/set",{k,v:v==="1"?true:v==="0"?false:v});EMG.busy=false;
     if(j&&typeof toast==="function")toast((j.ok===false?"✖ ":"✔ ")+(j.message||""));emgLoad();};
   emgLoad();}
 async function emgLoad(){if(document.hidden){const a_=arguments;document.addEventListener('visibilitychange',()=>emgLoad.apply(null,a_),{once:true});return;}const R=EMG.root;if(!R||!R.isConnected)return;clearTimeout(EMG.tm);let d=null;
@@ -7730,6 +7730,17 @@ function emgPipe(D){const cv=D.conv||{},h=D.hdd||{},dr=D.drives||{},wb=h.wait_by
   const eb=E.d?bar(E.busy,"se","🗄 E 槽 忙碌 "+Math.round(E.busy||0)+"%",`寫 ${emgR(E.wr)} · 剩 ${emgB(E.free)} · ${h.cur&&h.cur.kind!=="fetch"?"正在收 "+emgE(h.cur.from)+" 的 "+emgE(h.cur.name):"閒著"}`):"";
   const hasI=dr.I||cv.I||((cv.wait||{}).I);
   return `<div class="emgS emgP"><b>🔄 流程（每槽兩段同時跑，E 一次收一筆）</b>${row("C","💽 C 槽")}${hasI?row("I","💽 "+emgE((dr.I||{}).d||"緩衝")+" 槽（借用的緩衝）"):""}${eb}</div>`;}
+/* 🗄 零碎檔案放哪一槽：沒選＝照舊 */
+function emgSide(s,btn){if(!s)return "";const on=(s.K||[]).filter(k=>k[3]).length,c=s.cnt,k=s.cur;
+  const dk=x=>`${x.d===s.d?"✔ ":""}${emgE(x.d[0])} 槽 · 剩 ${emgB(x.free)}／${emgB(x.total)}${x.kind&&x.kind!=="?"?" · "+emgE(x.kind):""}`;
+  return `<style>.emgSide .emgM .pill{white-space:normal;overflow:visible;text-overflow:clip;max-width:none;flex:1 1 auto;text-align:left}.emgSide .emgM>span{flex:1 1 100%}</style><div class="emgS emgSide"><b>🗄 零碎檔案放哪一槽</b><small class="emgN">精華片段、剪好的影片、錄音檔，慢慢搬到另一顆硬碟。要傳 YouTube 的原檔不會動。沒選就照舊。</small>
+<div class="emgM">${s.cand.map(x=>btn("side_d",emgE(x.d),x.d===s.d,dk(x))).join("")||"<span>找不到別顆硬碟（剛裝好的要先在 Windows 格式化、給槽號）</span>"}${s.d?btn("side_d","off",false,"不放了"):""}</div>
+${s.d?`${s.ok===false?`<div class="emgGh">⚠ ${emgE(s.d[0])} 槽現在找不到：已經搬過去的先看不到，紀錄都還在；新的留在原地</div>`:""}
+<div class="emgM"><span>要放哪幾類</span>${s.K.map(z=>btn("side_k",z[0]+":"+(z[3]?0:1),z[3],(z[3]?"✔ ":"")+emgE(z[1]))).join("")}</div>
+${on?`<small class="emgN">新做的先留在原本的地方，精華和剪輯 3 天、錄音檔 14 天以後才搬。</small>
+<div class="emgM"><span>以前的</span>${btn("side_cnt","1",false,s.cing?"計算中…":"算一下有多少")}${c?`<span>${c.n} 個、${emgB(c.b)}</span>`:""}${c&&c.n&&!s.old?btn("side_old","1",false,"把以前的也慢慢搬過去"):""}${s.old?btn("side_old","0",true,"正在搬以前的，按一下停"):""}</div>
+${c?c.R.map(r=>`<div class="emgL"><span>${emgE(r[0])}</span><small>${r[1]} 個 · ${emgB(r[2])}</small></div>`).join(""):""}`:""}
+${k?`<div class="emgL"><span>▶ ${emgE(k.nm)} 第 ${k.n} 個（還有 ${k.of}）</span>${emgBar(k.pct)}</div>`:s.why?`<small class="emgN">${emgE(s.why)}</small>`:""}${s.n?`<small class="emgN">已經搬了 ${s.n} 個、${emgB(s.b)}</small>`:""}`:s.why?`<small class="emgN">${emgE(s.why)}</small>`:""}</div>`;}
 /* V1.6.66 💽 C 槽都是什麼在佔：TikLive 和 Windows 各幾成 */
 function emgCu(c){const L=R=>R.map(x=>`<div class="emgL"><span>${emgE(x[0])}</span><small>${emgB(x[1])} · ${x[2]}%</small></div>`).join(""),b=`<button class="pill" data-ek="cuse" data-ev="1">${c&&c.busy?"計算中…":"🔄 重新算"}</button>`;
   if(!c||!c.total)return `<div class="emgS"><b>💽 C 槽都是什麼在佔</b><div class="emgM"><span>還沒算好（更新後約 5 分鐘自己開始）</span>${b}</div></div>`;
@@ -7745,8 +7756,8 @@ function emgDraw(){const R=EMG.root,D=EMG.d;if(!R||!D)return;const dr=D.drives||
   const gi=gd?(gd.enc_ok&&gBad.length?(gd.items||[]).filter(x=>x.ok).map(gIt).join("")+`<details class="emgGd"><summary>其他 ${gBad.length} 項不支援（正常，已改用上面打 ✔ 的）— 點開看細節</summary>${gBad.map(gIt).join("")}</details>`:(gd.items||[]).map(gIt).join("")):"";
   R.innerHTML=`<div class="emgH"><b>🚨 緊急處理</b><span>${new Date(D.t*1000).toLocaleTimeString()} · 每 3 秒更新</span></div>
 ${emgPipe(D)}${emgCu(D.cuse)}<div class="emgG">${disk("C","💽 C 槽（錄影暫存）")}${dr.I?disk("I","💽 "+emgE(dr.I.d)+" 槽（借用的緩衝）"):""}${disk("E","🗄 E 槽（影片庫）")}</div>
-<div class="emgS emgLend"><b>🧳 借用空間</b>${D.lda?`<div class="emgM"><span>C 槽剩不到 ${D.lda.at} GB，自動借 ${emgE(D.lda.d)} 槽放（只建自己的資料夾，別的檔不動）</span>${btn("lendauto","1",D.lda.on,"開")}${btn("lendauto","0",!D.lda.on,"關")}</div>`:""}${typeof lendHtml==="function"?lendHtml(D.lend,true):""}</div>
-<div class="emgS"><b>📋 處置進度</b>
+<div class="emgS emgLend"><b>🧳 借用空間</b>${D.lda?`<div class="emgM"><span>C 槽剩不到 ${D.lda.at} GB，自動借 ${emgE(D.lda.d)} 槽放（只建自己的資料夾，別的檔不動）</span>${btn("lendauto","1",D.lda.on,"開")}${btn("lendauto","0",!D.lda.on,"關")}</div>${((D.side||{}).cand||[]).length>1?`<div class="emgM"><span>要借哪一槽</span>${D.side.cand.map(x=>btn("lendd",emgE(x.d),x.d[0]===D.lda.d,emgE(x.d[0])+" 槽")).join("")}</div>`:""}`:""}${typeof lendHtml==="function"?lendHtml(D.lend,true):""}</div>
+${emgSide(D.side,btn)}<div class="emgS"><b>📋 處置進度</b>
 ${conv(cv.C,"轉檔 · C 那條",(cv.wait||{}).C||0)}${[["H","3060"],["H2","4080"],["H3","3060 第二部"],["H4","4080 第二部"]].map(([k,n])=>cv[k]?conv(cv[k],"🆘 "+n+" 幫忙轉檔",(cv.hc||{}).left||0):"").join("")}${conv(cv.I,"轉檔 · 緩衝那條",(cv.wait||{}).I||0)}
 <div class="emgL"><b>搬到 E</b>${h.cur?`<span>${h.cur.kind==="fetch"?"⬇ E→C":"⬆ "+emgE(h.cur.from)+"→E"} · ${emgE(h.cur.name)}${h.cur.pct!=null?" · "+h.cur.pct+"%":""}</span>${emgBar(h.cur.pct)}`:"<span>沒在搬</span>"}<small>等搬 ${h.pub||0} 部 · 速度 ${emgR(h.speed)}（上限 ${h.cap_pct||"—"}%，約 ${emgR(h.cap)}）${h.paused?" · ⏸ 暫停":""}</small></div>
 <div class="emgL"><b>分流 C→I</b><span>已搬 ${o.n||0} 場 ${emgB(o.b)}${o.cur?" · 正在搬 "+emgE(o.cur)+" "+(o.pct||0)+"%":""}</span><small>${o.urgent?"C 很緊：轉好的會往 I 分流":"C 不緊：直接搬 E（不用搬兩次）"}${o.why?" · "+emgE(o.why):""}${o.err?" · ⚠ "+emgE(o.err):""}</small></div>

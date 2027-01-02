@@ -175,7 +175,7 @@ class MainWindow:
 
     def _purge_roots(self):
         out = []
-        for r in list(self._video_roots()) + list(self._audio_roots()) + [self._lib_root(), PACKAGE_DIR, PACKAGE_ROOT]:
+        for r in list(self._video_roots()) + list(self._audio_roots()) + [self._lib_root(), PACKAGE_DIR, PACKAGE_ROOT] + [x for x in [_side_module('sidehdd').box(self)] if x]:
             try:
                 r = Path(r).resolve()
                 if str(r).lower() not in [str(x).lower() for x in out]: out.append(r)
@@ -1429,6 +1429,7 @@ class MainWindow:
                         if re.sub(r'_\d+$', '', oldbase) == newbase: newbase = oldbase          # 同一場的第 2 份（_2）：名字已經對了
                     moves = []; notes = []; ok = True
                     for rel in refs:
+                        if Path(rel).is_absolute(): continue                     # 🗄 搬到另一顆硬碟的錄音檔：不要搬回來、不改名
                         cur = root / rel
                         if not cur.exists(): continue
                         nm = Path(rel).name

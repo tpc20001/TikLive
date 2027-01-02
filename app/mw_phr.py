@@ -28,7 +28,7 @@ class MainWindow:
         except Exception: live = 0
         try: t1 = datetime.fromisoformat(str(r[0][2])).timestamp() if r[0][2] else 0
         except Exception: t1 = 0
-        fs = self._vb_index().get(sid) or self._vb_index(fresh=True).get(sid) or []; names = [p.name for p in fs]
+        fs = self._vb_look(sid); names = [p.name for p in fs]
         try: R = self._hist_ranges(sid)
         except Exception: R = []
         mb = 0

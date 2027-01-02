@@ -591,7 +591,7 @@ def start4(win):
 
 
 def poll(win, d):
-    s = L(win); C = core(); now = time.time()
+    s = L(win); C = core(); now = time.time(); au = False
     with s['lk']:
         if d.get('bye'): s['agt'] = 0; return {'ok': True}
         st = d.get('st') or {}; s['ag'] = {k: d.get(k) for k in ('v', 'rt', 'host', 'gpu', 'free', 'models', 'wh', 'log')}; s['ag']['st'] = st; s['agt'] = now
@@ -615,9 +615,17 @@ def poll(win, d):
         if not s['cur'] and s['q'] and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd'):
             j = s['q'].pop(0); s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
         elif not s['cur'] and not s['q'] and not J0 and st.get('idle') and d.get('sha') == C['sha'] and not o.get('cmd') and not (s.get('keep') and s['keep'] > now):
-            try: j = _turn(win, s)                                                 # 🎤 沒有手動測試的時候：做勾了唱歌的主播（跟跳舞並排，不叫別的停）
+            try: j = _turn_lab(win, s); au = not j                                 # 🎤 沒有手動測試的時候：做勾了唱歌的主播（跟跳舞並排，不叫別的停）
             except Exception as e: j = None; s['aerr'] = f'{type(e).__name__}: {e}'[:160]
             if j: s['cur'] = {'job': j, 't': now, 'seen': now, 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
+    if au and s.setdefault('alk', threading.Lock()).acquire(False):                # 找下一場要查硬碟、資料庫（可能好幾秒）：不要佔著鎖，也不要好幾條一起找（1060 01/02：來問的排到 104 條）
+        try:
+            j = _turn_auto(win, s)
+            with s['lk']:
+                q4 = s4(s)['cur']
+                if j and not s['cur'] and not s['q'] and not (q4 and q4['job'].get('sid') == j['sid']): s['cur'] = {'job': j, 't': time.time(), 'seen': time.time(), 'k': -1, 'f': 0, 'msg': '交給 3060'}; q_save(win); o['job'] = dict(j, models=cfg(win).get('models') or {})
+        except Exception as e: s['aerr'] = f'{type(e).__name__}: {e}'[:160]
+        finally: s['alk'].release()
     if s['q'] or (s['cur'] and not s['cur']['job'].get('auto')): hold_on(win)
     elif s.get('keep') and s['keep'] > now: hold_on(win)
     return o
@@ -626,12 +634,20 @@ def poll(win, d):
 def _dl(win): return G(win)['_side_module']('dancelab')
 
 
-def _turn(win, s):
+def _turn(win, s): return _turn_lab(win, s) or _turn_auto(win, s)
+
+
+def _turn_lab(win, s):
     """3060 主線閒著：下一場唱歌. 實驗室自己有一條線（V1.6.26）；那條線沒連上（不應該發生）才從這裡派."""
     if s.get('dl_fin') and s['dl_fin'].is_alive(): return None
     if '3060' not in lab_on(win):
-        j = lab_nxt(win, s, '3060')
-        if j: return j
+        return lab_nxt(win, s, '3060')
+    return None
+
+
+def _turn_auto(win, s):
+    """下一場要聽唱歌的."""
+    if s.get('dl_fin') and s['dl_fin'].is_alive(): return None
     q = s4(s)['cur']; sk = {int(q['job']['sid'])} if q else set()
     if s4_live(win) and not G(win)['_side_module']('sched')._force(win, G(win)['_side_module']('sched').cfg(win), 'TikLive/sing@3060'): return auto_next(win, sk, 'yt')      # V1.6.45 4080 在聽：這台有檔案的都給它；只剩 YouTube 上的 3060 自己來（那個網址只有家裡能用）
     return auto_next(win, sk)

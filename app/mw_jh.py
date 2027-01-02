@@ -125,22 +125,63 @@ class MainWindow:
 
     def _jh_movemap(self, fresh):
         """V1.3.88 影片庫重整／自動整理的紀錄（_整理紀錄\\*.json，還原過的不算）：搬走的精華檔 原本路徑 → 現在路徑. 10 分鐘快取."""
+        # 每場直播整理一次就多一份紀錄（好幾千份，都在影片庫硬碟）：以前 10 分鐘就全部重讀一遍，點一支短片、每張縮圖都跟著等。
+        # 現在讀過的記在 SSD，只讀新的；有舊的先給舊的，背景更新；一次只有一條在讀.
         c = self.__dict__.get('_jh_mm')
         if c and not fresh and time.time() - c[0] < 600: return c[1]
-        M = {}; key = lambda x: str(x).replace('/', '\\').lower()
-        try:
-            for d in self._lib_json_dirs():
+        L = self.__dict__.setdefault('_jh_mml', {'lk': threading.Lock(), 'ev': threading.Event(), 'busy': False})
+        if fresh: return self._jh_movemap_rd()
+        with L['lk']:
+            go = not L['busy']
+            if go: L['busy'] = True; L['ev'].clear()
+        if go:
+            def bg_():
+                try: self._jh_movemap_rd()
+                except Exception: pass
+                finally: L['busy'] = False; L['ev'].set()
+            threading.Thread(target=bg_, name='TikLiveMoveMap', daemon=True).start()
+        if c: return c[1]
+        if threading.current_thread() is not threading.main_thread(): L['ev'].wait(20)
+        return (self.__dict__.get('_jh_mm') or (0, {}))[1]
+
+    def _jh_movemap_rd(self):
+        """讀搬檔紀錄（只讀新的、有變的）."""
+        rl = self.__dict__.setdefault('_jh_mmr', threading.Lock()); key = lambda x: str(x).replace('/', '\\').lower(); pc = Path(PACKAGE_ROOT) / '_DB_SSD' / 'jh_movemap.json'
+        with rl:
+            C = self.__dict__.get('_jh_mmc'); N = {}; M = {}; new_ = 0
+            if C is None:
+                try: C = json.loads(pc.read_text(encoding='utf-8'))
+                except Exception: C = {}
+                if not isinstance(C, dict): C = {}
+            bad = False
+            try: dirs = self._lib_json_dirs()
+            except Exception: dirs = []
+            def save_():
+                try:
+                    pc.parent.mkdir(parents=True, exist_ok=True); tp = pc.with_suffix('.tmp'); tp.write_text(json.dumps({**C, **N}, ensure_ascii=False), encoding='utf-8'); os.replace(tp, pc)
+                except Exception: pass
+            for d in dirs:
                 ld = Path(d) / '_整理紀錄'
-                if not ld.is_dir(): continue
-                for f in sorted(ld.glob('*.json')):
-                    if f.stem.endswith('_已還原'): continue
-                    try: st = json.loads(f.read_text(encoding='utf-8')).get('steps') or []
-                    except Exception: continue
-                    for x in st:
-                        for mv in x.get('moves') or []:
-                            if len(mv) >= 2 and self.JH_LIB.lower() in key(mv[0]): M[key(mv[0])] = str(mv[1])
-        except Exception: pass
-        self.__dict__['_jh_mm'] = (time.time(), M); return M
+                try:
+                    with os.scandir(ld) as it: E = sorted((e.name, e.path, e.stat().st_mtime_ns, e.stat().st_size) for e in it if e.name.endswith('.json') and not e.name.endswith('_已還原.json'))
+                except FileNotFoundError: continue
+                except OSError: bad = True; continue
+                for nm, p, mt, sz in E:
+                    k = f'{key(ld)}|{nm}'; h = C.get(k)
+                    if not (h and h[0] == mt and h[1] == sz):
+                        try:
+                            tx = Path(p).read_text(encoding='utf-8'); mv_ = []
+                            if 'tiklive_' in tx.lower():                        # 先看字串，沒有精華的不用整份解開
+                                for x in json.loads(tx).get('steps') or []: mv_ += [[key(m[0]), str(m[1])] for m in x.get('moves') or [] if len(m) >= 2 and self.JH_LIB.lower() in key(m[0])]
+                        except Exception: continue
+                        h = [mt, sz, mv_]; new_ += 1
+                        if new_ % 50 == 0: time.sleep(0.02)                     # 第一次要讀很多：不讓硬碟一路忙
+                        if new_ % 1000 == 0: N[k] = h; save_()                  # 讀到一半程式關了，下次接著
+                    N[k] = h
+                    for a_, b_ in h[2]: M[a_] = b_
+            if bad and not N: return (self.__dict__.get('_jh_mm') or (0, {}))[1]
+            if new_ or len(N) != len(C): C = N; save_()
+            self.__dict__['_jh_mmc'] = N; self.__dict__['_jh_mm'] = (time.time(), M); return M
 
     def _jh_fmt(self, f):
         """V1.3.88 影片格式一行字（「h264 High yuv420p 1080x1920 / aac」）：用 ffmpeg -i 讀標頭，很快."""
@@ -1711,7 +1752,7 @@ class MainWindow:
         for x in I.values():
             if x.get('k') != 'dance' or x.get('hid') or x.get('del') or x['id'] in B: continue
             f = str(x.get('f') or '')
-            if not f or f.startswith('yt:') or _side_module('vecs').brwait(self, x['id']): continue
+            if not f or f.startswith('yt:') or _side_module('vecs').brwait(self, x['id']) or _side_module('sidehdd').down(self, f): continue
             out.append((float(x.get('made') or 0), x))
         out.sort(key=lambda r: -r[0]); return [x for _m, x in out]
 
@@ -1725,7 +1766,7 @@ class MainWindow:
                 b = fh.read(16 << 20)
                 r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                 if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
+                off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); self._view_ease()
         r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'emb', 'label': f"🧠 @{x.get('u')} 片段"[:80]}, timeout=60)
         if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
         res = self._hlp_ai_wait(jid, limit=1800)
@@ -2106,11 +2147,14 @@ class MainWindow:
 
     def _jh_path(self, id_):
         it = self._jh_load('items', {}).get(str(id_ or ''))
-        if not it: return None
+        if not it or not it.get('f'): return None                               # 只在 YouTube 上看的（沒有剪成檔案）：不用去硬碟找
         p = Path(str(it.get('f') or ''))
         if p.is_file(): return p
         try:                                                                    # V1.3.88 被影片庫整理搬走了：照整理紀錄找現在的位置
             q = self._jh_movemap().get(str(p).replace('/', '\\').lower())
+            for _i in range(5):                                                 # 搬過不只一次的：一路找下去
+                if not q or Path(q).is_file(): break
+                q = self._jh_movemap().get(str(q).replace('/', '\\').lower())
             if q and Path(q).is_file(): return Path(q)
         except Exception: pass
         return None
@@ -2523,7 +2567,7 @@ class MainWindow:
                 while off < size:
                     b = fh.read(16 << 20); r = self._hlp_http(f'helper/up?id={jid}&off={off}&size={size}', raw=b, timeout=180)
                     if not r.get('ok'): raise RuntimeError(r.get('message') or '上傳失敗')
-                    off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off)
+                    off = int(r['got']) if r.get('got') is not None else off + len(b); fh.seek(off); self._view_ease()
             r = self._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'ai', 'label': f'✂ #{sid} @{u} 初剪'[:80], 'who': self._jh_name(u) if hasattr(self, '_jh_name') else u, 'fn': f.name[:100], 'sid': str(sid), 'win': '0-36000'}, timeout=60)
             if not r.get('ok'): raise RuntimeError(r.get('message') or '幫手沒有開始')
             res = self._hlp_ai_wait(jid, limit=3600)

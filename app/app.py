@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.72"
+APP_VERSION = "1.6.73"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -3820,7 +3820,7 @@ class MainWindow(QMainWindow):
     SPLIT_LIB = 'SPLITTER'
 
     def _split_roots(self):
-        return [Path(PACKAGE_ROOT) / '_SPLIT_SSD', self.video_root() / self.SPLIT_LIB]
+        return [Path(PACKAGE_ROOT) / '_SPLIT_SSD', self.video_root() / self.SPLIT_LIB] + _side_module('sidehdd').roots(self, 'split')
 
     def _split_state(self):
         app = QApplication.instance(); st = getattr(app, '_tlm_split_st', None)
@@ -3884,16 +3884,16 @@ class MainWindow(QMainWindow):
     _EDIT_DIR_RE = re.compile(r'_#(\d{5,})_(e\d{8}_\d{6}(?:_\d+)?)\Z')
 
     def _edit_roots(self):
-        return [Path(PACKAGE_ROOT) / '_EDIT_SSD', self.video_root() / self.EDIT_LIB]
+        return [Path(PACKAGE_ROOT) / '_EDIT_SSD', self.video_root() / self.EDIT_LIB] + _side_module('sidehdd').roots(self, 'edit')
 
     def _edit_state(self): return _lz('mw_edit', '_edit_state')(self)
 
-    def _edit_scan(self, fresh=False): return _lz('mw_edit', '_edit_scan')(self, fresh)
+    def _edit_scan(self, fresh=False, only=0): return _lz('mw_edit', '_edit_scan')(self, fresh, only)
 
     def _edit_counts(self): return _lz('mw_edit', '_edit_counts')(self)
 
     def _edit_projects(self, sid):
-        return [{k: v for k, v in p.items() if k != 'dirs'} for p in self._edit_scan(fresh=True).get(int(sid), [])]
+        return [{k: v for k, v in p.items() if k != 'dirs'} for p in self._edit_scan(fresh=True, only=int(sid)).get(int(sid), [])]   # 只看這一場的
 
     def _edit_cut_files(self, sid, fresh=False): return _lz('mw_edit', '_edit_cut_files')(self, sid, fresh)
 
@@ -6451,6 +6451,8 @@ class MainWindow(QMainWindow):
     JH_LIB = 'TikLive_精華'                                                      # V1.3.88 精華資料夾（影片庫重整／自動整理一律不碰）
 
     def _jh_d(self): return Path(PACKAGE_ROOT) / '_DB_SSD' / 'jh'
+
+    def _jh_movemap_rd(self): return _lz('mw_jh', '_jh_movemap_rd')(self)
 
     def _jh_movemap(self, fresh=False): return _lz('mw_jh', '_jh_movemap')(self, fresh)
 
@@ -11301,6 +11303,7 @@ class MainWindow(QMainWindow):
                     refs = [x.get('file') for x in _plist(p.get('parts')) if x.get('file')] + [p.get('merged_file')] + list(p.get('audio_files') or []) + [p.get('audio_file')]
                     ren = {}
                     for rel in dict.fromkeys(str(r) for r in refs if r):
+                        if Path(rel).is_absolute(): continue                     # 🗄 搬到另一顆硬碟的錄音檔：不要搬回來
                         base = Path(rel).name; tgt = self._lib_target_rel(u, base)
                         if rel.replace('\\', '/') == tgt: continue
                         cur = lroot / rel; dst = lroot / tgt
@@ -14058,8 +14061,8 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _fetch_nicknames(self, uids, force=False):
         uids=[u for u in uids if force or self.streamer_names.get(u,u)==u]
         if not uids: return
-        rooms=self._last_room_ids()
         def worker():
+            rooms=self._last_room_ids()                         # 查全部場次：放背景（01/02 10:48 在畫面上查，整個卡 10 秒）
             for u in uids:
                 n=None; prof={}
                 try: prof=lookup_streamer_profile(u,rooms.get(u)) or {}; n=prof.get('nickname')
@@ -18349,6 +18352,14 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     # ================= V0.6.60 影片快速瀏覽（像 PotPlayer：一部接一部、預先載入下一部、快轉、刪除 MP4、改只錄聲音） =================
     def _vb_index(self, fresh=False): return _lz('mw_file', '_vb_index')(self, fresh)
+
+    def _vb_look(self, sid): return _lz('mw_file', '_vb_look')(self, sid)
+
+    def _lib_dir_z(self, d, memo=None): return _lz('mw_file', '_lib_dir_z')(self, d, memo)
+
+    def _view_ease(self, s=0.3): return _lz('mw_web', '_view_ease')(self, s)
+
+    def _web_mi_build(self): return _lz('mw_web', '_web_mi_build')(self)
 
     def _vb_index_build(self, c, fresh=False): return _lz('mw_file', '_vb_index_build')(self, c, fresh)
 
