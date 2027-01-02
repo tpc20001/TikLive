@@ -172,7 +172,7 @@ button.devb{cursor:pointer;font:inherit;font-size:11.5px;font-weight:700;backgro
 .rtabs button.on{color:var(--strong);border-color:var(--accent);font-weight:800}
 .rtabs em{font-style:normal;font-size:11px;color:var(--sub);margin-left:3px}
 .ev{display:flex;gap:7px;padding:6px 10px;border-bottom:1px solid var(--grid);font-size:14px;line-height:1.35}
-.uGoOv{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}.uGoS{width:min(520px,100vw);background:var(--panel,#161b22);border-radius:16px 16px 0 0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}.uGoH{display:flex;gap:8px;align-items:baseline;padding:2px 4px 6px}.uGoH b{font-size:17px}.uGoH small{opacity:.6}.uGoS button{display:grid;grid-template-columns:40px 1fr;grid-template-rows:auto auto;text-align:left;align-items:center;gap:0 8px;padding:12px;border-radius:12px;border:1px solid var(--grid,#333);background:rgba(140,150,165,.08);color:inherit;font-size:16px}.uGoS button span{grid-row:1/3;font-size:24px;text-align:center}.uGoS button small{opacity:.65;font-size:12px}.uGoS button.last{border-color:#4dc9ff}.uGoS .uGoX{display:block;text-align:center;font-size:15px}
+.uGoOv{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}.uGoS{width:min(520px,100vw);max-height:96vh;max-height:96dvh;overflow:auto;box-sizing:border-box;background:var(--panel,#161b22);border-radius:16px 16px 0 0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px}.uGoH{display:flex;gap:8px;align-items:baseline;padding:2px 4px 6px}.uGoH b{font-size:17px}.uGoH small{opacity:.6}.uGoS button{display:grid;grid-template-columns:40px 1fr;grid-template-rows:auto auto;text-align:left;align-items:center;gap:0 8px;padding:12px;border-radius:12px;border:1px solid var(--grid,#333);background:rgba(140,150,165,.08);color:inherit;font-size:16px}.uGoS button span{grid-row:1/3;font-size:24px;text-align:center}.uGoS button small{opacity:.65;font-size:12px}.uGoS button.last{border-color:#4dc9ff}.uGoS .uGoX{display:block;text-align:center;font-size:15px}
 .ev i{font-style:normal;color:var(--muted);font-size:11.5px;flex:none;padding-top:2px;font-variant-numeric:tabular-nums}
 .ev u{text-decoration:none;color:var(--vline);flex:none;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ev span{flex:1;min-width:0;word-break:break-word}.ev.g u{color:var(--gift)}.ev.j u{color:var(--join)}
@@ -2281,12 +2281,14 @@ function uGoPick(u,card){const old=document.getElementById("uGoOv");if(old)old.r
 <button data-g="fx"><span>🎞</span><b>檔案總管</b><small>每一場的細節、預覽圖、剪輯</small></button>
 <button data-g="rv"><span>🗂</span><b>審核</b><small>所有場次一張圖總覽、分級 S／A／E／F</small></button>
 <button data-g="htb"><span>🖼</span><b>歷史縮圖</b><small>每場一格拼成一張大圖，可以換圖、同一場選好幾套</small></button>
+<button data-g="txt"><span>📄</span><b>文字紀錄提取</b><small>主播講的話（字幕）＋觀眾留言，選幾號到幾號，下載一包</small></button>
 <button data-g="x" class="uGoX">取消</button></div>`;
   let bk=null;const close=nav=>{ov.remove();try{if(bk)(nav?vgBackDrop:vgBackDone)(bk);}catch(x){}};   /* 取消＝退掉多推的那一格；選了去處＝只從清單拿掉（不要把剛跳的頁退回去） */
   ov.onclick=e=>{const b=e.target.closest("button");if(e.target===ov||(b&&b.dataset.g==="x")){close(false);return;}if(!b)return;const g=b.dataset.g;close(true);
     try{localStorage.setItem("tlm_ugo",g);}catch(x){}
     if(g==="host"){hostOpen(u);return;}   /* TK_V1.0.43 */
     if(g==="gifs"){gfsOpen(u);return;}   /* TK_V1.0.75 */
+    if(g==="txt"){txOpen(u,nm);return;}   /* V1.6.75 */
     location.hash=g+"/"+encodeURIComponent(u);};
   document.body.appendChild(ov);let last="";try{last=localStorage.getItem("tlm_ugo")||"";}catch(x){}const lb=last&&ov.querySelector(`[data-g="${last}"]`);if(lb)lb.classList.add("last");
   try{if(typeof vgBackPush==="function"){bk=fb=>{if(fb===true&&ov.isConnected)ov.remove();};vgBackPush(bk);}}catch(x){}}
@@ -5189,6 +5191,27 @@ const sxB=()=>(typeof B==="string"?B:"");
 const sxE=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const sxToast=m=>(typeof toast==="function"?toast(m):alert(m));
 async function sxGet(p){const r=await fetch(sxB()+p,{cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);return r.json();}
+/* TXL-BEGIN V1.6.75 📄 文字紀錄提取：小懸浮窗，日曆（一～日）點開始日、再點結束日 → 下載 ZIP（每場：字幕 .srt＋留言 .txt） */
+async function txOpen(u,nm){const E=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])),P=n=>String(n).padStart(2,"0"),Y=d=>`${d.getFullYear()}-${P(d.getMonth()+1)}-${P(d.getDate())}`,say=m=>{if(typeof toast==="function")toast(m);else if(typeof sxToast==="function")sxToast(m);};
+  const old=document.getElementById("txOv");if(old)old.remove();const ov=document.createElement("div");ov.id="txOv";ov.className="txOv";
+  ov.innerHTML=`<style>.txOv{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:10px;box-sizing:border-box}.txB{width:min(400px,100%);max-height:92vh;overflow:auto;box-sizing:border-box;background:var(--panel,#161b22);color:inherit;border:1px solid var(--line2,#30363d);border-radius:16px;padding:12px}.txH{display:flex;align-items:center;gap:8px}.txH b{flex:1;font-size:16px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.txB button,.txB a.txGo{font:inherit;color:inherit;background:transparent;border:1px solid var(--line2,#30363d);border-radius:10px;padding:8px 10px;cursor:pointer;text-decoration:none;text-align:center}.txQ{display:flex;gap:6px;margin:8px 0}.txQ button{flex:1;padding:8px 2px;font-size:13.5px;white-space:nowrap}.txM{display:flex;align-items:center;justify-content:space-between;margin:4px 0}.txM b{font-size:15px}.txG{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}.txG u{text-decoration:none;font-size:12px;opacity:.65}.txB .txG button{position:relative;padding:0;height:42px;border:0;border-radius:9px;font-size:15px}.txG button i{position:absolute;left:0;right:0;bottom:3px;font-style:normal;font-size:10px;line-height:1;color:#4dc9ff}.txG button.z{opacity:.38}.txG button.in{background:rgba(77,201,255,.2)}.txG button.ed{background:#4dc9ff;color:#001018;font-weight:800}.txG button.ed i{color:#001018}.txS{margin:10px 0 8px;font-size:14px;line-height:1.5}.txB a.txGo,.txB button.txGo{display:block;width:100%;box-sizing:border-box;background:#2ea043;border-color:#2ea043;color:#fff;font-weight:800;padding:12px}.txGo[aria-disabled=true]{opacity:.45;pointer-events:none}.txB .txW{width:100%;margin-bottom:8px;border-color:#f0ad4e}</style><div class="txB"><div class="txH"><b>📄 ${E(nm||u)} 的文字紀錄</b><button data-t="x" aria-label="關閉">✕</button></div><div class="txQ"><button data-q="0">今天</button><button data-q="6">7 天</button><button data-q="13">14 天</button><button data-q="29">30 天</button></div><div class="txC">讀取中…</div><div class="txS"></div><div class="txF"></div></div>`;
+  let bk=null;const close=()=>{ov.remove();try{if(bk)vgBackDone(bk);}catch(x){}};document.body.appendChild(ov);try{if(typeof vgBackPush==="function"){bk=fb=>{if(fb===true&&ov.isConnected)ov.remove();};vgBackPush(bk);}}catch(x){}
+  const t0=new Date(),back=n=>{const d=new Date();d.setDate(d.getDate()-n);return Y(d);};let a=back(6),b=Y(t0),m=new Date(t0.getFullYear(),t0.getMonth(),1),L=null,D={};
+  const load=async()=>{try{const j=await sxGet("/api/pc/txtlog?u="+encodeURIComponent(u));if(!j||!j.ok)throw 0;L=j.L;D={};for(const x of L)(D[x[1]]=D[x[1]]||[]).push(x);}catch(e){L=null;}if(ov.isConnected)draw();};
+  const draw=()=>{const C=ov.querySelector(".txC");if(!L){C.innerHTML='讀不到，<button data-t="re">再試一次</button>';return;}const y=m.getFullYear(),mo=m.getMonth(),n=new Date(y,mo+1,0).getDate(),pad=(new Date(y,mo,1).getDay()+6)%7,lo=b&&b<a?b:a,hi=b?(b<a?a:b):a,td=Y(new Date());
+    let h="";for(let i=0;i<pad;i++)h+="<span></span>";for(let d=1;d<=n;d++){const k=`${y}-${P(mo+1)}-${P(d)}`,c=(D[k]||[]).length;h+=`<button data-d="${k}" class="${c?"":"z"}${k>=lo&&k<=hi?" in":""}${k===lo||k===hi?" ed":""}"${k>td?" disabled":""}>${d}${c?`<i>${c} 場</i>`:""}</button>`;}
+    C.innerHTML=`<div class="txM"><button data-t="p" aria-label="上個月">‹</button><b>${y} 年 ${mo+1} 月</b><button data-t="n" aria-label="下個月">›</button></div><div class="txG">${[..."一二三四五六日"].map(w=>`<u>${w}</u>`).join("")}${h}</div>`;
+    const X=L.filter(x=>x[1]>=lo&&x[1]<=hi),s=X.filter(x=>x[4]).length,q=X.filter(x=>!x[4]&&x[6]).length,no=X.filter(x=>!x[4]&&!x[6]&&!x[7]).length,f=k=>k.slice(5).replace("-","/");
+    ov.querySelector(".txS").innerHTML=`<b>${f(lo)}${hi!==lo?" ～ "+f(hi):""}</b>${b?"":"（再點一天當結束）"}<br>${X.length} 場 · 有字幕 ${s} 場 · 留言 ${X.reduce((z,x)=>z+x[5],0).toLocaleString()} 則${q?`<br>${q} 場正在排隊轉字幕`:""}`;
+    ov.querySelector(".txF").innerHTML=(no?`<button class="txW" data-t="stt">🎙 有 ${no} 場還沒有字幕，先轉這幾場</button>`:"")+`<a class="txGo" data-t="dl" download aria-disabled="${X.length?"false":"true"}" href="${sxB()}/api/pc/txtlog/zip?u=${encodeURIComponent(u)}&a=${lo}&b=${hi}">⬇ 下載 ZIP（每場：字幕＋留言）</a>`;};
+  ov.onclick=async e=>{if(e.target===ov){close();return;}const c=e.target.closest("button,a");if(!c)return;const k=c.dataset.t;
+    if(k==="x")close();else if(k==="re")load();else if(k==="p"||k==="n"){m=new Date(m.getFullYear(),m.getMonth()+(k==="p"?-1:1),1);draw();}
+    else if(c.dataset.q!=null){a=back(+c.dataset.q);b=Y(new Date());m=new Date();m.setDate(1);if(L)draw();}
+    else if(c.dataset.d){if(b){a=c.dataset.d;b="";}else b=c.dataset.d;draw();}
+    else if(k==="dl")say("📦 打包中，好了會自動下載");
+    else if(k==="stt"){c.disabled=true;const lo=b&&b<a?b:a,hi=b?(b<a?a:b):a,j=await sxPost("/api/pc/txtlog/stt",{u,a:lo,b:hi});say((j&&j.ok?"✔ ":"✖ ")+((j&&j.message)||"沒有成功"));load();}};
+  load();}
+/* TXL-END */
 async function sxPost(p,d){if(typeof post==="function")return await post(p,d);if(typeof deepPost==="function")return await deepPost(p,d);return {};}
 const sxHms=s=>{s=Math.max(0,Math.round(+s||0));const p=n=>String(n).padStart(2,"0");return `${p(Math.floor(s/3600))}:${p(Math.floor(s%3600/60))}:${p(s%60)}`;};
 const sxDur=s=>{s=Math.round(+s||0);if(s<60)return s+" 秒";const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?`${h} 小時 ${m} 分`:`${m} 分鐘`;};

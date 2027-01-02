@@ -1,0 +1,18 @@
+// 📄 長按主播 → 文字紀錄提取：小懸浮窗、日曆一～日、選範圍、下載、先轉字幕
+const {chromium}=require('playwright'),fs=require('fs');(async()=>{const b=await chromium.launch(),e=[],ck=(n,c,g)=>console.log(c?'✔':'✘',n,c?'':JSON.stringify(g===undefined?'':g).slice(0,700));
+const P=n=>String(n).padStart(2,'0'),Y=n=>{const d=new Date();d.setDate(d.getDate()-n);return `${d.getFullYear()}-${P(d.getMonth()+1)}-${P(d.getDate())}`;};
+for(const [W,H] of [[360,640],[390,844],[820,1180]]){const p=await b.newPage({viewport:{width:W,height:H},acceptDownloads:true});p.on('pageerror',x=>e.push(x.message));const post=[],zip=[];
+ const L=[[5,Y(0),'20:00',7200,1,300,0,0],[4,Y(0),'10:00',3600,0,50,0,0],[3,Y(2),'20:00',7200,1,1000,0,0],[2,Y(5),'20:00',7200,0,10,1,0],[1,Y(20),'20:00',7200,1,7,0,0]];
+ await p.route('**/*',r=>{const u=new URL(r.request().url());if(u.pathname==='/')return r.fulfill({contentType:'text/html',body:fs.readFileSync('/tmp/phone.html','utf8')});
+  if(u.pathname.endsWith('/txtlog/zip')){zip.push(u.searchParams.get('u')+u.searchParams.get('a')+u.searchParams.get('b'));return r.fulfill({contentType:'application/zip',headers:{'content-disposition':'attachment; filename="x.zip"'},body:'PK'});}
+  if(u.pathname.endsWith('/txtlog/stt')){post.push(JSON.parse(r.request().postData()));return r.fulfill({contentType:'application/json',body:'{"ok":true,"message":"排了 1 場，先做這幾場"}'});}
+  if(u.pathname.endsWith('/txtlog'))return r.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,u:'ab',name:'測試',L})});return r.fulfill({contentType:'application/json',body:'{"ok":false}'});});
+ await p.goto('http://t.test/');await p.waitForTimeout(700);await p.evaluate(()=>uGoPick('ab',null));ck(W+' 長按的選單多一個「文字紀錄提取」',await p.locator('#uGoOv [data-g=txt]').count()===1);const o1=await p.evaluate(()=>{const s=document.querySelector('.uGoS').getBoundingClientRect();return [s.top,s.bottom,innerHeight];});ck(W+' 選單沒有超出畫面',o1[0]>=0&&o1[1]<=o1[2]+1,o1);
+ await p.click('#uGoOv [data-g=txt]');await p.waitForTimeout(400);const T=()=>p.evaluate(()=>{const x=document.querySelector('.txB').getBoundingClientRect(),h=document.querySelector('.txGo');return {t:document.querySelector('.txS').innerText,u:[...document.querySelectorAll('.txG u')].map(z=>z.textContent).join(''),href:h.getAttribute('href'),off:h.getAttribute('aria-disabled'),x:[x.left,x.right,x.top,x.bottom,innerWidth,innerHeight],first:document.querySelectorAll('.txG > span').length,w:!!document.querySelector('.txW')};});
+ let s=await T();ck(W+' 一到日、預設最近 7 天、幾場幾則算對',s.u==='一二三四五六日'&&/4 場 · 有字幕 2 場 · 留言 1,360 則/.test(s.t)&&/1 場正在排隊/.test(s.t)&&s.w&&s.href.includes('a='+Y(6)+'&b='+Y(0)),s);ck(W+' 小視窗在畫面裡',s.x[0]>=0&&s.x[1]<=s.x[4]&&s.x[2]>=0&&s.x[3]<=s.x[5],s.x);
+ const d=new Date();ck(W+' 1 號對到星期幾',s.first===(new Date(d.getFullYear(),d.getMonth(),1).getDay()+6)%7,s.first);await p.screenshot({path:`/tmp/v176_${W}.png`});
+ const go=async k=>{for(let i=0;i<3&&!(await p.locator(`.txG [data-d="${k}"]`).count());i++)await p.click('.txB [data-t=p]');await p.click(`.txG [data-d="${k}"]`);};
+ await go(Y(20));s=await T();ck(W+' 點第一天：提示再點一天',/再點一天當結束/.test(s.t)&&/1 場/.test(s.t),s);await p.click('.txB [data-q="0"]');s=await T();ck(W+' 按「今天」',/2 場 · 有字幕 1 場/.test(s.t)&&s.href.includes('a='+Y(0)+'&b='+Y(0)),s);
+ await p.click('.txW');await p.waitForTimeout(300);ck(W+' 先轉字幕：送對日期',post.length===1&&post[0].u==='ab'&&post[0].a===Y(0)&&post[0].b===Y(0),post);
+ const [dl]=await Promise.all([p.waitForEvent('download',{timeout:4000}).catch(()=>0),p.click('.txGo')]);const uu=dl?dl.url():'';ck(W+' 下載：真的會下載、日期對',uu.includes('/api/pc/txtlog/zip?u=ab&a='+Y(0)+'&b='+Y(0)),[uu,zip]);await p.click('.txB [data-t=x]');ck(W+' 關得掉',await p.locator('#txOv').count()===0);await p.close();}
+ck('沒有程式錯誤',!e.length,e);await b.close();})();

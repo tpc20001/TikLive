@@ -1817,9 +1817,9 @@ class MainWindow:
                     busy = self._stt_busy()
                     try: nc = {str(x).lower() for x in (self._nc() or ())}
                     except Exception: nc = set()
-                    for k in range(len(q) - 1, -1, -1):
+                    for k in sorted(range(len(q)), key=lambda i_: (-int(q[i_].get('vip') or 0), not q[i_].get('s'), int(q[i_]['sid']) >= 9000000, -int(q[i_]['sid']))):      # V1.6.75 你指定的 → S 級 → 最新的直播 → 舊影片（以前從最後面拿，最新的反而最晚）
                         j_ = q[k]
-                        if int(j_['sid']) in busy or (not j_.get('s') and str(j_.get('u') or '').lower() in nc): continue
+                        if int(j_['sid']) in busy or (not j_.get('s') and not j_.get('vip') and str(j_.get('u') or '').lower() in nc): continue
                         if int(j_.get('rf') or 0) >= 2 or str(j_['sid']) in self._jh_S().get('nohlp', set()): continue   # V1.4.30 你在 3060 按了「退回 1060 做」
                         job = q.pop(k); break
                 if not job: break

@@ -902,6 +902,7 @@ def route(win, sock, method, rest, q, body):
         _img_bg(win, sock, lambda: p_ if p_.is_file() else None, cache=0); return True
     if name == 'dhist' and method == 'GET':                              # TK_V1.0.40 硬碟健康歷史（只讀）
         d_ = q.get('days', '30'); _bg(win, sock, lambda: win._dhh_info(d_)); return True
+    if name in ('txtlog', 'txtlog/zip') and method == 'GET': return G['_side_module']('txtlog').route(win, sock, name, q, {}, False, _bg, _send)      # V1.6.75 📄 長按主播：文字紀錄提取（只讀）
     if name == 'export/sessions' and method == 'GET':                   # TK_V1.0.51 場次表 CSV（只讀；背景做好再送）
         d_ = q.get('days', '30'); u_ = str(q.get('u', ''))
         def work_():
@@ -1475,6 +1476,7 @@ def route(win, sock, method, rest, q, body):
     if name == 'stt/cuda': J(win._stt_install_cuda()); return True
     if name == 'stt/vers/use': J(win._stt_ver_use(int(d.get('sid') or 0), str(d.get('v') or ''))); return True
     if name == 'stt/vers/del': J(win._stt_ver_del(int(d.get('sid') or 0), str(d.get('v') or ''))); return True                  # V0.6.79 NVIDIA 顯示卡加速
+    if name == 'txtlog/stt': return G['_side_module']('txtlog').route(win, sock, name, {}, d, True, _bg, _send)
     if name == 'stt/add': J(win._stt_add([int(x) for x in (d.get('sids') or []) if str(x).isdigit()][:200])); return True
     if name == 'snap/regen': J(win._shot_regen(int(d.get('sid') or 0), int(d.get('rows') or 4), int(d.get('cols') or 5), int(d.get('mult') or 1))); return True
     if name == 'snap/pick':                                              # TK_V0.9.91 挑好的截圖換上去

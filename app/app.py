@@ -35,7 +35,7 @@ from core import DB_PATH, LOG_DIR, PACKAGE_ROOT, PACKAGE_DATA_DIR, APP_VERSION, 
 PACKAGE_DIR = PACKAGE_DATA_DIR
 # V0.4.54: the program version lives here, so a UI-only update leaves core.py byte-identical
 # (and is therefore a full hot update). core.APP_VERSION is the core/engine version.
-APP_VERSION = "1.6.74"
+APP_VERSION = "1.6.75"
 STREAMER_FILE = PACKAGE_DIR / "TikLiveMonitor_Config.json"
 MOBILE_SNAPSHOT_PATH = PACKAGE_DIR / "TikLiveMobileSnapshot.json"
 try:                                                         # V0.6.43 每 10 秒寫一次 → C 槽
@@ -16209,7 +16209,7 @@ $r | ConvertTo-Json -Depth 4 -Compress
 
     def cfg(self, key):
         c=getattr(self,'_cfg',None)
-        if c is None or key not in c: return SETTINGS_BY_KEY[key]['default']
+        if c is None or key not in c: return (SETTINGS_BY_KEY.get(key) or {}).get('default')      # V1.6.75 沒有這個設定 → None（以前會出錯，整段被默默跳過：自動轉字幕從 12/11 起沒動）
         return c[key]
 
     def _apply_cfg(self, initial=False, changed=None, persist=True): return _lz('mw_misc', '_apply_cfg')(self, initial, changed, persist)
@@ -18143,6 +18143,10 @@ $r | ConvertTo-Json -Depth 4 -Compress
     def _kvm_pub(self): return _lz('mw_hlp', '_kvm_pub')(self)
 
     def _kvm_set(self, d): return _lz('mw_hlp', '_kvm_set')(self, d)
+
+    def _stt_hl(self): return _lz('mw_stt', '_stt_hl')(self)
+
+    def _stt_mine(self, j): return _lz('mw_stt', '_stt_mine')(self, j)
 
     def _stt_catchup_block(self): return _lz('mw_stt', '_stt_catchup_block')(self)
 

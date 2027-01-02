@@ -266,15 +266,12 @@ class MainWindow:
         loop.stt_auto_t = time.time()
         try: self._stt_unstick()
         except Exception: pass
-        hl_ = False                                                             # V1.4.12 3060 醒著、有勾分擔轉字幕：排隊多放幾場給它拿（清倉模式也排，這台的線照樣擋著）
-        try:
-            P_ = self.__dict__.get('_hlp_pc'); hl_ = bool(self._hlp_cfg().get('stt') and P_ and P_[1] and P_[1].get('stt') and time.time() - P_[0] < 300)
-        except Exception: hl_ = False
-        if self._stt_catchup_block() and not hl_: return                        # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕；V1.3.92 C／I 已經清空就不擋
+        hl_ = self._stt_hl()                                                    # V1.4.12 幫手醒著、有勾分擔轉字幕：排隊多放幾場給它拿（清倉模式也排，這台的線照樣擋著）
         try:                                                                    # V0.7.22 排隊有東西卻沒在跑（例如舊版本那場剛做完）：叫起來
             st0 = _stt_state(); self._stt_lanes()
-            if (st0.get('bq2') or st0.get('mq2')) and not (st0.get('run2_bg') or st0.get('run2_fg')) and not self._stt_catchup_block(): self._stt_kick()
+            if (st0.get('mq2') or any(self._stt_mine(x) for x in list(st0.get('bq2') or []))) and not (st0.get('run2_bg') or st0.get('run2_fg')): self._stt_kick()
         except Exception: pass
+        if self._stt_catchup_block() and not hl_: return                        # V0.7.42.049 清倉模式：不排新的、不叫醒背景轉字幕；V1.3.92 C／I 已經清空就不擋
         if not self.cfg('stt.auto'): return
         info = self._stt_info()
         if not info.get('installed'): return
@@ -288,32 +285,39 @@ class MainWindow:
         except Exception: conv = set()
         q = {int(x['sid']) for x in self._stt_queued()} | self._stt_busy()
         now = time.time(); add = []; over = 0
-        bd_ = max(7, int(self.cfg('stt.back_days') or 36500)); back_n = 0         # V1.3.93 使用者 12/10：不限天數，全部歷史（錄音還在的）都補                       # V1.3.93 使用者 12/10：清倉模式擋了很久，漏掉的舊場次（錄音還在）也補轉：60 天內、新的先
+        def _stt_again(v):
+            """這一場可不可以（再）排. 沒試過＝可以；負的＝錄音沒了；試過的：一天後還沒有字幕就再試，最多三次（以前排隊在記憶體裡，重開就忘了、又不會再排）."""
+            v = float(v or 0)
+            if 0 <= v < 1798902000: return True                                 # V1.6.75 以前記的（有些根本沒轉成）：重新看一次
+            return v > 0 and int(v) % 10 < 3 and now - v > 86400
+        def _stt_tries(v): v = float(v or 0); return int(v) % 10 if v >= 1798902000 else 0
+        back_n = 0; t1_ = time.time(); look_ = 0         # V1.3.93 使用者 12/10：不限天數，全部歷史（錄音還在的）都補                       # V1.3.93 使用者 12/10：清倉模式擋了很久，漏掉的舊場次（錄音還在）也補轉：60 天內、新的先
         try: nc_ = {str(x).lower() for x in (self._nc() or ())}                 # V1.3.93 你設定「不收集資料」（只錄影片）的主播：不用轉字幕
         except Exception: nc_ = set()
-        for sid, en, un_ in self._web_db('SELECT id,ended_at,username FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT 30000'):
+        for sid, en, un_ in self._web_db('SELECT id,ended_at,username FROM sessions WHERE ended_at IS NOT NULL AND id<9000000 ORDER BY id DESC LIMIT 30000'):      # 手機錄屏、舊影片有自己的流程會排
             sid = int(sid)
-            if sid in have or sid in busy or sid in q or str(sid) in tried or str(un_ or '').lower() in nc_: continue
+            if sid in have or sid in busy or sid in q or not _stt_again(tried.get(str(sid))) or str(un_ or '').lower() in nc_: continue
             try: te = datetime.fromisoformat(str(en)).timestamp()
             except Exception: continue
-            if now - te > bd_ * 86400: break
             if now - te < 300: continue
             if len(add) >= room: over += 1 if now - te <= 7 * 86400 else 0; back_n += 1; continue   # 排隊滿了：只數（補轉的舊場次不算，不會逼背景加快），不去看檔案
+            look_ += 1
+            if look_ > 40 or time.time() - t1_ > 8: break                       # V1.6.75 停了三個禮拜，一次要看很多場：一輪最多看 40 場、8 秒，下一輪接著
             try: src = self._stt_sources(sid)
             except Exception:                                                  # 錄音還沒整理好：下一輪再看；兩天以上還沒有＝錄音沒了，記下來不再看
-                if now - te > 2 * 86400: tried[str(sid)] = round(now); add_t = True
+                if now - te > 2 * 86400: tried[str(sid)] = -round(now); add_t = True
                 continue
             if sid in conv and not any(k == 'audio' for _p, _s, k in src): continue
             if len(add) >= room: over += 1 if now - te <= 7 * 86400 else 0; back_n += 1; continue
             add.append(sid)
-        st['bg_over'] = over; st['back_n'] = back_n                              # V1.3.93 還有幾場等著補轉（沒字幕、還沒試過；錄音在不在輪到才看）
+        st['bg_over'] = 0 if hl_ else over; st['back_n'] = back_n                              # V1.3.93 還有幾場等著補轉（沒字幕、還沒試過；錄音在不在輪到才看）
         if not add:
             if locals().get('add_t'):
                 try: tp.parent.mkdir(parents=True, exist_ok=True); tmp = tp.with_suffix('.tmp'); tmp.write_text(json.dumps(tried), encoding='utf-8'); os.replace(tmp, tp)
                 except Exception: pass
             return
-        for sid in add: tried[str(sid)] = round(now)
-        if len(tried) > 3000: tried = dict(sorted(tried.items(), key=lambda kv: kv[1])[-2000:])
+        for sid in add: tried[str(sid)] = round(now / 10) * 10 + min(9, _stt_tries(tried.get(str(sid))) + 1)      # 個位數＝試過幾次
+        if len(tried) > 40000: tried = dict(sorted(tried.items(), key=lambda kv: abs(kv[1]))[-30000:])
         try: tp.parent.mkdir(parents=True, exist_ok=True); tmp = tp.with_suffix('.tmp'); tmp.write_text(json.dumps(tried), encoding='utf-8'); os.replace(tmp, tp)
         except Exception: pass
         _stt_log(f'🤖 下播後自動轉字幕：加入 {len(add)} 場（{"、".join(f"#{x:05d}" for x in add)}）' + (f'；還有 {over} 場排不進來，背景會加快' if over else ''))
@@ -428,7 +432,7 @@ class MainWindow:
                 job_['s'] = True; k_ = sum(1 for x in st['bq2'] if x.get('s')); st['bq2'].insert(k_, job_)
             else: (st['mq2'] if manual else st['bq2']).append(job_)
             (inm if manual else busy).add(sid); n += 1
-        if n: _stt_log((f'⚡ 手動轉字幕 {n} 場：全速、排在背景前面' if manual else f'🌙 背景排隊加入 {n} 場（背景共 {len(st["bq"])} 場，用最低功耗慢慢轉）'))
+        if n: _stt_log((f'⚡ 手動轉字幕 {n} 場：全速、排在背景前面' if manual else f'🌙 背景排隊加入 {n} 場（背景共 {len(st.get("bq2") or [])} 場，用最低功耗慢慢轉）'))
         self._stt_kick()
         msg = (f'已加入 {n} 場（全速）' if manual else f'已加入 {n} 場') + (f'，{boost} 場正在背景轉的改成全速' if boost else '')
         return {'ok': True, 'n': n + boost, 'message': msg + ('' if self._stt_info()['installed'] else '；還沒安裝語音辨識元件，按「下載安裝」')}
@@ -456,6 +460,23 @@ class MainWindow:
                 except Exception: pass
         _stt_log('⏹ 取消' + ('目前在轉的' if not sid else f' #{sid:05d}') + ('，並清空排隊' if not sid else ''))
         return {'ok': True}
+
+    def _stt_hl(self):
+        """V1.6.75 有沒有幫手醒著、肯轉字幕（有的話 1060 自己不搶，只做幫手做不了的）."""
+        for h in (lambda: self, lambda: _side_module('hlp2').P(self)):
+            try:
+                h = h(); P = h.__dict__.get('_hlp_pc')
+                if h._hlp_cfg().get('stt') and P and P[1] and P[1].get('stt') and time.time() - P[0] < 300 and not _side_module('sched').off(h, 'stt'): return True
+            except Exception: pass
+        return False
+
+    def _stt_mine(self, j):
+        """背景線（1060 自己）現在可不可以做這一場. 幫手醒著：只做交給幫手兩次都不行的；幫手不在：S 級照做，其他的等轉檔清空（清倉模式）."""
+        if int(j.get('rf') or 0) >= 2:
+            try: return self._cg2_level() < 1 and not self._busy_guard(ignore_c=True)[0]
+            except Exception: return True
+        if self._stt_hl(): return False
+        return bool(j.get('s')) or not self._stt_catchup_block()
 
     def _stt_catchup_block(self):
         """V1.3.92 使用者 12/10「轉字幕一直在等」：清倉模式（rec.catchup，預設開）會把背景轉字幕整個停掉，但 C／I 早就清空了還一直停著.
@@ -494,7 +515,12 @@ class MainWindow:
         try:
             blk = False
             while q:
-                if lane != 'fg' and not q[0].get('s') and self._stt_catchup_block(): blk = True; break     # V0.7.42.049 清倉模式：背景轉字幕先暫停（排隊保留；你自己按的照轉）；TK_V0.9.38 S 級照轉
+                if lane != 'fg':                                                # V1.6.75 從可以做的裡面拿（以前只看第一個：一場做不了，後面全部跟著停）
+                    k_ = next((x for x in list(q) if self._stt_mine(x)), None)
+                    if k_ is None: blk = True; break
+                    with st['lock']:
+                        if k_ not in q: continue                                # 剛剛被幫手拿走
+                        q.remove(k_); q.insert(0, k_)     # V0.7.42.049 清倉模式：背景轉字幕先暫停（排隊保留；你自己按的照轉）；TK_V0.9.38 S 級照轉
                 job = q.pop(0); sid = int(job['sid'])
                 if sid in self._stt_busy(): continue
                 if lane == 'bg' and not job.get('s'):                            # V1.3.93 排隊時還沒設「不收集資料」、後來才設的：背景就跳過（你自己按的照轉）
