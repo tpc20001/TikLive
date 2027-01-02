@@ -226,7 +226,7 @@ def remote(win, folder, f, st, piece, tw, th, prog, ff):
                     if not r.get('ok'): raise Again(str(r.get('message') or f'{nm} 不收')[:80])
                     n = int(r['got']) if r.get('got') is not None else off + len(b); sent += max(0, min(len(b), n - off)); off = n
                     say(f'收檔 {off * 100 / size:.0f}%', 0); _slow(win, sent, tu, UP)
-            r = h_._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'conv', 'label': f'幫 1060 轉檔 {size / 1e9:.1f} GB', 'tw': tw, 'th': th, 'aud': aud, 'dur': round(want), 'mild': 0 if s.get('low') else 1}, timeout=60)
+            r = h_._hlp_http('helper/start', data={'id': jid, 'size': size, 'kind': 'conv', 'label': f'幫 1060 轉檔 {size / 1e9:.1f} GB', 'tw': tw, 'th': th, 'aud': aud, 'dur': round(want), 'br': fit(size, want, st), 'mild': 0 if s.get('low') else 1}, timeout=60)
             if not r.get('ok'): raise Again(str(r.get('message') or f'{nm} 沒有開始')[:80])
         t1 = tp = time.time(); lp = None; pz = 0.0; miss = 0
         while True:
@@ -294,9 +294,11 @@ def h_start(win, jid, size, label, d):
     try: tw, th, aud, dur = int(d.get('tw') or 0), int(d.get('th') or 0), int(d.get('aud') or 0), float(d.get('dur') or 0)
     except Exception: return {'ok': False, 'message': '數字不對'}
     if not (0 <= tw <= 4096 and 0 <= th <= 4096) or tw % 2 or th % 2: return {'ok': False, 'message': '畫面大小不對'}
+    try: br = max(0, min(20000, int(d.get('br') or 0)))
+    except Exception: br = 0
     src = S_.mv(win, p, jid, '.flv')
     J[jid] = x = {'st': 'wait', 'pct': 0, 't': time.time(), 'ask': time.time(), 'cancel': False, 'kind': 'conv', 'gb': round(int(size) / 1e9, 2), 'dur': dur, 'label': str(label or '')[:80], 'step': '排隊', 'mild': 1 if d.get('mild') else 0}
-    threading.Thread(target=h_run, args=(win, jid, x, src, tw, th, aud), name='TikLiveHelperConv', daemon=True).start(); return {'ok': True}
+    threading.Thread(target=h_run, args=(win, jid, x, src, tw, th, aud, br), name='TikLiveHelperConv', daemon=True).start(); return {'ok': True}
 
 
 def _try(ff):
@@ -352,18 +354,49 @@ def _get(win):
         except OSError: pass
 
 
+def fit(size, dur, st=None):
+    """V1.6.72 重新壓縮的畫面要用多少 kbps → 出來接近原檔大小（使用者 01/02：接近原檔，不能比原檔小）. 0＝算不出來，照舊的固定畫質.
+    原本固定畫質 cq 23，原檔一秒才 1 Mb 左右，出來變 2.3～3.3 倍大. 原檔總量 ×1.15 全給畫面，聲音另外加."""
+    try:
+        size = float(size); dur = float(dur)
+        if size < 1e6 or dur < 20: return 0
+        k = 1.15
+        for v in (st or {}).get('vh') or []:
+            d = bytes(v.get('data') or b'')[:5]
+            if d and ((d[0] & 0x80 and d[1:5] in (b'hvc1', b'av01', b'vp09')) or (not d[0] & 0x80 and d[0] & 15 == 12)): k = 1.7; break      # 原檔是比較省的格式：同樣畫質要多一點
+        return int(max(300, min(20000, size * 8 / dur / 1000 * k)))
+    except Exception: return 0
+
+
+def vbr(v, br):
+    """把固定畫質的參數換成指定大小的."""
+    if not br: return list(v)
+    o = []; i = 0
+    while i < len(v):
+        if v[i] in ('-cq', '-crf', '-b:v', '-global_quality', '-qp_i', '-qp_p'): i += 2; continue
+        if v[i] == '-rc': o += ['-rc', 'vbr_peak' if 'h264_amf' in v else v[i + 1]]; i += 2; continue
+        o.append(v[i]); i += 1
+    return o + ['-b:v', f'{br}k', '-maxrate', f'{br * 3}k', '-bufsize', f'{br * 6}k']
+
+
+def small(src, out, br):
+    """壓出來比原檔還小 → 要用原本的固定畫質重壓一次."""
+    try: return bool(br) and Path(out).stat().st_size < float(src) * 0.995
+    except OSError: return False
+
+
 def plans(win):
     ff, m = enc(win); n = max(2, (os.cpu_count() or 4) // 2)
     return ([(ff, False, False, 0), (ff, True, False, 0), (ff, False, True, 0)] if m != 'cpu' else []) + [(ff, False, True, n)]
 
 
-def cmdline(ff, src, dst, tw, th, aud, old=False, nohw=False, cpu=0):
+def cmdline(ff, src, dst, tw, th, aud, old=False, nohw=False, cpu=0, br=0):
     """跟 1060 自己壓的那一份一樣（mw_misc 的 encode），只差 3060 解碼多給一條線."""
     vf = f'scale={tw}:{th}:force_original_aspect_ratio=decrease,pad={tw}:{th}:(ow-iw)/2:(oh-ih)/2,setsar=1' if tw and th else 'setsar=1'
     c = [str(ff), '-y', '-hide_banner', '-loglevel', 'error', '-nostdin', '-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err'] + ([] if nohw else ['-hwaccel', 'cuda']) + ['-threads', '4', '-i', str(src)]
     c += ['-map', '0:v:0', '-map', '0:a:0'] if aud else ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-map', '0:v:0', '-map', '1:a:0', '-shortest']
     v = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-threads', str(cpu)] if cpu else ['-c:v', 'h264_nvenc', '-preset', 'fast' if old else 'p4', '-rc', 'vbr', '-cq', '23', '-b:v', '0']
-    return c + ['-vf', vf] + v + ['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-progress', 'pipe:1', '-nostats', '-f', 'mp4', str(dst)]
+    return c + ['-vf', vf] + vbr(v, br) + ['-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2', '-progress', 'pipe:1', '-nostats', '-f', 'mp4', str(dst)]
 
 
 def _susp(p, on):
@@ -416,7 +449,7 @@ class _two:
     def __exit__(self, *a): self.k.release()
 
 
-def h_run(win, jid, x, src, tw, th, aud):
+def h_run(win, jid, x, src, tw, th, aud, br=0):
     import collections
     g = G(win); S_ = g['_side_module']('sched'); lk = _two(win, x, g); D = win._hlp_jdir() / 'old'; tmp = D / f'{jid}.tmp.mp4'; out = D / f'{jid}.mp4'; es = None
     try:
@@ -432,7 +465,7 @@ def h_run(win, jid, x, src, tw, th, aud):
             ok = False; T = plans(win); i = 0; E = collections.deque(maxlen=3)
             while i < len(T) and not ok:
                 x['pct'] = 0; nm = '用 CPU 壓' if T[i][3] else '用顯示卡壓'; x['step'] = nm; E.clear(); c = {}
-                p = subprocess.Popen(cmdline(T[i][0], src, tmp, tw, th, aud, *T[i][1:]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **g['_no_window_kwargs'](low_priority=True)); x['ctx'] = {'proc': p}
+                p = subprocess.Popen(cmdline(T[i][0], src, tmp, tw, th, aud, *T[i][1:], br), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **g['_no_window_kwargs'](low_priority=True)); x['ctx'] = {'proc': p}
                 try:
                     S_.box(win, p); threading.Thread(target=lambda: [E.append(z) for z in p.stderr], name='TikLiveConvErr', daemon=True).start()
                     threading.Thread(target=_guard, args=(win, x, p, c), name='TikLiveConvCap', daemon=True).start()
@@ -449,6 +482,7 @@ def h_run(win, jid, x, src, tw, th, aud):
                     while S_.job_hold(win, x) and not x.get('cancel') and not g['_app_closing'](): time.sleep(1)
                     if x.get('cancel'): raise RuntimeError(x.get('why') or '取消了')
                     continue
+                if ok and small(src.stat().st_size, tmp, br): br = 0; ok = False; continue      # V1.6.72 比原檔小：固定畫質重壓一次
                 i += 1
             if not ok: z = (E[-1] if E else b'').decode('utf-8', 'replace'); raise RuntimeError('壓不了：' + re.sub(r"[A-Za-z]:[\\/]\S*|/\S+", '', z).strip()[:60])
             os.replace(tmp, out); x['size'] = out.stat().st_size; x['pct'] = 100; x['step'] = '壓好了，等 1060 來拿'; x['st'] = 'done'

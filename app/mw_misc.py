@@ -1634,6 +1634,8 @@ class MainWindow:
                         try: HC.remote(self,folder,f,st,piece,tw,th,prog,ff)
                         except HC.Again: raise _MqRequeue()
                         pieces.append(piece); durs.append(ffmpeg_info(ff,piece)[3] or flv_duration(st)); ck_['dur_done']=float(ck_.get('dur_done') or 0)+max(0.0,flv_duration(st)); continue
+                    try: HF_=_side_module('hconv'); br_=HF_.fit(f.stat().st_size, flv_duration(st), st)      # V1.6.72 接近原檔大小
+                    except Exception: HF_=None; br_=0
                     def encode(enc, legacy=False, nohw=False):
                         hw=['-hwaccel','cuda'] if (enc=='h264_nvenc' or _gpu_dec_ok()) and not nohw else []   # V0.7.42.051／V0.8.05 NVIDIA：解碼交給顯示卡（就算壓縮用 CPU 也一樣）
                         fx=ff
@@ -1643,6 +1645,7 @@ class MainWindow:
                         else: src+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']; amap=['-map','1:a:0','-shortest']
                         ea=['-c:v','h264_nvenc','-preset','fast','-rc','vbr','-cq','23','-b:v','0','-pix_fmt','yuv420p'] if legacy else self._video_encoder_args(enc)   # 舊的 FFmpeg／驅動不認得 p4
                         if enc=='libx264' and self.cfg('rec.catchup'): ea=[x if x!='veryfast' else 'superfast' for x in ea]       # V0.8.05 清倉模式：CPU 壓縮快一點（檔案稍大）
+                        if HF_ and br_: ea=HF_.vbr(ea, br_)
                         try: prog.unlink()
                         except Exception: pass
                         return run(src+['-map','0:v:0']+amap+['-vf',vf]+ea+['-c:a','aac','-b:a','160k','-ar','48000','-ac','2','-progress',str(prog),'-nostats','-f','mp4',str(piece)])
@@ -1654,6 +1657,8 @@ class MainWindow:
                         used='libx264（CPU）'; rc,err=encode('libx264')
                         if rc!=0 and _gpu_dec_ok(): rc,err=encode('libx264', nohw=True)       # 顯示卡解碼也出問題：全部用 CPU 再試
                     if rc!=0 and enc=='libx264' and _gpu_dec_ok(): rc,err=encode('libx264', nohw=True)
+                    if rc==0 and HF_ and HF_.small(f.stat().st_size, piece, br_):      # 比原檔小：照原本的固定畫質重壓一次
+                        br_=0; rc,err=encode('libx264' if used.startswith('libx264') else enc, '舊參數' in used)
                     if used.startswith('libx264') and _gpu_dec_ok(): used='libx264（CPU 壓縮＋顯示卡解碼）'
                     if i==0:
                         try: self._wd_log(f'轉檔重新壓縮：{folder.name} 用 {used}' + ('（顯示卡解碼＋壓縮）' if used.startswith('h264_nvenc') else ''))
@@ -1661,6 +1666,8 @@ class MainWindow:
                         try: (_merge_queue().get(_mq_keys(folder)[1]) or {})['enc']=used
                         except Exception: pass
                     if rc!=0 or not piece.exists(): raise RuntimeError(err or 'encode failed')
+                    try: self._wd_log(f'轉檔重新壓縮大小：{f.stat().st_size/1e9:.2f} GB → {piece.stat().st_size/1e9:.2f} GB')
+                    except Exception: pass
                     pieces.append(piece); durs.append(ffmpeg_info(ff,piece)[3] or flv_duration(st))
                     try: ck_['dur_done']=float(ck_.get('dur_done') or 0)+max(0.0,flv_duration(st))
                     except Exception: pass
